@@ -132,7 +132,12 @@ fn status(core: &Prog, obs: &[Ob], verdicts: &[Verdict]) -> Vec<Status> {
 }
 
 /// The proved functions, which only call each other, with their certificates.
-fn proved_part(core: &Prog, obs: &[Ob], certs: &[Option<Cert>], status: &[Status]) -> (Prog, Vec<Option<Cert>>) {
+fn proved_part(
+    core: &Prog,
+    obs: &[Ob],
+    certs: &[Option<Cert>],
+    status: &[Status],
+) -> (Prog, Vec<Option<Cert>>) {
     let kept: Vec<usize> = (0..core.len()).filter(|i| status[*i] == Status::Proved).collect();
     let new_index = |f: u32| kept.iter().position(|i| *i == f as usize).expect("callees are proved") as u32;
     let mut part: Prog = kept.iter().map(|i| core[*i].clone()).collect();

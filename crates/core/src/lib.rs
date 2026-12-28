@@ -68,6 +68,8 @@ pub enum Form {
     Lit(bool),
     Cmp(Cmp, Term, Term),
     AEq(Term, Term),
+    /// One array is a rearrangement of the other.
+    Perm(Term, Term),
     HasTy(Term, Ty),
     Not(Box<Form>),
     And(Box<Form>, Box<Form>),
@@ -136,6 +138,10 @@ pub enum Lemma {
     SelOut(Term, Term),
     AEqTrans(Term, Term, Term),
     AEqExt(Term, Term),
+    PermEq(Term, Term),
+    PermTrans(Term, Term, Term),
+    PermLen(Term, Term),
+    PermSwap(Term, Term, Term),
 }
 
 /// A refutation of a context, which starts as `hyps ++ [not goal]`. Indices refer to positions in

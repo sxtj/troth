@@ -339,6 +339,7 @@ impl Show<'_> {
                 format!("{} {c} {}", term(a), term(b))
             }
             Form::AEq(a, b) => format!("{} == {}", term(a), term(b)),
+            Form::Perm(a, b) => format!("permutation({}, {})", term(a), term(b)),
             Form::HasTy(t, Ty::Int(lo, hi)) => format!("{}: {}", term(t), range(*lo, *hi)),
             Form::HasTy(t, Ty::Arr(lo, hi)) => format!("{}: [{}]", term(t), range(*lo, *hi)),
             Form::Not(p) => match &**p {

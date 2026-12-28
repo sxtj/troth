@@ -118,7 +118,10 @@ fn formulas_with_mixed_sorts_are_rejected() {
     };
     // 1: it type checks, but the obligations have no certificates.
     assert_eq!(types("fine", "(le 0 (len (var 0)))", "(aeq (var 2) (var 0))", "(var 1)"), 1);
-    assert_eq!(types("fine-elem", "(hasty (var 0) (arr 0 5))", "(perm (var 2) (var 0))", "(sel (var 0) 1)"), 1);
+    assert_eq!(
+        types("fine-elem", "(hasty (var 0) (arr 0 5))", "(perm (var 2) (var 0))", "(sel (var 0) 1)"),
+        1
+    );
     for (i, (req, ens, measure)) in [
         ("(not (eq (var 0) (var 0)))", "true", "0"),
         ("true", "(eq (var 2) (var 0))", "0"),
