@@ -10,7 +10,7 @@ export PATH="$HOME/.elan/bin:$PATH"     # lake and lean aren't on the default PA
 (cd formal && lake build)               # builds the proofs and trothck; the Rust tests need it
 cargo test                              # everything in Rust, including differential tests against Lean
 formal/audit.sh                         # rebuilds the proofs, checks axioms and forbidden words
-cargo run -q -p troth -- prove FILE     # also: check, run, lower
+cargo run -q -p troth -- prove FILE     # also: check, run, core, mutate
 ```
 
 ## Rules

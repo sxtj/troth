@@ -25,7 +25,7 @@ average.troth:5:5: error[overflow]: the result might not fit its type (no proof 
     known: a: i32
     known: b: i32
     known: a <= b
-average  unproved     total    6/7 obligations  180/300 samples satisfy `requires`
+average  unproved     unknown  6/7 obligations  180/300 samples satisfy `requires`
     counterexample: a = -2147483648, b = 2147483647: fault: overflow
 average.troth: NOT verified, trothck accepted 6 of 7 obligations
 ```
