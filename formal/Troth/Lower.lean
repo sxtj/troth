@@ -211,6 +211,10 @@ def Spec.term (s : Spec) (K : Scope) : Option Term :=
   | some (.one (.int t)) => some t
   | _ => none
 
+def optional {α β : Type} (f : α → Option β) : Option α → Option (Option β)
+  | none => some none
+  | some a => (f a).map some
+
 /-- The value of type `t` in the core variables from `b` on. -/
 def LVal.ofVars (b : Var) : Ty → LVal
   | .unit => .unit
@@ -483,10 +487,7 @@ def Exp.lower (C : Ctx) (e : Exp) (l : Nat) (t : Ty) (xs : List Var) (m : Temps)
       | .unit => do
         let (.skip, c, m) ← condition C c (fun _ _ _ => none) m | none
         let (s, _, _, m) ← atoms C body (body.lower C l) m
-        let dec ← match dec with
-          | none => some none
-          | some d => some <$> d.term C.scope
-        some (.while l c (← inv.form C.scope) dec s, m)
+        some (.while l c (← inv.form C.scope) (← optional (·.term C.scope) dec) s, m)
       | _ => none
     | .ret _ a => do
       let (s, es, ta, m) ← operand C a (a.lower C l) m
@@ -513,26 +514,25 @@ The parameters come first, then the results, the source variables and at last wh
 parameters keep their values. The body works on copies.
 -/
 
+/-- `requires` and the measure see the parameters. -/
+def Fn.scope (f : Fn) : Scope := { vars := valsFrom 0 f.params, old := valsFrom 0 f.params }
+
 def Fn.lower (P : Prog) (f : Fn) : Option Troth.Fn := do
   let n := widths f.params
   let base := n + f.ret.width
   let Γ := f.params ++ f.locals
-  let params := valsFrom 0 f.params
-  let C : Ctx := { P, Γ, base, ret := f.ret, scope := { vars := valsFrom base Γ, old := params } }
+  let C : Ctx := { P, Γ, base, ret := f.ret, scope := { vars := valsFrom base Γ, old := valsFrom 0 f.params } }
   let (s, es, t, m) ← operand C f.body (f.body.lower C 0) { next := base + widths Γ, decls := [] }
   if t.like f.ret then
     let copy ← assigns 0 (List.range' base n) ((List.range' 0 n).map .var)
-    let dec ← match f.dec with
-      | none => some none
-      | some (r, d) => (fun t => some (r, t)) <$> d.term { vars := params, old := params }
     some {
       name := f.name
       params := (List.range' 0 n).zip (f.params.flatMap Ty.leaves)
       locals := (List.range' base (widths Γ)).zip (Γ.flatMap Ty.leaves) ++ m.decls.reverse
       rets := (List.range' n f.ret.width).zip f.ret.leaves
-      req := ← f.req.form { vars := params, old := params }
-      ens := ← f.ens.form { vars := params, old := params, result := some (.ofVars n f.ret) }
-      dec
+      req := ← f.req.form f.scope
+      ens := ← f.ens.form { f.scope with result := some (.ofVars n f.ret) }
+      dec := ← optional (fun (r, d) => (d.term f.scope).map (r, ·)) f.dec
       body := copy.then (s.then (.ret 0 es)) }
   else none
 
