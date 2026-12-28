@@ -1,0 +1,2 @@
+// error: array-in-spec
+fn f(a: [i64]) { while false invariant { a == [0; 3] } { } }

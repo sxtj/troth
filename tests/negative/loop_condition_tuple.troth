@@ -1,0 +1,2 @@
+// error: complex-loop-condition
+fn f(i: i64) { while (i + 1, 2).0 < 3 { } }

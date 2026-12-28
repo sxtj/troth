@@ -1,0 +1,2 @@
+// error: type-mismatch
+fn f(x: u8, y: i64) { let a = [x, y]; }

@@ -3,7 +3,7 @@
 
 use std::process::{Command, Output};
 use troth::checker::Checker;
-use troth::interp::{Outcome, run};
+use troth::interp::{Outcome, SpecErr, run};
 use troth::lexer::{Tok, lex};
 
 /// The codes of the errors, after rendering them.
@@ -25,6 +25,10 @@ fn deep_nesting() {
         ("(", "1", ")"),
         ("(1, ", "1", ")"),
         ("a[", "0", "]"),
+        ("[", "1", "]"),
+        ("[1, ", "1", "]"),
+        ("[0; ", "1", "]"),
+        ("[", "1", "; 2]"),
         ("f(", "1", ")"),
         ("-", "1", ""),
         ("!", "true", ""),
@@ -106,6 +110,8 @@ fn large_programs() {
         format!("{} fn f{n}() {{ }}", numbered(|i| format!("fn f{i}() {{ f{}(); }} ", i + 1))),
         format!("fn f(x: i64) requires {{ {} }} {{ }}", "x > 1, ".repeat(n)),
         format!("fn f({}) {{ }}", numbered(|i| format!("x{i}: i64, "))),
+        format!("fn f() -> u64 {{ [{}].len() }}", "1, ".repeat(20 * n)),
+        format!("fn g() -> i64 {{ 1 }} fn f() -> u64 {{ [{}].len() }}", "g(), ".repeat(20 * n)),
         String::new(),
         "// nothing".into(),
         "\u{feff}".replace('\u{feff}', "\n\t\r\n"),
@@ -153,7 +159,7 @@ fn damaged_programs() {
         (seed >> 33) as usize % n
     };
     let mut accepted = 0;
-    for name in ["array_ops", "binary_search", "bounded", "ledger", "ring_buffer"] {
+    for name in ["array_ops", "binary_search", "bounded", "ledger", "prefix_sums", "ring_buffer", "sort"] {
         let path = format!("{}/../../examples/{name}.troth", env!("CARGO_MANIFEST_DIR"));
         let src = std::fs::read_to_string(path).unwrap();
         for (end, _) in src.char_indices() {
@@ -202,6 +208,11 @@ fn runs_end() {
         "fn main() -> i64 { 1 + main() }",
         "fn main() { while true { } }",
         "fn main() { while true { main(); } }",
+        // Arrays that would fill the memory, and copies of them.
+        "fn main() -> i64 { let a = [0; 100000]; main() + a[0] }",
+        "fn main() { while true { let a = [0; 100000]; } }",
+        "fn f(mut a: [i64]) -> i64 { a[0] = 1; f(a) + a[0] } fn main() -> i64 { f([0; 100000]) }",
+        "fn main() { let a = [0; 100000]; while true { let mut b = a; b[0] = 1; } }",
         "fn main() -> i64 { let x = if true { (main(), 1).0 } else { 2 }; x }",
         "fn f(x: (i64, i64)) -> (i64, i64) { f((x.1, f(x).0)) } fn main() -> (i64, i64) { f((1, 2)) }",
     ];
@@ -217,6 +228,9 @@ fn runs_end() {
         let result = run(&c.program, 0, vec![], 1_000_000, true);
         assert!(result.requires.is_err(), "{spec}");
     }
+    let compares = "fn main() -> [i64] ensures { forall k in 0..1000000: result == result } { [0; 100000] }";
+    let result = run(&troth::compile(compares).ok().unwrap().program, 0, vec![], 3_000_000, true);
+    assert_eq!(result.ensures, Some(Err(SpecErr::Fuel)));
 }
 
 fn troth(args: &[&str]) -> (Option<i32>, String, String) {
@@ -272,5 +286,9 @@ fn command_line() {
     let (code, _, message) = troth(&["run", &good, "main", "2", "[4,5]"]);
     assert_eq!(code, Some(1));
     assert!(message.contains("good:1:35: fault: bounds"), "{message}");
+    let huge = file("huge", b"fn main() -> u64 { [0; 9223372036854775807].len() }");
+    let (code, out, message) = troth(&["run", &huge]);
+    assert_eq!((code, out.as_str()), (Some(1), ""));
+    assert!(message.contains("more than 100000 elements"), "{message}");
     std::fs::remove_dir_all(dir).unwrap();
 }

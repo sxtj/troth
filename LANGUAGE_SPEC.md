@@ -40,7 +40,7 @@ fn find(a: [i64], target: i64) -> u64
 ## Lexical structure
 
 Identifiers are `[A-Za-z_][A-Za-z0-9_]*`. Integers are decimal, or hexadecimal with `0x`, with optional `_`
-separators. `//` starts a comment that ends with the line.
+separators, and at most 2^127 - 1. `//` starts a comment that ends with the line.
 
 Keywords: `fn spec struct let mut if else while return assert prove true false as requires ensures
 invariant decreases forall exists in result old`. They can't be identifiers.
@@ -68,10 +68,16 @@ stmt      ::= "let" "mut"? NAME (":" type)? "=" expr ";"
 place     ::= NAME ("." NAME)* ("[" expr "]")?
 ```
 
+`X,*` is a list separated by commas, which may end with one.
+
 Expressions, loosest first: `||`; `&&`; `== != < <= > >=` (not associative); `+ -`; `* / %`; `as type`;
 unary `- !`; postfix `.field`, `.0`, `[i]`, `.len()`, `f(..)`. Primaries: literals, names, `( .. )`, tuples
-`(a, b)`, struct literals `Name { field: e, .. }`, and `if c { .. } else { .. }`. A struct literal can't
-appear directly in the condition of an `if` or `while`.
+`(a, b)`, struct literals `Name { field: e, .. }`, arrays `[a, b, c]` and `[element; length]`, and
+`if c { .. } else { .. }`. A struct literal can't appear directly in the condition of an `if` or `while`, or
+in a measure.
+
+A tuple has at least two components, in types, values and patterns: `(T)` is `T`, and `(e)` is `e`. `()` is a type
+but not an expression. `[]` is an error; an empty array is `[0; 0]`.
 
 Specifications use the same expression syntax, plus, looser than `||`: `==>` (right associative) and the
 quantifiers `forall k in lo..hi: P` and `exists k in lo..hi: P`, whose body extends as far as possible.
@@ -84,35 +90,47 @@ quantifiers `forall k in lo..hi: P` and `exists k in lo..hi: P`, whose body exte
 - `[T]` is an array of integers or booleans with a length that is fixed when it is created and is at most
   2^63 - 1, so `(lo + hi) / 2` can't overflow for two `u64` indices. Arrays, structs and tuples
   are values: assigning or passing one copies it. There are no references in 0.1.
+- The elements of a new array have the type that the context gives them. Without one, they have the type of the
+  first element that doesn't only consist of integer literals, or `i64` if there is none. The length can have any
+  integer type.
 - Struct fields may have any type except `()`. A struct can't contain itself.
+- Structs, functions and `spec fn`s share one namespace, and a name is defined once. Their order doesn't matter.
+- The parameters of `main` come from the command line, so they are integers, booleans or arrays.
 
 ## Evaluation
 
 - Strict, left to right. `a[i] = e` evaluates `i`, then `e`, then checks the bounds. `&&` and `||` stop early.
 - `+ - *`, unary `-`, `/`, `%` and `as` fault if the result doesn't fit the type. `/` and `%` truncate
-  toward zero and fault on zero, and also when the quotient doesn't fit, as in `i64` `MIN % -1`.
+  toward zero and fault on zero, and also when the quotient doesn't fit, as in `i64` `MIN % -1`. So unary `-`
+  on an unsigned type faults for every value except 0.
+- `[a, b, c]` evaluates its elements from left to right. `[e; n]` evaluates `e`, then `n`, each once, even if `n`
+  is 0. It faults with `overflow` if `n` is negative or above 2^63 - 1.
 - `a[i]` faults if `i` is out of bounds. The index can have any integer type.
 - A fault ends the program. It can't be caught. The faults are `overflow`, `div-zero`, `bounds` and `assert`.
 - A function without a result type returns `()`. Otherwise every path must return a value, or it is a
-  compile-time error.
+  compile-time error. Every loop counts as one that can end, even `while true`.
 - Running out of memory or stack is outside the semantics, and no theorem speaks about it.
 
 ## Specifications
 
-- Integers in specifications are mathematical integers, so `a + b` can't overflow there. `as` isn't
-  allowed. `/` and `%` need a literal divisor above zero.
+- Integers in specifications are mathematical integers, so `a + b` can't overflow there, and values of different
+  integer types can be mixed. A `spec fn` with an integer parameter takes any integer, whatever its width. The types
+  of arrays still have to be the same: `[u8]` isn't `[i64]`. `as` isn't allowed. `/` and `%` need a literal divisor
+  above zero.
+- A specification can't contain statements or create arrays, and its `if` always has an `else`.
 - In a specification, `a[i]` out of bounds is 0. It isn't an error, so guard it.
 - `==` and `!=` on arrays, structs and tuples compare the contents, only in specifications.
 - `requires` can mention parameters. `ensures` can also mention `result`. A parameter there means its
   **value on entry**. For a `mut` parameter this must be written `old(p)`; a bare `p` is an error, so that
-  the clause can't be misread.
+  the clause can't be misread. `requires` always means values on entry, so it uses the bare `p`, and `old` isn't
+  allowed there. `old` takes only `mut` parameters.
 - `invariant` and `prove` mention every variable in scope with its current value. `old(p)` is the value of
   a `mut` parameter on entry.
 - `assert e` is executable and is checked at run time. `prove P` is ghost: it never runs.
 - A `spec fn` is a non-recursive definition that is expanded where it is used. It exists only in
   specifications. Executable functions can't be called in specifications, and the other way around.
-- A name bound by a quantifier can't shadow another name. A `let` may shadow an earlier `let` or
-  parameter, except that a function with `ensures` can't shadow a parameter.
+- A name bound by a quantifier can't shadow another name, including those of structs and functions. A `let`
+  may shadow an earlier `let` or parameter, except that a function with `ensures` can't shadow a parameter.
 
 ## What verification establishes
 
@@ -126,14 +144,34 @@ functions that call each other in a cycle (or themselves) each need a `decreases
 this out, and `prove` reports `total` or `partial` for each function. For a total function, verification
 also shows that it returns after finitely many steps. A measure is an integer: it must be at least 0 at
 the start of an iteration, or when a recursive call is made, and must be smaller at the end of the iteration, or for
-the arguments of the call. A function's measure can mention only its parameters, as in `requires`.
+the arguments of the call. A function's measure can mention only its parameters, with `old(p)` for a `mut` one, as
+in `ensures`. A measure can't contain `if`.
 
 Running out of memory or stack isn't covered by either. The statement is about the lowered core program; see [SOUNDNESS.md](SOUNDNESS.md) for what is trusted.
 
 ## Rejected in 0.1, with an error
 
-Calls in a loop condition or on the right of `&&` or `||`; arrays of arrays, structs or tuples; recursion
-through structs; reading an uninitialized variable (every `let` has an initializer).
+Calls in a loop condition or on the right of `&&` or `||`, also inside a block there; arrays of arrays, structs or
+tuples; assigning to a component of a tuple (`t.0 = e`); recursion through structs; reading an uninitialized
+variable (every `let` has an initializer).
+
+A loop condition can't contain an `if` or a new array. It can't use `==` or `!=` on the result of `!`, `&&`, `||` or a
+comparison, or take a component of a tuple or struct literal whose components aren't all variables or constants.
+Compute such a condition in the body.
+
+## Limits
+
+The compiler rejects a program, with an error, if
+
+- its syntax tree is more than 200 levels high. Every operator of a chain such as `a + b + c` is a level;
+- a type has more than 256 parts, counting every struct, tuple, array and scalar inside it;
+- its specifications have more than 1,000,000 nodes together, or one is more than 1,000 levels high, after
+  expanding the `spec fn`s.
+
+`troth run` gives up, and says so, after 100,000,000 steps, at 20,000 nested calls and expressions, or if the
+program creates an array with more than 100,000 elements. Creating, copying or comparing an array takes as many
+steps as it has elements. These limits aren't part of the semantics, and what `troth prove` establishes doesn't
+depend on them.
 
 ## Not in 0.1
 

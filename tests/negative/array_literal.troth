@@ -1,2 +1,0 @@
-// error: syntax
-fn f() -> i64 { let a = [1, 2]; a[0] }

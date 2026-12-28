@@ -1,0 +1,47 @@
+// run: main => [-2, -2, 1, 5, 9]
+// run: sort [] => []
+// run: sort [2,1] => [1, 2]
+
+spec fn sorted(a: [i64], lo: u64, hi: u64) -> bool {
+    forall i in lo..hi: forall j in i..hi: a[i] <= a[j]
+}
+
+/// Selection sort. The contract doesn't say yet that the result is a permutation.
+fn sort(mut a: [i64]) -> [i64]
+    ensures { result.len() == old(a).len(), sorted(result, 0, result.len()) }
+{
+    let n = a.len();
+    let mut i: u64 = 0;
+    while i < n
+        invariant {
+            i <= n, n == a.len(), n == old(a).len(),
+            sorted(a, 0, i),
+            forall p in 0..i: forall q in i..n: a[p] <= a[q],
+        }
+        decreases n - i
+    {
+        let mut m = i;
+        let mut j = i;
+        while j < n
+            invariant {
+                i <= m, m < n, i <= j, j <= n, i < n,
+                forall q in i..j: a[m] <= a[q],
+            }
+            decreases n - j
+        {
+            if a[j] < a[m] { m = j; }
+            j = j + 1;
+        }
+        let t = a[i];
+        a[i] = a[m];
+        a[m] = t;
+        i = i + 1;
+    }
+    a
+}
+
+fn main() -> [i64]
+    ensures { result.len() == 5, sorted(result, 0, 5) }
+{
+    sort([5, -2, 9, 1, -2])
+}

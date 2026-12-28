@@ -1,0 +1,2 @@
+// error: literal-out-of-range
+fn f() -> [u8] { [1, 256] }

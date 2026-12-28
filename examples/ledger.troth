@@ -1,4 +1,4 @@
-// run: main [50,20,30] 0 2 15 => (35, 45)
+// run: main 15 => [35, 20, 45]
 // run: transfer_between [50,20,30] 0 2 15 => [35, 20, 45]
 // run: transfer_between [50,20] 0 2 10 => bounds
 
@@ -40,15 +40,9 @@ fn transfer_between(mut balances: [i64], from: u64, to: u64, amount: i64) -> [i6
     balances
 }
 
-fn main(balances: [i64], from: u64, to: u64, amount: i64) -> (i64, i64)
-    requires {
-        from < balances.len(), to < balances.len(), from != to,
-        0 <= amount, amount <= balances[from], balances[to] + amount <= max_balance(),
-        forall k in 0..balances.len(): balances[k] >= 0,
-    }
-    ensures { result.0 + result.1 == balances[from] + balances[to] }
+fn main(amount: i64) -> [i64]
+    requires { 0 <= amount, amount <= 50 }
+    ensures { result[0] + result[1] + result[2] == 100 }
 {
-    let after = transfer_between(balances, from, to, amount);
-    assert after[from] <= balances[from];
-    (after[from], after[to])
+    transfer_between([50, 20, 30], 0, 2, amount)
 }

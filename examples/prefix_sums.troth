@@ -1,0 +1,46 @@
+// run: main => (6, [0, 3, 4, 8, 9, 14])
+// run: prefix_sums [] => [0]
+// run: prefix_sums [4294967295,4294967295] => [0, 4294967295, 8589934590]
+// run: range_sum [0,3,4,8] 0 3 => 8
+
+/// `sums[k]` is the sum of the first `k` elements of `a`.
+spec fn are_sums(sums: [u64], a: [u32]) -> bool {
+    sums.len() == a.len() + 1 && sums[0] == 0
+        && (forall k in 0..a.len(): sums[k + 1] == sums[k] + a[k])
+}
+
+fn prefix_sums(a: [u32]) -> [u64]
+    // So that no sum can overflow.
+    requires { a.len() <= 4294967296 }
+    ensures { are_sums(result, a) }
+{
+    let mut sums: [u64] = [0; a.len() + 1];
+    let mut i: u64 = 0;
+    while i < a.len()
+        invariant {
+            i <= a.len(), sums.len() == a.len() + 1, sums[0] == 0,
+            forall k in 0..i: sums[k + 1] == sums[k] + a[k],
+            sums[i] <= i * 4294967295,
+        }
+        decreases a.len() - i
+    {
+        sums[i + 1] = sums[i] + a[i] as u64;
+        i = i + 1;
+    }
+    sums
+}
+
+/// The sum of the elements from `lo` up to, but not including, `hi`.
+fn range_sum(sums: [u64], lo: u64, hi: u64) -> u64
+    requires { lo <= hi, hi < sums.len(), sums[lo] <= sums[hi] }
+    ensures { result == sums[hi] - sums[lo] }
+{
+    sums[hi] - sums[lo]
+}
+
+fn main() -> (u64, [u64]) {
+    let sums = prefix_sums([3, 1, 4, 1, 5]);
+    let middle = range_sum(sums, 1, 4);
+    assert middle == 1 + 4 + 1;
+    (middle, sums)
+}

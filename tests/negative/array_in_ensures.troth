@@ -1,0 +1,2 @@
+// error: array-in-spec
+fn f() -> [i64] ensures { result == [1, 2] } { [1, 2] }

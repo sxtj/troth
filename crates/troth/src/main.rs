@@ -3,7 +3,7 @@ use std::process::ExitCode;
 use troth::Compiled;
 use troth::checker::Checker;
 use troth::diag::{json, line_col, render};
-use troth::interp::{Outcome, parse_value, run};
+use troth::interp::{MAX_ARRAY, Outcome, parse_value, run};
 use troth::mutate::{self, Fate};
 use troth::report::Proof;
 use troth::sample::sample;
@@ -164,6 +164,9 @@ fn run_function(file: &str, args: &[&str]) -> Result<(), ExitCode> {
             let (line, col) = line_col(&src, span.start);
             eprintln!("{file}:{line}:{col}: fault: {fault}");
         }
+        Outcome::Limit => eprintln!(
+            "`{name}` creates an array with more than {MAX_ARRAY} elements, which `troth run` can't do"
+        ),
         Outcome::Fuel => eprintln!("`{name}` didn't finish within the limits of the interpreter"),
     }
     Err(ExitCode::from(1))

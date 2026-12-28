@@ -1,0 +1,2 @@
+// error: complex-loop-condition
+fn f(i: u64) { while i < [1, 2].len() { } }

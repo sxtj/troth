@@ -10,6 +10,8 @@ const FUEL: u64 = 20_000;
 struct Counts {
     done: usize,
     faults: usize,
+    /// Lean refused to create an array, because it is too large.
+    limits: usize,
     /// At least one side ran out of fuel.
     inconclusive: usize,
     contracts: usize,
@@ -25,6 +27,15 @@ fn compare(ours: &interp::Run, lean: &checker::Run, n: &mut Counts) -> Result<()
         }
         Err(_) => Ok(()),
     };
+    if lean.outcome == checker::Outcome::Limit {
+        // Lean compares the length with the limit before it evaluates the element, which may fault.
+        // It doesn't say whether the contracts hold.
+        n.limits += 1;
+        return match &ours.outcome {
+            Outcome::Limit | Outcome::Fault(..) | Outcome::Fuel => Ok(()),
+            other => Err(format!("{other:?} here, a limit in Lean")),
+        };
+    }
     same(ours.requires, lean.req, n)?;
     match (&ours.outcome, &lean.outcome) {
         (Outcome::Done(v), checker::Outcome::Done(text, ens)) => {
@@ -83,7 +94,9 @@ fn interpreter_agrees_with_lean() {
     let sum = |field: fn(&Counts) -> usize| counts.iter().map(field).sum::<usize>();
     let (done, faults) = (sum(|n| n.done), sum(|n| n.faults));
     let (inconclusive, contracts) = (sum(|n| n.inconclusive), sum(|n| n.contracts));
-    println!("{done} returned, {faults} faulted, {inconclusive} inconclusive, {contracts} contracts");
+    let limits = sum(|n| n.limits);
+    println!("{done} returned, {faults} faulted, {limits} too large, {inconclusive} inconclusive");
+    println!("{contracts} contracts");
     // Otherwise the generator has stopped testing anything.
-    assert!(done > 1000 && faults > 1000 && inconclusive < (done + faults) / 10);
+    assert!(done > 1000 && faults > 1000 && limits > 10 && inconclusive < (done + faults) / 10);
 }

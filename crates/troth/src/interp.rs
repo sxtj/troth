@@ -11,6 +11,9 @@ use std::sync::Arc;
 /// Limit on nested calls and expressions together. More is reported as `Fuel`.
 const MAX_DEPTH: usize = 20_000;
 
+/// Limit on the length of an array that a program creates. `trothck run` has the same one.
+pub const MAX_ARRAY: usize = 100_000;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Value {
     Int(i128),
@@ -33,6 +36,8 @@ pub enum Outcome {
     Done(Value),
     Fault(Fault, Span),
     Fuel,
+    /// The program creates an array with more than `MAX_ARRAY` elements.
+    Limit,
 }
 
 /// Why a specification has no value here. Both are limits of this interpreter.
@@ -116,7 +121,8 @@ pub fn parse_value(text: &str, ty: &Ty) -> Result<Value, String> {
     }
 }
 
-/// Runs function `f`. `args` must have the types of its parameters. Every step costs one `fuel`.
+/// Runs function `f`. `args` must have the types of its parameters. Every step costs one `fuel`, and
+/// creating, copying or comparing an array costs its length, which also bounds the memory.
 pub fn run(p: &Program, f: usize, args: Vec<Value>, fuel: u64, check_specs: bool) -> Run {
     crate::on_big_stack(|| {
         let mut m = Machine { p, fuel, depth: 0, check_specs, violations: vec![] };
@@ -131,7 +137,8 @@ pub fn run(p: &Program, f: usize, args: Vec<Value>, fuel: u64, check_specs: bool
                 (Outcome::Done(v), Some(ensures))
             }
             Err(Stop::Fault(fault, span)) => (Outcome::Fault(fault, span), None),
-            Err(_) => (Outcome::Fuel, None),
+            Err(Stop::Limit) => (Outcome::Limit, None),
+            Err(Stop::Fuel | Stop::Return(_)) => (Outcome::Fuel, None),
         };
         Run { outcome, requires, ensures, violations: m.violations }
     })
@@ -140,6 +147,7 @@ pub fn run(p: &Program, f: usize, args: Vec<Value>, fuel: u64, check_specs: bool
 enum Stop {
     Fault(Fault, Span),
     Fuel,
+    Limit,
     Return(Value),
 }
 
@@ -195,6 +203,15 @@ fn component(v: Value, i: usize) -> Value {
     vs.swap_remove(i)
 }
 
+/// The number of array elements in `v`.
+fn elements(v: &Value) -> usize {
+    match v {
+        Value::Arr(vs) => vs.len(),
+        Value::Tuple(vs) => vs.iter().map(elements).sum(),
+        _ => 0,
+    }
+}
+
 fn compare(op: BinOp, a: &Value, b: &Value) -> bool {
     match (op, a, b) {
         (BinOp::Eq, a, b) => a == b,
@@ -221,8 +238,12 @@ fn arith(op: BinOp, a: i128, b: i128) -> Option<i128> {
 
 impl Machine<'_> {
     fn step(&mut self) -> bool {
-        let ok = self.fuel > 0 && self.depth < MAX_DEPTH;
-        self.fuel = self.fuel.saturating_sub(1);
+        self.depth < MAX_DEPTH && self.pay(1)
+    }
+
+    fn pay(&mut self, cost: usize) -> bool {
+        let ok = self.fuel >= cost as u64;
+        self.fuel = self.fuel.saturating_sub(cost as u64);
         ok
     }
 
@@ -292,6 +313,9 @@ impl Machine<'_> {
             let Value::Arr(vs) = target else { unreachable!("type checked") };
             let i = usize::try_from(i).ok().filter(|i| *i < vs.len());
             let i = i.ok_or(Stop::Fault(Fault::Bounds, span))?;
+            if Arc::strong_count(vs) > 1 && !self.pay(vs.len()) {
+                return Err(Stop::Fuel);
+            }
             target = &mut Arc::make_mut(vs)[i];
         }
         *target = v;
@@ -364,6 +388,20 @@ impl Machine<'_> {
                 v
             }
             Kind::Tuple(es) => Value::Tuple(self.eval_all(es, fr)?),
+            Kind::Array(es) if es.len() > MAX_ARRAY => return Err(Stop::Limit),
+            Kind::Array(es) => Value::Arr(Arc::new(self.eval_all(es, fr)?)),
+            Kind::Fill(x, n) => {
+                let x = self.eval(x, fr)?;
+                let n = int(self.eval(n, fr)?);
+                if !(0..=i64::MAX as i128).contains(&n) {
+                    return fault(Fault::Overflow);
+                }
+                let n = usize::try_from(n).ok().filter(|n| *n <= MAX_ARRAY).ok_or(Stop::Limit)?;
+                if !self.pay(n) {
+                    return Err(Stop::Fuel);
+                }
+                Value::Arr(Arc::new(vec![x; n]))
+            }
             Kind::Struct(fields) => {
                 let mut vs = vec![unit(); fields.len()];
                 for (i, e) in fields {
@@ -438,6 +476,7 @@ impl Machine<'_> {
                     BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
                         fit(arith(*op, int(x), int(y)))?
                     }
+                    _ if !self.pay(elements(&x)) => return Err(SpecErr::Fuel),
                     _ => Value::Bool(compare(*op, &x, &y)),
                 }
             }
@@ -475,7 +514,9 @@ impl Machine<'_> {
                 }
                 Value::Bool(*forall)
             }
-            Kind::Cast(_) | Kind::Call(..) => unreachable!("only in code"),
+            Kind::Cast(_) | Kind::Call(..) | Kind::Array(_) | Kind::Fill(..) => {
+                unreachable!("only in code")
+            }
         })
     }
 }

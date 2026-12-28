@@ -60,6 +60,7 @@ fn expected_results() {
                     assert_eq!(fault.to_string(), text, "{path}: {line}");
                     text
                 }
+                (Outcome::Limit, checker::Outcome::Limit) => "limit".into(),
                 (ours, core) => panic!("{path}: {line}: {ours:?}, but {core:?} in Lean"),
             };
             assert_eq!(ours, want, "{path}: {line}");

@@ -1,0 +1,2 @@
+// error: array-in-spec
+spec fn p() -> [i64] { [0; 3] }

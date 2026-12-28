@@ -2,6 +2,7 @@
 //!
 //! They favour what is easy to lower wrongly: operands that fault next to calls, `if` blocks that
 //! change variables which were already read, and assignments that read what they overwrite.
+//! Arrays are tiny or too large to exist. In between, Lean would spend too long on the contracts.
 //! Contracts are only there to be evaluated. They are often false.
 
 use crate::interp::Value;
@@ -179,32 +180,12 @@ impl Gen {
         self.pick(&paths)
     }
 
-    /// Whether a value of type `ty` can be made here. Arrays only come from parameters.
-    fn can(&self, ty: &Ty) -> bool {
-        match ty {
-            Ty::Bool | Ty::Int(..) => true,
-            Ty::Arr(_) => self.paths().iter().any(|p| p.ty == *ty),
-            _ => {
-                self.paths().iter().any(|p| p.ty == *ty) || self.components(ty).iter().all(|c| self.can(&c.1))
-            }
-        }
-    }
-
-    /// A type of which a value can be made.
-    fn possible_ty(&mut self) -> Ty {
-        let ty = self.ty(2);
-        if self.can(&ty) { ty } else { self.scalar_ty() }
-    }
-
     fn call(&mut self, want: Option<&Ty>) -> Option<String> {
         if self.no_call || self.pure {
             return None;
         }
-        let fits = |g: &Gen, f: &usize| {
-            let (params, ret) = &g.fns[*f];
-            want.is_none_or(|t| t == ret) && params.iter().all(|t| g.can(t))
-        };
-        let fns: Vec<usize> = (0..self.fns.len()).filter(|f| fits(self, f)).collect();
+        let fns: Vec<usize> =
+            (0..self.fns.len()).filter(|f| want.is_none_or(|t| *t == self.fns[*f].1)).collect();
         let f = self.pick(&fns)?;
         let params = self.fns[f].0.clone();
         Some(format!("f{f}({})", self.list(&params, |g, t| g.expr(t))))
@@ -222,6 +203,31 @@ impl Gen {
         }
         let ty = self.int_ty();
         self.rigid(&ty)
+    }
+
+    /// A new array, which has its type without help from the context.
+    fn array(&mut self, elem: &Ty) -> String {
+        self.budget = self.budget.saturating_sub(1);
+        // Two faults show which part is evaluated first.
+        let faults = self.chance(5);
+        let first = if faults { self.fault(elem) } else { self.rigid(elem) };
+        if self.chance(50) {
+            let rest: String = (0..self.below(4)).map(|_| format!(", {}", self.expr(elem))).collect();
+            return format!("[{first}{rest}]");
+        }
+        let len = match self.below(40) {
+            0 => "-1".into(),
+            1 => "100001".into(),
+            2 => "9223372036854775807".into(),
+            3..=6 => {
+                let ty = self.int_ty();
+                format!("{} % 4", self.rigid(&ty))
+            }
+            7..=12 if self.budget > 0 => self.if_expr(|g| g.below(4).to_string()),
+            _ if faults => self.fault(&U64),
+            _ => self.below(6).to_string(),
+        };
+        format!("[{first}; {len}]")
     }
 
     /// An expression of type `ty`, where the context asks for `ty`.
@@ -246,6 +252,9 @@ impl Gen {
             5 | 6 => {
                 if let Some(a) = self.path(|p| p.ty == Ty::Arr(ty.clone().into())) {
                     return format!("{}[{}]", a.name, self.index());
+                }
+                if !self.pure && matches!(ty, Ty::Bool | Ty::Int(..)) {
+                    return format!("{}[{}]", self.array(ty), self.index());
                 }
             }
             _ => {}
@@ -318,7 +327,7 @@ impl Gen {
         match ty {
             Ty::Int(lo, hi) => self.number(*lo, *hi).to_string(),
             Ty::Bool => self.chance(50).to_string(),
-            Ty::Struct(s) if !self.pure && self.literal_ok(ty) => {
+            Ty::Struct(s) => {
                 let mut fields = self.components(ty);
                 if self.chance(50) {
                     fields.reverse();
@@ -329,15 +338,10 @@ impl Gen {
                 });
                 format!("(S{s} {{ {fields} }})")
             }
-            Ty::Tuple(tys) if !self.pure && self.literal_ok(ty) => {
-                format!("({})", self.list(tys, |g, t| g.expr(t)))
-            }
-            _ => self.path(|p| p.ty == *ty).expect("checked by `can`").name,
+            Ty::Tuple(tys) => format!("({})", self.list(tys, |g, t| g.expr(t))),
+            Ty::Arr(elem) => self.array(elem),
+            Ty::Math => unreachable!("only in specifications"),
         }
-    }
-
-    fn literal_ok(&self, ty: &Ty) -> bool {
-        self.components(ty).iter().all(|c| self.can(&c.1))
     }
 
     /// An expression that has type `ty` without help from the context.
@@ -349,7 +353,8 @@ impl Gen {
                 {
                     return p.name;
                 }
-                if self.chance(30)
+                if self.budget > 0
+                    && self.chance(30)
                     && let Some(call) = self.call(Some(ty))
                 {
                     return call;
@@ -364,10 +369,7 @@ impl Gen {
                 }
                 literal
             }
-            Ty::Tuple(tys) if self.literal_ok(ty) => {
-                format!("({})", self.list(tys, |g, t| g.rigid(t)))
-            }
-            Ty::Tuple(_) => self.leaf(ty),
+            Ty::Tuple(tys) => format!("({})", self.list(tys, |g, t| g.rigid(t))),
             _ => self.expr(ty),
         }
     }
@@ -397,7 +399,7 @@ impl Gen {
         match self.below(if self.budget == 0 { 7 } else { 16 }) {
             0 | 1 => {
                 // Sometimes shadows a local of the same type.
-                let ty = self.possible_ty();
+                let ty = self.ty(2);
                 let init = self.expr(&ty);
                 let locals: Vec<Var> =
                     self.vars.iter().filter(|v| v.name.starts_with('v') && v.ty == ty).cloned().collect();
@@ -421,11 +423,11 @@ impl Gen {
                 }
             }
             5 => {
-                let ty = self.possible_ty();
+                let ty = self.ty(2);
                 format!("{};\n", self.rigid(&ty))
             }
             6 => {
-                let (a, b) = (self.scalar_ty(), self.possible_ty());
+                let (a, b) = (self.scalar_ty(), self.ty(2));
                 let ty = Ty::Tuple(vec![a, b]);
                 let init = self.rigid(&ty);
                 let (x, y) = (self.fresh(), self.fresh());
@@ -604,7 +606,7 @@ impl Gen {
             self.vars.push(Var { name: format!("p{i}"), ty, mutable });
         }
         let params = self.vars.clone();
-        let ret = self.possible_ty();
+        let ret = self.ty(2);
         self.ret = Some(ret.clone());
 
         let before = self.paths();

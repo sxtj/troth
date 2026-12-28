@@ -1,5 +1,5 @@
-// run: main [0,0,0] 7 8 => (7, 8)
-// run: main [0,0] 7 8 => (7, 8)
+// run: main 7 8 => (7, 8)
+// run: new 3 => ([0, 0, 0], 0, 0)
 // run: advance 4 5 => 0
 // run: advance 3 5 => 4
 
@@ -23,6 +23,13 @@ fn advance(i: u64, capacity: u64) -> u64
     ensures { result == if i + 1 < capacity { i + 1 } else { 0 } }
 {
     if i + 1 < capacity { i + 1 } else { 0 }
+}
+
+fn new(capacity: u64) -> Ring
+    requires { capacity > 0, capacity <= 9223372036854775807 }
+    ensures { valid(result), result.items.len() == capacity, result.len == 0 }
+{
+    Ring { items: [0; capacity], head: 0, len: 0 }
 }
 
 /// Appends `x` to a queue that isn't full.
@@ -61,16 +68,14 @@ fn pop(mut r: Ring) -> (Ring, i64)
     (r, first)
 }
 
-fn main(storage: [i64], a: i64, b: i64) -> (i64, i64)
-    requires { storage.len() >= 2 }
-{
-    // Starts at the last place, so that the second element wraps around.
-    let empty = Ring { items: storage, head: storage.len() - 1, len: 0 };
-    let full = push(push(empty, a), b);
-    let (rest, x) = pop(full);
-    let (empty, y) = pop(rest);
+fn main(a: i64, b: i64) -> (i64, i64) {
+    let (ring, first) = pop(push(new(2), 5));
+    assert first == 5;
+    // It starts at the last place now, so the second element wraps around.
+    let (ring, x) = pop(push(push(ring, a), b));
+    let (ring, y) = pop(ring);
     assert x == a;
     assert y == b;
-    assert empty.len == 0;
+    assert ring.len == 0;
     (x, y)
 }

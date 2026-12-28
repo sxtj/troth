@@ -8,7 +8,7 @@ use crate::ast::BinOp;
 use crate::diag::{Res, Span, err};
 use crate::types::{self, Block, Do, Expr, Kind, Place, Program, VarId};
 use std::ops::Range;
-use troth_core::{AExp, BExp, Cmp, Fn, Form, Op, Prog, Stmt, Term, Ty, Var};
+use troth_core::{AExp, BExp, Cmp, Fn, Form, MAX_LEN, Op, Prog, Stmt, Term, Ty, Var};
 
 /// Limits on the formulas of a program after expanding spec functions.
 const MAX_FORM_NODES: usize = 1_000_000;
@@ -381,7 +381,7 @@ impl Lower<'_> {
             AExp::Lit(n) => Ty::Int(*n, *n),
             AExp::Var(x) => self.types[*x as usize],
             AExp::Bin(_, lo, hi, ..) | AExp::Cast(lo, hi, _) => Ty::Int(*lo, *hi),
-            AExp::Len(_) => Ty::Int(0, troth_core::MAX_LEN),
+            AExp::Len(_) => Ty::Int(0, MAX_LEN),
             AExp::Idx(a, _) => match self.type_of(a) {
                 Ty::Arr(lo, hi) | Ty::Int(lo, hi) => Ty::Int(lo, hi),
             },
@@ -472,6 +472,29 @@ impl Lower<'_> {
                 vals[self.component(&a.ty, *i).0].to_vec()
             }
             Kind::Tuple(es) => self.operands(es)?.concat(),
+            Kind::Array(es) => {
+                // Nothing else reads `t` yet, so every element can be stored as soon as it is evaluated.
+                let t = self.temporary(&e.ty)[0];
+                for (i, x) in es.iter().enumerate() {
+                    let v = *self.one(x)?;
+                    let label = self.label(x.span);
+                    self.out.push(match i {
+                        0 => Stmt::Fill(label, t, v, AExp::Lit(es.len() as i128)),
+                        _ => Stmt::Store(label, t, AExp::Lit(i as i128), v),
+                    });
+                }
+                vec![AExp::Var(t)]
+            }
+            Kind::Fill(x, n) => {
+                let (x, mut n) = self.two(x, n)?;
+                if !matches!(self.type_of(&n), Ty::Int(0.., ..=MAX_LEN)) {
+                    n = AExp::Cast(0, MAX_LEN, n.into());
+                }
+                let t = self.temporary(&e.ty)[0];
+                let label = self.label(e.span);
+                self.out.push(Stmt::Fill(label, t, x, n));
+                vec![AExp::Var(t)]
+            }
             Kind::Struct(fields) => {
                 let mut vals = self.operands(fields.iter().map(|f| &f.1))?;
                 if !fields.is_sorted_by_key(|f| f.0) {

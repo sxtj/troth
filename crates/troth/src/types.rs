@@ -69,6 +69,10 @@ pub enum Kind {
     Call(usize, Vec<Expr>),
     SpecCall(usize, Vec<Expr>),
     Tuple(Vec<Expr>),
+    /// At least one element.
+    Array(Vec<Expr>),
+    /// Element and length.
+    Fill(Box<Expr>, Box<Expr>),
     /// Field positions and values, in the order they were written.
     Struct(Vec<(usize, Expr)>),
     If(Box<Expr>, Box<Block>, Option<Box<Block>>),
@@ -695,6 +699,17 @@ impl Checker<'_> {
         }
     }
 
+    /// An element of a new array. `want` is the type of the array that the context expects.
+    fn element(&mut self, e: &ast::Expr, want: Option<&Ty>) -> Res<Expr> {
+        let want = want.and_then(|t| if let Ty::Arr(elem) = t { Some(&**elem) } else { None });
+        let x = self.expr(e, want)?;
+        if !matches!(x.ty, Ty::Bool | Ty::Int(..)) {
+            let message = "the elements of an array must be integers or booleans";
+            return err("array-element", e.span, message);
+        }
+        Ok(x)
+    }
+
     /// `want` is the type that the context expects. It only guides literals; `check` enforces it.
     fn expr(&mut self, e: &ast::Expr, want: Option<&Ty>) -> Res<Expr> {
         let spec = self.mode != Mode::Code;
@@ -801,6 +816,29 @@ impl Checker<'_> {
                 let ty = Ty::Tuple(xs.iter().map(|x| x.ty.clone()).collect());
                 self.env.sized(&ty, e.span)?;
                 (Kind::Tuple(xs), ty)
+            }
+            A::Array(_) | A::Fill(..) if spec => {
+                let message =
+                    "a specification can't create an array; compare its length and elements instead";
+                return err("array-in-spec", e.span, message);
+            }
+            A::Array(es) => {
+                // As in `pair`, literals take their type from the others.
+                let first = es.iter().position(|e| !flexible(e)).unwrap_or(0);
+                let x = self.element(&es[first], want)?;
+                let ty = x.ty.clone();
+                let mut xs: Vec<Expr> = es[..first].iter().map(|e| self.check(e, &ty)).collect::<Res<_>>()?;
+                xs.push(x);
+                for e in &es[first + 1..] {
+                    xs.push(self.check(e, &ty)?);
+                }
+                (Kind::Array(xs), Ty::Arr(ty.into()))
+            }
+            A::Fill(elem, len) => {
+                let (x, n) = (self.element(elem, want)?, self.expr(len, None)?);
+                self.expect_int(&n)?;
+                let ty = Ty::Arr(x.ty.clone().into());
+                (Kind::Fill(x.into(), n.into()), ty)
             }
             A::Struct(name, fields) => {
                 let Some(Item::Struct(s)) = self.env.items.get(&name.name) else {

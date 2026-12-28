@@ -62,9 +62,19 @@ pub enum ExprKind {
     Len(Box<Expr>),
     Call(Ident, Vec<Expr>),
     Tuple(Vec<Expr>),
+    /// `[a, b]`, with at least one element.
+    Array(Vec<Expr>),
+    /// `[element; length]`
+    Fill(Box<Expr>, Box<Expr>),
     Struct(Ident, Vec<(Ident, Expr)>),
     If(Box<Expr>, Block, Option<Block>),
-    Quant { forall: bool, var: Ident, lo: Box<Expr>, hi: Box<Expr>, body: Box<Expr> },
+    Quant {
+        forall: bool,
+        var: Ident,
+        lo: Box<Expr>,
+        hi: Box<Expr>,
+        body: Box<Expr>,
+    },
 }
 
 #[derive(Clone, Debug)]

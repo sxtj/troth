@@ -1,4 +1,5 @@
-// run: main [3,9,4] 9 => (9, true, [4, 9, 3])
+// run: main 9 => (9, true, [4, 9, 3])
+// run: main 5 => (9, false, [4, 9, 3])
 // run: fill [1,2,3] 8 => [8, 8, 8]
 // run: index_of [5,6,6] 6 => 1
 // run: index_of [5,6,6] 7 => 3
@@ -111,12 +112,9 @@ fn reverse(mut a: [i64]) -> [i64]
     a
 }
 
-fn main(a: [i64], value: i64) -> (i64, bool, [i64])
-    requires { a.len() > 0 }
-{
-    let top = max_element(a);
-    let found = contains(a, value);
+fn main(value: i64) -> (i64, bool, [i64]) {
+    let a = [3, 9, 4];
     let back = reverse(a);
-    assert back[0] == a[a.len() - 1];
-    (top, found, back)
+    assert back[0] == 4;
+    (max_element(a), contains(a, value), back)
 }

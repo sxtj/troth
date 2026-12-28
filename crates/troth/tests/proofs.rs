@@ -66,6 +66,49 @@ fn ring_buffer() {
     example("ring_buffer", &[wrong_contract, does_not_wrap, loses_the_length]);
 }
 
+#[test]
+fn sort() {
+    let strictly = ("j in i..hi: a[i] <= a[j]", "j in i..hi: a[i] < a[j]");
+    let sorts_downwards = ("if a[j] < a[m]", "if a[j] > a[m]");
+    let swaps_too_little = ("        a[i] = a[m];\n", "");
+    let stops_early = ("while j < n\n", "while j + 1 < n\n");
+    example("sort", &[strictly, sorts_downwards, swaps_too_little, stops_early]);
+}
+
+#[test]
+fn prefix_sums() {
+    let wrong_contract = ("&& sums[0] == 0\n", "&& sums[0] == 1\n");
+    let shifted = ("sums[i + 1] = sums[i] + a[i] as u64;", "sums[i] = sums[i] + a[i] as u64;");
+    let too_short = ("[0; a.len() + 1]", "[0; a.len()]");
+    let may_overflow = ("a.len() <= 4294967296", "a.len() <= 42949672960");
+    example("prefix_sums", &[wrong_contract, shifted, too_short, may_overflow]);
+}
+
+/// The length of a new array is an obligation unless its type is narrow enough.
+#[test]
+fn array_creation() {
+    let accepted = [
+        "fn f(n: u32) -> [i64] ensures { result.len() == n, forall k in 0..n: result[k] == 7 } { [7; n] }",
+        "fn f(a: [i64]) -> [bool] ensures { result.len() == a.len() } { [false; a.len()] }",
+        "fn f(n: i64) -> [i64] requires { n >= 0 } { [0; n] }",
+        "fn f(x: i64) -> [i64] ensures { result.len() == 3, result[1] == x, result[2] == 5 } { [4, x, 5] }",
+        "fn f() -> u64 ensures { result == 9223372036854775807 } { [0; 9223372036854775807].len() }",
+    ];
+    let rejected = [
+        "fn f(n: u64) -> [i64] { [7; n] }",
+        "fn f(n: i64) -> [i64] { [7; n] }",
+        "fn f(n: i64) -> [i64] requires { n >= -1 } { [0; n] }",
+        "fn f(x: i64) -> [i64] ensures { result[0] == x } { [4, x, 5] }",
+        "fn f(x: i64) -> [i64] { [1 / x; 0] }",
+    ];
+    for src in accepted {
+        assert!(verify(src).0.accepted, "{src}");
+    }
+    for src in rejected {
+        assert!(!verify(src).0.accepted, "{src}");
+    }
+}
+
 /// `old(p)` in every place where it is allowed. The differential test can't see invariants and `prove`,
 /// because they never run. Each first claim needs the value on entry. Each second one would hold
 /// if `old(p)` were the current value.

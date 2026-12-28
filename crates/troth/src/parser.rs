@@ -439,6 +439,26 @@ impl Parser<'_> {
                 }
                 E::Tuple(items)
             }
+            Tok::Sym("[") => {
+                self.advance();
+                if self.eat("]") {
+                    let message = "an array literal needs an element; write `[0; 0]` for an empty array";
+                    return err("syntax", self.since(start), message);
+                }
+                let first = self.with_no_struct(false, Self::expr)?;
+                if self.eat(";") {
+                    let len = self.with_no_struct(false, Self::expr)?;
+                    self.expect("]")?;
+                    E::Fill(first.into(), len.into())
+                } else {
+                    let mut items = vec![first];
+                    if !self.eat("]") {
+                        self.expect(",")?;
+                        items.extend(self.with_no_struct(false, |p| p.list("]", Self::expr))?);
+                    }
+                    E::Array(items)
+                }
+            }
             Tok::Sym(word @ ("true" | "false")) => {
                 self.advance();
                 E::Bool(word == "true")

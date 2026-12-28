@@ -1,0 +1,2 @@
+// error: array-element
+fn f() { let a = [[0; 2]; 2]; }
