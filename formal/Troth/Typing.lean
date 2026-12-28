@@ -68,7 +68,7 @@ def Term.vars (S : Var → Bool) : Term → Bool
 
 def Form.vars (S : Var → Bool) : Form → Bool
   | .lit _ => true
-  | .cmp _ a b | .aeq a b => a.vars S && b.vars S
+  | .cmp _ a b | .aeq a b | .perm a b => a.vars S && b.vars S
   | .hasTy t _ => t.vars S
   | .not p => p.vars S
   | .and p q | .or p q | .imp p q => p.vars S && q.vars S
@@ -85,7 +85,7 @@ def Term.closed (d : Nat) : Term → Bool
 
 def Form.closed (d : Nat) : Form → Bool
   | .lit _ => true
-  | .cmp _ a b | .aeq a b => a.closed d && b.closed d
+  | .cmp _ a b | .aeq a b | .perm a b => a.closed d && b.closed d
   | .hasTy t _ => t.closed d
   | .not p => p.closed d
   | .and p q | .or p q | .imp p q => p.closed d && q.closed d
@@ -93,8 +93,32 @@ def Form.closed (d : Nat) : Form → Bool
 
 def TyEnv.has (Γ : TyEnv) (x : Var) : Bool := (Γ.get x).isSome
 
-def Form.scoped (Γ : TyEnv) (p : Form) : Bool := p.vars Γ.has && p.closed 0
-def Term.scoped (Γ : TyEnv) (t : Term) : Bool := t.vars Γ.has && t.closed 0
+/-- The term is an array (`arr`) or an integer (`!arr`), and so are its parts where they must be. An array
+that is used as an integer would count as 0, so a contract could compare nothing without a warning. -/
+def Term.sort (Γ : TyEnv) (arr : Bool) : Term → Bool
+  | .lit _ | .bvar _ => !arr
+  | .var x =>
+    match Γ.get x with
+    | some (.arr _ _) => arr
+    | some (.int _ _) => !arr
+    | none => false
+  | .bin _ a b => !arr && a.sort Γ false && b.sort Γ false
+  | .len a => !arr && a.sort Γ true
+  | .sel a i => !arr && a.sort Γ true && i.sort Γ false
+  | .upd a i v => arr && a.sort Γ true && i.sort Γ false && v.sort Γ false
+
+def Form.sorts (Γ : TyEnv) : Form → Bool
+  | .lit _ => true
+  | .cmp _ a b => a.sort Γ false && b.sort Γ false
+  | .aeq a b | .perm a b => a.sort Γ true && b.sort Γ true
+  | .hasTy t (.int _ _) => t.sort Γ false
+  | .hasTy t (.arr _ _) => t.sort Γ true
+  | .not p => p.sorts Γ
+  | .and p q | .or p q | .imp p q => p.sorts Γ && q.sorts Γ
+  | .all lo hi p => lo.sort Γ false && hi.sort Γ false && p.sorts Γ
+
+def Form.scoped (Γ : TyEnv) (p : Form) : Bool := p.vars Γ.has && p.closed 0 && p.sorts Γ
+def Term.scoped (Γ : TyEnv) (t : Term) : Bool := t.vars Γ.has && t.closed 0 && t.sort Γ false
 
 def argsFit (Γ : TyEnv) : List AExp → List Ty → Bool
   | [], [] => true

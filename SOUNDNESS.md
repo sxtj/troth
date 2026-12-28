@@ -1,7 +1,9 @@
 # Soundness
 
-What is proved, what is only tested, and what is assumed. `formal/audit.sh` rebuilds every proof and fails if one
-is unfinished or uses an axiom other than `propext`, `Classical.choice` and `Quot.sound`.
+What is proved, what is only tested, and what is assumed. `formal/audit.sh` rebuilds every proof, gives all
+declarations to Lean's kernel a second time, and fails if a proof is unfinished, uses an axiom other than
+`propext`, `Classical.choice` and `Quot.sound`, or if a headline theorem doesn't say what `formal/Statements.lean`
+says. `formal/audit_test.sh` plants three such faults and checks that the audit finds them.
 
 ## The theorems
 

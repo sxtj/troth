@@ -109,6 +109,10 @@ inductive Lemma where
   | selOut (a i : Term)
   | aeqTrans (a b c : Term)
   | aeqExt (a b : Term)
+  | permEq (a b : Term)
+  | permTrans (a b c : Term)
+  | permLen (a b : Term)
+  | permSwap (a i j : Term)
   deriving Repr, Inhabited
 
 def Lemma.form : Lemma → Option Form
@@ -151,6 +155,13 @@ def Lemma.form : Lemma → Option Form
       some (.imp (.and (.cmp .eq (.len a) (.len b))
         (.all (.lit 0) (.len a) (.cmp .eq (.sel a (.bvar 0)) (.sel b (.bvar 0))))) (.aeq a b))
     else none
+  | .permEq a b => some (.imp (.aeq a b) (.perm a b))
+  | .permTrans a b c => some (.imp (.and (.perm a b) (.perm c b)) (.perm a c))
+  | .permLen a b => some (.imp (.perm a b) (.cmp .eq (.len a) (.len b)))
+  | .permSwap a i j =>
+    some (.imp (.and (.and (.cmp .le (.lit 0) i) (.cmp .lt i (.len a)))
+        (.and (.cmp .le (.lit 0) j) (.cmp .lt j (.len a))))
+      (.perm (.upd (.upd a i (.sel a j)) j (.sel a i)) a))
 
 inductive Cert where
   | lin (cs : List (Nat × Int))
@@ -197,6 +208,7 @@ def Form.inst (t : Term) (d : Nat) : Form → Form
   | .lit b => .lit b
   | .cmp c a b => .cmp c (Term.inst t d a) (Term.inst t d b)
   | .aeq a b => .aeq (Term.inst t d a) (Term.inst t d b)
+  | .perm a b => .perm (Term.inst t d a) (Term.inst t d b)
   | .hasTy u ty => .hasTy (Term.inst t d u) ty
   | .not p => .not (Form.inst t d p)
   | .and p q => .and (Form.inst t d p) (Form.inst t d q)
@@ -219,7 +231,7 @@ def Term.sorted : Term → Bool
 def Form.sorted : Form → Bool
   | .lit _ => true
   | .cmp _ a b => a.sorted && b.sorted
-  | .aeq a b => !a.isBvar && !b.isBvar && a.sorted && b.sorted
+  | .aeq a b | .perm a b => !a.isBvar && !b.isBvar && a.sorted && b.sorted
   | .hasTy t _ => !t.isBvar && t.sorted
   | .not p => p.sorted
   | .and p q | .or p q | .imp p q => p.sorted && q.sorted
@@ -563,7 +575,7 @@ theorem Form.inst_eval {α : Var → Val} {t : Term} (ht : t.closed 0 = true) :
     intro ρ hc hs
     simp only [Form.closed, Form.sorted, Bool.and_eq_true] at hc hs
     simp only [Form.inst, Form.eval, (hT _ ρ hc.1 hs.1).1, (hT _ ρ hc.2 hs.2).1]
-  | aeq a b =>
+  | aeq a b | perm a b =>
     intro ρ hc hs
     simp only [Form.closed, Form.sorted, Bool.and_eq_true, Bool.not_eq_true'] at hc hs
     simp only [Form.inst, Form.eval, (hT _ ρ hc.1 hs.1.2).2 hs.1.1.1, (hT _ ρ hc.2 hs.2).2 hs.1.1.2]
@@ -634,6 +646,14 @@ theorem getI_setI {xs : List Int} {i j v : Int} :
           simp [h1, hl]
       · have : i.toNat ≠ j.toNat := by omega
         simp [this, e]
+
+theorem swap_perm {xs : List Int} {x y : Int} (h1 : 0 ≤ x) (h2 : x < xs.length) (h3 : 0 ≤ y)
+    (h4 : y < xs.length) : (setI (setI xs x (getI xs y)) y (getI xs x)).Perm xs := by
+  have hx : x.toNat < xs.length := by omega
+  have hy : y.toNat < xs.length := by omega
+  have h5 : ¬ x < 0 := by omega
+  have h6 : ¬ y < 0 := by omega
+  simpa [setI, getI, h5, h6, hx, hy] using List.set_set_perm hx hy
 
 theorem Val.toInt_int {n : Int} : (Val.int n).toInt = n := rfl
 theorem Val.toArr_arr {xs : List Int} : (Val.arr xs).toArr = xs := rfl
@@ -745,6 +765,30 @@ theorem Lemma.form_sound {α : Var → Val} {l : Lemma} {p : Form} (h : l.form =
       have h0 : ¬ ((i : Int) < 0) := by omega
       simpa [getI, h0, h1, h2] using this
     · simp at h
+  | permEq a b =>
+    simp only [Lemma.form, Option.some.injEq] at h
+    subst h
+    rw [Form.eval_imp]
+    simp only [Form.eval, decide_eq_true_eq]
+    exact fun h => h ▸ List.Perm.refl _
+  | permTrans a b c =>
+    simp only [Lemma.form, Option.some.injEq] at h
+    subst h
+    rw [Form.eval_imp, Form.eval_and]
+    simp only [Form.eval, decide_eq_true_eq]
+    exact fun h => h.1.trans h.2.symm
+  | permLen a b =>
+    simp only [Lemma.form, Option.some.injEq] at h
+    subst h
+    rw [Form.eval_imp]
+    simp only [Form.eval_cmp, Term.eval, Val.toInt_int]
+    simp only [Form.eval, decide_eq_true_eq]
+    exact fun h => by rw [h.length_eq]
+  | permSwap a i j =>
+    simp only [Lemma.form, Option.some.injEq] at h
+    subst h
+    simp only [Form.eval_imp, Form.eval_and, Form.eval_cmp, Term.eval, Val.toInt_int]
+    exact fun h => decide_eq_true (swap_perm h.1.1 h.1.2 h.2.1 h.2.2)
 
 theorem holdAll_one {α : Var → Val} {Γ : List Form} (h : holdAll α Γ) {p : Form}
     (hp : p.eval α [] = true) : holdAll α (Γ ++ [p]) :=

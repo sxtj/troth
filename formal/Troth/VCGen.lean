@@ -24,6 +24,7 @@ def Form.subst (δ : Var → Term) : Form → Form
   | .lit b => .lit b
   | .cmp c a b => .cmp c (a.subst δ) (b.subst δ)
   | .aeq a b => .aeq (a.subst δ) (b.subst δ)
+  | .perm a b => .perm (a.subst δ) (b.subst δ)
   | .hasTy t ty => .hasTy (t.subst δ) ty
   | .not p => .not (p.subst δ)
   | .and p q => .and (p.subst δ) (q.subst δ)
@@ -81,7 +82,7 @@ theorem Form.eval_subst {S : Var → Bool} {δ : Var → Term} {α β : Var → 
   intro p
   induction p with
   | lit => intros; rfl
-  | cmp c a b | aeq a b =>
+  | cmp c a b | aeq a b | perm a b =>
     intro ρ hx
     simp only [Form.vars, Bool.and_eq_true] at hx
     simp only [Form.subst, Form.eval, ht _ ρ hx.1, ht _ ρ hx.2]
@@ -123,7 +124,7 @@ theorem Form.eval_congr {S : Var → Bool} {α β : Var → Val} (h : ∀ x, S x
   intro p
   induction p with
   | lit => intros; rfl
-  | cmp c a b | aeq a b =>
+  | cmp c a b | aeq a b | perm a b =>
     intro ρ hx
     simp only [Form.vars, Bool.and_eq_true] at hx
     simp only [Form.eval, ht _ ρ hx.1, ht _ ρ hx.2]
@@ -151,7 +152,7 @@ def Term.bound : Term → Nat
 
 def Form.bound : Form → Nat
   | .lit _ => 0
-  | .cmp _ a b | .aeq a b => max a.bound b.bound
+  | .cmp _ a b | .aeq a b | .perm a b => max a.bound b.bound
   | .hasTy t _ => t.bound
   | .not p => p.bound
   | .and p q | .or p q | .imp p q => max p.bound q.bound
