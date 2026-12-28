@@ -1,0 +1,2 @@
+// error: type-mismatch
+fn f(a: [i64], b: [u8]) requires { permutation(a, b) } { }

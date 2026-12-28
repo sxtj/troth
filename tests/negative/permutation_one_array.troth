@@ -1,0 +1,2 @@
+// error: wrong-arg-count
+fn f(a: [i64]) requires { permutation(a) } { }

@@ -11,7 +11,7 @@ pub enum Tok {
     Eof,
 }
 
-const KEYWORDS: [&str; 23] = [
+const KEYWORDS: [&str; 24] = [
     "fn",
     "spec",
     "struct",
@@ -35,6 +35,7 @@ const KEYWORDS: [&str; 23] = [
     "in",
     "result",
     "old",
+    "permutation",
 ];
 
 /// Longer ones first.

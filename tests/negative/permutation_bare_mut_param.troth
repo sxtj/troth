@@ -1,0 +1,2 @@
+// error: bare-mut-param
+fn f(mut a: [i64]) -> [i64] ensures { permutation(result, a) } { a }

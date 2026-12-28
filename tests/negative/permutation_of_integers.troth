@@ -1,0 +1,2 @@
+// error: not-an-array
+fn f(a: i64, b: i64) requires { permutation(a, b) } { }

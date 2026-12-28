@@ -37,6 +37,8 @@ pub enum BinOp {
     And,
     Or,
     Imp,
+    /// `permutation(a, b)`
+    Perm,
 }
 
 #[derive(Clone, Debug)]

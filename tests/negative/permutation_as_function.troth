@@ -1,0 +1,2 @@
+// error: syntax
+fn permutation(a: [i64], b: [i64]) -> bool { true }

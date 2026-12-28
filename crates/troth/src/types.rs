@@ -902,6 +902,15 @@ impl Checker<'_> {
                 }
                 Ok((x, y, Ty::Bool))
             }
+            BinOp::Perm if !spec => err("spec-only", span, "`permutation` is only allowed in specifications"),
+            BinOp::Perm => {
+                let (x, y) = self.pair(a, b, None)?;
+                if !matches!(x.ty, Ty::Arr(_)) {
+                    let message = format!("expected an array, found {}", self.env.show(&x.ty));
+                    return err("not-an-array", x.span, message);
+                }
+                Ok((x, y, Ty::Bool))
+            }
             BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
                 let (x, y) = self.pair(a, b, None)?;
                 self.expect_int(&x)?;

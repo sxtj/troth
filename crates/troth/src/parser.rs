@@ -474,6 +474,15 @@ impl Parser<'_> {
                 self.expect(")")?;
                 E::Old(name)
             }
+            Tok::Sym("permutation") => {
+                self.advance();
+                self.expect("(")?;
+                let args = self.with_no_struct(false, |p| p.list(")", Self::expr))?;
+                let Ok([a, b]) = <[Expr; 2]>::try_from(args) else {
+                    return err("wrong-arg-count", self.since(start), "`permutation` takes 2 arrays");
+                };
+                E::Bin(BinOp::Perm, a.into(), b.into())
+            }
             _ => return self.expected("an expression"),
         };
         Ok(Expr { kind, span: self.since(start) })

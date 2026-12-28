@@ -84,6 +84,22 @@ fn prefix_sums() {
     example("prefix_sums", &[wrong_contract, shifted, too_short, may_overflow]);
 }
 
+/// The search may not find proofs of true claims, but false ones must stay rejected.
+#[test]
+fn permutations_that_do_not_hold() {
+    for src in [
+        "fn f(a: [i64], b: [i64]) requires { a.len() == b.len() } { prove permutation(a, b); }",
+        "fn f(mut a: [i64]) -> [i64] requires { a.len() > 0 } ensures { permutation(result, old(a)) } { a[0] = 1; a }",
+        "fn f() { let a = [1, 2, 2]; let b = [1, 1, 2]; prove permutation(a, b); }",
+        "fn f() { prove forall k in 0..1: false; } fn g(a: [i64]) -> [i64] ensures { permutation(result, a) } { [0; a.len()] }",
+        // Assigns one element twice instead of swapping two.
+        "fn f(mut a: [i64]) -> [i64] requires { a.len() == 2 } ensures { permutation(result, old(a)) }
+             { a[0] = a[1]; a[1] = a[0]; a }",
+    ] {
+        assert!(!verify(src).0.accepted, "{src}");
+    }
+}
+
 /// The length of a new array is an obligation unless its type is narrow enough.
 #[test]
 fn array_creation() {

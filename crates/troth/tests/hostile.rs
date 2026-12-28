@@ -39,6 +39,7 @@ fn deep_nesting() {
         ("1 + ", "1", ""),
         ("1 * (", "1", ")"),
         ("true && ", "true", ""),
+        ("permutation(a, ", "a", ")"),
         ("true ==> ", "true", ""),
         ("forall k in 0..1: ", "true", ""),
         ("forall k in ", "0..1: true", ""),

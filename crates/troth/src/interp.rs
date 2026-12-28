@@ -14,7 +14,7 @@ const MAX_DEPTH: usize = 20_000;
 /// Limit on the length of an array that a program creates. `trothck run` has the same one.
 pub const MAX_ARRAY: usize = 100_000;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Value {
     Int(i128),
     Bool(bool),
@@ -220,6 +220,14 @@ fn compare(op: BinOp, a: &Value, b: &Value) -> bool {
         (BinOp::Le, Value::Int(a), Value::Int(b)) => a <= b,
         (BinOp::Gt, Value::Int(a), Value::Int(b)) => a > b,
         (BinOp::Ge, Value::Int(a), Value::Int(b)) => a >= b,
+        (BinOp::Perm, Value::Arr(a), Value::Arr(b)) => {
+            let sorted = |vs: &[Value]| {
+                let mut vs = vs.to_vec();
+                vs.sort_unstable();
+                vs
+            };
+            a.len() == b.len() && sorted(a) == sorted(b)
+        }
         _ => unreachable!("type checked"),
     }
 }

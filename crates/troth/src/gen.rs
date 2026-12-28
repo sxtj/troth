@@ -36,7 +36,17 @@ pub fn generate(seed: u64) -> (String, Vec<(String, Vec<Value>)>) {
         src += &g.function(f);
         for _ in 0..3 {
             let params = g.fns[f].0.clone();
-            calls.push((format!("f{f}"), params.iter().map(|t| g.value(t)).collect()));
+            let mut args: Vec<Value> = params.iter().map(|t| g.value(t)).collect();
+            for i in 1..args.len() {
+                // Otherwise `permutation` would hardly ever hold for different arrays.
+                if params[i] == params[i - 1]
+                    && let Value::Arr(vs) = &args[i - 1]
+                    && g.chance(60)
+                {
+                    args[i] = Value::Arr(Arc::new(vs.iter().rev().cloned().collect()));
+                }
+            }
+            calls.push((format!("f{f}"), args));
         }
     }
     (src, calls)
@@ -551,7 +561,7 @@ impl Gen {
 
     fn formula(&mut self, vars: &[Var], depth: usize) -> String {
         if depth > 0 {
-            match self.below(9) {
+            match self.below(10) {
                 n @ 0..=2 => {
                     let op = ["&&", "||", "==>"][n];
                     return format!(
@@ -577,6 +587,16 @@ impl Gen {
                         let same: Vec<_> = vars.iter().filter(|b| b.ty == a.ty).collect();
                         let b = self.pick(&same).expect("contains `a`");
                         return format!("({} {} {})", a.name, ["==", "!="][self.below(2)], b.name);
+                    }
+                }
+                9 => {
+                    let arrays: Vec<_> = vars.iter().filter(|p| matches!(p.ty, Ty::Arr(_))).collect();
+                    if let Some(a) = self.pick(&arrays) {
+                        // Preferably another one.
+                        let same: Vec<_> =
+                            arrays.iter().filter(|b| b.ty == a.ty && b.name != a.name).collect();
+                        let b = self.pick(&same).map_or(a, |b| b);
+                        return format!("permutation({}, {})", a.name, b.name);
                     }
                 }
                 7 => {

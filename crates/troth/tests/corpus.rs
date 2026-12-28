@@ -70,6 +70,48 @@ fn expected_results() {
 }
 
 #[test]
+fn permutations() {
+    // Every place where it can be written, with and without an `if` inside.
+    let src = "struct P { items: [i64], n: i64 }
+        spec fn same(a: [i64], b: [i64]) -> bool { permutation(a, b) }
+        spec fn either(c: bool, p: P, b: [i64]) -> [i64] { if c { p.items } else { b } }
+        fn direct(a: [i64], b: [i64]) requires { permutation(a, b) } { }
+        fn through(a: [i64], b: [i64]) requires { same(a, b) == true, same(b, a) } { }
+        fn chosen(a: [i64], b: [i64])
+            requires { permutation(either(a.len() < 0, P { n: 1, items: b }, a), b) } { }
+        fn denied(a: [i64], b: [i64]) requires { !(permutation(a, b) ==> false) } { }";
+    let c = troth::compile(src).unwrap_or_else(|d| panic!("{d:?}"));
+    let bools = troth::compile("fn f(a: [bool], b: [bool]) requires { permutation(a, b) } { }").ok().unwrap();
+    let ints = [
+        ("[]", "[]", true),
+        ("[1]", "[1]", true),
+        ("[1]", "[2]", false),
+        ("[]", "[0]", false),
+        ("[1,2,3]", "[3,1,2]", true),
+        ("[1,2,2]", "[2,1,2]", true),
+        // The same elements, but not as often.
+        ("[1,2,2]", "[1,1,2]", false),
+        ("[1,2]", "[1,2,2]", false),
+        // The same sum.
+        ("[1,3]", "[2,2]", false),
+        ("[-1,1]", "[1,-1]", true),
+    ];
+    let logic = [("[true,false]", "[false,true]", true), ("[true,false]", "[true,true]", false)];
+    let lean = Checker::find().unwrap();
+    for (c, cases) in [(&c, &ints[..]), (&bools, &logic[..])] {
+        assert_eq!(lean.well_typed(&c.core), Ok(true));
+        for (f, function) in c.program.fns.iter().enumerate() {
+            for (a, b, want) in cases {
+                let args = [a, b].map(|text| parse_value(text, &function.vars[0].ty).unwrap()).to_vec();
+                let core = lean.run(&c.core, &[(f, core_text(&args))], FUEL).unwrap().remove(0).unwrap();
+                let ours = run(&c.program, f, args, FUEL, false);
+                assert_eq!((ours.requires, core.req), (Ok(*want), *want), "{}: {a} {b}", function.name);
+            }
+        }
+    }
+}
+
+#[test]
 fn core_variables_have_source_names() {
     let src = "struct P { x: i64, on: bool }
         fn f(mut p: P, a: [i64]) -> (i64, P) { let q = (p, 1); p.x = f(p, a).0; (q.1, p) }";

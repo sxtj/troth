@@ -676,6 +676,7 @@ impl Lower<'_> {
                 BinOp::Le => Form::Cmp(Cmp::Le, x, y),
                 BinOp::Gt => Form::Cmp(Cmp::Lt, y, x),
                 BinOp::Ge => Form::Cmp(Cmp::Le, y, x),
+                BinOp::Perm => Form::Perm(x, y),
                 _ => unreachable!("type checked"),
             });
         }

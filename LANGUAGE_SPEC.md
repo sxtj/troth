@@ -43,7 +43,7 @@ Identifiers are `[A-Za-z_][A-Za-z0-9_]*`. Integers are decimal, or hexadecimal w
 separators, and at most 2^127 - 1. `//` starts a comment that ends with the line.
 
 Keywords: `fn spec struct let mut if else while return assert prove true false as requires ensures
-invariant decreases forall exists in result old`. They can't be identifiers.
+invariant decreases forall exists in result old permutation`. They can't be identifiers.
 
 ## Grammar
 
@@ -80,7 +80,8 @@ A tuple has at least two components, in types, values and patterns: `(T)` is `T`
 but not an expression. `[]` is an error; an empty array is `[0; 0]`.
 
 Specifications use the same expression syntax, plus, looser than `||`: `==>` (right associative) and the
-quantifiers `forall k in lo..hi: P` and `exists k in lo..hi: P`, whose body extends as far as possible.
+quantifiers `forall k in lo..hi: P` and `exists k in lo..hi: P`, whose body extends as far as possible. Two more
+primaries are `old(NAME)` and `permutation(a, b)`.
 
 ## Types and values
 
@@ -120,6 +121,7 @@ quantifiers `forall k in lo..hi: P` and `exists k in lo..hi: P`, whose body exte
 - A specification can't contain statements or create arrays, and its `if` always has an `else`.
 - In a specification, `a[i]` out of bounds is 0. It isn't an error, so guard it.
 - `==` and `!=` on arrays, structs and tuples compare the contents, only in specifications.
+- `permutation(a, b)` says that two arrays of the same type have the same elements, each equally often, in any order.
 - `requires` can mention parameters. `ensures` can also mention `result`. A parameter there means its
   **value on entry**. For a `mut` parameter this must be written `old(p)`; a bare `p` is an error, so that
   the clause can't be misread. `requires` always means values on entry, so it uses the bare `p`, and `old` isn't

@@ -1,0 +1,2 @@
+// error: spec-only
+fn f(a: [i64], b: [i64]) { assert permutation(a, b); }
