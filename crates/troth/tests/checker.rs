@@ -154,6 +154,12 @@ fn oversized_samples_do_not_count() {
     let samples = troth::sample::sample(&core, &Checker::find().unwrap(), 300, 20_000).unwrap();
     assert!(samples[0].ran > 200 && samples[0].ran < 300, "{samples:?}");
     assert_eq!(samples[0].admitted, samples[0].ran);
+    // The ranges of nested quantifiers multiply. This took minutes.
+    let nested = "fn f() ensures { forall i in 0..3000: forall j in 0..3000: i + j >= 0 } { }
+        fn g() ensures { forall i in 0..90: forall j in 0..90: i + j >= 0 } { }";
+    let core = troth::compile(nested).unwrap().core;
+    let samples = troth::sample::sample(&core, &Checker::find().unwrap(), 300, 20_000).unwrap();
+    assert_eq!([samples[0].ran, samples[1].ran], [0, 300]);
 }
 
 /// Runs `troth` in `dir` and returns its exit code and everything that it printed.
@@ -177,11 +183,44 @@ fn evidence_is_never_stale_or_mixed() {
         assert_eq!(troth(&dir, &["prove", failing, "--evidence", "ev"]).0, 1);
         assert_eq!(files(), 0, "{failing}");
     }
+    // The manifest says if a contract is empty.
+    std::fs::write(dir.join("empty.troth"), "fn f(x: i64) requires { x > 1, x < 1 } { } fn g() { }").unwrap();
+    assert_eq!(troth(&dir, &["prove", "empty.troth", "--evidence", "ev"]).0, 0);
+    let manifest = std::fs::read_to_string(dir.join("ev/manifest.json")).unwrap();
+    assert!(manifest.contains(r#""vacuous":["f"]"#), "{manifest}");
+    std::fs::remove_dir_all(dir.join("ev")).unwrap();
+    std::fs::create_dir(dir.join("ev")).unwrap();
     // Files of somebody else are neither overwritten nor deleted.
-    std::fs::write(dir.join("ev/manifest.json"), "{}").unwrap();
-    assert_eq!(troth(&dir, &["prove", "good.troth", "--evidence", "ev"]).0, 2);
-    assert_eq!(std::fs::read_to_string(dir.join("ev/manifest.json")).unwrap(), "{}");
-    assert_eq!(files(), 1);
+    let other_tool = "{\"schema\":1,\n\"tool\":\"other\"}";
+    for text in ["{}", other_tool] {
+        std::fs::write(dir.join("ev/manifest.json"), text).unwrap();
+        for program in ["good.troth", "bad.troth"] {
+            assert_eq!(troth(&dir, &["prove", program, "--evidence", "ev"]).0, 2);
+            assert_eq!(std::fs::read_to_string(dir.join("ev/manifest.json")).unwrap(), text);
+            assert_eq!(files(), 1);
+        }
+    }
+    std::fs::remove_file(dir.join("ev/manifest.json")).unwrap();
+    assert_eq!(troth(&dir, &["prove", "good.troth", "--evidence", "ev"]).0, 0);
+    let certs = std::fs::read_to_string(dir.join("ev/program.certs")).unwrap();
+    std::fs::write(dir.join("ev/program.certs"), "mine").unwrap();
+    assert_eq!(troth(&dir, &["prove", "bad.troth", "--evidence", "ev"]).0, 2);
+    assert_eq!(files(), 3);
+    std::fs::write(dir.join("ev/program.certs"), certs).unwrap();
+    // A mistyped name or a missing checker doesn't cost the evidence.
+    assert_eq!(troth(&dir, &["prove", "goood.troth", "--evidence", "ev"]).0, 2);
+    assert_eq!(files(), 3);
+    // Not even a link that leads nowhere is followed.
+    std::fs::create_dir(dir.join("links")).unwrap();
+    std::os::unix::fs::symlink(dir.join("new"), dir.join("links/program.core")).unwrap();
+    assert_eq!(troth(&dir, &["prove", "good.troth", "--evidence", "links"]).0, 2);
+    assert!(!dir.join("new").exists());
+    // If the folder can't be read, old evidence may be in it.
+    let mode =
+        |mode| std::fs::set_permissions(dir.join("ev"), std::fs::Permissions::from_mode(mode)).unwrap();
+    mode(0o000);
+    assert_eq!(troth(&dir, &["prove", "bad.troth", "--evidence", "ev"]).0, 2);
+    mode(0o755);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -225,6 +264,9 @@ fn messages_have_no_control_characters() {
     std::fs::remove_dir_all(dir).unwrap();
     assert_eq!(code, 1);
     assert!(!text.contains(['\x1b', '\u{202e}']), "{text:?}");
+    let name = "x\ngood.troth: verified, trothck accepted 9 of 9 obligations";
+    let (code, text) = troth(&std::env::temp_dir(), &["prove", name]);
+    assert!(code == 2 && !text.contains("\ngood"), "{text}");
 }
 
 /// Mutants of a function that breaks its contract say nothing about the contract.
@@ -232,10 +274,14 @@ fn messages_have_no_control_characters() {
 fn only_proved_functions_are_mutated() {
     let dir = scratch("mutate");
     let two = "fn f(x: i32) -> i32 requires { x < 9 } ensures { result == x + 1 } { x + 2 }
-        fn g(x: i32) -> i32 ensures { result == x } { x }";
+        fn g(x: i32) -> i32 ensures { result == x } { x }
+        fn h(x: i32) -> i32 requires { x > 1, x < 1 } ensures { result == x } { x }";
     std::fs::write(dir.join("a"), two).unwrap();
     let (code, text) = troth(&dir, &["mutate", "a"]);
     std::fs::remove_dir_all(dir).unwrap();
     assert_eq!(code, 0);
-    assert!(text.contains("f: skipped") && text.contains("g: 1 mutants"), "{text}");
+    assert!(
+        text.contains("f: skipped") && text.contains("g: 1 mutants") && text.contains("h: skipped"),
+        "{text}"
+    );
 }

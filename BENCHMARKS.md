@@ -29,6 +29,10 @@ load average of about 3.
 
 `troth prove examples/sort.troth` takes 28 ms in all (one run), including 300 sample runs for each function.
 
+The slowest search is `ring_buffer`. Most of it comes from its `main`, which now creates its own buffer: before that
+change the program had 55 obligations and took 53 ms. On that older program, the search is about a tenth slower than
+before it learned products and permutations (48 ms).
+
 ## Branches in a row
 
 The code after an `if` is walked once per branch, so the obligations double with every `if`:

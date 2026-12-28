@@ -33,4 +33,5 @@
 - A mutant that still meets its contract may be equivalent to the original. Someone has to look.
 - Messages show a value that no variable holds any more, such as one from before an assignment, as `?7`.
 - The evidence manifest isn't signed.
+- Killing `troth` can leave a running `trothck` and a folder in the temporary directory behind.
 - Only macOS on Apple Silicon has been tried.

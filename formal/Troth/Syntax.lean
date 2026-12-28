@@ -1,7 +1,7 @@
 /-!
-# Troth Core: syntax
+# Troth Core: programs
 
-The normative abstract syntax. The surface compiler lowers to this language; everything
+The normative definition of programs. The surface compiler lowers to this language; everything
 that is proved in this development is proved about programs in this language.
 -/
 

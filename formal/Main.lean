@@ -282,21 +282,22 @@ def numbered (P : Prog) : List (Nat × Ob) :=
 
 /-! ## Running -/
 
-/-- Runs give up on arrays and quantifier ranges that are larger than this, instead of using all memory
-or running forever: arrays are linked lists, so a quantifier over one takes quadratic time. Only `run` does this. Verdicts don't depend on it. -/
+/-- Runs give up on larger arrays and quantifier ranges, instead of using all memory or running forever:
+arrays are linked lists, so a quantifier over one takes quadratic time. The ranges of nested quantifiers multiply.
+Only `run` does this. Verdicts don't depend on it. -/
 def sizeLimit : Int := 10000
 
-/-- `Form.eval`, or `none` if a quantifier ranges over too much. -/
-def Troth.Form.tryEval (α : Var → Val) : Form → List Int → Option Bool
-  | .not p, ρ => (p.tryEval α ρ).map (!·)
-  | .and p q, ρ => do if ← p.tryEval α ρ then q.tryEval α ρ else pure false
-  | .or p q, ρ => do if ← p.tryEval α ρ then pure true else q.tryEval α ρ
-  | .imp p q, ρ => do if ← p.tryEval α ρ then q.tryEval α ρ else pure true
+/-- `Form.eval`, or `none` if the quantifiers range over more than `limit` in all. -/
+def Troth.Form.tryEval (α : Var → Val) (limit : Int) : Form → List Int → Option Bool
+  | .not p, ρ => (p.tryEval α limit ρ).map (!·)
+  | .and p q, ρ => do if ← p.tryEval α limit ρ then q.tryEval α limit ρ else pure false
+  | .or p q, ρ => do if ← p.tryEval α limit ρ then pure true else q.tryEval α limit ρ
+  | .imp p q, ρ => do if ← p.tryEval α limit ρ then q.tryEval α limit ρ else pure true
   | .all lo hi p, ρ =>
     let l := (lo.eval α ρ).toInt
     let n := (hi.eval α ρ).toInt - l
-    if n > sizeLimit then none
-    else (List.range n.toNat).allM fun (i : Nat) => p.tryEval α ((l + i) :: ρ)
+    if n > limit then none
+    else (List.range n.toNat).allM fun (i : Nat) => p.tryEval α (limit / n) ((l + i) :: ρ)
   | p, ρ => some (p.eval α ρ)
 
 /-- Steps until the run ends or the fuel is used up. `none` if an array would be too large. -/
@@ -321,13 +322,13 @@ def runLine (P : Prog) (line : String) : Read String := do
     let vs ← vs.mapM readVal
     unless valsFit vs (tys fd.params) do return "(ill-typed)"
     let entry := fd.entry vs
-    let some req := fd.req.tryEval entry.get [] | return "(limit)"
+    let some req := fd.req.tryEval entry.get sizeLimit [] | return "(limit)"
     match drive P (← nat fuel) (fd.start vs) with
     | none => return "(limit)"
     | some (.run ..) => return s!"(fuel (req {req}))"
     | some (.fault e) => return s!"(fault {e.text} (req {req}))"
     | some (.done rs) =>
-      let some ens := fd.ens.tryEval (entry.setMany (names fd.rets) rs).get [] | return "(limit)"
+      let some ens := fd.ens.tryEval (entry.setMany (names fd.rets) rs).get sizeLimit [] | return "(limit)"
       return s!"(done ({" ".intercalate (rs.map Val.text)}) (req {req}) (ens {ens}))"
   | _ => throw "expected (run FN FUEL (VALUE*))"
 

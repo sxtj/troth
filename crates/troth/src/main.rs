@@ -4,6 +4,7 @@ use troth::Compiled;
 use troth::checker::Checker;
 use troth::diag::{json, line_col, render};
 use troth::interp::{MAX_ARRAY, Outcome, parse_value, run};
+use troth::lexer::misleads;
 use troth::mutate::{self, Fate};
 use troth::report::{self, Proof};
 use troth::sample::sample;
@@ -48,6 +49,10 @@ fn usage(message: &str) -> ExitCode {
 }
 
 fn read(file: &str) -> Result<String, ExitCode> {
+    // Messages start with the name, which must not look like a message itself.
+    if file.contains(misleads) {
+        return Err(usage(&format!("the file name {file:?} has control characters")));
+    }
     std::fs::read_to_string(file).map_err(|e| usage(&format!("can't read {file}: {e}")))
 }
 
@@ -74,6 +79,8 @@ fn check_json(file: &str) -> Result<(), ExitCode> {
 /// Succeeds only if `trothck` accepts the whole program.
 fn prove(file: &str, as_json: bool, evidence: Option<&str>) -> Result<(), ExitCode> {
     if let Some(dir) = evidence {
+        read(file)?;
+        Checker::find().map_err(|e| usage(&format!("{file}: not verified: {e}")))?;
         report::clear_evidence(Path::new(dir)).map_err(|e| usage(&e))?;
     }
     if as_json {
@@ -115,8 +122,11 @@ fn mutate(file: &str) -> Result<(), ExitCode> {
     for (i, f) in compiled.core.iter().enumerate() {
         let own: Vec<_> = mutants.iter().filter(|m| m.func == i).collect();
         if own.is_empty() {
-            let why =
-                if f.ens == Form::Lit(true) { "no `ensures`" } else { "no proof, or nothing to change" };
+            let why = if f.ens == Form::Lit(true) {
+                "no `ensures`"
+            } else {
+                "no proof, a contract that says nothing, or nothing to change"
+            };
             println!("{}: skipped, it has {why}", f.name);
             continue;
         }

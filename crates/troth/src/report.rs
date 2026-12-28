@@ -194,8 +194,8 @@ impl Proof<'_> {
         let fns = self.compiled.core.iter().zip(&self.vacuous);
         let vacuous: Vec<&str> = fns.filter(|(_, v)| **v).map(|(f, _)| f.name.as_str()).collect();
         format!(
-            "{MANIFEST_START}{},\n\"source\":{{\"file\":{},\"sha256\":{}}},\n\"core_sha256\":{},\n\"certificates_sha256\":{},\n\"checker_sha256\":{},\n\"subject\":\"the core program, as defined by formal/Troth/Semantics.lean\",\n\"properties\":{},\n\"source_to_core\":\"Tested\",\n\"native_code\":\"none\",\n\"runtime_checks\":\"all kept\",\n\"solvers\":[],\n\"vacuous\":{},\n\"axioms\":{},\n\"trusted\":{},\n\"not_covered\":{}}}\n",
-            quote(concat!("troth ", env!("CARGO_PKG_VERSION"))),
+            "{MANIFEST_START}{}\",\n\"source\":{{\"file\":{},\"sha256\":{}}},\n\"core_sha256\":{},\n\"certificates_sha256\":{},\n\"checker_sha256\":{},\n\"subject\":\"the core program, as defined by formal/Troth/Semantics.lean\",\n\"properties\":{},\n\"source_to_core\":\"Tested\",\n\"native_code\":\"none\",\n\"runtime_checks\":\"all kept\",\n\"solvers\":[],\n\"vacuous\":{},\n\"axioms\":{},\n\"trusted\":{},\n\"not_covered\":{}}}\n",
+            env!("CARGO_PKG_VERSION"),
             quote(self.file),
             quote(&sha256::hex(self.src.as_bytes())),
             quote(&sha256::hex(core.as_bytes())),
@@ -220,20 +220,38 @@ impl Proof<'_> {
 }
 
 const EVIDENCE: [&str; 3] = ["program.core", "program.certs", "manifest.json"];
-const MANIFEST_START: &str = "{\"schema\":1,\n\"tool\":";
+const MANIFEST_START: &str = "{\"schema\":1,\n\"tool\":\"troth ";
 
 /// Deletes earlier evidence, so that it can't be mistaken for that of a program that isn't accepted now.
+/// Fails if a file is in the way that isn't exactly what `write_evidence` wrote.
 pub fn clear_evidence(dir: &Path) -> Result<(), String> {
-    if !EVIDENCE.iter().any(|name| dir.join(name).exists()) {
-        return Ok(());
+    let mut found = vec![];
+    for name in EVIDENCE {
+        let path = dir.join(name);
+        match std::fs::symlink_metadata(&path) {
+            Ok(_) => found.push((name, path)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("can't look for {}: {e}", path.display())),
+        }
     }
-    if !std::fs::read_to_string(dir.join(EVIDENCE[2])).is_ok_and(|text| text.starts_with(MANIFEST_START)) {
-        return Err(format!("{} has files that aren't complete evidence from troth", dir.display()));
+    let manifest = std::fs::read_to_string(dir.join(EVIDENCE[2])).unwrap_or_default();
+    for (name, path) in &found {
+        let key = if *name == EVIDENCE[0] { "core" } else { "certificates" };
+        let ours = manifest.starts_with(MANIFEST_START)
+            && (*name == EVIDENCE[2]
+                || std::fs::read(path).is_ok_and(|text| {
+                    manifest.contains(&format!("\"{key}_sha256\":\"{}\"", sha256::hex(&text)))
+                }));
+        if !ours {
+            return Err(format!(
+                "{} isn't evidence from troth, or was changed. Move it away",
+                path.display()
+            ));
+        }
     }
-    // The manifest goes first, so a folder that has one is complete.
-    EVIDENCE.iter().rev().try_for_each(|name| match std::fs::remove_file(dir.join(name)) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("can't delete {name}: {e}")),
-        _ => Ok(()),
+    // The manifest goes last, so that an interrupted run can be finished.
+    found.iter().try_for_each(|(_, path)| {
+        std::fs::remove_file(path).map_err(|e| format!("can't delete {}: {e}", path.display()))
     })
 }
 

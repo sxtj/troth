@@ -1,9 +1,11 @@
 # Soundness
 
-What is proved, what is only tested, and what is assumed. `formal/audit.sh` rebuilds every proof, gives all
+What is proved, what is only tested, and what is assumed. `formal/audit.sh` builds everything from scratch, gives all
 declarations to Lean's kernel a second time, and fails if a proof is unfinished, uses an axiom other than
 `propext`, `Classical.choice` and `Quot.sound`, or if a headline theorem doesn't say what `formal/Statements.lean`
-says. `formal/audit_test.sh` plants three such faults and checks that the audit finds them.
+says. It also refuses metaprogramming in `formal/`, and compares `trothck` with what the sources give.
+`formal/audit_test.sh` plants seven such faults and checks that the audit finds them. The audit is a guard against
+mistakes. A change to `formal/` still needs a reader, above all one to the definitions that the theorems use.
 
 ## The theorems
 

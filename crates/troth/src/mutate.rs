@@ -29,12 +29,13 @@ const FUEL: u64 = 3000;
 /// Less than for a proof, because most of the mutants that aren't killed have no proof.
 const LIMITS: Limits = Limits { steps: 1_000_000 };
 
-/// Mutants of every function that has `ensures` and is proved.
+/// Mutants of every function that has `ensures`, is proved, and has a `requires` that something may satisfy.
 pub fn mutate(compiled: &Compiled, checker: &Checker) -> Result<Vec<Mutant>, String> {
     let core = &compiled.core;
     let status = verify::prove(core, checker, &Limits::default())?.status;
     let mut all: Vec<(usize, Label, String, Fn)> = vec![];
-    let worth = |i: usize, f: &Fn| f.ens != Form::Lit(true) && status[i] == Status::Proved;
+    let vacuous = verify::vacuous(core, &Limits::default());
+    let worth = |i: usize, f: &Fn| f.ens != Form::Lit(true) && status[i] == Status::Proved && !vacuous[i];
     for (i, f) in core.iter().enumerate().filter(|(i, f)| worth(*i, f)) {
         for (label, change, body) in stmt(&f.body).into_iter().chain(zero(f)) {
             all.push((i, label, change, Fn { name: format!("{}-{}", f.name, all.len()), body, ..f.clone() }));
