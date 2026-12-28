@@ -219,10 +219,12 @@ theorem holdAll_append {α : Var → Val} {xs ys : List Form} :
   simp [holdAll, or_imp, forall_and]
 
 /-- `vars` maps a program variable to its current value. A variable that is not listed still has
-its value on entry, which is the logical variable with the same number. -/
+its value on entry, which is the logical variable with the same number. `next` only grows, and new
+logical variables are at least `next`. -/
 structure Sym where
   vars : List (Var × Term)
   hyps : List Form
+  next : Nat
   deriving Inhabited
 
 def lookT : List (Var × Term) → Var → Term
@@ -257,7 +259,8 @@ theorem Sym.look_set (st : Sym) (x y : Var) (t : Term) :
 def boundVars (m : List (Var × Term)) : Nat := m.foldr (fun d n => max d.2.bound n) 0
 
 /-- `B` is above every variable of the function. -/
-def Sym.fresh (B : Nat) (st : Sym) : Nat := max B (max (boundVars st.vars) (boundAll st.hyps))
+def Sym.fresh (B : Nat) (st : Sym) : Nat :=
+  max (max B st.next) (max (boundVars st.vars) (boundAll st.hyps))
 
 theorem lookT_bound {x : Nat} : ∀ m, (lookT m x).bound ≤ max (x + 1) (boundVars m)
   | [] => by simp only [lookT, Term.bound]; omega

@@ -147,7 +147,9 @@ partial def readStmt : Sexpr → Read Stmt
   | .list [.atom "ite", l, b, s, t] =>
     return .ite (← nat l) (← readBExp b) (← readStmt s) (← readStmt t)
   | .list [.atom "while", l, b, inv, s] =>
-    return .while (← nat l) (← readBExp b) (← readForm inv) (← readStmt s)
+    return .while (← nat l) (← readBExp b) (← readForm inv) none (← readStmt s)
+  | .list [.atom "while", l, b, inv, .list [.atom "dec", t], s] =>
+    return .while (← nat l) (← readBExp b) (← readForm inv) (some (← readTerm t)) (← readStmt s)
   | .list [.atom "assert", l, b] => return .assert (← nat l) (← readBExp b)
   | .list [.atom "prove", l, p] => return .prove (← nat l) (← readForm p)
   | .list [.atom "call", l, xs, f, args] =>
@@ -164,10 +166,15 @@ def readVars (kind : String) : Sexpr → Read (List (Var × Ty))
   | s => bad kind s
 
 def readFn : Sexpr → Read Fn
-  | .list [.atom "fn", .atom name, ps, ls, rs, .list [.atom "req", p], .list [.atom "ens", q], b] =>
+  | .list (.atom "fn" :: .atom name :: ps :: ls :: rs :: .list [.atom "req", p] ::
+      .list [.atom "ens", q] :: rest) => do
+    let (dec, body) ← match rest with
+      | [.list [.atom "dec", r, t], b] => pure (some (← nat r, ← readTerm t), b)
+      | [b] => pure (none, b)
+      | _ => bad "function" (.atom name)
     return { name, params := ← readVars "params" ps, locals := ← readVars "locals" ls,
-             rets := ← readVars "rets" rs, req := ← readForm p, ens := ← readForm q,
-             body := ← readStmt b }
+             rets := ← readVars "rets" rs, req := ← readForm p, ens := ← readForm q, dec,
+             body := ← readStmt body }
   | s => bad "function" s
 
 def readProg (text : String) : Read Prog := do

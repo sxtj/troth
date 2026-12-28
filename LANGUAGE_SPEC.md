@@ -27,6 +27,7 @@ fn find(a: [i64], target: i64) -> u64
             forall k in 0..lo: a[k] < target,
             forall k in hi..a.len(): a[k] > target,
         }
+        decreases hi - lo
     {
         let mid = lo + (hi - lo) / 2;
         if a[mid] == target { return mid; }
@@ -42,7 +43,7 @@ Identifiers are `[A-Za-z_][A-Za-z0-9_]*`. Integers are decimal, or hexadecimal w
 separators. `//` starts a comment that ends with the line.
 
 Keywords: `fn spec struct let mut if else while return assert prove true false as requires ensures
-invariant forall exists in result old`. They can't be identifiers.
+invariant decreases forall exists in result old`. They can't be identifiers.
 
 ## Grammar
 
@@ -50,7 +51,8 @@ invariant forall exists in result old`. They can't be identifiers.
 file      ::= item*
 item      ::= fn | specfn | struct
 struct    ::= "struct" NAME "{" (NAME ":" type),* "}"
-fn        ::= "fn" NAME "(" param,* ")" ("->" type)? ("requires" clauses)? ("ensures" clauses)? block
+fn        ::= "fn" NAME "(" param,* ")" ("->" type)? ("requires" clauses)? ("ensures" clauses)?
+              ("decreases" spec)? block
 param     ::= "mut"? NAME ":" type
 specfn    ::= "spec" "fn" NAME "(" (NAME ":" type),* ")" "->" type "{" spec "}"
 clauses   ::= "{" spec,* "}"
@@ -61,7 +63,7 @@ stmt      ::= "let" "mut"? NAME (":" type)? "=" expr ";"
             | "let" "(" ("mut"? NAME),* ")" "=" expr ";"
             | place "=" expr ";" | expr ";"
             | "if" expr block ("else" (block | if))?
-            | "while" expr ("invariant" clauses)? block
+            | "while" expr ("invariant" clauses)? ("decreases" spec)? block
             | "return" expr? ";" | "assert" expr ";" | "prove" spec ";"
 place     ::= NAME ("." NAME)* ("[" expr "]")?
 ```
@@ -116,7 +118,16 @@ quantifiers `forall k in lo..hi: P` and `exists k in lo..hi: P`, whose body exte
 `troth prove` succeeds if the Lean checker accepts a certificate for every obligation. Then, for every
 input that satisfies `requires` and has the right types, and at every point of the run, the core program
 hasn't faulted, and if it returned, `ensures` holds. This is **partial correctness**: the program may also
-run forever. The statement is about the lowered core program; see [SOUNDNESS.md](SOUNDNESS.md) for what is trusted.
+run forever.
+
+A function is **total** if every loop in it has a `decreases` clause and it only calls total functions, where
+functions that call each other in a cycle (or themselves) each need a `decreases` clause too. The compiler works
+this out, and `prove` reports `total` or `partial` for each function. For a total function, verification
+also shows that it returns after finitely many steps. A measure is an integer: it must be at least 0 at
+the start of an iteration, or when a recursive call is made, and must be smaller at the end of the iteration, or for
+the arguments of the call. A function's measure can mention only its parameters, as in `requires`.
+
+Running out of memory or stack isn't covered by either. The statement is about the lowered core program; see [SOUNDNESS.md](SOUNDNESS.md) for what is trusted.
 
 ## Rejected in 0.1, with an error
 
@@ -126,4 +137,4 @@ through structs; reading an uninitialized variable (every `let` has an initializ
 ## Not in 0.1
 
 Ownership and references, enums and `match`, generics, modules, closures, effects, error handling,
-termination proofs, wrapping and saturating operators, strings, floating point, native code.
+wrapping and saturating operators, strings, floating point, native code.

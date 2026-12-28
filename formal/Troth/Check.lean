@@ -1,4 +1,5 @@
 import Troth.SymExec
+import Troth.Total
 
 /-!
 # Troth Core: certificates and their checker
@@ -707,6 +708,12 @@ def Prog.obs (P : Prog) : List Ob := P.flatMap (Fn.obs P)
 /-- What `trothck check` decides. -/
 def Prog.check (P : Prog) (cs : List Cert) : Bool := P.ok && checkObs P.obs cs
 
+theorem Prog.check_sound {P : Prog} {cs : List Cert} (h : P.check cs = true) :
+    P.ok = true ∧ ∀ f ∈ P, f.verified P := by
+  simp only [Prog.check, Bool.and_eq_true] at h
+  have hall := checkObs_sound h.2
+  exact ⟨h.1, fun g hg => Fn.obs_sound h.1 hg fun o ho => hall o (List.mem_flatMap.mpr ⟨g, hg, ho⟩)⟩
+
 /-- **Soundness of verification** (partial correctness). If the checker accepts `P`, then for every
 function, every argument list of the right types that satisfies `req`, and every number of steps, the
 run has not faulted, and if it has returned, the results have the right types and satisfy `ens`. -/
@@ -717,9 +724,16 @@ theorem verified_sound {P : Prog} {cs : List Cert} (h : P.check cs = true) {f : 
     | .run _ _ _ => True
     | .done rs => valsFit rs (tys f.rets) = true ∧ f.post vs rs
     | .fault _ => False := by
-  simp only [Prog.check, Bool.and_eq_true] at h
-  have hall := checkObs_sound h.2
-  refine wp_safe h.1 (fun g hg => Fn.obs_sound h.1 hg fun o ho => hall o ?_) hf hv hreq n
-  exact List.mem_flatMap.mpr ⟨g, hg, ho⟩
+  obtain ⟨hP, hV⟩ := Prog.check_sound h
+  exact wp_safe hP hV hf hv hreq n
+
+/-- **Total correctness.** If the checker accepts `P` and `f` has a measure, then every such run returns
+after finitely many steps, with results that satisfy `ens`. -/
+theorem verified_total {P : Prog} {cs : List Cert} (h : P.check cs = true) {f : Fn} (hf : f ∈ P)
+    (hd : f.dec.isSome = true) {vs : List Val} (hv : valsFit vs (tys f.params) = true)
+    (hreq : f.req.holds (f.entry vs)) :
+    ∃ n rs, runN P n (f.start vs) = .done rs ∧ valsFit rs (tys f.rets) = true ∧ f.post vs rs := by
+  obtain ⟨hP, hV⟩ := Prog.check_sound h
+  exact wp_total hP hV hf hd hv hreq
 
 end Troth

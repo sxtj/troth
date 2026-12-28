@@ -9,7 +9,7 @@ if grep -nE '\b(sorry|admit|native_decide|axiom|unsafe|implemented_by|extern)\b'
 fi
 lake build
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
-theorems="verified_sound type_safety erasure Cert.check_sound Fn.obs_sound wp_safe"
+theorems="verified_sound verified_total type_safety erasure Cert.check_sound Fn.obs_sound wp_safe"
 { echo 'import Troth'; for t in $theorems; do echo "#print axioms Troth.$t"; done; } > "$tmp/Audit.lean"
 lake env lean "$tmp/Audit.lean" | tee "$tmp/out"
 [ "$(grep -c 'depends on axioms\|does not depend' "$tmp/out")" -eq "$(echo $theorems | wc -w)" ] || { echo "audit: a theorem is missing" >&2; exit 1; }

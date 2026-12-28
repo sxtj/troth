@@ -30,9 +30,9 @@ term  ::= I | (var N) | (bvar N) | (OP term term) | (len term) | (sel term term)
 form  ::= true | false | (CMP term term) | (aeq term term) | (hasty term ty)
         | (not form) | (and form form) | (or form form) | (imp form form) | (all term term form)
 stmt  ::= (skip) | (assign N N aexp) | (assignb N N bexp) | (store N N aexp aexp)
-        | (seq stmt stmt) | (ite N bexp stmt stmt) | (while N bexp form stmt)
+        | (seq stmt stmt) | (ite N bexp stmt stmt) | (while N bexp form (dec term)? stmt)
         | (assert N bexp) | (prove N form) | (call N (N*) N (aexp*)) | (ret N (aexp*))
-fn    ::= (fn NAME (params (N ty)*) (locals (N ty)*) (rets (N ty)*) (req form) (ens form) stmt)
+fn    ::= (fn NAME (params (N ty)*) (locals (N ty)*) (rets (N ty)*) (req form) (ens form) (dec N term)? stmt)
 prog  ::= (program fn*)
 ```
 
@@ -40,6 +40,8 @@ The first `N` of a statement is its label, which the compiler maps to a source s
 `assignb` and `store` the second `N` is the variable. In `call`, the lists are the result variables,
 the function's position in the program, and the arguments.
 
+- `(dec term)` in a loop is a measure, which every iteration must decrease. `(dec N term)` in a function is
+  its rank `N` and its measure, which may mention parameters. It claims that the function always returns.
 - A `bool` is a variable of type `(int 0 1)`; as a condition, `(var x)` means `x ≠ 0`.
 - `(all lo hi p)` means `∀ k, lo ≤ k < hi → p`. Inside `p`, `k` is `(bvar 0)`, and enclosing
   quantifiers are `(bvar 1)`, and so on. `lo` and `hi` are outside the binder.
@@ -59,7 +61,8 @@ the function's position in the program, and the arguments.
 - `store` needs an array variable and an element that fits. `call` and `ret` must match in number
   and types; the variables that receive results are distinct.
 - `req` mentions only parameters. `ens` mentions only parameters and `rets`. Formulas in the body
-  mention only `params` and `locals`. Quantifier indices are in scope.
+  mention only `params` and `locals`. Quantifier indices are in scope. Measures follow the same rules:
+  a loop's sees the variables, a function's sees the parameters.
 
 ## Run-time faults
 
@@ -80,7 +83,7 @@ trothck run    CORE              reads runs from stdin, prints one result per li
 `vcgen` prints one `(ob FN LABEL KIND (form*) form)` per obligation: the hypotheses and the goal. The
 functions are in program order, and each one's obligations are in a fixed order. `KIND` is one of
 `overflow`, `div-zero`, `bounds`, `assert`, `prove`, `inv-entry`, `inv-step`, `precondition`,
-`postcondition`, `no-return`.
+`postcondition`, `no-return`, `decreases`, `unknown-function`.
 
 `check` reads `(certs ITEM*)`, with one `ITEM` per obligation, in the order of `vcgen`: a certificate
 or the atom `none`. It prints `(verdict FN LABEL KIND ok|missing|rejected)` for each.
@@ -106,7 +109,7 @@ hypotheses followed by `(not goal)`. Rules only append.
 | `(expand N c)` | Appends the parts of formula `N` (below). |
 | `(cases N c d)` | Formula `N` is a disjunction (below). `c` has the first part appended, `d` the second. |
 | `(split form c d)` | `c` has `form` appended, `d` has `(not form)`. |
-| `(inst N term c)` | Formula `N` is `(all lo hi p)`. Appends `(imp (and (le lo term) (lt term hi)) p[term])`. `term` has no `bvar`. |
+| `(inst N term c)` | Formula `N` is `(all lo hi p)`, where `p` never uses a bound variable as an array. Appends `(imp (and (le lo term) (lt term hi)) p[term])`. `term` has no `bvar`. |
 | `(skolem N c)` | Formula `N` is `(not (all lo hi p))`. Appends `(le lo y)`, `(lt y hi)` and `(not p[y])`, where `y` is `(var k)` and `k` is the least number above every variable in the context (0 if none). |
 | `(elem N term c)` | Formula `N` is `(hasty a (arr lo hi))`. Appends `(imp (and (le 0 term) (lt term (len a))) (and (le lo (sel a term)) (le (sel a term) hi)))`. |
 | `(lem lemma c)` | Appends the lemma's statement. |
@@ -164,5 +167,12 @@ Lemma arguments may contain any terms.
 
 The hypotheses start with `(hasty (var i) ty)` for each parameter, then `req`. The checker walks the
 body, keeping for each program variable a term for its current value, and creates new logical variables
-where a value becomes unknown: at a loop for each variable that its body assigns, and for the results
-of a call. A branch splits the walk, and the code after an `if` is walked once per branch.
+where a value becomes unknown: at a loop for each variable that its body assigns, for the results of a
+call, and for the value of a condition that is assigned to a variable. A branch splits the walk, and the code
+after an `if` is walked once per branch. Every top-level conjunct of a contract clause, invariant or `prove`
+is an obligation of its own, and may use the earlier ones.
+
+**Termination** (`decreases`). In a loop with a measure `t`, an iteration must start with `0 ≤ t` and end with a
+smaller `t`. If the function has a `dec`, every loop must have a measure, and every call must go to a function
+with a `dec` that has a lower rank, or the same rank, `0 ≤ m`, and `m' < m`, where `m` is the caller's measure
+on entry and `m'` is the callee's for its arguments. Ranks are chosen by the compiler and need no trust.

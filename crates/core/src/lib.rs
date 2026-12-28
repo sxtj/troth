@@ -86,7 +86,8 @@ pub enum Stmt {
     Store(Label, Var, AExp, AExp),
     Seq(Box<Stmt>, Box<Stmt>),
     Ite(Label, BExp, Box<Stmt>, Box<Stmt>),
-    While(Label, BExp, Form, Box<Stmt>),
+    /// Condition, invariant, measure, body.
+    While(Label, BExp, Form, Option<Term>, Box<Stmt>),
     Assert(Label, BExp),
     Prove(Label, Form),
     Call(Label, Vec<Var>, u32, Vec<AExp>),
@@ -101,6 +102,8 @@ pub struct Fn {
     pub rets: Vec<(Var, Ty)>,
     pub req: Form,
     pub ens: Form,
+    /// Rank and measure, if the function claims to return.
+    pub dec: Option<(u32, Term)>,
     pub body: Stmt,
 }
 

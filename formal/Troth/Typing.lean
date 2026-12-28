@@ -94,6 +94,7 @@ def Form.closed (d : Nat) : Form → Bool
 def TyEnv.has (Γ : TyEnv) (x : Var) : Bool := (Γ.get x).isSome
 
 def Form.scoped (Γ : TyEnv) (p : Form) : Bool := p.vars Γ.has && p.closed 0
+def Term.scoped (Γ : TyEnv) (t : Term) : Bool := t.vars Γ.has && t.closed 0
 
 def argsFit (Γ : TyEnv) : List AExp → List Ty → Bool
   | [], [] => true
@@ -124,7 +125,7 @@ def Stmt.ok (P : Prog) (Γ : TyEnv) (rets : List Ty) : Stmt → Bool
     | _ => false
   | .seq s t => s.ok P Γ rets && t.ok P Γ rets
   | .ite _ b s t => b.ok Γ && s.ok P Γ rets && t.ok P Γ rets
-  | .while _ b inv s => b.ok Γ && inv.scoped Γ && s.ok P Γ rets
+  | .while _ b inv dec s => b.ok Γ && inv.scoped Γ && dec.all (Term.scoped Γ) && s.ok P Γ rets
   | .assert _ b => b.ok Γ
   | .prove _ p => p.scoped Γ
   | .call _ xs f args =>
@@ -144,6 +145,7 @@ def Fn.ok (P : Prog) (f : Fn) : Bool :=
     && (names f.rets).all (fun r => !(names f.params).contains r)
     && f.locals.all (fun d => d.2.default.hasTy d.2)
     && f.req.scoped f.params && f.ens.scoped (f.params ++ f.rets)
+    && f.dec.all (fun d => d.2.scoped f.params)
     && f.body.ok P f.env (tys f.rets)
 
 def Prog.ok (P : Prog) : Bool := P.all (Fn.ok P)
@@ -475,12 +477,16 @@ structure Fn.Ok (P : Prog) (f : Fn) : Prop where
   defaults : ∀ d ∈ f.locals, d.2.default.hasTy d.2 = true
   req : f.req.scoped f.params = true
   ens : f.ens.scoped (f.params ++ f.rets) = true
+  dec : ∀ d, f.dec = some d → d.2.scoped f.params = true
   body : f.body.ok P f.env (tys f.rets) = true
 
 theorem Fn.ok_iff {P : Prog} {f : Fn} (h : f.ok P = true) : f.Ok P := by
   simp only [Fn.ok, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true', List.contains_eq_mem,
     decide_eq_false_iff_not] at h
-  exact ⟨h.1.1.1.1.1.1, h.1.1.1.1.1.2, h.1.1.1.1.2, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+  refine ⟨h.1.1.1.1.1.1.1, h.1.1.1.1.1.1.2, h.1.1.1.1.1.2, h.1.1.1.1.2, h.1.1.1.2, h.1.1.2, ?_, h.2⟩
+  intro d hd
+  have := h.1.2
+  rwa [hd] at this
 
 theorem valsFit_defaults : ∀ {Δ : TyEnv}, (∀ d ∈ Δ, d.2.default.hasTy d.2 = true) →
     valsFit (Δ.map (·.2.default)) (tys Δ) = true
@@ -592,10 +598,10 @@ theorem step_typed {P : Prog} (hP : P.ok = true) {R₀ : List Ty} {c : Config}
         · exact ⟨Γ, R, hs.2, hσ, hk⟩
         · exact ⟨Γ, R, hs.1.2, hσ, hk⟩
       · simpa only [step, hf, Config.typed] using nf
-    | «while» l b inv s =>
+    | «while» l b inv dec s =>
       have hw := hs
       simp only [Stmt.ok, Bool.and_eq_true] at hs
-      rcases BExp.eval_ok hσ b hs.1.1 with ⟨v, hv⟩ | ⟨f, hf, nf⟩
+      rcases BExp.eval_ok hσ b hs.1.1.1 with ⟨v, hv⟩ | ⟨f, hf, nf⟩
       · cases v <;> simp only [step, hv]
         · exact ⟨Γ, R, rfl, hσ, hk⟩
         · exact ⟨Γ, R, hs.2, hσ, hw, hk⟩

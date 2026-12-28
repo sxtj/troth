@@ -173,7 +173,10 @@ impl Display for Stmt {
             Stmt::Store(l, a, i, e) => write!(f, "(store {l} {a} {i} {e})"),
             Stmt::Seq(s, t) => write!(f, "(seq {s}\n{t})"),
             Stmt::Ite(l, b, s, t) => write!(f, "(ite {l} {b}\n{s}\n{t})"),
-            Stmt::While(l, b, inv, s) => write!(f, "(while {l} {b}\n{inv}\n{s})"),
+            Stmt::While(l, b, inv, None, s) => write!(f, "(while {l} {b}\n{inv}\n{s})"),
+            Stmt::While(l, b, inv, Some(t), s) => {
+                write!(f, "(while {l} {b}\n{inv}\n(dec {t})\n{s})")
+            }
             Stmt::Assert(l, b) => write!(f, "(assert {l} {b})"),
             Stmt::Prove(l, p) => write!(f, "(prove {l} {p})"),
             Stmt::Call(l, xs, func, args) => write!(f, "(call {l} ({}) {func} ({}))", join(xs), join(args)),
@@ -190,13 +193,14 @@ impl Display for Fn {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         write!(
             f,
-            "(fn {}\n(params {})\n(locals {})\n(rets {})\n(req {})\n(ens {})\n{})",
+            "(fn {}\n(params {})\n(locals {})\n(rets {})\n(req {})\n(ens {})\n{}{})",
             self.name,
             typed(&self.params),
             typed(&self.locals),
             typed(&self.rets),
             self.req,
             self.ens,
+            self.dec.as_ref().map_or(String::new(), |(rank, t)| format!("(dec {rank} {t})\n")),
             self.body
         )
     }

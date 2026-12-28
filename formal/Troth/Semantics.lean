@@ -198,9 +198,9 @@ def step (P : Prog) : Config → Config
       | .ok true => .run s k σ
       | .ok false => .run t k σ
       | .error f => .fault f
-    | .while l b inv body =>
+    | .while l b inv dec body =>
       match b.eval σ with
-      | .ok true => .run body (.seq (.while l b inv body) k) σ
+      | .ok true => .run body (.seq (.while l b inv dec body) k) σ
       | .ok false => .run .skip k σ
       | .error f => .fault f
     | .assert _ b =>

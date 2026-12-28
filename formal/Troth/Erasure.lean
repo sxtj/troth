@@ -12,12 +12,12 @@ namespace Troth
 def Stmt.erase : Stmt → Stmt
   | .seq s t => .seq s.erase t.erase
   | .ite l b s t => .ite l b s.erase t.erase
-  | .while l b _ s => .while l b (.lit true) s.erase
+  | .while l b _ _ s => .while l b (.lit true) none s.erase
   | .prove l _ => .prove l (.lit true)
   | s => s
 
 def Fn.erase (f : Fn) : Fn :=
-  { f with req := .lit true, ens := .lit true, body := f.body.erase }
+  { f with req := .lit true, ens := .lit true, dec := none, body := f.body.erase }
 
 def Prog.erase (P : Prog) : Prog := P.map Fn.erase
 
@@ -56,7 +56,7 @@ theorem step_erase (P : Prog) (c : Config) : step P.erase c.erase = (step P c).e
           · rfl
     | seq s t => rfl
     | ite l b s t => simp only [Config.erase, Stmt.erase, step]; split <;> rfl
-    | «while» l b inv s => simp only [Config.erase, Stmt.erase, step]; split <;> rfl
+    | «while» l b inv dec s => simp only [Config.erase, Stmt.erase, step]; split <;> rfl
     | assert l b => simp only [Config.erase, Stmt.erase, step]; split <;> rfl
     | prove l p => rfl
     | call l xs f args =>
