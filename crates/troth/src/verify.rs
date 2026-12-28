@@ -3,7 +3,7 @@
 use crate::checker::{Checker, Verdict};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
-use troth_core::{Cert, Ob, Prog, Stmt};
+use troth_core::{Cert, Form, Ob, Prog, Stmt, Term};
 use troth_prover::{Limits, Outcome, Reason};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,6 +29,8 @@ pub struct Report {
     /// The checker's decision about the whole program, which is what its theorem is about.
     pub accepted: bool,
     pub certs: Vec<Option<Cert>>,
+    /// One per function: `requires` can't be satisfied, so its contract says nothing.
+    pub vacuous: Vec<bool>,
 }
 
 pub fn prove(core: &Prog, checker: &Checker, limits: &Limits) -> Result<Report, String> {
@@ -54,7 +56,18 @@ pub fn prove(core: &Prog, checker: &Checker, limits: &Limits) -> Result<Report, 
         .zip(reasons)
         .map(|((ob, verdict), reason)| Checked { ob, verdict, reason })
         .collect();
-    Ok(Report { obs, status, accepted, certs })
+    let vacuous = search(&core.iter().map(contradiction).collect::<Vec<_>>(), limits)
+        .iter()
+        .map(|o| matches!(o, Outcome::Proved(_)))
+        .collect();
+    Ok(Report { obs, status, accepted, certs, vacuous })
+}
+
+/// Holds if no arguments satisfy `requires`. Only for a warning, so the checker doesn't see it.
+fn contradiction(f: &troth_core::Fn) -> Ob {
+    let types = f.params.iter().map(|(x, t)| Form::HasTy(Term::Var(*x), t.clone()));
+    let hyps = types.chain([f.req.clone()]).collect();
+    Ob { func: 0, label: 0, kind: "vacuous".into(), hyps, goal: Form::Lit(false) }
 }
 
 /// Results are in the order of `obs`, whatever order the threads finish in.

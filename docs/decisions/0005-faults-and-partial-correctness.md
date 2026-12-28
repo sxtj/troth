@@ -10,5 +10,5 @@ an accepted certificate for that check.
 
 **Consequences.** `requires` isn't checked at run time by `troth run`'s semantics, but every operation that
 depends on it is still checked. Stack and heap exhaustion are outside the semantics, and `KNOWN_LIMITATIONS.md`
-has to say so. Verification covers partial correctness until termination is proved separately, and tools
-print "partial" with every verdict.
+has to say so. A proof without measures covers partial correctness only. Loops and recursive functions with
+`decreases` clauses are also proved to terminate, and tools print `total` or `partial` for each function.

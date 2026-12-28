@@ -1,0 +1,47 @@
+# Threat model
+
+What could make `troth prove` say "verified" about a program that breaks its contract, and what stands in the way.
+
+## Who we defend against
+
+- **A wrong or malicious proof producer.** People, search code or language models may write programs,
+  invariants, hints and certificates. None of them can make `trothck` accept a false obligation, as long as the
+  trusted parts below are right.
+- **A mistaken author**, whose contract is weaker than intended. We can only help: see "Specifications".
+
+We don't defend against someone who can replace the `trothck` binary, the Lean toolchain or the compiler.
+
+## Paths to a wrong verdict
+
+| Path | Defence | Left over |
+|---|---|---|
+| The certificate is wrong | `Cert.check_sound` | Lean's kernel, compiler and runtime |
+| The obligation is wrong, or doesn't match the program | Computed in the checker; `Fn.obs_sound` | same |
+| The core semantics isn't what we mean | It runs, and is compared with a second interpreter | Both may share a misunderstanding |
+| Lowering changes the meaning of the source | Differential tests on generated programs | **Not proved** |
+| The text of the core program is printed or read wrongly | Round-trip and differential tests | **Not proved** |
+| The tool misreports the checker's answer | Exit codes other than 0 and 1 are errors; verdicts must match the exit code | Tested only |
+| `trothck` is missing or crashes | `prove` fails with an error and never falls back | |
+| An old proof is used for a new program | There is no proof cache. Every run checks again | Slower |
+| The processor, OS or compiler is wrong | None | Assumed |
+
+## Specifications
+
+A proof is only as good as the contract. The tools point out some common traps, and none of this is a proof:
+
+- a `requires` that nothing satisfies is reported as vacuous;
+- `prove` runs functions on sample inputs and reports how many satisfied `requires`;
+- a bare `mut` parameter in `ensures` is an error, because it could mean two things;
+- `a[i]` out of bounds in a specification is 0, not an error, so a missing guard can hide a mistake.
+
+Mutation tests check that our own example contracts reject broken implementations.
+
+## Denial of service
+
+A program or certificate can make the search or the checker slow, or exhaust its stack. That must end as "not
+verified". The search counts steps and has a depth limit.
+
+## Untrusted source
+
+`troth run` interprets the program. The language has no file, network or foreign calls, so a program can use
+only time and memory.

@@ -1,0 +1,113 @@
+//! Runs functions on sample inputs in the Lean semantics. It finds real counterexamples for functions that
+//! can't be proved, and checks that a contract isn't empty: some input must satisfy `requires`.
+
+use crate::checker::{Checker, Outcome, Run};
+use troth_core::{Int, Prog, Ty};
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Samples {
+    pub ran: usize,
+    /// How many inputs satisfied `requires`.
+    pub admitted: usize,
+    /// How many admitted runs were still going when the fuel ran out.
+    pub unfinished: usize,
+    /// The first admitted input that faulted or broke `ensures`.
+    pub counterexample: Option<(Vec<Value>, Outcome)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Value {
+    Int(Int),
+    Arr(Vec<Int>),
+}
+
+impl std::fmt::Display for Value {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Value::Int(n) => write!(f, "{n}"),
+            Value::Arr(xs) => {
+                write!(f, "(arr")?;
+                xs.iter().try_for_each(|x| write!(f, " {x}"))?;
+                write!(f, ")")
+            }
+        }
+    }
+}
+
+/// `count` inputs for every function, the same ones each time.
+pub fn sample(core: &Prog, checker: &Checker, count: usize, fuel: u64) -> Result<Vec<Samples>, String> {
+    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    let inputs: Vec<(usize, Vec<Value>)> = (0..core.len())
+        .flat_map(|f| std::iter::repeat_n(f, count))
+        .map(|f| (f, rng.args(core[f].params.iter().map(|p| &p.1))))
+        .collect();
+    let calls: Vec<(usize, String)> = inputs
+        .iter()
+        .map(|(f, args)| (*f, args.iter().map(Value::to_string).collect::<Vec<_>>().join(" ")))
+        .collect();
+    let mut out = vec![Samples::default(); core.len()];
+    for ((f, args), run) in inputs.into_iter().zip(checker.run(core, &calls, fuel)?) {
+        let Run { req, outcome } = run.ok_or("a sample input doesn't have the parameters' types")?;
+        let s = &mut out[f];
+        s.ran += 1;
+        if !req {
+            continue;
+        }
+        s.admitted += 1;
+        match outcome {
+            Outcome::Done(_, true) => {}
+            Outcome::Fuel => s.unfinished += 1,
+            bad => _ = s.counterexample.get_or_insert((args, bad)),
+        }
+    }
+    Ok(out)
+}
+
+/// xorshift64.
+struct Rng(u64);
+
+impl Rng {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 16) as usize % n
+    }
+
+    /// Mostly small numbers and limits, and often a number that relates to an earlier argument.
+    fn args<'a>(&mut self, types: impl Iterator<Item = &'a Ty>) -> Vec<Value> {
+        let mut seen: Vec<Int> = vec![];
+        let mut out = vec![];
+        for ty in types {
+            match *ty {
+                Ty::Int(lo, hi) => {
+                    let n = self.int(lo, hi, &seen);
+                    seen.push(n);
+                    out.push(Value::Int(n));
+                }
+                Ty::Arr(lo, hi) => {
+                    let len = self.below(6);
+                    let mut xs: Vec<Int> = (0..len).map(|_| self.int(lo, hi, &seen)).collect();
+                    if self.below(2) == 0 {
+                        xs.sort();
+                    }
+                    seen.push(len as Int);
+                    seen.extend(&xs);
+                    out.push(Value::Arr(xs));
+                }
+            }
+        }
+        out
+    }
+
+    fn int(&mut self, lo: Int, hi: Int, seen: &[Int]) -> Int {
+        let n = match self.below(16) {
+            0 => lo,
+            1 => hi,
+            2 => hi / 2 + self.below(3) as Int,
+            3..=7 if !seen.is_empty() => seen[self.below(seen.len())] + self.below(3) as Int - 1,
+            _ => self.below(9) as Int - 3,
+        };
+        n.clamp(lo, hi)
+    }
+}
