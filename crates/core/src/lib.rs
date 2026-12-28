@@ -84,6 +84,8 @@ pub enum Stmt {
     Assign(Label, Var, AExp),
     AssignB(Label, Var, BExp),
     Store(Label, Var, AExp, AExp),
+    /// The variable becomes a new array: element, then length.
+    Fill(Label, Var, AExp, AExp),
     Seq(Box<Stmt>, Box<Stmt>),
     Ite(Label, BExp, Box<Stmt>, Box<Stmt>),
     /// Condition, invariant, measure, body.
@@ -117,6 +119,8 @@ pub struct Ob {
     pub kind: String,
     pub hyps: Vec<Form>,
     pub goal: Form,
+    /// `(x, n)` if program variable `x` now has the value of logical variable `n`. Only for messages.
+    pub vars: Vec<(Var, Var)>,
 }
 
 /// A valid formula that a certificate may add to the context. See CORE.md for the statements.
@@ -128,6 +132,10 @@ pub enum Lemma {
     CongArr(Term, Term, Term),
     MulMono(Term, Term, Term),
     AEqRefl(Term),
+    DivVar(Term, Term),
+    SelOut(Term, Term),
+    AEqTrans(Term, Term, Term),
+    AEqExt(Term, Term),
 }
 
 /// A refutation of a context, which starts as `hyps ++ [not goal]`. Indices refer to positions in

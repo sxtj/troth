@@ -45,6 +45,11 @@ theorem step_erase (P : Prog) (c : Config) : step P.erase c.erase = (step P c).e
     | skip => cases k <;> rfl
     | assign l x e => simp only [Config.erase, Stmt.erase, step]; split <;> rfl
     | assignB l x b => simp only [Config.erase, Stmt.erase, step]; split <;> rfl
+    | fill l a e i =>
+      simp only [Config.erase, Stmt.erase, step]
+      split
+      · rfl
+      · split <;> rfl
     | store l a i e =>
       simp only [Config.erase, Stmt.erase, step]
       split

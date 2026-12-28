@@ -13,7 +13,7 @@ namespace Troth
 
 /-- Variables that a statement can assign. -/
 def Stmt.mods : Stmt → List Var
-  | .assign _ x _ | .assignB _ x _ | .store _ x _ _ => [x]
+  | .assign _ x _ | .assignB _ x _ | .store _ x _ _ | .fill _ x _ _ => [x]
   | .seq s t | .ite _ _ s t => s.mods ++ t.mods
   | .while _ _ _ _ s => s.mods
   | .call _ xs _ _ => xs
@@ -51,6 +51,9 @@ def wp (P : Prog) (Γ : TyEnv) (C : Claim) : Stmt → (List Val → Prop) → (S
   | .store _ a i e, _, Q, σ =>
     ∃ n v xs, i.eval σ = .ok (.int n) ∧ e.eval σ = .ok (.int v) ∧ σ.get a = .arr xs ∧
       inBounds xs n = true ∧ Q (σ.set a (.arr (setI xs n v)))
+  | .fill _ a e i, _, Q, σ =>
+    ∃ v n, e.eval σ = .ok (.int v) ∧ i.eval σ = .ok (.int n) ∧
+      Q (σ.set a (.arr (List.replicate n.toNat v)))
   | .seq s t, R, Q, σ => wp P Γ C s R (wp P Γ C t R Q) σ
   | .ite _ b s t, R, Q, σ =>
     ∃ v, b.eval σ = .ok v ∧ (v = true → wp P Γ C s R Q σ) ∧ (v = false → wp P Γ C t R Q σ)
@@ -73,6 +76,8 @@ theorem wp_mono {P : Prog} {Γ : TyEnv} {C : Claim} {R : List Val → Prop} :
   | skip => intro Q Q' σ h hw; exact h _ hw
   | assign l x e => intro Q Q' σ h ⟨v, hv, hq⟩; exact ⟨v, hv, h _ hq⟩
   | assignB l x b => intro Q Q' σ h ⟨v, hv, hq⟩; exact ⟨v, hv, h _ hq⟩
+  | fill l a e i =>
+    intro Q Q' σ h ⟨v, n, h1, h2, hq⟩; exact ⟨v, n, h1, h2, h _ hq⟩
   | store l a i e =>
     intro Q Q' σ h ⟨n, v, xs, h1, h2, h3, h4, hq⟩; exact ⟨n, v, xs, h1, h2, h3, h4, h _ hq⟩
   | seq s t ihs iht => intro Q Q' σ h hw; exact ihs (fun _ => iht h) hw
@@ -125,6 +130,24 @@ theorem wp_frame {P : Prog} {Γ : TyEnv} {C : Claim} {T : List Ty} {R : List Val
     have h1 := hs.2
     rw [hu] at h1
     exact Ty.sub_sound h1 (by cases v <;> simp [Val.hasTy, inRange])
+  | fill l a e i =>
+    intro Q σ hs hσ ⟨v, n, h1, h2, hq⟩
+    refine ⟨v, n, h1, h2, hq, ?_, agree_set (by simp [Stmt.mods])⟩
+    simp only [Stmt.ok] at hs
+    split at hs
+    · next lo hi ha =>
+      simp only [Bool.and_eq_true] at hs
+      refine Store.wt_set hσ (fun u hu => ?_)
+      rw [ha] at hu
+      cases hu
+      rcases AExp.eval_fits hσ hs.1 with ⟨v', hv', tv⟩ | ⟨f, hf, _⟩
+      · rcases AExp.eval_fits hσ hs.2 with ⟨n', hn', tn⟩ | ⟨f, hf, _⟩
+        · rw [h1] at hv'; cases hv'
+          rw [h2] at hn'; cases hn'
+          exact replicate_hasTy tn tv
+        · rw [h2] at hf; cases hf
+      · rw [h1] at hf; cases hf
+    · simp at hs
   | store l a i e =>
     intro Q σ hs hσ ⟨n, v, xs, h1, h2, h3, h4, hq⟩
     refine ⟨n, v, xs, h1, h2, h3, h4, hq, ?_, agree_set (by simp [Stmt.mods])⟩
@@ -233,6 +256,10 @@ theorem step_safe {P : Prog} (hP : P.ok = true) (hV : ∀ f ∈ P, f.verified P)
     | assignB l x b =>
       obtain ⟨v, hv, hq, ht, _⟩ := hf
       simp only [step, hv]
+      exact ⟨Γ, C, T, R, Q, rfl, ht, hq, hk⟩
+    | fill l a e i =>
+      obtain ⟨v, n, h1, h2, hq, ht, _⟩ := hf
+      simp only [step, h1, h2, Res.int]
       exact ⟨Γ, C, T, R, Q, rfl, ht, hq, hk⟩
     | store l a i e =>
       obtain ⟨n, v, xs, h1, h2, h3, h4, hq, ht, _⟩ := hf

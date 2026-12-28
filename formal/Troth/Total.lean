@@ -62,6 +62,9 @@ theorem wp_finishes {P : Prog} {r : Nat} {m : Int}
   | assignB l x b =>
     intro Q σ _ _ ⟨v, hv, hq⟩ k
     exact .step (by simp only [Troth.step, hv]) (.skip hq)
+  | fill l a e i =>
+    intro Q σ _ _ ⟨v, n, h1, h2, hq⟩ k
+    exact .step (by simp only [Troth.step, h1, h2, Res.int]) (.skip hq)
   | store l a i e =>
     intro Q σ _ _ ⟨n, v, xs, h1, h2, h3, h4, hq⟩ k
     exact .step (by simp only [Troth.step, h1, h2, h3, h4, Res.int, ite_true]) (.skip hq)

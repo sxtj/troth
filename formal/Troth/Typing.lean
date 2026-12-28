@@ -123,6 +123,10 @@ def Stmt.ok (P : Prog) (Γ : TyEnv) (rets : List Ty) : Stmt → Bool
     match Γ.get a with
     | some (.arr lo hi) => i.isInt Γ && e.fits Γ (.int lo hi)
     | _ => false
+  | .fill _ a e n =>
+    match Γ.get a with
+    | some (.arr lo hi) => e.fits Γ (.int lo hi) && n.fits Γ (.int 0 maxLen)
+    | _ => false
   | .seq s t => s.ok P Γ rets && t.ok P Γ rets
   | .ite _ b s t => b.ok Γ && s.ok P Γ rets && t.ok P Γ rets
   | .while _ b inv dec s => b.ok Γ && inv.scoped Γ && dec.all (Term.scoped Γ) && s.ok P Γ rets
@@ -209,6 +213,12 @@ theorem getI_range {xs : List Int} {lo hi i : Int} (h : xs.all (inRange lo hi) =
   simp only [getI, h1, ite_false, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem h2,
     Option.getD_some]
   exact List.all_eq_true.mp h _ (List.getElem_mem h2)
+
+theorem replicate_hasTy {n v lo hi : Int} (hn : inRange 0 maxLen n = true)
+    (hv : inRange lo hi v = true) : (Val.arr (List.replicate n.toNat v)).hasTy (.arr lo hi) = true := by
+  simp only [inRange, Bool.and_eq_true, decide_eq_true_eq] at hn
+  simp only [Val.hasTy, List.length_replicate, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true]
+  exact ⟨by omega, fun x hx => by rw [List.eq_of_mem_replicate hx]; exact hv⟩
 
 theorem setI_length (xs : List Int) (i v : Int) : (setI xs i v).length = xs.length := by
   unfold setI; split <;> simp
@@ -568,6 +578,25 @@ theorem step_typed {P : Prog} (hP : P.ok = true) {R₀ : List Ty} {c : Config}
         rw [hu] at h1
         exact Ty.sub_sound h1 (by cases v <;> simp [Val.hasTy, inRange])
       · simpa only [step, hf, Config.typed] using nf
+    | fill l a e i =>
+      simp only [Stmt.ok] at hs
+      split at hs
+      · next lo hi ha =>
+        simp only [Bool.and_eq_true] at hs
+        rcases AExp.eval_fits hσ hs.1 with ⟨v, hv, tv⟩ | ⟨f, hf, nf⟩
+        · rcases AExp.eval_fits hσ hs.2 with ⟨w, hw, tw⟩ | ⟨f, hf, nf⟩
+          · obtain ⟨m, rfl, hm⟩ := Val.int_of_hasTy tv
+            obtain ⟨n, rfl, hn⟩ := Val.int_of_hasTy tw
+            simp only [step, hv, hw, Res.int]
+            refine ⟨Γ, R, rfl, Store.wt_set hσ ?_, hk⟩
+            intro u hu
+            rw [ha] at hu
+            cases hu
+            exact replicate_hasTy hn hm
+          · obtain ⟨m, rfl, hm⟩ := Val.int_of_hasTy tv
+            simp only [step, hv, hf, Res.int]; simpa [Config.typed] using nf
+        · simp only [step, hf, Res.int]; simpa [Config.typed] using nf
+      · simp at hs
     | store l a i e =>
       simp only [Stmt.ok] at hs
       split at hs

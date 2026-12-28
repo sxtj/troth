@@ -171,6 +171,7 @@ impl Display for Stmt {
             Stmt::Assign(l, x, e) => write!(f, "(assign {l} {x} {e})"),
             Stmt::AssignB(l, x, b) => write!(f, "(assignb {l} {x} {b})"),
             Stmt::Store(l, a, i, e) => write!(f, "(store {l} {a} {i} {e})"),
+            Stmt::Fill(l, a, e, n) => write!(f, "(fill {l} {a} {e} {n})"),
             Stmt::Seq(s, t) => write!(f, "(seq {s}\n{t})"),
             Stmt::Ite(l, b, s, t) => write!(f, "(ite {l} {b}\n{s}\n{t})"),
             Stmt::While(l, b, inv, None, s) => write!(f, "(while {l} {b}\n{inv}\n{s})"),
@@ -215,6 +216,10 @@ impl Display for Lemma {
             Lemma::CongArr(a, b, i) => write!(f, "(congarr {a} {b} {i})"),
             Lemma::MulMono(a, b, c) => write!(f, "(mulmono {a} {b} {c})"),
             Lemma::AEqRefl(a) => write!(f, "(aeqrefl {a})"),
+            Lemma::DivVar(a, d) => write!(f, "(divvar {a} {d})"),
+            Lemma::SelOut(a, i) => write!(f, "(selout {a} {i})"),
+            Lemma::AEqTrans(a, b, c) => write!(f, "(aeqtrans {a} {b} {c})"),
+            Lemma::AEqExt(a, b) => write!(f, "(aeqext {a} {b})"),
         }
     }
 }
@@ -299,16 +304,24 @@ impl Form {
     }
 }
 
+fn pair(s: &Sexpr) -> Read<(Var, Var)> {
+    match s.list()? {
+        [x, n] => Ok((x.num()?, n.num()?)),
+        _ => Err(format!("bad pair {s}")),
+    }
+}
+
 impl Ob {
-    /// Reads `(ob FN LABEL KIND (HYPS..) GOAL)`.
+    /// Reads `(ob FN LABEL KIND (HYPS..) GOAL (VARS..))`.
     pub fn read(s: &Sexpr) -> Read<Ob> {
         match s.node()? {
-            ("ob", [func, label, kind, hyps, goal]) => Ok(Ob {
+            ("ob", [func, label, kind, hyps, goal, vars]) => Ok(Ob {
                 func: func.num()?,
                 label: label.num()?,
                 kind: kind.atom()?.into(),
                 hyps: hyps.list()?.iter().map(Form::read).collect::<Read<_>>()?,
                 goal: Form::read(goal)?,
+                vars: vars.list()?.iter().map(pair).collect::<Read<_>>()?,
             }),
             _ => Err(format!("bad obligation {s}")),
         }
@@ -323,11 +336,12 @@ mod tests {
     fn obligations_round_trip() {
         let hyp = "(all 0 (len (var 1)) (le (sel (var 1) (bvar 0)) (add (var 2) -5)))";
         let text = format!(
-            "(ob 0 7 bounds ({hyp} (hasty (var 1) (arr 0 255))) (not (aeq (var 1) (upd (var 1) 0 1))))"
+            "(ob 0 7 bounds ({hyp} (hasty (var 1) (arr 0 255))) (not (aeq (var 1) (upd (var 1) 0 1))) ((1 9)))"
         );
         let ob = Ob::read(&parse(&text).unwrap()[0]).unwrap();
         assert_eq!(ob.hyps[0].to_string(), hyp);
         assert_eq!((ob.label, ob.kind.as_str(), ob.hyps.len()), (7, "bounds", 2));
+        assert_eq!(ob.vars, [(1, 9)]);
         assert_eq!(ob.goal.to_string(), "(not (aeq (var 1) (upd (var 1) 0 1)))");
         assert!(parse("(a").is_err() && parse("a)").is_err());
     }

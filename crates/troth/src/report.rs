@@ -7,7 +7,7 @@ use crate::sample::{Samples, Value};
 use crate::sha256;
 use crate::verify::{Checked, Report, Status};
 use std::path::Path;
-use troth_core::{Cmp, Form, Ob, Op, Term, Ty, sexpr};
+use troth_core::{Cmp, Form, Ob, Op, Term, Ty, Var, sexpr};
 use troth_prover::Reason;
 
 pub struct Proof<'a> {
@@ -73,7 +73,7 @@ impl Proof<'_> {
         let message = format!("{message} ({})", reason(c));
         let span = self.compiled.spans[c.ob.label as usize];
         let mut out = render(self.file, self.src, &Diag { code, message, span });
-        let show = Show { names: &self.compiled.names[c.ob.func as usize] };
+        let show = Show { names: &self.compiled.names[c.ob.func as usize], now: &c.ob.vars };
         out += &format!("    to prove: {}\n", show.form(&c.ob.goal, 0));
         let hidden = c.ob.hyps.len().saturating_sub(SHOWN);
         if hidden > 0 {
@@ -134,7 +134,7 @@ impl Proof<'_> {
             c.verdict == Verdict::Ok
         );
         if c.verdict != Verdict::Ok {
-            let show = Show { names: &self.compiled.names[c.ob.func as usize] };
+            let show = Show { names: &self.compiled.names[c.ob.func as usize], now: &c.ob.vars };
             let hyps = array(c.ob.hyps.iter().map(|h| quote(&show.form(h, 0))));
             out += &format!(
                 ",\"reason\":{},\"goal\":{},\"hypotheses\":{hyps}",
@@ -262,6 +262,7 @@ pub fn outcome_text(o: &Outcome) -> String {
         Outcome::Done(results, false) => format!("returns {results}, which breaks `ensures`"),
         Outcome::Fault(name) => format!("fault: {name}"),
         Outcome::Fuel => "doesn't finish within the limit".into(),
+        Outcome::Limit => "needs too much memory to run".into(),
     }
 }
 
@@ -276,9 +277,12 @@ pub fn value(v: &Value, ty: &Ty) -> String {
     }
 }
 
-/// Prints logic in source notation. `?7` is an unknown value, such as a variable after some iterations.
+/// Prints logic in source notation. `?7` is a value that no variable has any more, such as a variable's value
+/// before the last assignment.
 struct Show<'a> {
     names: &'a [String],
+    /// Program variables, and the logical variables with their current values.
+    now: &'a [(Var, Var)],
 }
 
 impl Show<'_> {
@@ -292,7 +296,10 @@ impl Show<'_> {
         let operand = |t: &Term| if matches!(t, Term::Bin(..)) { format!("({})", go(t)) } else { go(t) };
         match t {
             Term::Lit(n) => n.to_string(),
-            Term::Var(x) => self.names.get(*x as usize).cloned().unwrap_or(format!("?{x}")),
+            Term::Var(x) => {
+                let current = self.now.iter().find(|(_, n)| n == x).map_or(x, |(y, _)| y);
+                self.names.get(*current as usize).cloned().unwrap_or(format!("?{x}"))
+            }
             Term::BVar(n) => depth.checked_sub(n + 1).map_or("?".into(), |level| self.bound(level)),
             Term::Bin(op, a, b) => {
                 let op = match op {

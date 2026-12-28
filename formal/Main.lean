@@ -143,6 +143,8 @@ partial def readStmt : Sexpr → Read Stmt
   | .list [.atom "assignb", l, x, b] => return .assignB (← nat l) (← nat x) (← readBExp b)
   | .list [.atom "store", l, a, i, e] =>
     return .store (← nat l) (← nat a) (← readAExp i) (← readAExp e)
+  | .list [.atom "fill", l, a, e, n] =>
+    return .fill (← nat l) (← nat a) (← readAExp e) (← readAExp n)
   | .list [.atom "seq", s, t] => return .seq (← readStmt s) (← readStmt t)
   | .list [.atom "ite", l, b, s, t] =>
     return .ite (← nat l) (← readBExp b) (← readStmt s) (← readStmt t)
@@ -190,6 +192,10 @@ def readLemma : Sexpr → Read Lemma
   | .list [.atom "congarr", a, b, i] => return .congArr (← readTerm a) (← readTerm b) (← readTerm i)
   | .list [.atom "mulmono", a, b, c] => return .mulMono (← readTerm a) (← readTerm b) (← readTerm c)
   | .list [.atom "aeqrefl", a] => return .aeqRefl (← readTerm a)
+  | .list [.atom "divvar", a, d] => return .divVar (← readTerm a) (← readTerm d)
+  | .list [.atom "selout", a, i] => return .selOut (← readTerm a) (← readTerm i)
+  | .list [.atom "aeqtrans", a, b, c] => return .aeqTrans (← readTerm a) (← readTerm b) (← readTerm c)
+  | .list [.atom "aeqext", a, b] => return .aeqExt (← readTerm a) (← readTerm b)
   | s => bad "lemma" s
 
 partial def readCert : Sexpr → Read Cert
@@ -269,10 +275,33 @@ def numbered (P : Prog) : List (Nat × Ob) :=
 
 /-! ## Running -/
 
-partial def drive (P : Prog) (fuel : Nat) (c : Config) : Config :=
-  match c with
-  | .run .. => if fuel = 0 then c else drive P (fuel - min fuel 1000) (runN P (min fuel 1000) c)
-  | _ => c
+/-- Runs give up on arrays and quantifier ranges that are larger than this, instead of using all memory
+or running forever. Only `run` does this. Verdicts don't depend on it. -/
+def sizeLimit : Int := 100000
+
+/-- `Form.eval`, or `none` if a quantifier ranges over too much. -/
+def Troth.Form.tryEval (α : Var → Val) : Form → List Int → Option Bool
+  | .not p, ρ => (p.tryEval α ρ).map (!·)
+  | .and p q, ρ => do if ← p.tryEval α ρ then q.tryEval α ρ else pure false
+  | .or p q, ρ => do if ← p.tryEval α ρ then pure true else q.tryEval α ρ
+  | .imp p q, ρ => do if ← p.tryEval α ρ then q.tryEval α ρ else pure true
+  | .all lo hi p, ρ =>
+    let l := (lo.eval α ρ).toInt
+    let n := (hi.eval α ρ).toInt - l
+    if n > sizeLimit then none
+    else (List.range n.toNat).allM fun (i : Nat) => p.tryEval α ((l + i) :: ρ)
+  | p, ρ => some (p.eval α ρ)
+
+/-- Steps until the run ends or the fuel is used up. `none` if an array would be too large. -/
+partial def drive (P : Prog) (fuel : Nat) (c : Config) : Option Config :=
+  match fuel, c with
+  | 0, _ => some c
+  | fuel + 1, .run s _ σ =>
+    let large : Bool := match s with
+      | .fill _ _ _ n => match (n.eval σ).int with | .ok n => n > sizeLimit | .error _ => false
+      | _ => false
+    if large then none else drive P fuel (step P c)
+  | _, _ => some c
 
 def readVal : Sexpr → Read Val
   | .list (.atom "arr" :: xs) => return .arr (← xs.mapM int)
@@ -285,12 +314,13 @@ def runLine (P : Prog) (line : String) : Read String := do
     let vs ← vs.mapM readVal
     unless valsFit vs (tys fd.params) do return "(ill-typed)"
     let entry := fd.entry vs
-    let req := fd.req.eval entry.get []
+    let some req := fd.req.tryEval entry.get [] | return "(limit)"
     match drive P (← nat fuel) (fd.start vs) with
-    | .run .. => return s!"(fuel (req {req}))"
-    | .fault e => return s!"(fault {e.text} (req {req}))"
-    | .done rs =>
-      let ens := fd.ens.eval (entry.setMany (names fd.rets) rs).get []
+    | none => return "(limit)"
+    | some (.run ..) => return s!"(fuel (req {req}))"
+    | some (.fault e) => return s!"(fault {e.text} (req {req}))"
+    | some (.done rs) =>
+      let some ens := fd.ens.tryEval (entry.setMany (names fd.rets) rs).get [] | return "(limit)"
       return s!"(done ({" ".intercalate (rs.map Val.text)}) (req {req}) (ens {ens}))"
   | _ => throw "expected (run FN FUEL (VALUE*))"
 
@@ -298,6 +328,13 @@ def load (path : String) : IO Prog := do
   match readProg (← IO.FS.readFile path) with
   | .ok P => return P
   | .error e => throw (.userError e)
+
+/-- `(X N)` if the current value of program variable `X` is the logical variable `N`. -/
+def current (vars : List (Var × Term)) : List String :=
+  (dedup (vars.map (·.1))).filterMap fun x =>
+    match vars.find? (·.1 == x) with
+    | some (_, .var n) => some s!"({x} {n})"
+    | _ => none
 
 def main (args : List String) : IO UInt32 := do
   let out ← IO.getStdout
@@ -312,7 +349,7 @@ def main (args : List String) : IO UInt32 := do
       let P ← load core
       unless P.ok do throw (.userError "the program doesn't type check")
       for (i, o) in numbered P do
-        out.putStrLn s!"(ob {i} {o.lbl} {o.kind} ({" ".intercalate (o.hyps.map Form.text)}) {o.goal.text})"
+        out.putStrLn s!"(ob {i} {o.lbl} {o.kind} ({" ".intercalate (o.hyps.map Form.text)}) {o.goal.text} ({" ".intercalate (current o.vars)}))"
       return 0
     | ["check", core, certs] =>
       let P ← load core

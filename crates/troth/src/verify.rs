@@ -67,7 +67,7 @@ pub fn vacuous(core: &Prog, limits: &Limits) -> Vec<bool> {
 fn contradiction(f: &troth_core::Fn) -> Ob {
     let types = f.params.iter().map(|(x, t)| Form::HasTy(Term::Var(*x), *t));
     let hyps = types.chain([f.req.clone()]).collect();
-    Ob { func: 0, label: 0, kind: "vacuous".into(), hyps, goal: Form::Lit(false) }
+    Ob { func: 0, label: 0, kind: "vacuous".into(), hyps, goal: Form::Lit(false), vars: vec![] }
 }
 
 /// Results are in the order of `obs`, whatever order the threads finish in.

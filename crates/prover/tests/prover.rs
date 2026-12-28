@@ -3,7 +3,7 @@ use troth_core::*;
 use troth_prover::{Limits, Outcome, Reason, check, prove};
 
 fn ob(hyps: &str, goal: &str) -> Ob {
-    Ob::read(&parse(&format!("(ob 0 0 test ({hyps}) {goal})")).unwrap()[0]).unwrap()
+    Ob::read(&parse(&format!("(ob 0 0 test ({hyps}) {goal} ())")).unwrap()[0]).unwrap()
 }
 
 /// `a` is `(var 0)`, `target` 1, `lo` 2, `hi` 3.
@@ -776,7 +776,7 @@ fn perturb(cert: &mut Cert, rng: &mut Rng) {
 /// Changes one number or comparison.
 fn perturb_ob(ob: &Ob, rng: &mut Rng) -> Ob {
     let hyps: Vec<_> = ob.hyps.iter().map(|p| p.to_string()).collect();
-    let text = format!("(ob 0 0 test ({}) {})", hyps.join(" "), ob.goal);
+    let text = format!("(ob 0 0 test ({}) {} ())", hyps.join(" "), ob.goal);
     loop {
         let mut words: Vec<String> =
             text.replace('(', "( ").replace(')', " )").split(' ').map(String::from).collect();
@@ -853,7 +853,7 @@ fn hostile_input_does_not_panic() {
         let nots = (0..2 * (n / 2)).fold(goal.clone(), |p, _| Form::Not(Box::new(p)));
         let ors = (0..n).fold(goal.clone(), |p, _| Form::Or(Box::new(p), Box::new(Form::Lit(false))));
         for goal in [goal, nots, ors] {
-            let ob = Ob { func: 0, label: 0, kind: String::new(), hyps: vec![], goal };
+            let ob = Ob { func: 0, label: 0, kind: String::new(), hyps: vec![], goal, vars: vec![] };
             let outcome = prove(&ob, &Limits::default());
             match n {
                 10 => assert!(matches!(outcome, Outcome::Proved(_)), "{outcome:?}"),
@@ -948,7 +948,7 @@ fn garbage_does_not_panic() {
     for _ in 0..count {
         let hyps = (0..rng.below(5)).map(|_| garbage_form(&mut rng, 3)).collect();
         let goal = garbage_form(&mut rng, 2);
-        let ob = Ob { func: 0, label: 0, kind: String::new(), hyps, goal };
+        let ob = Ob { func: 0, label: 0, kind: String::new(), hyps, goal, vars: vec![] };
         seen[match prove(&ob, &Limits { steps: 200_000 }) {
             Outcome::Proved(mut cert) => {
                 perturb(&mut cert, &mut rng);

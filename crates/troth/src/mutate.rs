@@ -110,6 +110,7 @@ fn first_label(s: &Stmt) -> Label {
         Stmt::Assign(l, ..)
         | Stmt::AssignB(l, ..)
         | Stmt::Store(l, ..)
+        | Stmt::Fill(l, ..)
         | Stmt::Ite(l, ..)
         | Stmt::While(l, ..) => *l,
         Stmt::Assert(l, _) | Stmt::Prove(l, _) | Stmt::Call(l, ..) | Stmt::Ret(l, _) => *l,
@@ -135,6 +136,11 @@ fn stmt(s: &Stmt) -> Vec<(Label, String, Stmt)> {
             gone(*l, "store"),
             at(*l, map(aexp(i), |i| Stmt::Store(*l, *a, i, e.clone()))),
             at(*l, map(aexp(e), |e| Stmt::Store(*l, *a, i.clone(), e))),
+        ]
+        .concat(),
+        Stmt::Fill(l, a, e, n) => [
+            at(*l, map(aexp(e), |e| Stmt::Fill(*l, *a, e, n.clone()))),
+            at(*l, map(aexp(n), |n| Stmt::Fill(*l, *a, e.clone(), n))),
         ]
         .concat(),
         Stmt::Seq(a, b) => {

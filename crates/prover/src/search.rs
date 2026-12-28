@@ -1022,6 +1022,10 @@ impl Emit {
                 Lemma::CongArr(a, b, i) => Lemma::CongArr(term(&a), term(&b), term(&i)),
                 Lemma::MulMono(a, b, c) => Lemma::MulMono(term(&a), term(&b), term(&c)),
                 Lemma::AEqRefl(a) => Lemma::AEqRefl(term(&a)),
+                Lemma::DivVar(a, d) => Lemma::DivVar(term(&a), term(&d)),
+                Lemma::SelOut(a, i) => Lemma::SelOut(term(&a), term(&i)),
+                Lemma::AEqTrans(a, b, c) => Lemma::AEqTrans(term(&a), term(&b), term(&c)),
+                Lemma::AEqExt(a, b) => Lemma::AEqExt(term(&a), term(&b)),
             }),
         }
     }

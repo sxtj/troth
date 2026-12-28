@@ -10,9 +10,9 @@ function is `verified`.
 namespace Troth
 
 /-- One obligation per condition; each may assume the earlier ones. -/
-def obsOf (lbl : Nat) : List Form → Conds → List Ob
+def obsOf (lbl : Nat) (vars : List (Var × Term)) : List Form → Conds → List Ob
   | _, [] => []
-  | hyps, c :: cs => ⟨lbl, c.1, hyps, c.2⟩ :: obsOf lbl (hyps ++ [c.2]) cs
+  | hyps, c :: cs => ⟨lbl, c.1, vars, hyps, c.2⟩ :: obsOf lbl vars (hyps ++ [c.2]) cs
 
 /-- The conjuncts of a formula, so that each gets its own obligation. -/
 def Form.conjs : Form → List Form
@@ -61,12 +61,12 @@ def Stmt.walk (P : Prog) (F : Fn) (B : Nat) : Stmt → Sym → (Sym → List Ob)
   | .skip, st, k => k st
   | .assign l x e, st, k =>
     let r := e.sym st.look
-    obsOf l st.hyps r.2 ++ k ((st.assumes r.2).set x r.1)
+    obsOf l st.vars st.hyps r.2 ++ k ((st.assumes r.2).set x r.1)
   | .assignB l x b, st, k =>
     let r := b.sym st.look
     let st1 := st.assumes r.2
     let n := (st1.assume [r.1]).fresh B
-    obsOf l st.hyps r.2 ++
+    obsOf l st.vars st.hyps r.2 ++
       k ({ st1 with next := n + 1 }.assume [.hasTy (.var n) (.int 0 1),
         .imp r.1 (.cmp .eq (.var n) (.lit 1)), .imp (.not r.1) (.cmp .eq (.var n) (.lit 0))]
         |>.set x (.var n))
@@ -75,42 +75,50 @@ def Stmt.walk (P : Prog) (F : Fn) (B : Nat) : Stmt → Sym → (Sym → List Ob)
     let re := e.sym st.look
     let cs := ri.2 ++ re.2 ++
       [("bounds", .and (.cmp .le (.lit 0) ri.1) (.cmp .lt ri.1 (.len (st.look a))))]
-    obsOf l st.hyps cs ++ k ((st.assumes cs).set a (.upd (st.look a) ri.1 re.1))
+    obsOf l st.vars st.hyps cs ++ k ((st.assumes cs).set a (.upd (st.look a) ri.1 re.1))
+  | .fill l a e i, st, k =>
+    let re := e.sym st.look
+    let ri := i.sym st.look
+    let cs := re.2 ++ ri.2
+    let st1 := (st.assumes cs).havoc ([re.1, ri.1].foldr (fun t n => max t.bound n) B)
+      (withTys F.env [a])
+    obsOf l st.vars st.hyps cs ++ k (st1.assume [.cmp .eq (.len (st1.look a)) ri.1,
+      .all (.lit 0) ri.1 (.cmp .eq (.sel (st1.look a) (.bvar 0)) re.1)])
   | .seq s t, st, k => s.walk P F B st fun st => t.walk P F B st k
   | .ite l b s t, st, k =>
     let r := b.sym st.look
     let st1 := st.assumes r.2
-    obsOf l st.hyps r.2 ++ s.walk P F B (st1.assume [r.1]) k ++ t.walk P F B (st1.assume [.not r.1]) k
+    obsOf l st.vars st.hyps r.2 ++ s.walk P F B (st1.assume [r.1]) k ++ t.walk P F B (st1.assume [.not r.1]) k
   | .while l b inv dec s, st, k =>
     let st1 := st.havoc B (withTys F.env (dedup s.mods))
     let st2 := st1.assume (inv.subst st1.look).conjs
     let r := b.sym st2.look
     let st3 := st2.assumes r.2
-    let entry := obsOf l st.hyps (clauses "inv-entry" (inv.subst st.look))
+    let entry := obsOf l st.vars st.hyps (clauses "inv-entry" (inv.subst st.look))
     let step := fun (st' : Sym) => clauses "inv-step" (inv.subst st'.look)
-    entry ++ obsOf l st2.hyps r.2 ++
+    entry ++ obsOf l st2.vars st2.hyps r.2 ++
       (match dec with
       | some t =>
         let st4 := st3.assume [r.1]
         let t0 := t.subst st4.look
-        obsOf l st4.hyps [("decreases", .cmp .le (.lit 0) t0)] ++
+        obsOf l st4.vars st4.hyps [("decreases", .cmp .le (.lit 0) t0)] ++
           -- Variables created in the body must be fresh for the measure at the start.
           s.walk P F B { st4 with next := max st4.next t0.bound } fun st' =>
-            obsOf l st'.hyps (step st' ++ [("decreases", .cmp .lt (t.subst st'.look) t0)])
+            obsOf l st'.vars st'.hyps (step st' ++ [("decreases", .cmp .lt (t.subst st'.look) t0)])
       | none =>
-        (if F.dec.isSome then [⟨l, "decreases", st3.hyps, .lit false⟩] else []) ++
-          s.walk P F B (st3.assume [r.1]) fun st' => obsOf l st'.hyps (step st')) ++
+        (if F.dec.isSome then [⟨l, "decreases", st3.vars, st3.hyps, .lit false⟩] else []) ++
+          s.walk P F B (st3.assume [r.1]) fun st' => obsOf l st'.vars st'.hyps (step st')) ++
       k (st3.assume [.not r.1])
   | .assert l b, st, k =>
     let r := b.sym st.look
     let cs := r.2 ++ [("assert", r.1)]
-    obsOf l st.hyps cs ++ k (st.assumes cs)
+    obsOf l st.vars st.hyps cs ++ k (st.assumes cs)
   | .prove l p, st, k =>
     let cs := clauses "prove" (p.subst st.look)
-    obsOf l st.hyps cs ++ k (st.assumes cs)
+    obsOf l st.vars st.hyps cs ++ k (st.assumes cs)
   | .call l xs f args, st, k =>
     match P[f]? with
-    | none => [⟨l, "unknown-function", st.hyps, .lit false⟩]
+    | none => [⟨l, "unknown-function", st.vars, st.hyps, .lit false⟩]
     | some fd =>
       let r := symArgs st.look args
       let δ := bindT (names fd.params) r.1 fun _ => .lit 0
@@ -118,15 +126,15 @@ def Stmt.walk (P : Prog) (F : Fn) (B : Nat) : Stmt → Sym → (Sym → List Ob)
       -- The new variables must be fresh for the arguments too.
       let st1 := (st.assumes cs).havoc (r.1.foldr (fun t n => max t.bound n) B) (xs.zip (tys fd.rets))
       let δ' := bindT (names fd.rets) (xs.map st1.look) δ
-      obsOf l st.hyps cs ++ k (st1.assume (fd.ens.subst δ').conjs)
+      obsOf l st.vars st.hyps cs ++ k (st1.assume (fd.ens.subst δ').conjs)
   | .ret l es, st, _ =>
     let r := symArgs st.look es
-    obsOf l st.hyps (r.2 ++ clauses "postcondition" (F.ens.subst (bindT (names F.rets) r.1 .var)))
+    obsOf l st.vars st.hyps (r.2 ++ clauses "postcondition" (F.ens.subst (bindT (names F.rets) r.1 .var)))
 
 /-! ## Soundness -/
 
-theorem obsOf_sound {α : Var → Val} {l : Nat} : ∀ {cs : Conds} {hyps : List Form},
-    holdAll α hyps → allValid (obsOf l hyps cs) → condsHold α cs
+theorem obsOf_sound {α : Var → Val} {l : Nat} {vars : List (Var × Term)} : ∀ {cs : Conds} {hyps : List Form},
+    holdAll α hyps → allValid (obsOf l vars hyps cs) → condsHold α cs
   | [], _, _, _ => by simp [condsHold]
   | c :: cs, hyps, hh, hv => by
     simp only [obsOf, allValid, List.mem_cons, forall_eq_or_imp] at hv
@@ -427,6 +435,21 @@ theorem measure_subst {Γ : TyEnv} {B : Nat} {σ₀ : Store} {st : Sym} {α : Va
   simp only [Term.scoped, Bool.and_eq_true] at ht
   rw [Term.measure, Term.eval_subst (S := Γ.has) h.look t [] ht.1]
 
+theorem allInRange_iff {lo hi : Int} {f : Int → Bool} :
+    allInRange lo hi f = true ↔ ∀ k, lo ≤ k → k < hi → f k = true := by
+  simp only [allInRange, List.all_eq_true, List.mem_range]
+  constructor
+  · intro h k h1 h2
+    have := h (k - lo).toNat (by omega)
+    rwa [show lo + ((k - lo).toNat : Int) = k by omega] at this
+  · intro h k hk
+    exact h _ (by omega) (by omega)
+
+theorem getI_replicate {n v i : Int} (h0 : 0 ≤ i) (hi : i < n) : getI (List.replicate n.toNat v) i = v := by
+  have h1 : ¬ i < 0 := by omega
+  have h2 : i.toNat < n.toNat := by omega
+  simp [getI, h1, List.getD, h2]
+
 theorem walk_sound {P : Prog} (hP : P.ok = true) {F : Fn} (hF : F.Ok P) {B : Nat}
     (hB : F.env.under B) {vs₀ : List Val} :
     ∀ (s : Stmt) {st : Sym} {k : Sym → List Ob} {α : Var → Val} {σ : Store} {Q : Store → Prop},
@@ -518,6 +541,65 @@ theorem walk_sound {P : Prog} (hP : P.ok = true) {F : Fn} (hF : F.Ok P) {B : Nat
       rw [ha] at hu
       cases hu
       simp [Val.hasTy, setI_length, hxl, setI_range hxr hmr]
+    · simp at hs
+  | fill l a e i =>
+    intro st k α σ Q hs hr hσ hv hk
+    simp only [Stmt.walk, allValid_append] at hv
+    have hc := obsOf_sound hr.hyps hv.1
+    have hc' := condsHold_append.mp hc
+    simp only [Stmt.ok] at hs
+    split at hs
+    · next lo hi ha =>
+      simp only [Bool.and_eq_true] at hs
+      obtain ⟨h1, h2, h3⟩ := AExp.sym_fits hr.look hσ hs.1 hc'.1
+      obtain ⟨h4, h5, h6⟩ := AExp.sym_fits hr.look hσ hs.2 hc'.2
+      obtain ⟨v, hv1, hvr⟩ := Val.int_of_hasTy h3
+      obtain ⟨n, hn1, hnr⟩ := Val.int_of_hasTy h6
+      refine ⟨v, n, by rw [h1, hv1], by rw [h4, hn1], ?_⟩
+      have hr1 := hr.assume (condsHold_map.mp hc)
+      have hwt : (σ.set a (.arr (List.replicate n.toNat v))).wt F.env := Store.wt_set hσ fun u hu => by
+        rw [ha] at hu; cases hu; exact replicate_hasTy hnr hvr
+      have hhas : F.env.has a = true := by simp [TyEnv.has, ha]
+      obtain ⟨hB1, hB2⟩ := foldr_bound (B := B) (ts := [(e.sym st.look).1, (i.sym st.look).1])
+      obtain ⟨α', hr2, hnx, hα⟩ := havoc_sound hB hB1 (withTys F.env [a])
+        (σ' := σ.set a (.arr (List.replicate n.toNat v))) hr1
+        (fun d hd => hwt d.1 d.2 (withTys_get hd)) (fun x hx hn => by
+          rw [Store.get_set]
+          split
+          · next he => exact absurd (withTys_mem (by simp [he]) hx) hn
+          · rfl)
+      have hkeep : ∀ t ∈ [(e.sym st.look).1, (i.sym st.look).1], t.eval α' [] = t.eval α [] := by
+        intro t ht
+        refine Term.eval_congr (S := below t.bound) (fun x hx => hα x ?_) t []
+          (Term.vars_of_bound t (Nat.le_refl _))
+        simp only [below, decide_eq_true_eq] at hx
+        have h7 := hB2 t ht
+        have h8 : ∀ (B' : Nat) (st' : Sym), B' ≤ st'.fresh B' := fun B' st' => by
+          unfold Sym.fresh; omega
+        exact Nat.lt_of_lt_of_le hx (Nat.le_trans h7 (h8 _ _))
+      have he' := hkeep _ (List.mem_cons_self ..)
+      have hi' := hkeep _ (List.mem_cons_of_mem _ (List.mem_cons_self ..))
+      obtain ⟨hcl, hlook⟩ := hr2.look a hhas
+      rw [Store.get_set, ite_eq_left rfl] at hlook
+      refine hk _ α' _ (hr2.assume ?_) hwt ⟨hnx, fun m hm => hα m ?_⟩ hv.2
+      · intro p hp
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hp
+        simp only [inRange, Bool.and_eq_true, decide_eq_true_eq] at hnr
+        rcases hp with rfl | rfl
+        · have h9 : ((Val.arr (List.replicate n.toNat v)).toArr.length : Int) = n := by
+            simp only [Val.toArr, List.length_replicate]; omega
+          simp only [Form.eval, Cmp.eval, Term.eval, hi', hn1, decide_eq_true_eq]
+          rw [hlook] at h9
+          exact h9
+        · simp only [Form.eval, Cmp.eval, Term.eval, hi', hn1]
+          refine allInRange_iff.mpr fun x hx1 hx2 => ?_
+          have h9 : getI (Val.arr (List.replicate n.toNat v)).toArr x = v := getI_replicate hx1 hx2
+          rw [hlook] at h9
+          refine decide_eq_true ?_
+          rw [Term.eval_closed h2, he', hv1]
+          refine Eq.trans ?_ h9
+          exact congrArg (fun u : Val => getI u.toArr x) (Term.eval_closed hcl)
+      · simp only [Sym.fresh, Sym.assume]; omega
     · simp at hs
   | seq s t ihs iht =>
     intro st k α σ Q hs hr hσ hv hk
@@ -773,7 +855,7 @@ def Fn.initHyps (f : Fn) : List Form :=
 
 /-- The proof obligations of a function. -/
 def Fn.obs (P : Prog) (f : Fn) : List Ob :=
-  f.body.walk P f f.base ⟨[], f.initHyps, 0⟩ fun st => [⟨0, "no-return", st.hyps, .lit false⟩]
+  f.body.walk P f f.base ⟨[], f.initHyps, 0⟩ fun st => [⟨0, "no-return", st.vars, st.hyps, .lit false⟩]
 
 theorem Fn.obs_sound {P : Prog} (hP : P.ok = true) {f : Fn} (hf : f ∈ P)
     (h : allValid (f.obs P)) : f.verified P := by

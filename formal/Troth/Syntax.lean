@@ -17,7 +17,7 @@ inductive Ty where
 
 inductive Op where
   | add | sub | mul | div | mod
-  deriving Repr, DecidableEq, Inhabited
+  deriving Repr, DecidableEq, Inhabited, Ord
 
 inductive Cmp where
   | le | lt | eq
@@ -53,7 +53,7 @@ inductive Term where
   | len (a : Term)
   | sel (a i : Term)
   | upd (a i v : Term)
-  deriving Repr, DecidableEq, Inhabited
+  deriving Repr, DecidableEq, Inhabited, Ord
 
 /-- Logical formulas. Every quantifier is bounded, so every formula is decidable. -/
 inductive Form where
@@ -76,6 +76,8 @@ inductive Stmt where
   | assign (lbl : Nat) (x : Var) (e : AExp)
   | assignB (lbl : Nat) (x : Var) (b : BExp)
   | store (lbl : Nat) (a : Var) (i e : AExp)
+  /-- `a` becomes a new array: `n` copies of `e`. -/
+  | fill (lbl : Nat) (a : Var) (e n : AExp)
   | seq (s t : Stmt)
   | ite (lbl : Nat) (b : BExp) (s t : Stmt)
   /-- `dec` is a measure that every iteration must decrease. Without one, the loop may run forever. -/

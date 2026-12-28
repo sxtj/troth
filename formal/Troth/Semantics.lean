@@ -192,6 +192,13 @@ def step (P : Prog) : Config → Config
           match σ.get a with
           | .arr xs => if inBounds xs n then .run .skip k (σ.set a (.arr (setI xs n v))) else .fault .bounds
           | _ => .fault .stuck
+    | .fill _ a e i =>
+      match (e.eval σ).int with
+      | .error f => .fault f
+      | .ok v =>
+        match (i.eval σ).int with
+        | .error f => .fault f
+        | .ok n => .run .skip k (σ.set a (.arr (List.replicate n.toNat v)))
     | .seq s t => .run s (.seq t k) σ
     | .ite _ b s t =>
       match b.eval σ with

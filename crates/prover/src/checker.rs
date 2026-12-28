@@ -254,6 +254,29 @@ pub fn statement(l: &Lemma) -> Option<Form> {
             imp(and(le(a, b), le(&zero, c)), le(&times_c(a), &times_c(b)))
         }
         Lemma::AEqRefl(a) => Form::AEq(a.clone(), a.clone()),
+        Lemma::DivVar(a, d) => {
+            let (q, r) = (bin(Op::Div, a.clone(), d.clone()), bin(Op::Mod, a.clone(), d.clone()));
+            let minus_d = bin(Op::Sub, zero.clone(), d.clone());
+            let sum = bin(Op::Add, bin(Op::Mul, d.clone(), q), r.clone());
+            let sign = and(imp(le(&zero, a), le(&zero, &r)), imp(le(a, &zero), le(&r, &zero)));
+            let pos = imp(lt(&zero, d), and(lt(&minus_d, &r), lt(&r, d)));
+            let neg = imp(lt(d, &zero), and(lt(d, &r), lt(&r, &minus_d)));
+            imp(not(eq(d, &zero)), and(eq(a, &sum), and(sign, and(pos, neg))))
+        }
+        Lemma::SelOut(a, i) => {
+            let outside = Form::Or(Box::new(lt(i, &zero)), Box::new(le(&len(a), i)));
+            imp(outside, eq(&sel(a, i), &zero))
+        }
+        Lemma::AEqTrans(a, b, c) => {
+            let same = |a: &Term, b: &Term| Form::AEq(a.clone(), b.clone());
+            imp(and(same(a, b), same(c, b)), same(a, c))
+        }
+        Lemma::AEqExt(a, b) if has_bvar(a) || has_bvar(b) => return None,
+        Lemma::AEqExt(a, b) => {
+            let i = Term::BVar(0);
+            let same = Form::All(zero, len(a), Box::new(eq(&sel(a, &i), &sel(b, &i))));
+            imp(and(eq(&len(a), &len(b)), same), Form::AEq(a.clone(), b.clone()))
+        }
     })
 }
 
@@ -475,6 +498,8 @@ pub fn lemma_args(l: &Lemma) -> Vec<&Term> {
             vec![a, b, c]
         }
         Lemma::Div(a, _) | Lemma::AEqRefl(a) => vec![a],
+        Lemma::DivVar(a, b) | Lemma::SelOut(a, b) | Lemma::AEqExt(a, b) => vec![a, b],
+        Lemma::AEqTrans(a, b, c) => vec![a, b, c],
     }
 }
 
@@ -565,7 +590,8 @@ mod tests {
 
     #[test]
     fn deep_certificates_are_refused() {
-        let ob = Ob { func: 0, label: 0, kind: String::new(), hyps: vec![], goal: Form::Lit(true) };
+        let ob =
+            Ob { func: 0, label: 0, kind: String::new(), hyps: vec![], goal: Form::Lit(true), vars: vec![] };
         // The negated goal is `(not true)`.
         let close = || Box::new(Cert::Lin(vec![(0, 1)]));
         let long = (0..3000).fold(close(), |c, _| Box::new(Cert::Expand(0, c)));

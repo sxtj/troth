@@ -29,7 +29,7 @@ CMP   ::= le | lt | eq
 term  ::= I | (var N) | (bvar N) | (OP term term) | (len term) | (sel term term) | (upd term term term)
 form  ::= true | false | (CMP term term) | (aeq term term) | (hasty term ty)
         | (not form) | (and form form) | (or form form) | (imp form form) | (all term term form)
-stmt  ::= (skip) | (assign N N aexp) | (assignb N N bexp) | (store N N aexp aexp)
+stmt  ::= (skip) | (assign N N aexp) | (assignb N N bexp) | (store N N aexp aexp) | (fill N N aexp aexp)
         | (seq stmt stmt) | (ite N bexp stmt stmt) | (while N bexp form (dec term)? stmt)
         | (assert N bexp) | (prove N form) | (call N (N*) N (aexp*)) | (ret N (aexp*))
 fn    ::= (fn NAME (params (N ty)*) (locals (N ty)*) (rets (N ty)*) (req form) (ens form) (dec N term)? stmt)
@@ -37,7 +37,8 @@ prog  ::= (program fn*)
 ```
 
 The first `N` of a statement is its label, which the compiler maps to a source span. In `assign`,
-`assignb` and `store` the second `N` is the variable. In `call`, the lists are the result variables,
+`assignb`, `store` and `fill` the second `N` is the variable. `(store l a i e)` sets element `i` of `a` to `e`.
+`(fill l a e n)` makes `a` a new array of `n` elements that are all `e`. In `call`, the lists are the result variables,
 the function's position in the program, and the arguments.
 
 - `(dec term)` in a loop is a measure, which every iteration must decrease. `(dec N term)` in a function is
@@ -58,7 +59,8 @@ the function's position in the program, and the arguments.
 - A literal `n` has type `(int n n)`.
 - Types of locals contain the default value: 0, or the empty array. So do types of variables that
   receive a result.
-- `store` needs an array variable and an element that fits. `call` and `ret` must match in number
+- `store` and `fill` need an array variable and an element that fits. The length in `fill` must fit
+  `(int 0 9223372036854775807)`. `call` and `ret` must match in number
   and types; the variables that receive results are distinct.
 - `req` mentions only parameters. `ens` mentions only parameters and `rets`. Formulas in the body
   mention only `params` and `locals`. Quantifier indices are in scope. Measures follow the same rules:
@@ -68,7 +70,7 @@ the function's position in the program, and the arguments.
 
 `overflow` (arithmetic or `cast` out of range), `div-zero`, `bounds`, `assert`, `no-return`, and `stuck`
 (ill-typed; a type-checked program never gets there). Operands are evaluated left to right. A `store`
-evaluates the index, then the value, then checks bounds. For `div` and `mod`, zero is checked first,
+evaluates the index, then the value, then checks bounds. A `fill` evaluates the element, then the length. For `div` and `mod`, zero is checked first,
 then the range of the quotient, then the range of the result.
 
 ## `trothck`
@@ -80,7 +82,8 @@ trothck check  CORE CERTS        prints a verdict per obligation; exit 0 only if
 trothck run    CORE              reads runs from stdin, prints one result per line
 ```
 
-`vcgen` prints one `(ob FN LABEL KIND (form*) form)` per obligation: the hypotheses and the goal. The
+`vcgen` prints one `(ob FN LABEL KIND (form*) form ((N N)*))` per obligation: the hypotheses, the goal, and pairs
+`(X V)` that say that program variable `X` now has the value of logical variable `V`. The pairs are only for messages. The
 functions are in program order, and each one's obligations are in a fixed order. `KIND` is one of
 `overflow`, `div-zero`, `bounds`, `assert`, `prove`, `inv-entry`, `inv-step`, `precondition`,
 `postcondition`, `no-return`, `decreases`, `unknown-function`.
@@ -95,6 +98,7 @@ A run is `(run FN FUEL (VALUE*))`, where `VALUE` is `I` or `(arr I*)`. The resul
 (fault NAME (req BOOL))
 (fuel (req BOOL))
 (ill-typed)                      the arguments don't have the parameters' types
+(limit)                          a `fill` or a quantifier's range has more than 100000 elements
 ```
 
 ## Certificates
@@ -110,7 +114,7 @@ hypotheses followed by `(not goal)`. Rules only append.
 | `(cases N c d)` | Formula `N` is a disjunction (below). `c` has the first part appended, `d` the second. |
 | `(split form c d)` | `c` has `form` appended, `d` has `(not form)`. |
 | `(inst N term c)` | Formula `N` is `(all lo hi p)`, where `p` never uses a bound variable as an array. Appends `(imp (and (le lo term) (lt term hi)) p[term])`. `term` has no `bvar`. |
-| `(skolem N c)` | Formula `N` is `(not (all lo hi p))`. Appends `(le lo y)`, `(lt y hi)` and `(not p[y])`, where `y` is `(var k)` and `k` is the least number above every variable in the context (0 if none). |
+| `(skolem N c)` | Formula `N` is `(not (all lo hi p))`, with the same condition on `p`. Appends `(le lo y)`, `(lt y hi)` and `(not p[y])`, where `y` is `(var k)` and `k` is the least number above every variable in the context (0 if none). |
 | `(elem N term c)` | Formula `N` is `(hasty a (arr lo hi))`. Appends `(imp (and (le 0 term) (lt term (len a))) (and (le lo (sel a term)) (le (sel a term) hi)))`. |
 | `(lem lemma c)` | Appends the lemma's statement. |
 
@@ -125,10 +129,10 @@ hypotheses followed by `(not goal)`. Rules only append.
 Other formulas are rejected. A multiplier may be negative only for an equality. The certificate is
 accepted if the weighted sum of the expressions has no atoms left and a negative constant.
 
-Terms are linearized like this: literals are constants; `add` and `sub` are followed; `mul` is followed
-if one side linearizes to a constant; `(len (upd a i v))` is `(len a)`, repeatedly. Anything else is an
-atom, and atoms are equal only if they are the same term. (A product of two non-constants, a `sel`, a
-`div`, a `mod`, a `var` or a `bvar` is an atom as written.)
+Terms are linearized like this: literals are constants; `add` and `sub` are followed; `(len (upd a i v))` is
+`(len a)`, repeatedly. A `mul` is multiplied out if one side is a constant, or if the numbers of atoms on both sides
+have a product of at most 64. A product of atoms is an atom that doesn't depend on the order or the
+grouping of its factors. Anything else is an atom as written, and atoms are equal only if they are the same term.
 
 **Parts for `expand`.** Anything not listed has no parts.
 
@@ -160,6 +164,10 @@ atom, and atoms are equal only if they are the same term. (A product of two non-
 | `(congarr a b i)` | `(imp (aeq a b) (and (eq (sel a i) (sel b i)) (eq (len a) (len b))))` |
 | `(mulmono a b c)` | `(imp (and (le a b) (le 0 c)) (le (mul a c) (mul b c)))` |
 | `(aeqrefl a)` | `(aeq a a)` |
+| `(divvar a d)` | With `q = (div a d)` and `r = (mod a d)`: `(imp (not (eq d 0)) (and (eq a (add (mul d q) r)) (and (and (imp (le 0 a) (le 0 r)) (imp (le a 0) (le r 0))) (and (imp (lt 0 d) (and (lt (sub 0 d) r) (lt r d))) (imp (lt d 0) (and (lt d r) (lt r (sub 0 d))))))))` |
+| `(selout a i)` | `(imp (or (lt i 0) (le (len a) i)) (eq (sel a i) 0))` |
+| `(aeqtrans a b c)` | `(imp (and (aeq a b) (aeq c b)) (aeq a c))` |
+| `(aeqext a b)`, both without `bvar` | `(imp (and (eq (len a) (len b)) (all 0 (len a) (eq (sel a (bvar 0)) (sel b (bvar 0))))) (aeq a b))` |
 
 Lemma arguments may contain any terms.
 

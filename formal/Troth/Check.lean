@@ -37,6 +37,34 @@ def Term.base : Term → Term
   | .upd a _ _ => a.base
   | t => t
 
+/-- The factors of a product. -/
+def Term.factors : Term → List Term
+  | .bin .mul a b => a.factors ++ b.factors
+  | t => [t]
+
+def insertFactor (t : Term) : List Term → List Term
+  | [] => [t]
+  | u :: r => if (compare t u).isLE then t :: u :: r else u :: insertFactor t r
+
+def product : List Term → Term
+  | [] => .lit 1
+  | [t] => t
+  | t :: r => .bin .mul t (product r)
+
+/-- `a * b` with its factors in a fixed order, so that equal products are equal terms. -/
+def monomial (a b : Term) : Term :=
+  product ((a.factors ++ b.factors).foldr insertFactor [])
+
+/-- `t * b` -/
+def Lin.scale (t : Term) (b : Lin) : Lin :=
+  b.terms.foldr (fun d r => r.addMul d.1 ⟨0, [(1, monomial t d.2)]⟩) ⟨0, addTerm b.const t []⟩
+
+def Lin.mul (a b : Lin) : Lin :=
+  a.terms.foldr (fun d r => r.addMul d.1 (b.scale d.2)) ((⟨0, []⟩ : Lin).addMul a.const b)
+
+/-- Products with more terms than this aren't multiplied out. -/
+def maxProduct : Nat := 64
+
 def Term.lin : Term → Lin
   | .lit n => ⟨n, []⟩
   | .bin .add a b => a.lin.addMul 1 b.lin
@@ -46,6 +74,7 @@ def Term.lin : Term → Lin
     let eb := b.lin
     if ea.isConst then (⟨0, []⟩ : Lin).addMul ea.const eb
     else if eb.isConst then (⟨0, []⟩ : Lin).addMul eb.const ea
+    else if ea.terms.length * eb.terms.length ≤ maxProduct then ea.mul eb
     else ⟨0, [(1, .bin .mul a b)]⟩
   | .len a => ⟨0, [(1, .len a.base)]⟩
   | t => ⟨0, [(1, t)]⟩
@@ -76,6 +105,10 @@ inductive Lemma where
   | congArr (a b i : Term)
   | mulMono (a b c : Term)
   | aeqRefl (a : Term)
+  | divVar (a d : Term)
+  | selOut (a i : Term)
+  | aeqTrans (a b c : Term)
+  | aeqExt (a b : Term)
   deriving Repr, Inhabited
 
 def Lemma.form : Lemma → Option Form
@@ -99,6 +132,25 @@ def Lemma.form : Lemma → Option Form
   | .mulMono a b c =>
     some (.imp (.and (.cmp .le a b) (.cmp .le (.lit 0) c)) (.cmp .le (.bin .mul a c) (.bin .mul b c)))
   | .aeqRefl a => some (.aeq a a)
+  | .divVar a d =>
+    let q := Term.bin .div a d
+    let r := Term.bin .mod a d
+    some (.imp (.not (.cmp .eq d (.lit 0)))
+      (.and (.cmp .eq a (.bin .add (.bin .mul d q) r))
+        (.and (.and (.imp (.cmp .le (.lit 0) a) (.cmp .le (.lit 0) r))
+            (.imp (.cmp .le a (.lit 0)) (.cmp .le r (.lit 0))))
+          (.and (.imp (.cmp .lt (.lit 0) d)
+              (.and (.cmp .lt (.bin .sub (.lit 0) d) r) (.cmp .lt r d)))
+            (.imp (.cmp .lt d (.lit 0))
+              (.and (.cmp .lt d r) (.cmp .lt r (.bin .sub (.lit 0) d))))))))
+  | .selOut a i =>
+    some (.imp (.or (.cmp .lt i (.lit 0)) (.cmp .le (.len a) i)) (.cmp .eq (.sel a i) (.lit 0)))
+  | .aeqTrans a b c => some (.imp (.and (.aeq a b) (.aeq c b)) (.aeq a c))
+  | .aeqExt a b =>
+    if a.closed 0 && b.closed 0 then
+      some (.imp (.and (.cmp .eq (.len a) (.len b))
+        (.all (.lit 0) (.len a) (.cmp .eq (.sel a (.bvar 0)) (.sel b (.bvar 0))))) (.aeq a b))
+    else none
 
 inductive Cert where
   | lin (cs : List (Nat × Int))
@@ -269,6 +321,88 @@ theorem Term.base_length {α : Var → Val} : ∀ t : Term,
     exact (setI_length _ _ _).symm
   | .lit _ | .var _ | .bvar _ | .bin _ _ _ | .len _ | .sel _ _ => rfl
 
+def prodEval (α : Var → Val) (ts : List Term) : Int :=
+  ts.foldr (fun t n => (t.eval α []).toInt * n) 1
+
+theorem prodEval_append {α : Var → Val} : ∀ ts us : List Term,
+    prodEval α (ts ++ us) = prodEval α ts * prodEval α us
+  | [], us => by simp [prodEval]
+  | t :: ts, us => by
+    have := prodEval_append (α := α) ts us
+    simp only [prodEval] at this
+    simp only [prodEval, List.cons_append, List.foldr_cons, this, Int.mul_assoc]
+
+theorem Term.factors_eval {α : Var → Val} : ∀ t : Term,
+    prodEval α t.factors = (t.eval α []).toInt := by
+  intro t
+  induction t with
+  | bin op a b iha ihb =>
+    cases op with
+    | mul => simp [Term.factors, prodEval_append, iha, ihb, Term.eval, Val.toInt, Op.eval]
+    | _ => simp [Term.factors, prodEval]
+  | _ => simp [Term.factors, prodEval]
+
+theorem insertFactor_eval {α : Var → Val} (t : Term) : ∀ ts : List Term,
+    prodEval α (insertFactor t ts) = (t.eval α []).toInt * prodEval α ts
+  | [] => rfl
+  | u :: r => by
+    simp only [insertFactor]
+    split
+    · rfl
+    · have := insertFactor_eval (α := α) t r
+      simp only [prodEval] at this
+      simp only [prodEval, List.foldr_cons, this, Int.mul_left_comm]
+
+theorem product_eval {α : Var → Val} : ∀ ts : List Term,
+    ((product ts).eval α []).toInt = prodEval α ts
+  | [] => rfl
+  | [t] => by simp [product, prodEval]
+  | t :: u :: r => by
+    have := product_eval (α := α) (u :: r)
+    simp only [product, Term.eval, Val.toInt, Op.eval, prodEval, List.foldr_cons] at this ⊢
+    rw [← this]
+
+theorem monomial_eval {α : Var → Val} (a b : Term) :
+    ((monomial a b).eval α []).toInt = (a.eval α []).toInt * (b.eval α []).toInt := by
+  have sort : ∀ ts : List Term, prodEval α (ts.foldr insertFactor []) = prodEval α ts := by
+    intro ts
+    induction ts with
+    | nil => rfl
+    | cons t ts ih => rw [List.foldr_cons, insertFactor_eval, ih]; rfl
+  rw [monomial, product_eval, sort, prodEval_append, Term.factors_eval, Term.factors_eval]
+
+theorem Lin.scale_eval {α : Var → Val} (t : Term) (b : Lin) :
+    (b.scale t).eval α = (t.eval α []).toInt * b.eval α := by
+  have key : ∀ (ts : List (Int × Term)) (r : Lin),
+      (ts.foldr (fun d r => r.addMul d.1 ⟨0, [(1, monomial t d.2)]⟩) r).eval α =
+        r.eval α + (t.eval α []).toInt * (ts.map fun d => d.1 * (d.2.eval α []).toInt).sum := by
+    intro ts r
+    induction ts with
+    | nil => simp
+    | cons d ts ih =>
+      have hm : (⟨0, [(1, monomial t d.2)]⟩ : Lin).eval α =
+          (t.eval α []).toInt * (d.2.eval α []).toInt := by simp [Lin.eval, monomial_eval]
+      rw [List.foldr_cons, Lin.addMul_eval, ih, hm, List.map_cons, List.sum_cons, Int.mul_add,
+        Int.mul_left_comm d.1]
+      omega
+  rw [Lin.scale, key]
+  simp only [Lin.eval, addTerm_eval, List.map_nil, List.sum_nil, Int.mul_add, Int.zero_add,
+    Int.add_zero, Int.mul_comm b.const]
+
+theorem Lin.mul_eval {α : Var → Val} (a b : Lin) : (a.mul b).eval α = a.eval α * b.eval α := by
+  have key : ∀ (ts : List (Int × Term)) (r : Lin),
+      (ts.foldr (fun d r => r.addMul d.1 (b.scale d.2)) r).eval α =
+        r.eval α + (ts.map fun d => d.1 * (d.2.eval α []).toInt).sum * b.eval α := by
+    intro ts r
+    induction ts with
+    | nil => simp
+    | cons d ts ih =>
+      rw [List.foldr_cons, Lin.addMul_eval, ih, Lin.scale_eval, List.map_cons, List.sum_cons,
+        Int.add_mul, Int.mul_assoc]
+      omega
+  rw [Lin.mul, key, Lin.addMul_eval]
+  simp only [Lin.eval, List.map_nil, List.sum_nil, Int.zero_add, Int.add_mul]
+
 theorem Term.lin_eval {α : Var → Val} : ∀ t : Term, t.lin.eval α = (t.eval α []).toInt := by
   have atom : ∀ t : Term, (⟨0, [(1, t)]⟩ : Lin).eval α = (t.eval α []).toInt := by
     intro t; simp [Lin.eval]
@@ -291,7 +425,9 @@ theorem Term.lin_eval {α : Var → Val} : ∀ t : Term, t.lin.eval α = (t.eval
         · next h =>
           rw [Lin.addMul_eval, ← Lin.eval_const (α := α) h, iha, ihb]
           simp [Lin.eval, Term.eval, Val.toInt, Op.eval, Int.mul_comm]
-        · exact atom _
+        · split
+          · rw [Lin.mul_eval, iha, ihb]; rfl
+          · exact atom _
     | div => exact atom _
     | mod => exact atom _
   | len a =>
@@ -450,15 +586,22 @@ theorem Form.inst_eval {α : Var → Val} {t : Term} (ht : t.closed 0 = true) :
     funext k
     exact ih (k :: ρ) hc.2 hs.2
 
-theorem allInRange_iff {lo hi : Int} {f : Int → Bool} :
-    allInRange lo hi f = true ↔ ∀ k, lo ≤ k → k < hi → f k = true := by
-  simp only [allInRange, List.all_eq_true, List.mem_range]
-  constructor
-  · intro h k h1 h2
-    have := h (k - lo).toNat (by omega)
-    rwa [show lo + ((k - lo).toNat : Int) = k by omega] at this
-  · intro h k hk
-    exact h _ (by omega) (by omega)
+theorem tmod_signs {a d : Int} (hd : ¬ d = 0) :
+    (0 ≤ a → 0 ≤ Int.tmod a d) ∧ (a ≤ 0 → Int.tmod a d ≤ 0) ∧
+      (Int.tmod a d < d.natAbs ∧ -(d.natAbs : Int) < Int.tmod a d) := by
+  have pos : ∀ b : Int, 0 ≤ b → 0 ≤ Int.tmod b d ∧ Int.tmod b d < d.natAbs := by
+    intro b hb
+    refine ⟨Int.tmod_nonneg d hb, ?_⟩
+    rcases Int.lt_or_gt_of_ne hd with h | h
+    · have := Int.tmod_lt_of_pos b (b := -d) (by omega)
+      rw [Int.tmod_neg] at this
+      omega
+    · have := Int.tmod_lt_of_pos b h
+      omega
+  have h1 := pos a
+  have h2 := pos (-a)
+  rw [Int.neg_tmod] at h2
+  omega
 
 theorem tmod_bounds {a d : Int} (hd : 0 < d) :
     a = d * Int.tdiv a d + Int.tmod a d ∧ (0 ≤ a → 0 ≤ Int.tmod a d ∧ Int.tmod a d < d) ∧
@@ -556,6 +699,52 @@ theorem Lemma.form_sound {α : Var → Val} {l : Lemma} {p : Form} (h : l.form =
     simp only [Lemma.form, Option.some.injEq] at h
     subst h
     simp [Form.eval]
+  | divVar a d =>
+    simp only [Lemma.form, Option.some.injEq] at h
+    subst h
+    simp only [Form.eval_imp, Form.eval_and, Form.eval_not, Form.eval_cmp, Term.eval, Val.toInt_int,
+      Op.eval]
+    generalize (a.eval α []).toInt = x
+    generalize (d.eval α []).toInt = y
+    intro hd
+    obtain ⟨h1, h2, h3⟩ := tmod_signs (a := x) hd
+    exact ⟨(Int.mul_tdiv_add_tmod x y).symm, ⟨h1, h2⟩, fun h => ⟨by omega, by omega⟩,
+      fun h => ⟨by omega, by omega⟩⟩
+  | selOut a i =>
+    simp only [Lemma.form, Option.some.injEq] at h
+    subst h
+    rw [Form.eval_imp]
+    simp only [Form.eval, Bool.or_eq_true, Cmp.eval, Term.eval, Val.toInt_int]
+    intro h
+    have h := h.imp of_decide_eq_true of_decide_eq_true
+    refine decide_eq_true ?_
+    unfold getI
+    split
+    · rfl
+    · rw [List.getD_eq_getElem?_getD, List.getElem?_eq_none (by omega)]; rfl
+  | aeqTrans a b c =>
+    simp only [Lemma.form, Option.some.injEq] at h
+    subst h
+    simp only [Form.eval_imp, Form.eval_and]
+    simp only [Form.eval, decide_eq_true_eq]
+    exact fun h => h.1.trans h.2.symm
+  | aeqExt a b =>
+    simp only [Lemma.form] at h
+    split at h
+    · next hc =>
+      simp only [Option.some.injEq] at h
+      subst h
+      simp only [Bool.and_eq_true] at hc
+      rw [Form.eval_imp, Form.eval_and]
+      simp only [Form.eval, Cmp.eval, Term.eval, decide_eq_true_eq, Val.toInt_int]
+      intro ⟨hl, he⟩
+      rw [allInRange_iff] at he
+      refine List.ext_getElem (Int.ofNat_inj.mp (of_decide_eq_true hl)) fun i h1 h2 => ?_
+      have := of_decide_eq_true (he i (by omega) (by omega))
+      rw [Term.eval_closed hc.1, Term.eval_closed hc.2] at this
+      have h0 : ¬ ((i : Int) < 0) := by omega
+      simpa [getI, h0, h1, h2] using this
+    · simp at h
 
 theorem holdAll_one {α : Var → Val} {Γ : List Form} (h : holdAll α Γ) {p : Form}
     (hp : p.eval α [] = true) : holdAll α (Γ ++ [p]) :=

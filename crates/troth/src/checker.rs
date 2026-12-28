@@ -49,6 +49,8 @@ pub enum Outcome {
     Done(String, bool),
     Fault(String),
     Fuel,
+    /// An array or a quantifier's range was too large to run. `req` is false then.
+    Limit,
 }
 
 /// The outcome of one run, and whether the arguments satisfy `requires`.
@@ -170,6 +172,7 @@ fn read_run(line: &Sexpr) -> Result<Option<Run>, String> {
         }
         ("fault", [name, req]) => Run { req: flag(req)?, outcome: Outcome::Fault(name.atom()?.into()) },
         ("fuel", [req]) => Run { req: flag(req)?, outcome: Outcome::Fuel },
+        ("limit", []) => Run { req: false, outcome: Outcome::Limit },
         ("ill-typed", []) => return Ok(None),
         _ => return Err(format!("bad result {line}")),
     }))

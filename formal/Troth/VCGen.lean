@@ -201,6 +201,8 @@ theorem Term.eval_upd {α : Var → Val} {n : Var} {v : Val} {t : Term} (h : t.b
 structure Ob where
   lbl : Nat
   kind : String
+  /-- The values of variables that aren't what they were on entry. Only for messages. -/
+  vars : List (Var × Term)
   hyps : List Form
   goal : Form
   deriving Repr, DecidableEq, Inhabited
