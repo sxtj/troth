@@ -5,3 +5,4 @@ import Troth.Hoare
 import Troth.VCGen
 import Troth.SymExec
 import Troth.Check
+import Troth.Erasure

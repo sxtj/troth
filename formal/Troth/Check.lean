@@ -130,25 +130,47 @@ def Form.disj : Form → Option (Form × Form)
   | _ => none
 
 /-- Replace `bvar d` by `t`, which has no bound variables. -/
-def Term.inst (t : Term) (d : Nat) : Term → Term
+def Term.inst (t : Term) (d : Nat) (u : Term) : Term :=
+  match u with
   | .lit n => .lit n
   | .var x => .var x
   | .bvar i => if i = d then t else .bvar i
-  | .bin op a b => .bin op (a.inst t d) (b.inst t d)
-  | .len a => .len (a.inst t d)
-  | .sel a i => .sel (a.inst t d) (i.inst t d)
-  | .upd a i v => .upd (a.inst t d) (i.inst t d) (v.inst t d)
+  | .bin op a b => .bin op (Term.inst t d a) (Term.inst t d b)
+  | .len a => .len (Term.inst t d a)
+  | .sel a i => .sel (Term.inst t d a) (Term.inst t d i)
+  | .upd a i v => .upd (Term.inst t d a) (Term.inst t d i) (Term.inst t d v)
 
 def Form.inst (t : Term) (d : Nat) : Form → Form
   | .lit b => .lit b
-  | .cmp c a b => .cmp c (a.inst t d) (b.inst t d)
-  | .aeq a b => .aeq (a.inst t d) (b.inst t d)
-  | .hasTy u ty => .hasTy (u.inst t d) ty
-  | .not p => .not (p.inst t d)
-  | .and p q => .and (p.inst t d) (q.inst t d)
-  | .or p q => .or (p.inst t d) (q.inst t d)
-  | .imp p q => .imp (p.inst t d) (q.inst t d)
-  | .all lo hi p => .all (lo.inst t d) (hi.inst t d) (p.inst t (d + 1))
+  | .cmp c a b => .cmp c (Term.inst t d a) (Term.inst t d b)
+  | .aeq a b => .aeq (Term.inst t d a) (Term.inst t d b)
+  | .hasTy u ty => .hasTy (Term.inst t d u) ty
+  | .not p => .not (Form.inst t d p)
+  | .and p q => .and (Form.inst t d p) (Form.inst t d q)
+  | .or p q => .or (Form.inst t d p) (Form.inst t d q)
+  | .imp p q => .imp (Form.inst t d p) (Form.inst t d q)
+  | .all lo hi p => .all (Term.inst t d lo) (Term.inst t d hi) (Form.inst t (d + 1) p)
+
+def Term.isBvar : Term → Bool
+  | .bvar _ => true
+  | _ => false
+
+/-- No bound variable is used as an array. -/
+def Term.sorted : Term → Bool
+  | .lit _ | .var _ | .bvar _ => true
+  | .bin _ a b => a.sorted && b.sorted
+  | .len a => !a.isBvar && a.sorted
+  | .sel a i => !a.isBvar && a.sorted && i.sorted
+  | .upd a i v => !a.isBvar && a.sorted && i.sorted && v.sorted
+
+def Form.sorted : Form → Bool
+  | .lit _ => true
+  | .cmp _ a b => a.sorted && b.sorted
+  | .aeq a b => !a.isBvar && !b.isBvar && a.sorted && b.sorted
+  | .hasTy t _ => !t.isBvar && t.sorted
+  | .not p => p.sorted
+  | .and p q | .or p q | .imp p q => p.sorted && q.sorted
+  | .all lo hi p => lo.sorted && hi.sorted && p.sorted
 
 def Cert.check : Cert → List Form → Bool
   | .lin cs, Γ =>
@@ -171,15 +193,15 @@ def Cert.check : Cert → List Form → Bool
   | .inst i t c, Γ =>
     match Γ[i]? with
     | some (.all lo hi p) =>
-      t.closed 0 && p.closed 1 &&
-        c.check (Γ ++ [.imp (.and (.cmp .le lo t) (.cmp .lt t hi)) (p.inst t 0)])
+      t.closed 0 && p.closed 1 && p.sorted &&
+        c.check (Γ ++ [.imp (.and (.cmp .le lo t) (.cmp .lt t hi)) (Form.inst t 0 p)])
     | _ => false
   | .skolem i c, Γ =>
     match Γ[i]? with
     | some (.not (.all lo hi p)) =>
       let y := Term.var (boundAll Γ)
-      p.closed 1 &&
-        c.check (Γ ++ [.cmp .le lo y, .cmp .lt y hi, .not (p.inst y 0)])
+      p.closed 1 && p.sorted &&
+        c.check (Γ ++ [.cmp .le lo y, .cmp .lt y hi, .not (Form.inst y 0 p)])
     | _ => false
   | .elem i t c, Γ =>
     match Γ[i]? with
@@ -242,7 +264,8 @@ theorem Lin.eval_const {α : Var → Val} {a : Lin} (h : a.isConst = true) : a.e
 theorem Term.base_length {α : Var → Val} : ∀ t : Term,
     (t.base.eval α []).toArr.length = (t.eval α []).toArr.length
   | .upd a i v => by
-    simp only [Term.base, base_length a, Term.eval, Val.toArr, setI_length]
+    simp only [Term.base, base_length a, Term.eval]
+    exact (setI_length _ _ _).symm
   | .lit _ | .var _ | .bvar _ | .bin _ _ _ | .len _ | .sel _ _ => rfl
 
 theorem Term.lin_eval {α : Var → Val} : ∀ t : Term, t.lin.eval α = (t.eval α []).toInt := by
@@ -289,8 +312,9 @@ theorem Form.constraint_sound {α : Var → Val} {p : Form} {e : Lin} {isEq : Bo
     decide_eq_false_iff_not, Bool.false_eq_true, Bool.not_true] at hp
   all_goals
     simp only [Lin.meets, Lin.addMul_eval, Term.lin_eval, ite_true, ite_false, Bool.false_eq_true]
-    simp only [Lin.eval, List.map_nil, List.sum_nil]
-    omega
+    first
+      | omega
+      | simp only [Lin.eval, List.map_nil, List.sum_nil]; omega
 
 theorem combine_sound {α : Var → Val} {Γ : List Form} (hΓ : holdAll α Γ) :
     ∀ {cs : List (Nat × Int)} {e : Lin}, combine Γ cs = some e → 0 ≤ e.eval α
@@ -348,62 +372,83 @@ theorem Form.disj_sound {α : Var → Val} {p q r : Form} (h : p.disj = some (q,
       decide_eq_true_eq] at hp ⊢
     omega
 
-theorem Term.inst_eval {α : Var → Val} {t : Term} (ht : t.closed 0 = true) {n : Int}
-    (hn : t.eval α [] = .int n) : ∀ (u : Term) (ρ : List Int), u.closed (ρ.length + 1) = true →
-      (u.inst t ρ.length).eval α ρ = u.eval α (ρ ++ [n]) := by
+theorem Term.inst_eval {α : Var → Val} {t : Term} (ht : t.closed 0 = true) : ∀ (u : Term)
+    (ρ : List Int), u.closed (ρ.length + 1) = true → u.sorted = true →
+      ((Term.inst t ρ.length u).eval α ρ).toInt = (u.eval α (ρ ++ [(t.eval α []).toInt])).toInt ∧
+      (u.isBvar = false →
+        (Term.inst t ρ.length u).eval α ρ = u.eval α (ρ ++ [(t.eval α []).toInt])) := by
   intro u
   induction u with
-  | lit | var => intros; rfl
+  | lit | var => intros; exact ⟨rfl, fun _ => rfl⟩
   | bvar i =>
-    intro ρ hc
+    intro ρ hc _
     simp only [Term.closed, decide_eq_true_eq] at hc
+    refine ⟨?_, by simp [Term.isBvar]⟩
     simp only [Term.inst]
     split
-    · next h => subst h; rw [Term.eval_closed ht, hn]; simp [Term.eval, List.getD_eq_getElem?_getD]
+    · next h =>
+      subst h
+      rw [Term.eval_closed ht]
+      simp [Term.eval, List.getD_eq_getElem?_getD, Val.toInt]
     · next h =>
       have : i < ρ.length := by omega
       simp [Term.eval, List.getD_eq_getElem?_getD, List.getElem?_append_left this]
   | bin op a b iha ihb =>
-    intro ρ hc
-    simp only [Term.closed, Bool.and_eq_true] at hc
-    simp only [Term.inst, Term.eval, iha ρ hc.1, ihb ρ hc.2]
-  | len a iha => intro ρ hc; simp only [Term.inst, Term.eval, iha ρ hc]
+    intro ρ hc hs
+    simp only [Term.closed, Term.sorted, Bool.and_eq_true] at hc hs
+    simp only [Term.inst, Term.eval, (iha ρ hc.1 hs.1).1, (ihb ρ hc.2 hs.2).1]
+    exact ⟨trivial, fun _ => trivial⟩
+  | len a iha =>
+    intro ρ hc hs
+    simp only [Term.closed, Term.sorted, Bool.and_eq_true, Bool.not_eq_true'] at hc hs
+    simp only [Term.inst, Term.eval, (iha ρ hc hs.2).2 hs.1]
+    exact ⟨trivial, fun _ => trivial⟩
   | sel a i iha ihi =>
-    intro ρ hc
-    simp only [Term.closed, Bool.and_eq_true] at hc
-    simp only [Term.inst, Term.eval, iha ρ hc.1, ihi ρ hc.2]
+    intro ρ hc hs
+    simp only [Term.closed, Term.sorted, Bool.and_eq_true, Bool.not_eq_true'] at hc hs
+    simp only [Term.inst, Term.eval, (iha ρ hc.1 hs.1.2).2 hs.1.1, (ihi ρ hc.2 hs.2).1]
+    exact ⟨trivial, fun _ => trivial⟩
   | upd a i v iha ihi ihv =>
-    intro ρ hc
-    simp only [Term.closed, Bool.and_eq_true] at hc
-    simp only [Term.inst, Term.eval, iha ρ hc.1.1, ihi ρ hc.1.2, ihv ρ hc.2]
+    intro ρ hc hs
+    simp only [Term.closed, Term.sorted, Bool.and_eq_true, Bool.not_eq_true'] at hc hs
+    simp only [Term.inst, Term.eval, (iha ρ hc.1.1 hs.1.1.2).2 hs.1.1.1, (ihi ρ hc.1.2 hs.1.2).1,
+      (ihv ρ hc.2 hs.2).1]
+    exact ⟨trivial, fun _ => trivial⟩
 
-theorem Form.inst_eval {α : Var → Val} {t : Term} (ht : t.closed 0 = true) {n : Int}
-    (hn : t.eval α [] = .int n) : ∀ (p : Form) (ρ : List Int), p.closed (ρ.length + 1) = true →
-      (p.inst t ρ.length).eval α ρ = p.eval α (ρ ++ [n]) := by
-  have hT := Term.inst_eval (α := α) ht hn
+theorem Form.inst_eval {α : Var → Val} {t : Term} (ht : t.closed 0 = true) :
+    ∀ (p : Form) (ρ : List Int), p.closed (ρ.length + 1) = true → p.sorted = true →
+      (Form.inst t ρ.length p).eval α ρ = p.eval α (ρ ++ [(t.eval α []).toInt]) := by
+  have hT := Term.inst_eval (α := α) ht
   intro p
   induction p with
   | lit => intros; rfl
-  | cmp c a b | aeq a b =>
-    intro ρ hc
-    simp only [Form.closed, Bool.and_eq_true] at hc
-    simp only [Form.inst, Form.eval, hT _ ρ hc.1, hT _ ρ hc.2]
-  | hasTy u ty => intro ρ hc; simp only [Form.inst, Form.eval, hT _ ρ hc]
-  | not p ih => intro ρ hc; simp only [Form.inst, Form.eval, ih ρ hc]
+  | cmp c a b =>
+    intro ρ hc hs
+    simp only [Form.closed, Form.sorted, Bool.and_eq_true] at hc hs
+    simp only [Form.inst, Form.eval, (hT _ ρ hc.1 hs.1).1, (hT _ ρ hc.2 hs.2).1]
+  | aeq a b =>
+    intro ρ hc hs
+    simp only [Form.closed, Form.sorted, Bool.and_eq_true, Bool.not_eq_true'] at hc hs
+    simp only [Form.inst, Form.eval, (hT _ ρ hc.1 hs.1.2).2 hs.1.1.1, (hT _ ρ hc.2 hs.2).2 hs.1.1.2]
+  | hasTy u ty =>
+    intro ρ hc hs
+    simp only [Form.closed, Form.sorted, Bool.and_eq_true, Bool.not_eq_true'] at hc hs
+    simp only [Form.inst, Form.eval, (hT _ ρ hc hs.2).2 hs.1]
+  | not p ih =>
+    intro ρ hc hs
+    simp only [Form.inst, Form.eval, ih ρ hc hs]
   | and p q ihp ihq | or p q ihp ihq | imp p q ihp ihq =>
-    intro ρ hc
-    simp only [Form.closed, Bool.and_eq_true] at hc
-    simp only [Form.inst, Form.eval, ihp ρ hc.1, ihq ρ hc.2]
+    intro ρ hc hs
+    simp only [Form.closed, Form.sorted, Bool.and_eq_true] at hc hs
+    simp only [Form.inst, Form.eval, ihp ρ hc.1 hs.1, ihq ρ hc.2 hs.2]
   | all lo hi p ih =>
-    intro ρ hc
-    simp only [Form.closed, Bool.and_eq_true] at hc
-    simp only [Form.inst, Form.eval, hT _ ρ hc.1.1, hT _ ρ hc.1.2]
+    intro ρ hc hs
+    simp only [Form.closed, Form.sorted, Bool.and_eq_true] at hc hs
+    simp only [Form.inst, Form.eval, (hT _ ρ hc.1.1 hs.1.1).1, (hT _ ρ hc.1.2 hs.1.2).1]
     congr 1
     funext k
-    exact ih (k :: ρ) hc.2
+    exact ih (k :: ρ) hc.2 hs.2
 
-/-- As `inst_eval`, for terms that may denote arrays: a bound variable only matters through its
-integer value, and `toInt` of an array is 0. -/
 theorem allInRange_iff {lo hi : Int} {f : Int → Bool} :
     allInRange lo hi f = true ↔ ∀ k, lo ≤ k → k < hi → f k = true := by
   simp only [allInRange, List.all_eq_true, List.mem_range]
@@ -442,10 +487,31 @@ theorem getI_setI {xs : List Int} {i j v : Int} :
           have h2 : 0 ≤ i := by omega
           simp [h1, h2, hl]
         · have h1 : ¬ i.toNat < xs.length := by omega
-          have h2 : xs.length ≤ i.toNat := by omega
-          simp [h1, hl, List.getElem?_eq_none h2]
+          simp [h1, hl]
       · have : i.toNat ≠ j.toNat := by omega
         simp [this, e]
+
+theorem Val.toInt_int {n : Int} : (Val.int n).toInt = n := rfl
+theorem Val.toArr_arr {xs : List Int} : (Val.arr xs).toArr = xs := rfl
+
+theorem Form.eval_imp {α : Var → Val} {ρ : List Int} {p q : Form} :
+    (Form.imp p q).eval α ρ = true ↔ (p.eval α ρ = true → q.eval α ρ = true) := by
+  simp only [Form.eval, Bool.or_eq_true, Bool.not_eq_true']
+  cases p.eval α ρ <;> simp
+
+theorem Form.eval_and {α : Var → Val} {ρ : List Int} {p q : Form} :
+    (Form.and p q).eval α ρ = true ↔ p.eval α ρ = true ∧ q.eval α ρ = true := by
+  simp only [Form.eval, Bool.and_eq_true]
+
+theorem Form.eval_not {α : Var → Val} {ρ : List Int} {p : Form} :
+    (Form.not p).eval α ρ = true ↔ ¬ p.eval α ρ = true := by
+  simp only [Form.eval, Bool.not_eq_true', Bool.not_eq_true]
+
+theorem Form.eval_cmp {α : Var → Val} {ρ : List Int} {a b : Term} :
+    ((Form.cmp .le a b).eval α ρ = true ↔ (a.eval α ρ).toInt ≤ (b.eval α ρ).toInt) ∧
+    ((Form.cmp .lt a b).eval α ρ = true ↔ (a.eval α ρ).toInt < (b.eval α ρ).toInt) ∧
+    ((Form.cmp .eq a b).eval α ρ = true ↔ (a.eval α ρ).toInt = (b.eval α ρ).toInt) := by
+  simp only [Form.eval, Cmp.eval, decide_eq_true_eq, and_self]
 
 theorem Lemma.form_sound {α : Var → Val} {l : Lemma} {p : Form} (h : l.form = some p) :
     p.eval α [] = true := by
@@ -453,16 +519,9 @@ theorem Lemma.form_sound {α : Var → Val} {l : Lemma} {p : Form} (h : l.form =
   | selUpd a i v j =>
     simp only [Lemma.form, Option.some.injEq] at h
     subst h
-    simp only [Form.eval, Cmp.eval, Term.eval, Val.toInt, Val.toArr, getI_setI, Bool.and_eq_true,
-      Bool.or_eq_true, Bool.not_eq_true', Bool.and_eq_false_iff, decide_eq_false_iff_not,
-      decide_eq_true_eq, Bool.not_eq_false']
-    refine ⟨?_, ?_⟩
-    · split
-      · exact .inr rfl
-      · next h => left; omega
-    · split
-      · next h => exact .inl h.1
-      · exact .inr rfl
+    simp only [Form.eval_imp, Form.eval_and, Form.eval_not, Form.eval_cmp, Term.eval, Val.toInt_int,
+      Val.toArr_arr, getI_setI]
+    refine ⟨fun h => by rw [ite_eq_left h], fun h => by rw [ite_eq_right fun h' => h h'.1]⟩
   | div a d =>
     simp only [Lemma.form] at h
     split at h
@@ -470,41 +529,197 @@ theorem Lemma.form_sound {α : Var → Val} {l : Lemma} {p : Form} (h : l.form =
       simp only [Option.some.injEq] at h
       subst h
       have := tmod_bounds (a := (a.eval α []).toInt) hd
-      simp only [Form.eval, Cmp.eval, Term.eval, Val.toInt, Op.eval, Bool.and_eq_true,
-        Bool.or_eq_true, Bool.not_eq_true', decide_eq_false_iff_not, decide_eq_true_eq]
-      simp only [Val.toInt] at this
+      simp only [Form.eval_imp, Form.eval_and, Form.eval_cmp, Term.eval, Val.toInt_int, Op.eval]
+      refine ⟨this.1, this.2.1, fun h => ⟨?_, (this.2.2 h).2⟩⟩
+      have := (this.2.2 h).1
       omega
     · simp at h
   | congSel a i j =>
     simp only [Lemma.form, Option.some.injEq] at h
     subst h
-    simp only [Form.eval, Cmp.eval, Term.eval, Bool.or_eq_true, Bool.not_eq_true',
-      decide_eq_false_iff_not, decide_eq_true_eq]
-    by_cases e : (i.eval α []).toInt = (j.eval α []).toInt
-    · right; rw [e]
-    · exact .inl e
+    simp only [Form.eval_imp, Form.eval_cmp, Term.eval, Val.toInt_int]
+    intro e; rw [e]
   | congArr a b i =>
     simp only [Lemma.form, Option.some.injEq] at h
     subst h
-    simp only [Form.eval, Cmp.eval, Term.eval, Bool.or_eq_true, Bool.not_eq_true', Bool.and_eq_true,
-      decide_eq_false_iff_not, decide_eq_true_eq]
-    by_cases e : (a.eval α []).toArr = (b.eval α []).toArr
-    · right; rw [e]; exact ⟨rfl, rfl⟩
-    · exact .inl e
+    simp only [Form.eval_imp, Form.eval_and, Form.eval_cmp, Term.eval, Val.toInt_int]
+    intro e
+    simp only [Form.eval, decide_eq_true_eq] at e
+    rw [e]; exact ⟨rfl, rfl⟩
   | mulMono a b c =>
     simp only [Lemma.form, Option.some.injEq] at h
     subst h
-    simp only [Form.eval, Cmp.eval, Term.eval, Bool.or_eq_true, Bool.not_eq_true',
-      Bool.and_eq_false_iff, decide_eq_false_iff_not, decide_eq_true_eq, Op.eval]
-    simp only [Val.toInt]
-    by_cases h1 : (a.eval α []).toInt ≤ (b.eval α []).toInt
-    · by_cases h2 : 0 ≤ (c.eval α []).toInt
-      · exact .inr (Int.mul_le_mul_of_nonneg_right h1 h2)
-      · exact .inl (.inr h2)
-    · exact .inl (.inl h1)
+    simp only [Form.eval_imp, Form.eval_and, Form.eval_cmp, Term.eval, Val.toInt_int, Op.eval]
+    exact fun h => Int.mul_le_mul_of_nonneg_right h.1 h.2
   | aeqRefl a =>
     simp only [Lemma.form, Option.some.injEq] at h
     subst h
     simp [Form.eval]
+
+theorem holdAll_one {α : Var → Val} {Γ : List Form} (h : holdAll α Γ) {p : Form}
+    (hp : p.eval α [] = true) : holdAll α (Γ ++ [p]) :=
+  holdAll_append.mpr ⟨h, by simpa [holdAll] using hp⟩
+
+/-- **Certificate soundness.** An accepted certificate refutes its context. -/
+theorem Cert.check_sound : ∀ (c : Cert) {Γ : List Form}, c.check Γ = true → ∀ α, ¬ holdAll α Γ := by
+  intro c
+  induction c with
+  | lin cs =>
+    intro Γ h α hΓ
+    simp only [Cert.check] at h
+    split at h
+    · next e he =>
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      have := combine_sound hΓ he
+      rw [Lin.eval_const h.1] at this
+      omega
+    · simp at h
+  | contra i j =>
+    intro Γ h α hΓ
+    simp only [Cert.check] at h
+    split at h
+    · next p q hp hq =>
+      simp only [decide_eq_true_eq] at h
+      subst h
+      have h1 := hΓ _ (List.mem_of_getElem? hp)
+      have h2 := hΓ _ (List.mem_of_getElem? hq)
+      simp [Form.eval, h2] at h1
+    · simp at h
+  | expand i c ih =>
+    intro Γ h α hΓ
+    simp only [Cert.check] at h
+    split at h
+    · next p hp =>
+      exact ih h α (holdAll_append.mpr ⟨hΓ, Form.parts_sound (hΓ p (List.mem_of_getElem? hp))⟩)
+    · simp at h
+  | cases i c d ihc ihd =>
+    intro Γ h α hΓ
+    simp only [Cert.check] at h
+    split at h
+    · next p q hpq =>
+      simp only [Bool.and_eq_true] at h
+      simp only [Option.bind_eq_some_iff] at hpq
+      obtain ⟨r, hr, hd⟩ := hpq
+      rcases Form.disj_sound hd (hΓ r (List.mem_of_getElem? hr)) with hp | hq
+      · exact ihc h.1 α (holdAll_one hΓ hp)
+      · exact ihd h.2 α (holdAll_one hΓ hq)
+    · simp at h
+  | split p c d ihc ihd =>
+    intro Γ h α hΓ
+    simp only [Cert.check, Bool.and_eq_true] at h
+    cases hp : p.eval α [] with
+    | true => exact ihc h.1 α (holdAll_one hΓ hp)
+    | false => exact ihd h.2 α (holdAll_one hΓ (by simp [Form.eval, hp]))
+  | inst i t c ih =>
+    intro Γ h α hΓ
+    simp only [Cert.check] at h
+    split at h
+    · next lo hi p hp =>
+      simp only [Bool.and_eq_true] at h
+      refine ih h.2 α (holdAll_one hΓ ?_)
+      have hall := hΓ _ (List.mem_of_getElem? hp)
+      simp only [Form.eval, allInRange_iff] at hall
+      have he := Form.inst_eval (α := α) h.1.1.1 p [] h.1.1.2 h.1.2
+      simp only [List.length_nil, List.nil_append] at he
+      rw [Form.eval_imp, Form.eval_and, Form.eval_cmp.1, Form.eval_cmp.2.1, he]
+      exact fun hb => hall _ hb.1 hb.2
+    · simp at h
+  | skolem i c ih =>
+    intro Γ h α hΓ
+    simp only [Cert.check] at h
+    split at h
+    · next lo hi p hp =>
+      simp only [Bool.and_eq_true] at h
+      have hmem := List.mem_of_getElem? hp
+      have hex := hΓ _ hmem
+      simp only [Form.eval, Bool.not_eq_true', Bool.eq_false_iff, ne_eq, allInRange_iff,
+        Classical.not_forall] at hex
+      obtain ⟨k, h1, h2, h3⟩ := hex
+      have hb := bound_le_boundAll hmem
+      simp only [Form.bound, Nat.max_le] at hb
+      refine ih h.2 (put α (boundAll Γ) (.int k)) (holdAll_append.mpr ⟨fun q hq => ?_, ?_⟩)
+      · rw [Form.eval_upd (bound_le_boundAll hq)]; exact hΓ q hq
+      · have hy : (Term.var (boundAll Γ)).eval (put α (boundAll Γ) (.int k)) [] = .int k := by
+          simp [Term.eval, put]
+        have he := Form.inst_eval (α := put α (boundAll Γ) (.int k)) (t := .var (boundAll Γ)) rfl p []
+          h.1.1 h.1.2
+        simp only [List.length_nil, List.nil_append, hy, Form.eval_upd hb.2, Val.toInt] at he
+        intro q hq
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hq
+        rcases hq with rfl | rfl | rfl
+        · simpa only [Form.eval, Cmp.eval, hy, Val.toInt_int, Term.eval_upd hb.1.1, decide_eq_true_eq] using h1
+        · simpa only [Form.eval, Cmp.eval, hy, Val.toInt_int, Term.eval_upd hb.1.2, decide_eq_true_eq] using h2
+        · simp only [Form.eval, he, Bool.not_eq_true']; exact Bool.eq_false_iff.mpr h3
+    · simp at h
+  | elem i t c ih =>
+    intro Γ h α hΓ
+    simp only [Cert.check] at h
+    split at h
+    · next a lo hi hp =>
+      refine ih h α (holdAll_one hΓ ?_)
+      have hty := hΓ _ (List.mem_of_getElem? hp)
+      simp only [Form.eval] at hty
+      obtain ⟨xs, hx, _, hr⟩ := Val.arr_of_hasTy hty
+      simp only [Form.eval_imp, Form.eval_and, Form.eval_cmp, Term.eval, Val.toInt_int, hx,
+        Val.toArr_arr]
+      intro hb
+      have := getI_range hr (by simpa [inBounds] using hb)
+      simpa [inRange] using this
+    · simp at h
+  | lem l c ih =>
+    intro Γ h α hΓ
+    simp only [Cert.check] at h
+    split at h
+    · next p hp => exact ih h α (holdAll_one hΓ (Lemma.form_sound hp))
+    · simp at h
+
+/-! ## Obligations and programs -/
+
+def Ob.check (o : Ob) (c : Cert) : Bool := c.check (o.hyps ++ [.not o.goal])
+
+theorem Ob.check_sound {o : Ob} {c : Cert} (h : o.check c = true) : o.valid := by
+  intro α hh
+  cases hg : o.goal.eval α [] with
+  | true => rfl
+  | false => exact (Cert.check_sound c h α (holdAll_one hh (by simp [Form.eval, hg]))).elim
+
+/-- One certificate per obligation, in order. -/
+def checkObs : List Ob → List Cert → Bool
+  | [], [] => true
+  | o :: os, c :: cs => o.check c && checkObs os cs
+  | _, _ => false
+
+theorem checkObs_sound : ∀ {os : List Ob} {cs : List Cert}, checkObs os cs = true → allValid os
+  | [], [], _ => by simp [allValid]
+  | o :: os, c :: cs, h => by
+    simp only [checkObs, Bool.and_eq_true] at h
+    intro p hp
+    simp only [List.mem_cons] at hp
+    rcases hp with rfl | hp
+    · exact Ob.check_sound h.1
+    · exact checkObs_sound h.2 p hp
+  | [], _ :: _, h => by simp [checkObs] at h
+  | _ :: _, [], h => by simp [checkObs] at h
+
+/-- The obligations of a whole program. -/
+def Prog.obs (P : Prog) : List Ob := P.flatMap (Fn.obs P)
+
+/-- What `trothck check` decides. -/
+def Prog.check (P : Prog) (cs : List Cert) : Bool := P.ok && checkObs P.obs cs
+
+/-- **Soundness of verification** (partial correctness). If the checker accepts `P`, then for every
+function, every argument list of the right types that satisfies `req`, and every number of steps, the
+run has not faulted, and if it has returned, the results have the right types and satisfy `ens`. -/
+theorem verified_sound {P : Prog} {cs : List Cert} (h : P.check cs = true) {f : Fn} (hf : f ∈ P)
+    {vs : List Val} (hv : valsFit vs (tys f.params) = true) (hreq : f.req.holds (f.entry vs))
+    (n : Nat) :
+    match runN P n (f.start vs) with
+    | .run _ _ _ => True
+    | .done rs => valsFit rs (tys f.rets) = true ∧ f.post vs rs
+    | .fault _ => False := by
+  simp only [Prog.check, Bool.and_eq_true] at h
+  have hall := checkObs_sound h.2
+  refine wp_safe h.1 (fun g hg => Fn.obs_sound h.1 hg fun o ho => hall o ?_) hf hv hreq n
+  exact List.mem_flatMap.mpr ⟨g, hg, ho⟩
 
 end Troth
