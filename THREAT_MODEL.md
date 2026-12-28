@@ -22,6 +22,8 @@ We don't defend against someone who can replace the `trothck` binary, the Lean t
 | The text of the core program is printed or read wrongly | Round-trip and differential tests | **Not proved** |
 | The tool misreports the checker's answer | Exit codes other than 0 and 1 are errors; verdicts must match the exit code | Tested only |
 | `trothck` is missing or crashes | `prove` fails with an error and never falls back | |
+| The source looks different in an editor or terminal from what the compiler reads | Control characters and text direction marks are errors; messages filter them | Look-alike letters can't occur outside comments |
+| Evidence of another program is taken for this one's | Earlier evidence is deleted first; the manifest has hashes | It isn't signed |
 | An old proof is used for a new program | There is no proof cache. Every run checks again | Slower |
 | The processor, OS or compiler is wrong | None | Assumed |
 
