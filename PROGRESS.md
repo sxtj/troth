@@ -50,27 +50,32 @@ equivalent to the original, such as `<` for `<=` between equal values. "Unknown"
 An example of what this is for: the first contract of `sort` asked only for a sorted result. A sort that
 overwrites an element instead of swapping met it. `permutation(result, old(a))` rules that out.
 
-## Independent reviews
+## Reviews
 
-**The Lean core and `trothck`**, by an agent that wrote none of it. No soundness bug: 540,000 random programs, of which
-87,000 were accepted, with 1.65 million runs and no contradiction; 21 programs written to misbehave, with thousands of
+The reviewer was an AI agent that wrote none of the code. No person has reviewed Troth yet.
+
+**The Lean core and `trothck`** (all attacks before commit `4ef6bdb`, and most of them again at `9462c42`). No
+soundness bug: 540,000 random programs, of which 87,000 were accepted, with 1.65 million runs and no contradiction; 21 programs written to misbehave, with thousands of
 hostile certificates each; and the proofs passed `leanchecker` and the independent checker `nanoda`. To see whether
-the fuzzer would notice a bug, the reviewer planted 14 in copies of the checker: 13 were found, one (a `fill` that
-reuses a logical variable) was not, so for that rule only the proof counts. What the review did find, all fixed:
+these tests would notice a bug, the reviewer planted 14 in copies of the checker. Random programs found 8, cases written
+for the purpose found 5 more, and one (a `fill` that reuses a logical variable) was never found, so for that rule only
+the proof counts. What the review did find:
 
 - `audit.sh` accepted a theorem that never reached Lean's kernel, and nothing fixed what the theorems say. Now
-  `leanchecker` runs on every module, and `formal/Statements.lean` repeats the statements. `formal/audit_test.sh`
-  plants three faults.
+  `leanchecker` runs on every module, and `formal/Statements.lean` repeats the statements.
 - Core formulas could use an array as an integer, which counts as 0, so a contract could say nothing. `trothck` now
-  rejects them. The front end never produced any.
-- Three wrong statements in CORE.md, and numbers such as `1_000` in core text.
+  rejects them. No example or test was affected.
+- Three wrong statements in CORE.md, and numbers such as `1_000` in core text. Both are corrected.
+- Left as they are: a parameter type without values is accepted, so such a contract says nothing; `trothck` accepts a
+  program without functions; function names may repeat in core text; and `audit.sh` doesn't notice a `Main.lean`
+  that always exits with 0, but `cargo test` does (`certificates_belong_to_one_program`).
 
-**The front end and the lowering**, by the same agent, which wrote none of this either. It wrote its own
-generator and evaluators in Python from LANGUAGE_SPEC.md, so that errors of the parser and the type checker, which our
-two interpreters share, would show. On 27,073 random programs with 1.3 million runs, results, faults and the value of every
-contract clause agreed. No false one of 348 hand-written claims was accepted. Of 17 bugs planted in a copy, 14 were found
+**The front end and the lowering** (at commit `c65706d`). The reviewer wrote its own generator and evaluators in
+Python from LANGUAGE_SPEC.md, so that errors of the parser and the type checker, which our two interpreters share, would
+show. On 27,073 random programs with 1.3 million runs, results, faults and the value of every contract clause agreed.
+Of 348 hand-written claims, in true and false pairs, no false one was accepted, and 9 true ones weren't proved. Of 17 bugs planted in a copy, 14 were found
 at once, one only after the generator was extended, and two showed up only as compile errors or a crash. The review found
-no bug in the lowering or the type checker. It did find these, all fixed with a regression test first:
+no bug in the lowering or the type checker. It did find these, all fixed and with regression tests:
 
 - **A lone carriage return didn't end a comment.** An editor may show an `ensures` clause on its own line where the
   compiler sees only a comment, and the program was reported as verified without it. Such characters are now errors.
@@ -79,6 +84,20 @@ no bug in the lowering or the type checker. It did find these, all fixed with a 
 - `--evidence` left the files of an earlier program in place when the new one failed, could name the wrong checker,
   and didn't say when a contract is empty.
 - An empty program counted as verified, and `mutate` tested contracts against functions that broke them.
+
+**What changed after these two** (up to commit `5c59d6b`): permutations, the sort check, the number reader, and the fixes
+above. No soundness bug: 956,000 random programs, of which 173,000 were accepted, with 2.9 million runs and no
+contradiction; 16 false claims about permutations and 40 termination cases, none accepted wrongly. Random certificates
+turned out to be a weak test of the permutation lemmas: they didn't notice a broken one either. What counts for those
+is the proof in Lean. The review found these, all fixed and with regression tests:
+
+- `audit.sh` could still be passed by a hostile change: a false theorem in a subfolder or the root module, compiled
+  code swapped for other code, a redefined `example`, or a replaced binary. It now builds from scratch, covers every
+  module, refuses metaprogramming and compares the binary. `formal/audit_test.sh` plants seven faults.
+- `--evidence` could delete a file that `troth` didn't write, and deleted good evidence after a mistyped file name.
+- File names could imitate a verdict in messages, and nested quantifiers made sample runs take minutes.
+
+These last fixes, commit `20d0d4e`, have been tested, but nobody except their author has reviewed them.
 
 ## Known bugs and gaps
 
