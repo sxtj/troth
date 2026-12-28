@@ -32,7 +32,7 @@ What may remain is an **integration**: one theorem that covers obligation genera
 | **Loom, Velvet** (Lean) | Yes, derived from the monad | Optional, through Lean-SMT; solver trusted by default | Yes, by shallow embedding | — | Property-based tests | Solver, tactics, manual proof | Solver-free default, manifest, mutation |
 | **Boogie validation** (Isabelle) | A certificate per run instead | — (validity of the VC is assumed) | Formal, not used to run programs | — | — | Outside its scope | The discharge step |
 | **Anneal** (Lean) | Obligations stated in Lean over a MIR semantics | Yes, `LinCert` | Compared with rustc and Miri by testing | Yes, a receipt | Mutates its own trusted guards and user code | Lean proofs | Not studied closely enough to say. **Read it** |
-| **Rattle** (AnTT) | Untrusted: it produces a proof of a theorem about MIR | Proof terms with holes filled by the author, checked by AnTT; not a compact arithmetic format | Formal semantics from MIR down | Writes the axioms behind each verdict | Not seen | AnTT proofs | Compact certificates found by search for value goals, which go to the author instead. Its **front end** (source to MIR) is trusted, as our lowering is. It **has** ownership and proofs down to x86, which we lack |
+| **Rattle** (AnTT) | Untrusted: it produces a proof of a theorem about MIR | Proof terms with holes filled by the author, checked by AnTT; not a compact arithmetic format | Formal semantics from MIR down | Writes the axioms behind each verdict | Not seen | AnTT proofs | Compact certificates found by search for value goals, which go to the author instead. Its **front end** (source to MIR) is trusted, as ours is. It **has** ownership and proofs down to x86, which we lack |
 | **DafnyCert, MojoProof** | — | Certificates of weakness and strength; certified kills | MojoProof: yes, for LLVM IR | — | **Yes, with evidence** | Dafny; Lean kernel | A language with a verified checker around them |
 
 Two claims need care:
@@ -77,5 +77,5 @@ Two further combinations were not found, and troth doesn't have them yet either:
 
 ## Wording
 
-- **Safe once `formal/audit.sh` passes on the commit in question:** "Troth's check of a parsed core program and its certificates is proved sound in Lean, and it recomputes the obligations itself. Reading the core text, printing the verdict, Lean's compiler and runtime, and the lowering from source to core are not covered by that proof. The lowering is tested."
-- **Not safe:** "first", "only", "novel", "fully verified", "verified compiler", or any sentence that omits the lowering or the command-line shell around the check.
+- **Safe once `formal/audit.sh` passes on the commit in question:** "Troth's check of a typed source tree and its certificates is proved sound in Lean, and it lowers the tree and computes the obligations itself. The front end that produces the tree, reading the tree, printing the verdict, and Lean's compiler and runtime are not covered by that proof. The front end is tested."
+- **Not safe:** "first", "only", "novel", "fully verified", "verified compiler", or any sentence that omits the front end or the command-line shell around the check.

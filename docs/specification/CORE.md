@@ -1,4 +1,4 @@
-# Troth Core: exchange format, obligations and certificates
+# Troth Core: programs, obligations and certificates
 
 Status: normative for the text format. The meaning is defined by `formal/Troth/Syntax.lean` and
 `formal/Troth/Semantics.lean`; if this page disagrees with them, they win.
@@ -6,14 +6,15 @@ Status: normative for the text format. The meaning is defined by `formal/Troth/S
 ## Who does what
 
 ```
-source.troth --(Rust: parse, type check, lower)--> core text
-core text    --(trothck vcgen)--> obligations
+source.troth --(Rust: parse, type check)--> source tree                  SOURCE.md
+source tree  --(trothck vcgen: lower, then walk)--> obligations
 obligations  --(Rust: untrusted search)--> certificates
-core text + certificates --(trothck check)--> verdict per obligation
+source tree + certificates --(trothck check)--> verdict per obligation
 ```
 
-`trothck check` computes the obligations again from the core text. It never reads obligations
-from the Rust side, so a wrong or forged obligation can't lead to a wrong verdict.
+Core programs exist only inside `trothck`. `troth core FILE` prints them, for people. `trothck check` lowers the tree
+and computes the obligations again. It never reads obligations from the Rust side, so a wrong or forged obligation
+can't lead to a wrong verdict.
 
 ## Text format
 
@@ -36,7 +37,7 @@ fn    ::= (fn NAME (params (N ty)*) (locals (N ty)*) (rets (N ty)*) (req form) (
 prog  ::= (program fn*)
 ```
 
-The first `N` of a statement is its label, which the compiler maps to a source span. In `assign`,
+The first `N` of a statement is its label, the number of the `at` around it in the source tree. In `assign`,
 `assignb`, `store` and `fill` the second `N` is the variable. `(store l a i e)` sets element `i` of `a` to `e`.
 `(fill l a e n)` makes `a` a new array of `n` elements that are all `e`. In `call`, the lists are the result variables,
 the function's position in the program, and the arguments.
@@ -80,11 +81,15 @@ then the range of the quotient, then the range of the result.
 ## `trothck`
 
 ```
-trothck types  CORE              exit 0 if the program type checks
-trothck vcgen  CORE              prints obligations, in order
-trothck check  CORE CERTS        prints a verdict per obligation; exit 0 only if all hold
-trothck run    CORE              reads runs from stdin, prints one result per line
+trothck types  TREE              exit 0 if every function can be lowered and type checks; prints the ones that don't
+trothck core   TREE              prints the core program
+trothck vcgen  TREE              prints obligations, in order
+trothck check  TREE CERTS        prints a verdict per obligation; exit 0 only if all hold
+trothck run    TREE              reads runs from stdin, prints one result per line
+trothck refute OBLIGATIONS CERTS prints a verdict for obligations that don't come from a program, for tests
 ```
+
+Exit code 2 means that there is no answer, for example because the tree can't be read, lowered or type checked.
 
 `vcgen` prints one `(ob FN LABEL KIND (form*) form ((N N)*))` per obligation: the hypotheses, the goal, and pairs
 `(X V)` that say that program variable `X` now has the value of logical variable `V`. The pairs are only for messages. The
@@ -95,7 +100,8 @@ functions are in program order, and each one's obligations are in a fixed order.
 `check` reads `(certs ITEM*)`, with one `ITEM` per obligation, in the order of `vcgen`: a certificate
 or the atom `none`. It prints `(verdict FN LABEL KIND ok|missing|rejected)` for each.
 
-A run is `(run FN FUEL (VALUE*))`, where `VALUE` is `I` or `(arr I*)`. The result is one of
+A run is `(run FN FUEL (VALUE*))`, where `VALUE` is `I` or `(arr I*)`, one for each core parameter, and `FUEL` is the
+number of steps in core. By `source_run`, the source program has the same outcome. The result is one of
 
 ```
 (done (VALUE*) (req BOOL) (ens BOOL))

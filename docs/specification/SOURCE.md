@@ -1,0 +1,69 @@
+# Source trees
+
+Status: normative for the text format. The meaning is defined by `formal/Troth/Source.lean`; if this page disagrees
+with it, that file wins.
+
+A source tree is a typed Troth program with every name resolved and every type spelled out. `troth tree FILE` prints
+it. `trothck` reads it, lowers it to [core](CORE.md) and checks it there, and the theorems `source_sound` and
+`source_total` say what that means for the tree. The step from the text of a program to its tree is trusted.
+
+## Text format
+
+S-expressions, with the atoms of [CORE.md](CORE.md): `N` is a natural number and `I` an integer.
+
+```
+ty    ::= unit | (int I I) | (arr I I) | (pair ty ty)
+exp   ::= unit | I | (var N) | (pair exp exp) | (fst exp) | (snd exp)
+        | (OP I I exp) | (cast I I exp) | (CMP exp) | (not exp) | (len exp) | (idx exp)
+        | (fill I I exp) | (collect I I exp) | (pick (N*) exp)
+        | (and exp exp) | (or exp exp) | (ite ty exp exp exp) | (seq exp exp)
+        | (assign place exp) | (store place exp) | (loop exp spec (dec spec)? exp)
+        | (ret ty exp) | (assert exp) | (prove spec) | (call N exp) | (at N exp)
+OP    ::= add | sub | mul | div | mod
+CMP   ::= le | lt | eq
+place ::= unit | (var N) | (fst place) | (snd place) | (pair place place)
+spec  ::= unit | I | (var N) | (old N) | result | (bound N) | arg
+        | (pair spec spec) | (fst spec) | (snd spec) | (OP spec spec) | (len spec) | (idx spec spec)
+        | (CMP spec spec) | (same spec spec) | (perm spec spec)
+        | (not spec) | (and spec spec) | (or spec spec) | (imp spec spec) | (ite spec spec spec)
+        | (all spec spec spec) | (app spec spec)
+fn    ::= (fn NAME (params ty*) (locals ty*) (ret ty) (req spec) (ens spec) (dec N spec)? exp)
+prog  ::= (program fn*)
+```
+
+- **Values.** A struct or tuple is a nested pair that ends in `unit`: `(a, b)` is `(pair a (pair b unit))`. Component
+  `i` is `fst` after `i` times `snd`. A `bool` is an integer from 0 to 1, and as a condition any integer but 0 is true.
+- **Statements** are expressions with the value `unit`. A block is a `seq`, which has the value of its last part.
+- **Operations** take one value. Those with two operands take a plain pair: `a + b` is `(add LO HI (pair a b))`, where
+  `LO` and `HI` are the range that the result must fit, `a[i]` is `(idx (pair a i))`, `[e; n]` is
+  `(fill LO HI (pair e n))` and `a[i] = v` is `(store a (pair i v))`. `(collect LO HI t)` is an array of the components
+  of the tuple `t`, at least one. `(pick (i j ..) t)` is a tuple of the components `i`, `j`, .. of `t`, for struct
+  literals that give the fields in another order.
+- **Variables** are numbered in each function, parameters first. The variable of a quantifier has a number too, with
+  the type `unit`.
+- **`(ite t c a b)` and `(ret t e)`** say in `t` which type the whole expression has where it stands. For a `ret` that
+  is any type, because the code after it doesn't run.
+- **`(at N e)`** says that `e` is at source position `N`. It has no other meaning.
+- **In `req`, `ens` and a function's measure**, `(var N)` is a parameter's value on entry. Elsewhere it is the current
+  value, and `(old N)` is the parameter's value on entry.
+- **`(all lo hi p)`** is true if `p` holds for every integer from `lo` up to but not including `hi`. In `p`, `(bound 0)`
+  is that integer, and enclosing quantifiers are `(bound 1)`, and so on.
+- **`(app f a)`** is a call of a `spec fn` with body `f`. The body sees nothing but `arg`, the tuple of its arguments,
+  and its own quantifiers.
+- `(dec N spec)` in a function is a rank and a measure, as in core.
+
+Faults and the order of evaluation are those of [LANGUAGE_SPEC.md](../../LANGUAGE_SPEC.md#evaluation).
+
+## Lowering
+
+`Prog.lower` in `formal/Troth/Lower.lean` gives a core program, or nothing if the tree is ill-typed or not supported.
+Every integer and array inside a value becomes a core variable. A function's core variables are, in order: its
+parameters, which keep their values; its results; all source variables, of which the parameters start as copies; and
+temporaries.
+
+An expression that core has too is lowered as it is. Any other becomes statements that put its value in temporaries.
+A loop's condition can't need statements. An `if` inside a term of a specification is moved out of the formula around
+it, which is repeated for each case.
+
+`trothck` also type checks the core program, and that is the only check of ranges. A tree that the compiler printed
+always passes; if it doesn't, that is a bug, and `troth prove` fails with "not verified".

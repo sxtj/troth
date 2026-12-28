@@ -10,18 +10,20 @@ export PATH="$HOME/.elan/bin:$PATH"     # lake and lean aren't on the default PA
 (cd formal && lake build)               # builds the proofs and trothck; the Rust tests need it
 cargo test                              # everything in Rust, including differential tests against Lean
 formal/audit.sh                         # rebuilds the proofs, checks axioms and forbidden words
-cargo run -q -p troth -- prove FILE     # also: check, run, core, mutate
+cargo run -q -p troth -- prove FILE     # also: check, run, tree, core, mutate
 ```
 
 ## Rules
 
 - **Never** use `sorry`, `admit`, `native_decide`, a new `axiom`, `unsafe`, `implemented_by` or `extern` in
   `formal/`. If a proof doesn't work out, shrink what the checker accepts.
-- The core syntax and semantics have one definition, in `formal/Troth/{Syntax,Semantics}.lean`. A change there
-  changes CORE.md, `crates/core`, and the lowering in the same commit.
+- A source program's meaning has one definition, `formal/Troth/Source.lean`. A change there changes SOURCE.md,
+  `crates/core/src/source.rs`, `tree.rs`, the reader in `Main.lean`, the lowering and its proof in the same commit.
+- Core has one definition, in `formal/Troth/{Syntax,Semantics}.lean`. A change there changes CORE.md too, and
+  `crates/core` if it is about terms or formulas.
 - `crates/prover` is untrusted and must stay so: nothing may take its word for a proof. Only the exit code of
   `trothck check` counts. No option may skip it.
-- `interp.rs` and `lower.rs` must not share code, or the differential test loses its point.
+- `interp.rs` and `tree.rs` must not share code, or the differential test loses its point.
 - An unsupported construct is an error with a stable code, never silently accepted.
 - A soundness bug gets a minimal regression test before its fix, and an entry in PROGRESS.md.
 - Whoever makes a soundness claim isn't its only reviewer.

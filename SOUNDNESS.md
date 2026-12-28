@@ -9,13 +9,22 @@ mistakes. A change to `formal/` still needs a reader, above all one to the defin
 
 ## The theorems
 
-All are in `formal/Troth/` and are about the **core** program that `trothck` read.
+All are in `formal/Troth/`. The first three are about the **source tree** that `trothck` read
+([SOURCE.md](docs/specification/SOURCE.md)), and about the meaning that `Source.lean` gives it.
 
-- **`verified_sound`** (`Check.lean`). If `P.check certs = true`, `f` is a function of `P`, and the arguments have
-  the parameters' types and satisfy `req`, then after any number of steps the run isn't at a fault, and if it is
-  done, the results have the right types and satisfy `ens`. This is partial correctness.
-- **`verified_total`** (`Check.lean`). If also `f` has a measure (`dec`), then there is a number of steps after which
-  the run is done, with results that have the right types and satisfy `ens`.
+- **`Src.source_sound`** (`LowerSound.lean`). If `S.check certs = true`, `f` is a function of `S`, and the arguments have
+  the parameters' types and satisfy `requires`, then no run of `f` ends in a fault, whatever its fuel, and if it
+  returns, the result has the right type and satisfies `ensures`. This is partial correctness.
+- **`Src.source_total`** (`LowerSound.lean`). If also `f` has a measure (`dec`), then with enough fuel the run returns,
+  with a result that has the right type and satisfies `ensures`.
+- **`Src.source_run`** (`LowerSound.lean`). If the lowered program type checks, every run of a source function has the
+  same outcome in core: the same result, the same fault, or no end so far. This holds for programs that nobody has
+  verified, and it is why `trothck run` may run the core program.
+
+The others are about **core**, and the first three rest on them.
+
+- **`verified_sound`**, **`verified_total`** (`Check.lean`). What `source_sound` and `source_total` say, for a core program
+  and its steps.
 - **`type_safety`** (`Typing.lean`). A well-typed program never reaches the fault `stuck`, and its results have the
   declared types. This needs no contracts and no certificates.
 - **`erasure`** (`Erasure.lean`). A program without its ghost statements, invariants, measures and contracts takes
@@ -24,11 +33,12 @@ All are in `formal/Troth/` and are about the **core** program that `trothck` rea
   true for all values.
 - **`Fn.obs_sound`** (`SymExec.lean`). If the obligations of a function are true, its body meets its contract.
 
-`P.check` is the function that `trothck check` calls, and its result decides the exit code.
+`S.check` is the function that `trothck check` calls, and its result decides the exit code. It lowers `S`, type checks
+the core program, computes the obligations and checks the certificates.
 
 ## What the theorems don't say
 
-- Nothing about the **source** program directly. They are about the core program that the compiler printed.
+- Nothing about the **text** of a program directly. They are about the source tree that the compiler printed for it.
 - Nothing about running out of memory or stack, time, or information leaks.
 - Nothing about whether a contract says what its author meant.
 - For a function that is reported as `partial`, nothing about termination.
@@ -40,10 +50,12 @@ All are in `formal/Troth/` and are about the **core** program that `trothck` rea
 
 1. Lean's kernel for the proofs, and Lean's compiler and runtime for the binary `trothck`. The runtime uses GMP
    for large integers.
-2. `formal/Main.lean`: reading core text and certificates, and the exit code.
-3. `crates/troth`: lexer, parser, type checker and lowering, and the way results are reported.
-4. `crates/core/src/sexpr.rs`: printing core text.
-5. The operating system and the hardware.
+2. `formal/Main.lean`: reading source trees, and the exit code.
+3. `formal/Troth/Source.lean`: that it defines what a Troth program is meant to do.
+4. `crates/troth`: lexer, parser, type checker, the step to the source tree (`tree.rs`), and the way results are
+   reported.
+5. `crates/core/src/source.rs`: printing source trees.
+6. The operating system and the hardware.
 
 `crates/prover` isn't trusted.
 

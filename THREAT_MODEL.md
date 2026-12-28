@@ -17,9 +17,9 @@ We don't defend against someone who can replace the `trothck` binary, the Lean t
 |---|---|---|
 | The certificate is wrong | `Cert.check_sound` | Lean's kernel, compiler and runtime |
 | The obligation is wrong, or doesn't match the program | Computed in the checker; `Fn.obs_sound` | same |
-| The core semantics isn't what we mean | It runs, and is compared with a second interpreter | Both may share a misunderstanding |
-| Lowering changes the meaning of the source | Differential tests on generated programs | **Not proved** |
-| The text of the core program is printed or read wrongly | Round-trip and differential tests | **Not proved** |
+| Lowering to core changes the meaning of the program | `source_sound`, `source_run` | same |
+| The source semantics isn't what we mean | It runs, and is compared with a second interpreter | Both may share a misunderstanding |
+| The compiler builds, prints or `trothck` reads the wrong source tree | Differential tests on generated programs | **Not proved** |
 | The tool misreports the checker's answer | Exit codes other than 0 and 1 are errors; verdicts must match the exit code | Tested only |
 | `trothck` is missing or crashes | `prove` fails with an error and never falls back | |
 | The source looks different in an editor or terminal from what the compiler reads | Control characters and text direction marks are errors; messages filter them | Look-alike letters can't occur outside comments |

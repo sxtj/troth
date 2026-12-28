@@ -9,7 +9,7 @@
 
 ## Verification
 
-- **The step from source to core isn't proved**, only tested. The theorems are about the core program.
+- **The front end isn't proved**, only tested. The theorems are about the typed source tree that it prints.
 - Running out of memory or stack is outside every theorem. A "total" function returns after finitely many steps of
   the semantics, which has unlimited memory and stack.
 - For a function reported as `partial`, "verified" doesn't mean that it returns.

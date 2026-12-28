@@ -15,22 +15,20 @@ Phases are the charter's (section 24). "Done" means that it runs, is tested, and
 
 ## Next, in this order
 
-1. **Prove the lowering**, one construct at a time, starting with expressions. It is the largest unproved part of
-   the trusted base. The typed syntax tree becomes a Lean type with its own semantics.
-2. **Enums and `match`**, by flattening to a tag and fields as structs are now. Settle first what a constant's name
+1. **Enums and `match`**, by flattening to a tag and fields as structs are now. Settle first what a constant's name
    in a pattern means, since it silently binds in both reference languages.
-3. **`&mut` parameters as value in, value out.** Accept a borrow only when its translation to the value semantics is
+2. **`&mut` parameters as value in, value out.** Accept a borrow only when its translation to the value semantics is
    proved. Then moves, so that arrays aren't copied.
-4. **Effects**: a finite set, `needs` and `fails`, checked by the core type checker, with a proof that a trace
+3. **Effects**: a finite set, `needs` and `fails`, checked by the core type checker, with a proof that a trace
    uses only declared effects.
-5. **A proof cache** keyed by the core text of the function and the contracts that it uses. `trothck` rechecks the
+4. **A proof cache** keyed by the tree of the function and the contracts that it uses. `trothck` rechecks the
    certificates, so a stale entry can cost time but not soundness.
-6. **Native code** through Cranelift, tested against both interpreters, with all checks kept.
-7. **Join points** after an `if` in the obligation generator, before programs get large: today the code after it is
+5. **Native code** through Cranelift, tested against both interpreters, with all checks kept.
+6. **Join points** after an `if` in the obligation generator, before programs get large: today the code after it is
    walked once per branch. The rule needs its own proof (`vogels2010vcg`, `flanagan2001compact`).
-8. **A held-out copy of approved contracts** that `prove` compares with, because agents tend to weaken a
+7. **A held-out copy of approved contracts** that `prove` compares with, because agents tend to weaken a
    contract that they can't prove.
-9. **The matching engine** as the first larger program. It should decide the order of what follows.
+8. **The matching engine** as the first larger program. It should decide the order of what follows.
 
 ## Later
 

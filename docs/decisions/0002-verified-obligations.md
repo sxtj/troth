@@ -1,7 +1,7 @@
 # 2. Obligations are generated and checked in Lean, and searched for in Rust
 
-**Decision.** Rust lowers source to core text and searches for certificates. `trothck` generates the
-obligations itself, from the core text, and checks the certificates. `verified_sound` covers generator and
+**Decision.** Rust searches for certificates. `trothck` generates the
+obligations itself, from the program, and checks the certificates. `verified_sound` covers generator and
 checker together, so an accepted program meets its contracts, not only the formulas that someone printed.
 
 **Why.** "A valid proof of the wrong formula" is the failure that a small proof checker alone doesn't

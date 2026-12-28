@@ -7,8 +7,10 @@ lake build > /dev/null
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 
 copy() { cp -R . "$tmp/$1"; }
-# expect NAME MESSAGE: audit.sh fails in the copy NAME and prints MESSAGE.
-expect() {
+# expect NAME MESSAGE: audit.sh fails in the copy NAME and prints MESSAGE. Runs in the background, see the end.
+pids=
+expect() { judge "$1" "$2" & pids="$pids $!"; }
+judge() {
   if "$tmp/$1/audit.sh" > "$tmp/$1.out" 2>&1; then echo "audit_test: $1 passed the audit" >&2; exit 1; fi
   grep -q "$2" "$tmp/$1.out" || { cat "$tmp/$1.out"; echo "audit_test: $1 failed for another reason" >&2; exit 1; }
   echo "$1: found"
@@ -43,7 +45,8 @@ echo "leanchecker: found"
 # True theorems, but other compiled code.
 copy swapped-code
 sed -i.bak '1s/^/import Lean\n/' "$tmp/swapped-code/Main.lean"
-echo 'run_cmd Lean.Elab.Command.liftCoreM (Lean.Compiler.setImplementedBy ``Troth.Prog.check ``Troth.Prog.ok)' >> "$tmp/swapped-code/Main.lean"
+echo 'def Troth.Src.Prog.other (_ : Troth.Src.Prog) (_ : List Troth.Cert) : Bool := true' >> "$tmp/swapped-code/Main.lean"
+echo 'run_cmd Lean.Elab.Command.liftCoreM (Lean.Compiler.setImplementedBy ``Troth.Src.Prog.check ``Troth.Src.Prog.other)' >> "$tmp/swapped-code/Main.lean"
 expect swapped-code metaprogramming
 
 copy redefined-example
@@ -51,11 +54,11 @@ echo 'macro_rules | `(example $_ $_) => `(example : True := trivial)' >> "$tmp/r
 expect redefined-example metaprogramming
 
 copy weaker-theorem
-sed -i.bak 's/^    | \.fault _ => False := by$/    | .fault _ => True := by/' "$tmp/weaker-theorem/Troth/Check.lean"
-sed -i.bak 's/^  exact wp_safe hP hV hf hv hreq n$/  have := wp_safe hP hV hf hv hreq n; split <;> simp_all/' "$tmp/weaker-theorem/Troth/Check.lean"
+sed -i.bak "s/^      | \.fault e => ∃ m, runN .*/      | .fault _ => True/; s/^  · exact r$/  · first | exact r | trivial/" "$tmp/weaker-theorem/Troth/LowerSound.lean"
 expect weaker-theorem 'a statement has changed'
 
 copy other-binary
 printf '#!/bin/sh\nexit 0\n' > "$tmp/other-binary/.lake/build/bin/trothck"
 expect other-binary "isn't what the sources give"
+for pid in $pids; do wait "$pid" || exit 1; done
 echo "audit_test: ok"

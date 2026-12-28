@@ -1,5 +1,7 @@
 # 6. The lowering from source to core is trusted, and tested against a second interpreter
 
+Replaced by [7](0007-lowering-is-proved.md).
+
 **Decision.** The Rust interpreter runs the typed surface syntax tree. It shares no code with the lowering.
 Generated programs are run by it and, after lowering, by the Lean semantics, and the results must agree.
 

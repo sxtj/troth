@@ -1,7 +1,7 @@
 # The Troth language, version 0.1
 
-Status: normative for the surface syntax and its lowering. Everything here is implemented unless it is
-under "Not in 0.1". The core language it lowers to is defined in Lean ([CORE.md](docs/specification/CORE.md)).
+Status: normative for the surface syntax. Everything here is implemented unless it is under "Not in 0.1". What a
+program means is defined in Lean, on its typed tree ([SOURCE.md](docs/specification/SOURCE.md)).
 
 ## Example
 
@@ -141,8 +141,8 @@ primaries are `old(NAME)` and `permutation(a, b)`.
 ## What verification establishes
 
 `troth prove` succeeds if the Lean checker accepts a certificate for every obligation. Then, for every
-input that satisfies `requires` and has the right types, and at every point of the run, the core program
-hasn't faulted, and if it returned, `ensures` holds. This is **partial correctness**: the program may also
+input that satisfies `requires` and has the right types, the program doesn't fault, and if it returns, `ensures`
+holds. This is **partial correctness**: the program may also
 run forever.
 
 A function is **total** if every loop in it has a `decreases` clause and it only calls total functions, where
@@ -156,7 +156,8 @@ it says nothing. A measure can't contain `if`.
 
 A `decreases` on a function that isn't total is an error (`unchecked-measure`), since nothing would check it.
 
-Running out of memory or stack isn't covered by either. The statement is about the lowered core program; see [SOUNDNESS.md](SOUNDNESS.md) for what is trusted.
+Running out of memory or stack isn't covered by either. The statement is about the
+typed tree of the program; see [SOUNDNESS.md](SOUNDNESS.md) for what is trusted.
 
 ## Rejected in 0.1, with an error
 
@@ -174,6 +175,7 @@ The compiler rejects a program, with an error, if
 
 - its syntax tree is more than 200 levels high. Every operator of a chain such as `a + b + c` is a level;
 - a type has more than 256 parts, counting every struct, tuple, array and scalar inside it;
+- an array literal has more than 1,000 elements, or a call more than 1,000 arguments;
 - its specifications have more than 1,000,000 nodes together, or one is more than 1,000 levels high, after
   expanding the `spec fn`s.
 

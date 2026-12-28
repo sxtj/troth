@@ -1,9 +1,9 @@
-//! The interpreter against the Lean semantics of the lowered program, on random programs.
+//! The interpreter against the Lean semantics, on random programs. `trothck` runs the lowered program, which has the
+//! outcomes that `Troth/Source.lean` defines (`source_run`), so this tests that definition and the tree.
 
 use troth::checker::{self, Checker};
 use troth::interp::{self, Outcome, Value, core_text};
 
-const PROGRAMS: u64 = 1500;
 const FUEL: u64 = 20_000;
 
 #[derive(Default, Debug)]
@@ -78,13 +78,14 @@ fn check_seed(lean: &Checker, seed: u64, n: &mut Counts) {
 #[test]
 fn interpreter_agrees_with_lean() {
     let lean = Checker::find().unwrap();
+    let programs: u64 = std::env::var("PROGRAMS").map_or(1500, |n| n.parse().unwrap());
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get()) as u64;
     let counts: Vec<Counts> = std::thread::scope(|s| {
         let lean = &lean;
         let work = |t: u64| {
             move || {
                 let mut n = Counts::default();
-                (t..PROGRAMS).step_by(threads as usize).for_each(|seed| check_seed(lean, seed, &mut n));
+                (t..programs).step_by(threads as usize).for_each(|seed| check_seed(lean, seed, &mut n));
                 n
             }
         };
