@@ -105,3 +105,42 @@ fn certificates_belong_to_one_program() {
     assert_eq!(check("two-programs", &format!("{core}{core}"), &text), 2);
     assert_eq!(check("garbage-after", &format!("{core} x"), &text), 2);
 }
+
+/// An array that is used as an integer would count as 0, so `eq` on two arrays would always hold.
+#[test]
+fn formulas_with_mixed_sorts_are_rejected() {
+    let types = |name: &str, req: &str, ens: &str, measure: &str| {
+        let core = format!(
+            "(program (fn f (params (0 (arr 0 9)) (1 (int 0 9))) (locals) (rets (2 (arr 0 9)))
+                (req {req}) (ens {ens}) (dec 0 {measure}) (ret 1 ((var 0)))))"
+        );
+        check(name, &core, "(certs)")
+    };
+    // 1: it type checks, but the obligations have no certificates.
+    assert_eq!(types("fine", "(le 0 (len (var 0)))", "(aeq (var 2) (var 0))", "(var 1)"), 1);
+    assert_eq!(
+        types("fine-elem", "(hasty (var 0) (arr 0 5))", "(perm (var 2) (var 0))", "(sel (var 0) 1)"),
+        1
+    );
+    for (i, (req, ens, measure)) in [
+        ("(not (eq (var 0) (var 0)))", "true", "0"),
+        ("true", "(eq (var 2) (var 0))", "0"),
+        ("true", "(aeq (var 2) (var 1))", "0"),
+        ("true", "(perm (var 1) (var 0))", "0"),
+        ("(le (len (var 1)) 0)", "true", "0"),
+        ("(le (sel (var 1) 0) 0)", "true", "0"),
+        ("(le (sel (var 0) (var 0)) 0)", "true", "0"),
+        ("(le (add (var 0) 1) 0)", "true", "0"),
+        ("(all 0 (var 0) true)", "true", "0"),
+        ("(aeq (var 0) (upd (var 0) 0 (var 0)))", "true", "0"),
+        ("(hasty (var 0) (int 0 9))", "true", "0"),
+        ("(hasty (var 1) (arr 0 9))", "true", "0"),
+        ("true", "true", "(var 0)"),
+        ("(le 0 1_0)", "true", "0"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        assert_eq!(types(&format!("mixed-{i}"), req, ens, measure), 2, "{req} {ens} {measure}");
+    }
+}

@@ -49,13 +49,14 @@ def bad {α : Type} (what : String) (s : Sexpr) : Read α :=
   .error s!"bad {what}: {(s.text.take 200)}"
 
 def nat : Sexpr → Read Nat
-  | .atom a => match a.toNat? with
+  -- `toNat?` and `toInt?` alone would also accept `1_000`.
+  | .atom a => match if a.all Char.isDigit then a.toNat? else none with
     | some n => .ok n
     | none => bad "number" (.atom a)
   | s => bad "number" s
 
 def int : Sexpr → Read Int
-  | .atom a => match a.toInt? with
+  | .atom a => match if a.all (fun c => c.isDigit || c == '-') then a.toInt? else none with
     | some n => .ok n
     | none => bad "integer" (.atom a)
   | s => bad "integer" s
@@ -125,6 +126,7 @@ partial def readForm : Sexpr → Read Form
   | .atom "true" => return .lit true
   | .atom "false" => return .lit false
   | .list [.atom "aeq", a, b] => return .aeq (← readTerm a) (← readTerm b)
+  | .list [.atom "perm", a, b] => return .perm (← readTerm a) (← readTerm b)
   | .list [.atom "hasty", t, ty] => return .hasTy (← readTerm t) (← readTy ty)
   | .list [.atom "not", p] => return .not (← readForm p)
   | .list [.atom "and", p, q] => return .and (← readForm p) (← readForm q)
@@ -196,6 +198,10 @@ def readLemma : Sexpr → Read Lemma
   | .list [.atom "selout", a, i] => return .selOut (← readTerm a) (← readTerm i)
   | .list [.atom "aeqtrans", a, b, c] => return .aeqTrans (← readTerm a) (← readTerm b) (← readTerm c)
   | .list [.atom "aeqext", a, b] => return .aeqExt (← readTerm a) (← readTerm b)
+  | .list [.atom "permeq", a, b] => return .permEq (← readTerm a) (← readTerm b)
+  | .list [.atom "permtrans", a, b, c] => return .permTrans (← readTerm a) (← readTerm b) (← readTerm c)
+  | .list [.atom "permlen", a, b] => return .permLen (← readTerm a) (← readTerm b)
+  | .list [.atom "permswap", a, i, j] => return .permSwap (← readTerm a) (← readTerm i) (← readTerm j)
   | s => bad "lemma" s
 
 partial def readCert : Sexpr → Read Cert
@@ -250,6 +256,7 @@ def Troth.Form.text : Form → String
   | .lit b => toString b
   | .cmp c a b => s!"({c.text} {a.text} {b.text})"
   | .aeq a b => s!"(aeq {a.text} {b.text})"
+  | .perm a b => s!"(perm {a.text} {b.text})"
   | .hasTy t ty => s!"(hasty {t.text} {ty.text})"
   | .not p => s!"(not {p.text})"
   | .and p q => s!"(and {p.text} {q.text})"

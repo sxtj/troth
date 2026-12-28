@@ -410,7 +410,7 @@ impl Search {
                 above.zip(below).map(|(a, b)| a && b)
             }
             Form::AEq(a, b) if a == b => Some(true),
-            Form::AEq(..) | Form::HasTy(..) => self.literally(p),
+            Form::AEq(..) | Form::Perm(..) | Form::HasTy(..) => self.literally(p),
             Form::All(lo, hi, _) => match self.literally(p) {
                 None if matches!(self.compare(lo, hi)?, Some(Ordering::Equal | Ordering::Greater)) => {
                     Some(true)
@@ -870,6 +870,10 @@ fn triggers(p: &Form, d: u32, out: &mut Vec<Trigger>) {
         }
         Form::Lit(_) => {}
         Form::HasTy(t, _) => index_triggers(t, d, out),
+        Form::Perm(a, b) => {
+            index_triggers(a, d, out);
+            index_triggers(b, d, out);
+        }
         Form::Cmp(_, a, b) | Form::AEq(a, b) => {
             index_triggers(a, d, out);
             index_triggers(b, d, out);
@@ -1026,6 +1030,10 @@ impl Emit {
                 Lemma::SelOut(a, i) => Lemma::SelOut(term(&a), term(&i)),
                 Lemma::AEqTrans(a, b, c) => Lemma::AEqTrans(term(&a), term(&b), term(&c)),
                 Lemma::AEqExt(a, b) => Lemma::AEqExt(term(&a), term(&b)),
+                Lemma::PermEq(a, b) => Lemma::PermEq(term(&a), term(&b)),
+                Lemma::PermTrans(a, b, c) => Lemma::PermTrans(term(&a), term(&b), term(&c)),
+                Lemma::PermLen(a, b) => Lemma::PermLen(term(&a), term(&b)),
+                Lemma::PermSwap(a, i, j) => Lemma::PermSwap(term(&a), term(&i), term(&j)),
             }),
         }
     }
