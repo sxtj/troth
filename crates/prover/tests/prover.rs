@@ -280,6 +280,56 @@ fn valid() -> Vec<(&'static str, Ob)> {
                 "(and (le 0 (sel (var 0) (var 1))) (le (sel (var 0) (var 1)) 9))",
             ),
         ),
+        ("swap", ob(INSIDE, &format!("(perm {} (var 0))", swap(0)))),
+        (
+            "swap of a rearranged array",
+            ob(&format!("{INSIDE} (perm (var 0) (var 1))"), &format!("(perm {} (var 1))", swap(0))),
+        ),
+        (
+            "swap of an equal array",
+            ob(&format!("{INSIDE} (aeq (var 1) (var 0))"), &format!("(perm (var 1) {})", swap(0))),
+        ),
+        (
+            "swap of neighbours",
+            ob(
+                "(le 0 (var 2)) (lt (var 3) (len (var 0))) (eq (var 2) (sub (var 3) 1)) (perm (var 0) (var 1))",
+                "(perm (upd (upd (var 0) (var 3) (sel (var 0) (var 2))) (sub (var 3) 1) (sel (var 0) (add (var 2) 1))) (var 1))",
+            ),
+        ),
+        (
+            "swap with a temporary variable",
+            ob(
+                &format!("{INSIDE} (perm (var 0) (var 1)) (eq (var 4) (sel (var 0) (var 2)))"),
+                "(perm (upd (upd (var 0) (var 2) (sel (var 0) (var 3))) (var 3) (var 4)) (var 1))",
+            ),
+        ),
+        (
+            "swap and a write of the same value",
+            ob(
+                &format!("{INSIDE} (perm (var 0) (var 1)) (eq (var 4) (sel (var 0) (var 3)))"),
+                &format!("(perm (upd {} (var 2) (var 4)) (var 1))", swap(0)),
+            ),
+        ),
+        ("perm is reflexive", ob("", "(perm (var 0) (var 0))")),
+        ("perm is symmetric", ob("(perm (var 0) (var 1))", "(perm (var 1) (var 0))")),
+        (
+            "perm is transitive",
+            ob(
+                "(perm (var 1) (var 0)) (aeq (var 1) (var 2)) (perm (var 3) (var 2))",
+                "(perm (var 0) (var 3))",
+            ),
+        ),
+        (
+            "perm after a call",
+            ob(
+                &format!("{INSIDE} (perm (var 4) {}) (perm (var 0) (var 1))", swap(0)),
+                "(perm (var 4) (var 1))",
+            ),
+        ),
+        (
+            "perm gives the length",
+            ob("(perm (var 0) (var 1)) (lt (var 2) (len (var 0)))", "(lt (var 2) (len (var 1)))"),
+        ),
     ]
 }
 
@@ -466,6 +516,24 @@ fn invalid() -> Vec<(&'static str, Ob)> {
             ),
         ),
         ("read outside", ob("(le (len (var 0)) (var 1))", "(eq (sel (var 0) (sub (var 1) 1)) 0)")),
+        (
+            "swap outside",
+            ob(
+                "(le 0 (var 2)) (lt (var 2) (len (var 0))) (le 0 (var 3))",
+                &format!("(perm {} (var 0))", swap(0)),
+            ),
+        ),
+        (
+            "swap with another value",
+            ob(
+                &format!("{INSIDE} (eq (var 4) (sel (var 0) (var 3)))"),
+                "(perm (upd (upd (var 0) (var 2) (sel (var 0) (var 3))) (var 3) (var 4)) (var 0))",
+            ),
+        ),
+        ("perm of one write", ob(INSIDE, "(perm (upd (var 0) (var 2) (var 3)) (var 0))")),
+        ("perm is transitive", ob("(perm (var 0) (var 1)) (perm (var 2) (var 3))", "(perm (var 0) (var 3))")),
+        ("perm isn't equality", ob("(perm (var 0) (var 1))", "(aeq (var 0) (var 1))")),
+        ("equal lengths aren't enough", ob("(eq (len (var 0)) (len (var 1)))", "(perm (var 0) (var 1))")),
     ]
 }
 
@@ -481,7 +549,8 @@ fn proves_the_valid_obligations() {
     assert!(missed.is_empty(), "{}", missed.join("\n"));
 }
 
-/// What `trothck vcgen` printed for insertion sort, partition, reverse and a remainder with a sign.
+/// What `trothck vcgen` printed for insertion sort, partition, reverse and a remainder with a sign, and
+/// the goals that say that sorting programs keep a permutation.
 fn real() -> Vec<Ob> {
     parse(include_str!("obligations.txt")).unwrap().iter().map(|s| Ob::read(s).unwrap()).collect()
 }
@@ -654,13 +723,21 @@ impl Rng {
     }
 }
 
-/// Variables 0 to 2 are integers from -2 to 2. With `Arrays`, 3 and 4 are arrays of at most two
+/// Variables 0 to 2 are integers from -2 to 2. With arrays, 3 and 4 are arrays of at most two
 /// elements from 0 to 1.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Kind {
     Linear,
     Products,
     Arrays,
+    /// Arrays with `perm`.
+    Perms,
+}
+
+impl Kind {
+    fn has_arrays(self) -> bool {
+        matches!(self, Kind::Arrays | Kind::Perms)
+    }
 }
 
 struct Gen {
@@ -681,8 +758,8 @@ impl Gen {
                 format!("(mul {} {})", self.term(depth - 1, bound), self.term(depth - 1, bound))
             }
             8 => format!("(mul {} {})", self.rng.below(7) as i64 - 3, self.term(depth - 1, bound)),
-            9 if self.kind == Kind::Arrays => format!("(len {})", self.array(depth - 1, bound)),
-            10 | 11 if self.kind == Kind::Arrays => {
+            9 if self.kind.has_arrays() => format!("(len {})", self.array(depth - 1, bound)),
+            10 | 11 if self.kind.has_arrays() => {
                 format!("(sel {} {})", self.array(depth - 1, bound), self.term(depth - 1, bound))
             }
             n @ (9 | 10) => {
@@ -699,6 +776,11 @@ impl Gen {
     }
 
     fn array(&mut self, depth: u32, bound: u32) -> String {
+        if depth > 0 && self.kind == Kind::Perms && self.rng.below(3) == 0 {
+            let a = self.array(depth - 1, bound);
+            let (i, j) = (self.term(0, bound), self.term(0, bound));
+            return format!("(upd (upd {a} {i} (sel {a} {j})) {j} (sel {a} {i}))");
+        }
         if depth > 0 && self.rng.below(3) == 0 {
             let a = self.array(depth - 1, bound);
             return format!("(upd {a} {} {})", self.term(depth - 1, bound), self.term(depth - 1, bound));
@@ -708,8 +790,11 @@ impl Gen {
 
     fn form(&mut self, depth: u32, bound: u32) -> String {
         if depth == 0 || self.rng.below(3) == 0 {
-            if self.kind == Kind::Arrays && self.rng.below(5) == 0 {
+            if self.kind.has_arrays() && self.rng.below(5) == 0 {
                 return format!("(aeq {} {})", self.array(1, bound), self.array(1, bound));
+            }
+            if self.kind == Kind::Perms && self.rng.below(2) == 0 {
+                return format!("(perm {} {})", self.array(1, bound), self.array(1, bound));
             }
             let c = *self.rng.pick(&["le", "lt", "eq"]);
             return format!("({c} {} {})", self.term(2, bound), self.term(2, bound));
@@ -732,7 +817,7 @@ impl Gen {
         for x in 0..3 {
             hyps += &format!("(hasty (var {x}) (int -2 2))");
         }
-        if self.kind == Kind::Arrays {
+        if self.kind.has_arrays() {
             for x in 3..5 {
                 hyps += &format!("(hasty (var {x}) (arr 0 1)) (le (len (var {x})) 2)");
             }
@@ -758,7 +843,7 @@ fn domain(kind: Kind) -> Vec<Vec<Val>> {
     }
     let lists: Vec<Val> = lists.into_iter().map(Val::Arr).collect();
     let mut all = vec![vec![]];
-    for x in 0..if kind == Kind::Arrays { 5 } else { 3 } {
+    for x in 0..if kind.has_arrays() { 5 } else { 3 } {
         let choices = if x < 3 { &ints } else { &lists };
         all = all
             .iter()
@@ -850,6 +935,13 @@ fn arrays_are_sound() {
     assert!(missed * 100 <= proofs.len());
 }
 
+#[test]
+fn permutations_are_sound() {
+    // Counting the elements proves more than swaps do.
+    let (missed, proofs) = fuzz(3, 1500, Kind::Perms);
+    assert!(missed * 10 <= proofs.len());
+}
+
 // ---- Forged certificates ----
 
 fn perturb_term(t: &mut Term, rng: &mut Rng) {
@@ -925,11 +1017,20 @@ fn perturb(cert: &mut Cert, rng: &mut Rng) {
                 Lemma::CongSel(a, b, d)
                 | Lemma::CongArr(a, b, d)
                 | Lemma::MulMono(a, b, d)
-                | Lemma::AEqTrans(a, b, d),
+                | Lemma::AEqTrans(a, b, d)
+                | Lemma::PermTrans(a, b, d)
+                | Lemma::PermSwap(a, b, d),
             ) => {
                 perturb_term([a, b, d][rng.below(3) as usize], rng);
             }
-            (true, Lemma::DivVar(a, b) | Lemma::SelOut(a, b) | Lemma::AEqExt(a, b)) => {
+            (
+                true,
+                Lemma::DivVar(a, b)
+                | Lemma::SelOut(a, b)
+                | Lemma::AEqExt(a, b)
+                | Lemma::PermEq(a, b)
+                | Lemma::PermLen(a, b),
+            ) => {
                 perturb_term([a, b][rng.below(2) as usize], rng);
             }
             (true, Lemma::Div(_, d)) => *d -= 1,
@@ -982,7 +1083,7 @@ fn forged_certificates_prove_nothing_invalid() {
         }
     }
     // On random obligations, whatever is accepted has to be valid.
-    for kind in [Kind::Linear, Kind::Products, Kind::Arrays] {
+    for kind in [Kind::Linear, Kind::Products, Kind::Arrays, Kind::Perms] {
         let (domain, mut accepted, mut rejected, mut invalid) = (domain(kind), 0, 0, 0);
         for (ob, cert) in fuzz(4, 300, kind).1 {
             for n in 0..12 {
@@ -1128,6 +1229,7 @@ fn garbage_form(rng: &mut Rng, depth: u32) -> Form {
     let (a, b) = (garbage_term(rng, 2), garbage_term(rng, 2));
     match rng.below(if depth == 0 { 6 } else { 12 }) {
         0..=2 => Form::Cmp(rng.pick(&Cmp::ALL).0, a, b),
+        3 if rng.below(2) == 0 => Form::Perm(a, b),
         3 => Form::AEq(a, b),
         4 => Form::HasTy(a, Ty::Int(Int::MIN, Int::MAX)),
         5 => Form::HasTy(a, Ty::Arr(-5, Int::MAX)),
@@ -1205,7 +1307,7 @@ fn program<'a>(obs: impl Iterator<Item = &'a Ob>) -> String {
         match p {
             Form::Lit(_) => {}
             Form::Cmp(_, a, b) => [a, b].iter().for_each(|t| visit(t, false, vars)),
-            Form::AEq(a, b) => [a, b].iter().for_each(|t| visit(t, true, vars)),
+            Form::AEq(a, b) | Form::Perm(a, b) => [a, b].iter().for_each(|t| visit(t, true, vars)),
             Form::HasTy(t, ty) => visit(t, matches!(ty, Ty::Arr(..)), vars),
             Form::Not(p) => visit_form(p, vars),
             Form::And(p, q) | Form::Or(p, q) | Form::Imp(p, q) => {
@@ -1312,7 +1414,7 @@ fn agrees_with_trothck() {
     let products = equal_products(&mut rng);
     let table = valid().into_iter().chain(invalid()).map(|(_, ob)| ob);
     let mut obs: Vec<Ob> = products.iter().cloned().chain(table).collect();
-    for kind in [Kind::Linear, Kind::Products, Kind::Arrays] {
+    for kind in [Kind::Linear, Kind::Products, Kind::Arrays, Kind::Perms] {
         obs.extend(fuzz(9, 300, kind).1.into_iter().map(|(ob, _)| ob));
     }
     // Each is followed by one that is slightly different.

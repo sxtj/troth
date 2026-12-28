@@ -3,7 +3,8 @@
 //! Facts are only appended, as in the checker. When the linear facts have a model, the search looks
 //! for something that the model gets wrong: a disjunction, a lemma, an instance of a quantifier or
 //! integrality. What the model satisfies is left alone. Case splits come last, after every
-//! disjunction that has a side which is refuted at once.
+//! disjunction that has a side which is refuted at once. The model can't judge `perm`, so a proof of
+//! that is looked for when there is nothing else to correct.
 //!
 //! Every closed branch knows the facts it used. If it didn't use the fact that the split added, it
 //! closes the branch above too, and the other side is never searched. Unused steps are dropped, so
@@ -594,6 +595,8 @@ impl Search {
                 };
                 self.resolved.push(id as u32);
                 (Rule::Cases(id as u32), [p, q], self.facts[id].generation)
+            } else if self.connect()? {
+                continue;
             } else if let Some(p) = cut {
                 (Rule::Split(p.clone()), [p.clone(), not(p)], MAX_GENERATION)
             } else if level < MAX_GENERATION {
@@ -731,11 +734,11 @@ impl Search {
             }
         }
         for (id, fact) in facts.iter().enumerate() {
-            let (negated, Form::AEq(a, b)) = signed(fact) else { continue };
-            let lemma = if negated == 0 {
-                Lemma::CongArr(a.clone(), b.clone(), Term::Lit(0))
-            } else {
-                Lemma::AEqExt(a.clone(), b.clone())
+            let lemma = match signed(fact) {
+                (0, Form::AEq(a, b)) => Lemma::CongArr(a.clone(), b.clone(), Term::Lit(0)),
+                (1, Form::AEq(a, b)) => Lemma::AEqExt(a.clone(), b.clone()),
+                (0, Form::Perm(a, b)) => Lemma::PermLen(a.clone(), b.clone()),
+                _ => continue,
             };
             added |= self.lemma(lemma, self.facts[id].generation)?;
         }
@@ -754,7 +757,8 @@ impl Search {
             // Pairs of terms, of which the first may be at most the second.
             let mut pairs = vec![];
             let mut others = vec![Term::Lit(0)];
-            if let Some((atom, 1)) = e.atoms.first_key_value()
+            if e.atoms.len() == 1
+                && let Some((atom, 1)) = e.atoms.first_key_value()
                 && let Some(x) = self.known_atom(atom)
             {
                 for (b, fact) in self.lp.bounds(x).into_iter().flatten() {
@@ -815,6 +819,121 @@ impl Search {
         let products = product.atoms.keys().filter(|atom| matches!(atom, Atom::Product(_)));
         let present = |atom| self.known_atom(atom).is_some_and(|x| self.present.contains(&x));
         Ok(products.filter(|atom| !present(atom)).count())
+    }
+
+    /// Looks for a proof of each `perm` that is said to be false.
+    fn connect(&mut self) -> Res<bool> {
+        let mut added = false;
+        let facts: Vec<_> = self.facts.iter().map(|f| Rc::clone(&f.form)).collect();
+        for (id, fact) in facts.iter().enumerate() {
+            if let (1, Form::Perm(x, y)) = signed(fact) {
+                for lemma in self.rearrange(x, y, &facts)? {
+                    added |= self.lemma(lemma, self.facts[id].generation)?;
+                }
+            }
+        }
+        Ok(added)
+    }
+
+    /// Lemmas for `(perm x y)`, if there is a way from `x` to `y` by known facts, swaps and writes
+    /// that change nothing. The model says which writes are of that kind.
+    fn rearrange(&mut self, x: &Term, y: &Term, facts: &[Rc<Form>]) -> Res<Vec<Lemma>> {
+        // Pairs `(a, b)`, and the lemmas that lead to `(perm a b)`.
+        let mut steps: Vec<(Term, Term, Vec<Lemma>)> = vec![];
+        let mut arrays = vec![x.clone(), y.clone()];
+        for fact in facts {
+            let (a, b, lemmas) = match &**fact {
+                Form::Perm(a, b) => (a, b, vec![]),
+                Form::AEq(a, b) => (a, b, vec![Lemma::PermEq(a.clone(), b.clone())]),
+                _ => continue,
+            };
+            arrays.extend([a.clone(), b.clone()]);
+            steps.push((a.clone(), b.clone(), lemmas));
+        }
+        let same = |a: &Term, b: &Term| {
+            vec![Lemma::AEqExt(a.clone(), b.clone()), Lemma::PermEq(a.clone(), b.clone())]
+        };
+        let mut n = 0;
+        while let Some(t) = arrays.get(n).cloned() {
+            self.lp.tick(10 + n)?;
+            n += 1;
+            let Term::Upd(b, j, w) = &t else { continue };
+            if arrays[..n - 1].contains(&t) {
+                continue;
+            }
+            arrays.push((**b).clone());
+            if !self.inside(j, b)? || self.may_equal(w, &sel(b, j))? {
+                steps.push((t.clone(), (**b).clone(), same(&t, b)));
+            }
+            if let Term::Upd(a, i, v) = &**b
+                && self.inside(i, a)?
+                && self.inside(j, a)?
+                && self.may_equal(v, &sel(a, j))?
+                && self.may_equal(w, &sel(a, i))?
+            {
+                let first = Term::Upd(a.clone(), i.clone(), Box::new(sel(a, j)));
+                let swapped = Term::Upd(Box::new(first), j.clone(), Box::new(sel(a, i)));
+                let swap = Lemma::PermSwap((**a).clone(), (**i).clone(), (**j).clone());
+                if swapped != t {
+                    steps.push((t.clone(), swapped.clone(), same(&t, &swapped)));
+                }
+                steps.push((swapped, (**a).clone(), vec![swap]));
+            }
+        }
+        // Breadth first from `y`: the arrays that were reached, the one before each, and the step.
+        let mut reached = vec![(y, 0, 0)];
+        let mut n = 0;
+        while n < reached.len() && reached[n].0 != x {
+            self.lp.tick(steps.len())?;
+            for (k, (a, b, _)) in steps.iter().enumerate() {
+                for (from, to) in [(a, b), (b, a)] {
+                    if from == reached[n].0 && !reached.iter().any(|r| r.0 == to) {
+                        reached.push((to, n, k));
+                    }
+                }
+            }
+            n += 1;
+        }
+        if n == reached.len() {
+            return Ok(vec![]);
+        }
+        let mut way = vec![];
+        while n != 0 {
+            let (to, before, k) = reached[n];
+            way.push((reached[before].0, to, &steps[k]));
+            n = before;
+        }
+        let refl = |a: &Term| [Lemma::AEqRefl(a.clone()), Lemma::PermEq(a.clone(), a.clone())];
+        let trans = |a: &Term, b: &Term, c: &Term| Lemma::PermTrans(a.clone(), b.clone(), c.clone());
+        let mut lemmas = vec![];
+        if way.is_empty() {
+            lemmas.extend(refl(x));
+        }
+        let last = way.len();
+        for (n, (from, to, (a, _, step))) in way.into_iter().rev().enumerate() {
+            lemmas.extend(step.iter().cloned());
+            // Two steps are joined by the array on the right of both.
+            let left = if n == 0 && last > 1 { from } else { to };
+            let right = if left == from { to } else { from };
+            if a != left {
+                lemmas.extend(refl(left));
+                lemmas.push(trans(left, left, right));
+            }
+            if n > 0 {
+                lemmas.push(if n + 1 == last { trans(to, from, y) } else { trans(y, from, to) });
+            }
+        }
+        Ok(lemmas)
+    }
+
+    fn may_equal(&mut self, a: &Term, b: &Term) -> Res<bool> {
+        Ok(self.compare(a, b)?.is_none_or(|o| o == Ordering::Equal))
+    }
+
+    /// Whether the model allows `i` to be a position in `a`.
+    fn inside(&mut self, i: &Term, a: &Term) -> Res<bool> {
+        let inside = and(le(&Term::Lit(0), i), lt(i, &len(a)));
+        Ok(self.eval(&inside)? != Some(false))
     }
 
     /// Appends instances up to generation `level` that the model doesn't satisfy.

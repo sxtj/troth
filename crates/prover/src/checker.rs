@@ -14,7 +14,7 @@ const MAX_BRANCH_DEPTH: u32 = 1000;
 pub fn not(p: Form) -> Form {
     Form::Not(Box::new(p))
 }
-fn and(p: Form, q: Form) -> Form {
+pub fn and(p: Form, q: Form) -> Form {
     Form::And(Box::new(p), Box::new(q))
 }
 fn imp(p: Form, q: Form) -> Form {
@@ -26,7 +26,7 @@ fn cmp(c: Cmp, a: &Term, b: &Term) -> Form {
 pub fn le(a: &Term, b: &Term) -> Form {
     cmp(Cmp::Le, a, b)
 }
-fn lt(a: &Term, b: &Term) -> Form {
+pub fn lt(a: &Term, b: &Term) -> Form {
     cmp(Cmp::Lt, a, b)
 }
 fn eq(a: &Term, b: &Term) -> Form {
@@ -293,7 +293,9 @@ pub fn statement(l: &Lemma) -> Option<Form> {
     })
 }
 
-/// Products with more terms than this aren't multiplied out.
+/// Products with more terms than this aren't multiplied out. Such a product is never equal to one that
+/// was multiplied out. In Lean it can be, if the factors happen to be in order, so `check` can reject
+/// what `trothck` accepts there.
 const MAX_PRODUCT: usize = 64;
 
 /// An atom of a linear expression. `Len(a)` stands for the term `(len a)`, where `a` is not an `upd`.
