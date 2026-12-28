@@ -163,8 +163,8 @@ impl Proof<'_> {
             .map_err(|e| format!("can't read {}: {e}", checker.path.display()))?;
         let manifest = self.manifest(&core, &certs, &sha256::hex(&binary));
         std::fs::create_dir_all(dir).map_err(|e| format!("can't create {}: {e}", dir.display()))?;
-        for (name, text) in [("program.core", &core), ("program.certs", &certs), ("manifest.json", &manifest)]
-        {
+        // The manifest comes last, so a folder that has one is complete.
+        for (name, text) in EVIDENCE.iter().zip([core, certs, manifest]) {
             let path = dir.join(name);
             std::fs::write(&path, text).map_err(|e| format!("can't write {}: {e}", path.display()))?;
         }
@@ -190,8 +190,11 @@ impl Proof<'_> {
             ]
         });
         let strings = |items: &[&str]| array(items.iter().map(|s| quote(s)));
+        // Their contracts say nothing, because nothing satisfies `requires`.
+        let fns = self.compiled.core.iter().zip(&self.vacuous);
+        let vacuous: Vec<&str> = fns.filter(|(_, v)| **v).map(|(f, _)| f.name.as_str()).collect();
         format!(
-            "{{\"schema\":1,\n\"tool\":{},\n\"source\":{{\"file\":{},\"sha256\":{}}},\n\"core_sha256\":{},\n\"certificates_sha256\":{},\n\"checker_sha256\":{},\n\"subject\":\"the core program, as defined by formal/Troth/Semantics.lean\",\n\"properties\":{},\n\"source_to_core\":\"Tested\",\n\"native_code\":\"none\",\n\"runtime_checks\":\"all kept\",\n\"solvers\":[],\n\"axioms\":{},\n\"trusted\":{},\n\"not_covered\":{}}}\n",
+            "{MANIFEST_START}{},\n\"source\":{{\"file\":{},\"sha256\":{}}},\n\"core_sha256\":{},\n\"certificates_sha256\":{},\n\"checker_sha256\":{},\n\"subject\":\"the core program, as defined by formal/Troth/Semantics.lean\",\n\"properties\":{},\n\"source_to_core\":\"Tested\",\n\"native_code\":\"none\",\n\"runtime_checks\":\"all kept\",\n\"solvers\":[],\n\"vacuous\":{},\n\"axioms\":{},\n\"trusted\":{},\n\"not_covered\":{}}}\n",
             quote(concat!("troth ", env!("CARGO_PKG_VERSION"))),
             quote(self.file),
             quote(&sha256::hex(self.src.as_bytes())),
@@ -199,6 +202,7 @@ impl Proof<'_> {
             quote(&sha256::hex(certs.as_bytes())),
             quote(checker),
             array(properties),
+            strings(&vacuous),
             strings(&["propext", "Classical.choice", "Quot.sound"]),
             strings(&[
                 "Lean kernel, compiler and runtime",
@@ -213,6 +217,24 @@ impl Proof<'_> {
             ]),
         )
     }
+}
+
+const EVIDENCE: [&str; 3] = ["program.core", "program.certs", "manifest.json"];
+const MANIFEST_START: &str = "{\"schema\":1,\n\"tool\":";
+
+/// Deletes earlier evidence, so that it can't be mistaken for that of a program that isn't accepted now.
+pub fn clear_evidence(dir: &Path) -> Result<(), String> {
+    if !EVIDENCE.iter().any(|name| dir.join(name).exists()) {
+        return Ok(());
+    }
+    if !std::fs::read_to_string(dir.join(EVIDENCE[2])).is_ok_and(|text| text.starts_with(MANIFEST_START)) {
+        return Err(format!("{} has files that aren't complete evidence from troth", dir.display()));
+    }
+    // The manifest goes first, so a folder that has one is complete.
+    EVIDENCE.iter().rev().try_for_each(|name| match std::fs::remove_file(dir.join(name)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("can't delete {name}: {e}")),
+        _ => Ok(()),
+    })
 }
 
 fn array(items: impl Iterator<Item = String>) -> String {

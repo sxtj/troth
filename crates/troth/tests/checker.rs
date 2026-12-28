@@ -155,3 +155,87 @@ fn oversized_samples_do_not_count() {
     assert!(samples[0].ran > 200 && samples[0].ran < 300, "{samples:?}");
     assert_eq!(samples[0].admitted, samples[0].ran);
 }
+
+/// Runs `troth` in `dir` and returns its exit code and everything that it printed.
+fn troth(dir: &Path, args: &[&str]) -> (i32, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_troth")).args(args).current_dir(dir).output().unwrap();
+    let text = [out.stdout, out.stderr].map(|bytes| String::from_utf8(bytes).unwrap()).concat();
+    (out.status.code().unwrap(), text)
+}
+
+#[test]
+fn evidence_is_never_stale_or_mixed() {
+    let dir = scratch("evidence");
+    let bad = GOOD.replace("{ x + 1 }", "{ x + 2 }");
+    std::fs::write(dir.join("good.troth"), GOOD).unwrap();
+    std::fs::write(dir.join("bad.troth"), bad).unwrap();
+    std::fs::write(dir.join("broken.troth"), "fn").unwrap();
+    let files = || std::fs::read_dir(dir.join("ev")).unwrap().count();
+    for failing in ["bad.troth", "broken.troth"] {
+        assert_eq!(troth(&dir, &["prove", "good.troth", "--evidence", "ev"]).0, 0);
+        assert_eq!(files(), 3);
+        assert_eq!(troth(&dir, &["prove", failing, "--evidence", "ev"]).0, 1);
+        assert_eq!(files(), 0, "{failing}");
+    }
+    // Files of somebody else are neither overwritten nor deleted.
+    std::fs::write(dir.join("ev/manifest.json"), "{}").unwrap();
+    assert_eq!(troth(&dir, &["prove", "good.troth", "--evidence", "ev"]).0, 2);
+    assert_eq!(std::fs::read_to_string(dir.join("ev/manifest.json")).unwrap(), "{}");
+    assert_eq!(files(), 1);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The manifest names the checker that ran, so a bare name must not be looked up in two ways.
+#[test]
+fn the_checker_is_one_file() {
+    let dir = scratch("path");
+    std::fs::write(dir.join("good.troth"), GOOD).unwrap();
+    std::fs::write(dir.join("trothck"), "junk").unwrap();
+    let real = Checker::find().unwrap().path;
+    let out = Command::new(env!("CARGO_BIN_EXE_troth"))
+        .args(["prove", "good.troth"])
+        .current_dir(&dir)
+        .env("TROTHCK", "trothck")
+        .env("PATH", real.parent().unwrap())
+        .output()
+        .unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(out.status.code(), Some(2));
+}
+
+#[test]
+fn a_program_without_functions_is_not_verified() {
+    let dir = scratch("no-functions");
+    for (name, src) in
+        [("nothing", ""), ("comment", "// fn f() { }"), ("spec", "spec fn p() -> bool { true }")]
+    {
+        std::fs::write(dir.join(name), src).unwrap();
+        let (code, text) = troth(&dir, &["prove", name]);
+        assert!(code == 2 && text.contains("not verified"), "{name}: {code} {text}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A message quotes the source, which may hold control codes for the terminal.
+#[test]
+fn messages_have_no_control_characters() {
+    let dir = scratch("terminal");
+    std::fs::write(dir.join("a"), "fn f() -> i64 { true } // \x1b[2J verified \u{202e}").unwrap();
+    let (code, text) = troth(&dir, &["prove", "a"]);
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(code, 1);
+    assert!(!text.contains(['\x1b', '\u{202e}']), "{text:?}");
+}
+
+/// Mutants of a function that breaks its contract say nothing about the contract.
+#[test]
+fn only_proved_functions_are_mutated() {
+    let dir = scratch("mutate");
+    let two = "fn f(x: i32) -> i32 requires { x < 9 } ensures { result == x + 1 } { x + 2 }
+        fn g(x: i32) -> i32 ensures { result == x } { x }";
+    std::fs::write(dir.join("a"), two).unwrap();
+    let (code, text) = troth(&dir, &["mutate", "a"]);
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(code, 0);
+    assert!(text.contains("f: skipped") && text.contains("g: 1 mutants"), "{text}");
+}

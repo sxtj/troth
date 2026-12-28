@@ -5,9 +5,10 @@ use troth::checker::Checker;
 use troth::diag::{json, line_col, render};
 use troth::interp::{MAX_ARRAY, Outcome, parse_value, run};
 use troth::mutate::{self, Fate};
-use troth::report::Proof;
+use troth::report::{self, Proof};
 use troth::sample::sample;
 use troth::verify;
+use troth_core::Form;
 
 const USAGE: &str = "usage: troth check FILE [--json]
        troth core FILE
@@ -72,6 +73,9 @@ fn check_json(file: &str) -> Result<(), ExitCode> {
 
 /// Succeeds only if `trothck` accepts the whole program.
 fn prove(file: &str, as_json: bool, evidence: Option<&str>) -> Result<(), ExitCode> {
+    if let Some(dir) = evidence {
+        report::clear_evidence(Path::new(dir)).map_err(|e| usage(&e))?;
+    }
     if as_json {
         // Prints compile errors as JSON too.
         let src = read(file)?;
@@ -111,7 +115,9 @@ fn mutate(file: &str) -> Result<(), ExitCode> {
     for (i, f) in compiled.core.iter().enumerate() {
         let own: Vec<_> = mutants.iter().filter(|m| m.func == i).collect();
         if own.is_empty() {
-            println!("{}: skipped, it has no `ensures`", f.name);
+            let why =
+                if f.ens == Form::Lit(true) { "no `ensures`" } else { "no proof, or nothing to change" };
+            println!("{}: skipped, it has {why}", f.name);
             continue;
         }
         let count = |is: fn(&Fate) -> bool| own.iter().filter(|m| is(&m.fate)).count();

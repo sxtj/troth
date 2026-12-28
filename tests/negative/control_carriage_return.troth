@@ -1,0 +1,6 @@
+// error: control-character
+fn f(x: i64) -> i64
+    ensures {
+        // the result is the argument        result == x,
+    }
+{ 0 }

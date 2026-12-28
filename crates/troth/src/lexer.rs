@@ -44,8 +44,25 @@ const PUNCTUATION: [&str; 28] = [
     "=", "<", ">", "+", "-", "*", "/", "%", "!",
 ];
 
+/// Whether an editor or a terminal may show the text around `c` differently from how the compiler reads it:
+/// control characters, other line ends, and marks that change the direction of the text.
+pub fn misleads(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
 /// The last token is always `Eof`.
 pub fn lex(src: &str) -> Res<Vec<(Tok, Span)>> {
+    // Also in comments: after a lone carriage return, an editor may show code where there is only a comment.
+    let allowed = |i: usize, c| matches!(c, '\t' | '\n') || src[i..].starts_with("\r\n");
+    if let Some((i, c)) = src.char_indices().find(|(i, c)| misleads(*c) && !allowed(*i, *c)) {
+        let span = Span { start: i, end: i + c.len_utf8() };
+        return err(
+            "control-character",
+            span,
+            format!("the character {c:?} isn't allowed, even in a comment"),
+        );
+    }
     let mut toks = vec![];
     let mut pos = 0;
     while let Some(c) = src[pos..].chars().next() {

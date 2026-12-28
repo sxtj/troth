@@ -1,0 +1,3 @@
+// error: unchecked-measure
+fn f(n: u64) -> u64 decreases n { g(n) }
+fn g(n: u64) -> u64 { f(n) }

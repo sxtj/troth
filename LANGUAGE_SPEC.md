@@ -42,6 +42,10 @@ fn find(a: [i64], target: i64) -> u64
 Identifiers are `[A-Za-z_][A-Za-z0-9_]*`. Integers are decimal, or hexadecimal with `0x`, with optional `_`
 separators, and at most 2^127 - 1. `//` starts a comment that ends with the line.
 
+A line ends with a line feed, or with a carriage return and a line feed. Tabs are allowed. Other control characters,
+other line and paragraph separators, and marks that change the direction of text are errors, even in comments,
+because an editor could show such a program differently from what the compiler reads.
+
 Keywords: `fn spec struct let mut if else while return assert prove true false as requires ensures
 invariant decreases forall exists in result old permutation`. They can't be identifiers.
 
@@ -117,7 +121,7 @@ primaries are `old(NAME)` and `permutation(a, b)`.
 - Integers in specifications are mathematical integers, so `a + b` can't overflow there, and values of different
   integer types can be mixed. A `spec fn` with an integer parameter takes any integer, whatever its width. The types
   of arrays still have to be the same: `[u8]` isn't `[i64]`. `as` isn't allowed. `/` and `%` need a literal divisor
-  above zero.
+  above zero, and truncate toward zero as in code.
 - A specification can't contain statements or create arrays, and its `if` always has an `else`.
 - In a specification, `a[i]` out of bounds is 0. It isn't an error, so guard it.
 - `==` and `!=` on arrays, structs and tuples compare the contents, only in specifications.
@@ -147,7 +151,10 @@ this out, and `prove` reports `total` or `partial` for each function. For a tota
 also shows that it returns after finitely many steps. A measure is an integer: it must be at least 0 at
 the start of an iteration, or when a recursive call is made, and must be smaller at the end of the iteration, or for
 the arguments of the call. A function's measure can mention only its parameters, with `old(p)` for a `mut` one, as
-in `ensures`. A measure can't contain `if`.
+in `ensures`. It is evaluated only when a call in the function may lead back to it, so on a function without recursion
+it says nothing. A measure can't contain `if`.
+
+A `decreases` on a function that isn't total is an error (`unchecked-measure`), since nothing would check it.
 
 Running out of memory or stack isn't covered by either. The statement is about the lowered core program; see [SOUNDNESS.md](SOUNDNESS.md) for what is trusted.
 

@@ -215,8 +215,7 @@ fn totality() {
          fn other() { }";
     assert_eq!(totals(even_odd), [true, true, true, true]);
     assert!(verify(even_odd).0.accepted);
-    let one_measure = even_odd.replacen("decreases n ", "", 1);
-    assert_eq!(totals(&one_measure), [false, false, false, true]);
+    assert_eq!(totals(&even_odd.replace("decreases n ", "")), [false, false, false, true]);
     let loops = "fn a() { while true { } } fn b() { while false decreases 0 { a(); } }
          fn c() { while false decreases 0 { } } fn d() { c(); c(); }";
     assert_eq!(totals(loops), [false, false, true, true]);

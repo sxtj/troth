@@ -64,7 +64,10 @@ impl Checker {
     /// `$TROTHCK`, then next to this program, then the build directory of this repository.
     pub fn find() -> Result<Checker, String> {
         if let Some(path) = std::env::var_os("TROTHCK") {
-            return Ok(Checker { path: path.into() });
+            // A full path, so that the program that runs is the one whose hash goes into the evidence.
+            let path = std::fs::canonicalize(&path)
+                .map_err(|e| format!("can't find trothck at {}: {e}", Path::new(&path).display()))?;
+            return Ok(Checker { path });
         }
         let beside = std::env::current_exe().ok().map(|p| p.with_file_name("trothck"));
         let built = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../formal/.lake/build/bin/trothck");

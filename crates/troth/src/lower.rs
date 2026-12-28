@@ -39,7 +39,14 @@ pub fn lower(p: &Program) -> Res<(Prog, Vec<Span>, Vec<Vec<String>>)> {
         core.push(l.function(f)?);
         names.push(std::mem::take(&mut l.names));
     }
-    set_ranks(&mut core);
+    if let Some(f) = set_ranks(&mut core) {
+        let f = &p.fns[f];
+        let message = format!(
+            "this can't show that `{}` returns, because a loop or recursion in it or in what it calls has no `decreases`",
+            f.name
+        );
+        return err("unchecked-measure", f.decreases.as_ref().map_or(f.span, |e| e.span), message);
+    }
     Ok((core, l.spans, names))
 }
 
@@ -813,9 +820,10 @@ fn size(p: &Form) -> usize {
 
 // Termination
 
-/// Gives every total function its rank, and drops the measures of the others. Not trusted: the
-/// checker proves that a function with a measure returns.
-fn set_ranks(core: &mut Prog) {
+/// Gives every total function its rank. Returns a function that has a measure but isn't total, if there is one,
+/// because that measure would never be checked. Not trusted: the checker proves that a function with a
+/// measure returns.
+fn set_ranks(core: &mut Prog) -> Option<usize> {
     let mut calls = vec![vec![]; core.len()];
     let mut callers = vec![vec![]; core.len()];
     let mut total: Vec<bool> = vec![];
@@ -830,6 +838,7 @@ fn set_ranks(core: &mut Prog) {
     for (i, component) in components.iter().enumerate() {
         component.iter().for_each(|&f| component_of[f] = i);
     }
+    let mut unchecked = None;
     for (rank, component) in components.iter().rev().enumerate() {
         let inside = |f: usize| component_of[f] == component_of[component[0]];
         let recursive = component.iter().any(|&f| calls[f].iter().any(|&g| inside(g)));
@@ -839,10 +848,14 @@ fn set_ranks(core: &mut Prog) {
         });
         for &f in component {
             total[f] = ok;
+            if !ok && core[f].dec.is_some() {
+                unchecked = Some(f);
+            }
             let measure = core[f].dec.take().map_or(Term::Lit(0), |d| d.1);
             core[f].dec = ok.then_some((rank as u32, measure));
         }
     }
+    unchecked
 }
 
 /// Collects the functions that `s` calls. Returns whether every loop in it has a measure.

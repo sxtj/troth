@@ -32,6 +32,9 @@ pub struct Report {
 }
 
 pub fn prove(core: &Prog, checker: &Checker, limits: &Limits) -> Result<Report, String> {
+    if core.is_empty() {
+        return Err("the program has no functions".into());
+    }
     let obs = checker.obligations(core)?;
     let (certs, reasons): (Vec<_>, Vec<_>) = search(&obs, limits)
         .into_iter()
