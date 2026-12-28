@@ -26,7 +26,11 @@ Phases are the charter's (section 24). "Done" means that it runs, is tested, and
 5. **A proof cache** keyed by the core text of the function and the contracts that it uses. `trothck` rechecks the
    certificates, so a stale entry can cost time but not soundness.
 6. **Native code** through Cranelift, tested against both interpreters, with all checks kept.
-7. **The matching engine** as the first larger program. It should decide the order of what follows.
+7. **Join points** after an `if` in the obligation generator, before programs get large: today the code after it is
+   walked once per branch. The rule needs its own proof (`vogels2010vcg`, `flanagan2001compact`).
+8. **A held-out copy of approved contracts** that `prove` compares with, because agents tend to weaken a
+   contract that they can't prove.
+9. **The matching engine** as the first larger program. It should decide the order of what follows.
 
 ## Later
 
