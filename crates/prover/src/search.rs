@@ -20,6 +20,9 @@ use troth_core::*;
 type Res<T> = Result<T, Reason>;
 type Model = Vec<(Term, Int)>;
 
+/// Products of more factors than this get no lemmas.
+const MAX_FACTORS: usize = 8;
+
 /// How deep the search looks into nested disjunctions for a side that is refuted at once.
 const LOOKAHEAD: u32 = 20;
 /// Instances of instances, and instances for the terms in them, up to this many times.
@@ -84,6 +87,14 @@ struct Fact {
     duplicate: bool,
 }
 
+#[derive(Clone)]
+struct Ground {
+    term: Rc<Term>,
+    generation: u32,
+    /// Its atom.
+    atom: usize,
+}
+
 struct Mark {
     facts: usize,
     steps: usize,
@@ -106,8 +117,8 @@ pub struct Search {
     steps: Vec<Step>,
     /// Position of each fact, negated ones (without the `not`) in the second map.
     known: [HashMap<Form, u32>; 2],
-    /// Terms without `bvar` that lemmas and instances may be about, and their generation.
-    ground: Vec<(Term, u32)>,
+    /// Terms without `bvar` that lemmas and instances may be about.
+    ground: Vec<Ground>,
     /// The atoms of `ground`.
     present: HashSet<usize>,
     /// Variables from `first_skolem` on, as the fact that introduced them.
@@ -118,6 +129,8 @@ pub struct Search {
     lp: Simplex,
     atoms: HashMap<Term, usize>,
     lens: HashMap<Term, usize>,
+    /// Products that are multiplied out, by `Atom::term`.
+    products: HashMap<Term, usize>,
     names: BTreeMap<usize, Term>,
     /// A fact was ignored because its numbers are too large.
     overflow: bool,
@@ -139,6 +152,7 @@ pub fn refute(context: Vec<Form>, limits: &Limits) -> Result<Cert, (Reason, Opti
         lp: Simplex::new(limits.steps),
         atoms: HashMap::new(),
         lens: HashMap::new(),
+        products: HashMap::new(),
         names: BTreeMap::new(),
         overflow: false,
         model: None,
@@ -241,8 +255,8 @@ impl Search {
                 self.known[side].remove(key);
             }
         }
-        for (t, _) in self.ground.drain(mark.ground..) {
-            self.present.remove(&self.atoms[&t]);
+        for t in self.ground.drain(mark.ground..) {
+            self.present.remove(&t.atom);
         }
         self.facts.truncate(mark.facts);
         self.done = mark.facts;
@@ -294,6 +308,7 @@ impl Search {
         self.lp.tick(nodes)?;
         match (constraint(&form), &*form) {
             (Constraint::Linear(e, is_eq), _) => {
+                self.lp.tick(e.work)?;
                 let sum = self.sum(&e);
                 let conflict = self.lp.assert(i, &sum, e.c, is_eq)?;
                 return Ok(conflict.map(|f| leaf(Node::Lin(f))));
@@ -328,34 +343,61 @@ impl Search {
         *nodes += 1;
         let mut ground = !matches!(t, Term::BVar(_));
         subterms(t, &mut |s| ground &= self.collect(s, generation, nodes));
-        let interesting =
-            matches!(t, Term::Sel(..) | Term::Upd(..) | Term::Bin(Op::Mul | Op::Div | Op::Mod, ..));
-        if ground && interesting {
-            let x = self.atom(Atom::Term(t));
-            if self.present.insert(x) {
-                self.ground.push((t.clone(), generation));
-            }
+        let interesting = matches!(t, Term::Sel(..) | Term::Upd(..) | Term::Bin(Op::Div | Op::Mod, ..));
+        if ground && matches!(t, Term::Bin(Op::Mul, ..)) {
+            self.collect_products(t, generation);
+        } else if ground && interesting {
+            self.collect_atom(&Atom::Term(t), generation);
         }
         ground
     }
 
+    fn collect_atom(&mut self, atom: &Atom, generation: u32) {
+        let x = self.atom(atom);
+        if self.present.insert(x) {
+            self.ground.push(Ground { term: Rc::new(self.names[&x].clone()), generation, atom: x });
+        }
+    }
+
+    /// Records the products that are left when `t` is multiplied out.
+    fn collect_products(&mut self, t: &Term, generation: u32) {
+        let mut e = Lin::default();
+        // Out of steps, the caller finds out.
+        if self.lp.tick(0).is_err() || e.add(t, 1).is_none() || self.lp.tick(e.work).is_err() {
+            return;
+        }
+        for atom in e.atoms.keys() {
+            if matches!(atom, Atom::Product(_) | Atom::Term(Term::Bin(Op::Mul, ..))) && atom.is_stable() {
+                self.collect_atom(atom, generation);
+            }
+        }
+    }
+
     fn sum(&mut self, e: &Lin) -> Sum {
-        let mut sum: Sum = e.atoms.iter().map(|(atom, k)| (self.atom(*atom), *k)).collect();
+        let mut sum: Sum = e.atoms.iter().map(|(atom, k)| (self.atom(atom), *k)).collect();
         sum.sort_unstable();
         sum
     }
 
-    fn atom(&mut self, atom: Atom) -> usize {
-        let (map, t) = match atom {
-            Atom::Len(a) => (&mut self.lens, a),
-            Atom::Term(t) => (&mut self.atoms, t),
-        };
-        if let Some(&x) = map.get(t) {
+    fn known_atom(&self, atom: &Atom) -> Option<usize> {
+        match atom {
+            Atom::Len(a) => self.lens.get(*a).copied(),
+            Atom::Term(t) => self.atoms.get(*t).copied(),
+            Atom::Product(_) => self.products.get(&atom.term()).copied(),
+        }
+    }
+
+    fn atom(&mut self, atom: &Atom) -> usize {
+        if let Some(x) = self.known_atom(atom) {
             return x;
         }
         let x = self.lp.new_atom();
-        map.insert(t.clone(), x);
-        self.names.insert(x, if let Atom::Len(a) = atom { len(a) } else { t.clone() });
+        match atom {
+            Atom::Len(a) => self.lens.insert((*a).clone(), x),
+            Atom::Term(t) => self.atoms.insert((*t).clone(), x),
+            Atom::Product(_) => self.products.insert(atom.term(), x),
+        };
+        self.names.insert(x, atom.term());
         x
     }
 
@@ -368,20 +410,16 @@ impl Search {
         if e.add(t, 1).is_none() {
             return Ok(None);
         }
-        self.lp.tick(1 + e.atoms.len())?;
+        self.lp.tick(1 + e.work)?;
         let mut total = Rat::int(e.c);
         for (atom, k) in &e.atoms {
-            let x = match atom {
-                Atom::Len(a) => self.lens.get(a),
-                Atom::Term(t) => {
-                    let x = self.atoms.get(t);
-                    if !matches!(t, Term::Var(_)) && x.is_none_or(|x| !self.present.contains(x)) {
-                        return Ok(None);
-                    }
-                    x
-                }
-            };
-            if let Some(&x) = x {
+            let x = self.known_atom(atom);
+            if !matches!(atom, Atom::Len(_) | Atom::Term(Term::Var(_)))
+                && x.is_none_or(|x| !self.present.contains(&x))
+            {
+                return Ok(None);
+            }
+            if let Some(x) = x {
                 total = total.add_mul(Rat::int(*k), self.lp.value(x))?;
             }
         }
@@ -547,7 +585,7 @@ impl Search {
                 Unit::Added => continue,
                 Unit::Open => {}
             }
-            if self.add_lemmas()? || self.instantiate(level)? {
+            if self.add_lemmas(level)? || self.instantiate(level)? {
                 continue;
             }
             let (rule, [p, q], generation) = if let Some(id) = self.choose()? {
@@ -644,19 +682,20 @@ impl Search {
     }
 
     /// Appends the lemmas about terms in the context that the model violates.
-    fn add_lemmas(&mut self) -> Res<bool> {
+    fn add_lemmas(&mut self, level: u32) -> Res<bool> {
         let mut added = false;
         let ground = self.ground.clone();
         let facts: Vec<_> = self.facts.iter().map(|f| Rc::clone(&f.form)).collect();
-        for (n, (t, generation)) in ground.iter().enumerate() {
-            let g = *generation;
-            match t {
+        for (n, Ground { term, generation: g, .. }) in ground.iter().enumerate() {
+            let g = *g;
+            match &**term {
                 Term::Sel(a, i) => {
                     if let Term::Upd(b, j, v) = &**a {
                         let args = [b, j, v, i].map(|t| (**t).clone());
                         let [b, j, v, i] = args;
                         added |= self.lemma(Lemma::SelUpd(b, j, v, i), g)?;
                     }
+                    added |= self.lemma(Lemma::SelOut((**a).clone(), (**i).clone()), g)?;
                     for (id, fact) in facts.iter().enumerate() {
                         match &**fact {
                             Form::HasTy(b, Ty::Arr(..)) if *b == **a => {
@@ -670,8 +709,8 @@ impl Search {
                             _ => {}
                         }
                     }
-                    for (u, h) in &ground[..n] {
-                        if let Term::Sel(b, j) = u
+                    for Ground { term, generation: h, .. } in &ground[..n] {
+                        if let Term::Sel(b, j) = &**term
                             && a == b
                             && self.compare(i, j)? == Some(Ordering::Equal)
                         {
@@ -681,48 +720,101 @@ impl Search {
                     }
                 }
                 Term::Bin(Op::Div | Op::Mod, a, d) => {
-                    if let Term::Lit(d) = **d {
-                        added |= self.lemma(Lemma::Div((**a).clone(), d), g)?;
-                    }
+                    let lemma = match **d {
+                        Term::Lit(d) if d > 0 => Lemma::Div((**a).clone(), d),
+                        _ => Lemma::DivVar((**a).clone(), (**d).clone()),
+                    };
+                    added |= self.lemma(lemma, g)?;
                 }
-                Term::Bin(Op::Mul, a, c) => added |= self.products(t, a, c, &ground[..n], g)?,
+                Term::Bin(Op::Mul, ..) => added |= self.multiply(term, &ground[..n], &facts, g, level)?,
                 _ => {}
             }
         }
-        for fact in &facts {
-            if let Form::AEq(a, b) = &**fact {
-                added |= self.lemma(Lemma::CongArr(a.clone(), b.clone(), Term::Lit(0)), 0)?;
+        for (id, fact) in facts.iter().enumerate() {
+            let (negated, Form::AEq(a, b)) = signed(fact) else { continue };
+            let lemma = if negated == 0 {
+                Lemma::CongArr(a.clone(), b.clone(), Term::Lit(0))
+            } else {
+                Lemma::AEqExt(a.clone(), b.clone())
+            };
+            added |= self.lemma(lemma, self.facts[id].generation)?;
+        }
+        Ok(added)
+    }
+
+    /// Multiplies inequalities about `u` by `v` or `-v`, for every way to read the product `t` as `u * v`.
+    /// Later also if that leads to new products, but only for the terms and facts of the obligation.
+    fn multiply(&mut self, t: &Term, before: &[Ground], facts: &[Rc<Form>], g: u32, level: u32) -> Res<bool> {
+        let mut added = false;
+        for (u, v) in splits(t) {
+            let mut e = Lin::default();
+            if e.add(&u, 1).is_none() {
+                continue;
+            }
+            // Pairs of terms, of which the first may be at most the second.
+            let mut pairs = vec![];
+            let mut others = vec![Term::Lit(0)];
+            if let Some((atom, 1)) = e.atoms.first_key_value()
+                && let Some(x) = self.known_atom(atom)
+            {
+                for (b, fact) in self.lp.bounds(x).into_iter().flatten() {
+                    // Not the bounds that come from splitting such a lemma, which would never end.
+                    // Large ones are useless, and could overflow when they are multiplied.
+                    if self.facts[fact as usize].generation <= g && b.unsigned_abs() <= 1 << 62 {
+                        others.push(Term::Lit(b));
+                    }
+                }
+                for (id, fact) in facts.iter().enumerate() {
+                    let Some(Sides { big, small, gap, is_eq }) = sides(fact) else { continue };
+                    if self.facts[id].generation > g {
+                        continue;
+                    }
+                    let Constraint::Linear(f, _) = constraint(fact) else { continue };
+                    let new = usize::from(level >= LATE && g == 0);
+                    if f.atoms.len() > 1
+                        && f.atoms.contains_key(atom)
+                        && self.missing_products(&f, &v)? <= new
+                    {
+                        let small = if gap == 0 { small.clone() } else { plus(small, gap) };
+                        if is_eq {
+                            pairs.push((big.clone(), small.clone()));
+                        }
+                        pairs.push((small, big.clone()));
+                    }
+                }
+            }
+            self.lp.tick(10 * before.len())?;
+            for Ground { term, .. } in before {
+                for (w, _) in splits(term).into_iter().filter(|(_, x)| *x == v) {
+                    pairs.push((plus(&u, 1), w.clone()));
+                    pairs.push((plus(&w, 1), u.clone()));
+                    others.push(w);
+                }
+            }
+            for b in others {
+                pairs.push((u.clone(), b.clone()));
+                pairs.push((b, u.clone()));
+            }
+            let minus_v = bin(Op::Sub, Term::Lit(0), v.clone());
+            for (a, b) in pairs {
+                for c in [&v, &minus_v] {
+                    added |= self.lemma(Lemma::MulMono(a.clone(), b.clone(), c.clone()), g + 1)?;
+                }
             }
         }
         Ok(added)
     }
 
-    /// Compares the product `t = a * c` with the bounds of `a` times `c`, and with other products by `c`.
-    fn products(&mut self, t: &Term, a: &Term, c: &Term, before: &[(Term, u32)], g: u32) -> Res<bool> {
-        let mut e = Lin::default();
-        if e.add(t, 1).is_none() || !e.atoms.contains_key(&Atom::Term(t)) {
-            return Ok(false);
+    /// How many products in `e * v` the context doesn't have.
+    fn missing_products(&mut self, e: &Lin, v: &Term) -> Res<usize> {
+        let (mut product, mut factor) = (Lin::default(), Lin::default());
+        if factor.add(v, 1).is_none() || product.add_product(e, &factor, 1).is_none() {
+            return Ok(usize::MAX);
         }
-        let mut others = vec![Term::Lit(0)];
-        if let Some(&x) = self.atoms.get(a) {
-            for (b, fact) in self.lp.bounds(x).into_iter().flatten() {
-                // Not the bounds that come from splitting such a lemma, which would never end.
-                // Large ones are useless, and could overflow when they are multiplied.
-                if self.facts[fact as usize].generation <= g && b.unsigned_abs() <= 1 << 62 {
-                    others.push(Term::Lit(b));
-                }
-            }
-        }
-        others.extend(before.iter().filter_map(|(u, _)| match u {
-            Term::Bin(Op::Mul, b, d) if **d == *c => Some((**b).clone()),
-            _ => None,
-        }));
-        let mut added = false;
-        for b in others {
-            added |= self.lemma(Lemma::MulMono(a.clone(), b.clone(), c.clone()), g + 1)?;
-            added |= self.lemma(Lemma::MulMono(b, a.clone(), c.clone()), g + 1)?;
-        }
-        Ok(added)
+        self.lp.tick(product.work)?;
+        let products = product.atoms.keys().filter(|atom| matches!(atom, Atom::Product(_)));
+        let present = |atom| self.known_atom(atom).is_some_and(|x| self.present.contains(&x));
+        Ok(products.filter(|atom| !present(atom)).count())
     }
 
     /// Appends instances up to generation `level` that the model doesn't satisfy.
@@ -733,8 +825,10 @@ impl Search {
         let indices: Vec<(Term, Term, u32)> = self
             .ground
             .iter()
-            .filter_map(|(t, g)| match t {
-                Term::Sel(a, i) | Term::Upd(a, i, _) => Some((classes.of(a).clone(), (**i).clone(), *g)),
+            .filter_map(|t| match &*t.term {
+                Term::Sel(a, i) | Term::Upd(a, i, _) => {
+                    Some((classes.of(a).clone(), (**i).clone(), t.generation))
+                }
                 _ => None,
             })
             .collect();
@@ -808,6 +902,31 @@ fn linear_term(sum: impl Iterator<Item = (Term, Int)>, c: Int) -> Term {
     sum.map(scaled).chain(constant).reduce(|a, b| bin(Op::Add, a, b)).unwrap_or(Term::Lit(0))
 }
 
+fn plus(t: &Term, k: Int) -> Term {
+    bin(Op::Add, t.clone(), Term::Lit(k))
+}
+
+/// Every way to split one factor off a product: the rest and the factor. None if there are many factors.
+fn splits(t: &Term) -> Vec<(Term, Term)> {
+    fn factors(t: &Term, out: &mut Vec<Term>) {
+        if let Term::Bin(Op::Mul, a, b) = t {
+            factors(a, out);
+            factors(b, out);
+        } else {
+            out.push(t.clone());
+        }
+    }
+    let mut all = vec![];
+    factors(t, &mut all);
+    let mut found = vec![];
+    for (n, v) in all.iter().enumerate() {
+        if (2..=MAX_FACTORS).contains(&all.len()) && !all[..n].contains(v) {
+            found.push((product(&[&all[..n], &all[n + 1..]].concat()), v.clone()));
+        }
+    }
+    found
+}
+
 // ---- Instances ----
 
 /// The index `k + rest`, or `rest - k` if `minus`, where `k` is the bound variable.
@@ -839,9 +958,8 @@ impl Offset {
         for (atom, k) in &e.atoms {
             match atom {
                 Atom::Term(t) if **t == bound => {}
-                Atom::Term(t) | Atom::Len(t) if has_bvar(t) => return None,
-                Atom::Term(t) => rest.push(((*t).clone(), *k)),
-                Atom::Len(a) => rest.push((len(a), *k)),
+                _ if atom.has_bvar() => return None,
+                _ => rest.push((atom.term(), *k)),
             }
         }
         let rest = (!rest.is_empty() || e.c != 0).then(|| linear_term(rest.into_iter(), e.c));

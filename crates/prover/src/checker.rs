@@ -280,11 +280,81 @@ pub fn statement(l: &Lemma) -> Option<Form> {
     })
 }
 
+/// Products with more terms than this aren't multiplied out.
+const MAX_PRODUCT: usize = 64;
+
 /// An atom of a linear expression. `Len(a)` stands for the term `(len a)`, where `a` is not an `upd`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Atom<'a> {
     Len(&'a Term),
     Term(&'a Term),
+    /// At least two factors, sorted, none of which is a product.
+    Product(Vec<Atom<'a>>),
+}
+
+impl<'a> Atom<'a> {
+    fn factors(&self, out: &mut Vec<Atom<'a>>) {
+        match self {
+            Atom::Product(factors) => out.extend(factors.iter().cloned()),
+            // A product that wasn't multiplied out. Its factors stay as written.
+            Atom::Term(Term::Bin(Op::Mul, a, b)) => {
+                Atom::Term(a).factors(out);
+                Atom::Term(b).factors(out);
+            }
+            Atom::Term(Term::Len(a)) if !matches!(**a, Term::Upd(..)) => out.push(Atom::Len(a)),
+            _ => out.push(self.clone()),
+        }
+    }
+
+    fn times(&self, other: &Atom<'a>) -> Atom<'a> {
+        let mut factors = vec![];
+        self.factors(&mut factors);
+        other.factors(&mut factors);
+        factors.sort_unstable();
+        Atom::Product(factors)
+    }
+
+    pub fn has_bvar(&self) -> bool {
+        match self {
+            Atom::Len(t) | Atom::Term(t) => has_bvar(t),
+            Atom::Product(factors) => factors.iter().any(Atom::has_bvar),
+        }
+    }
+
+    pub fn term(&self) -> Term {
+        match self {
+            Atom::Len(a) => len(a),
+            Atom::Term(t) => (*t).clone(),
+            Atom::Product(factors) => product(&factors.iter().map(Atom::term).collect::<Vec<_>>()),
+        }
+    }
+
+    /// Whether the linearization of `term()` is the atom again. A factor of a product that wasn't
+    /// multiplied out can be a sum.
+    pub fn is_stable(&self) -> bool {
+        let Atom::Product(factors) = self else { return true };
+        factors.iter().all(|f| match f {
+            Atom::Term(Term::Lit(_) | Term::Len(_)) => false,
+            Atom::Term(Term::Bin(op, ..)) => matches!(op, Op::Div | Op::Mod),
+            _ => true,
+        })
+    }
+
+    fn size(&self) -> usize {
+        if let Atom::Product(factors) = self { factors.len() } else { 1 }
+    }
+}
+
+/// Halves the list, so that a product of many factors isn't a deep term.
+pub fn product(factors: &[Term]) -> Term {
+    match factors {
+        [] => Term::Lit(1),
+        [t] => t.clone(),
+        _ => {
+            let (a, b) = factors.split_at(factors.len() / 2);
+            bin(Op::Mul, product(a), product(b))
+        }
+    }
 }
 
 /// `c` plus the atoms times their coefficients, none of which is 0.
@@ -292,6 +362,8 @@ pub enum Atom<'a> {
 pub struct Lin<'a> {
     pub c: Int,
     pub atoms: BTreeMap<Atom<'a>, Int>,
+    /// How many factors were written so far, as a measure of time.
+    pub work: usize,
 }
 
 impl<'a> Lin<'a> {
@@ -311,10 +383,13 @@ impl<'a> Lin<'a> {
                 let (mut x, mut y) = (Lin::default(), Lin::default());
                 x.add(a, 1)?;
                 y.add(b, 1)?;
+                self.work = self.work.saturating_add(x.work).saturating_add(y.work);
                 if x.atoms.is_empty() {
                     self.add_lin(&y, k.checked_mul(x.c)?)?;
                 } else if y.atoms.is_empty() {
                     self.add_lin(&x, k.checked_mul(y.c)?)?;
+                } else if x.atoms.len() * y.atoms.len() <= MAX_PRODUCT {
+                    self.add_product(&x, &y, k)?;
                 } else {
                     self.add_atom(Atom::Term(t), k)?;
                 }
@@ -332,6 +407,7 @@ impl<'a> Lin<'a> {
     }
 
     fn add_atom(&mut self, atom: Atom<'a>, k: Int) -> Option<()> {
+        self.work = self.work.saturating_add(atom.size());
         let sum = self.atoms.get(&atom).unwrap_or(&0).checked_add(k)?;
         if sum == 0 {
             self.atoms.remove(&atom);
@@ -343,7 +419,20 @@ impl<'a> Lin<'a> {
 
     pub fn add_lin(&mut self, other: &Lin<'a>, k: Int) -> Option<()> {
         self.c = self.c.checked_add(other.c.checked_mul(k)?)?;
-        other.atoms.iter().try_for_each(|(&atom, n)| self.add_atom(atom, n.checked_mul(k)?))
+        other.atoms.iter().try_for_each(|(atom, n)| self.add_atom(atom.clone(), n.checked_mul(k)?))
+    }
+
+    /// Adds `k * x * y`.
+    pub fn add_product(&mut self, x: &Lin<'a>, y: &Lin<'a>, k: Int) -> Option<()> {
+        self.add_lin(y, k.checked_mul(x.c)?)?;
+        for (a, m) in &x.atoms {
+            let k = k.checked_mul(*m)?;
+            self.add_atom(a.clone(), k.checked_mul(y.c)?)?;
+            for (b, n) in &y.atoms {
+                self.add_atom(a.times(b), k.checked_mul(*n)?)?;
+            }
+        }
+        Some(())
     }
 }
 
@@ -355,27 +444,40 @@ pub enum Constraint<'a> {
     Other,
 }
 
-/// The constraint that `lin` reads from a formula.
-pub fn constraint(p: &Form) -> Constraint<'_> {
+/// `big - small - gap` is at least 0 if the formula holds, and exactly 0 if the flag is set.
+pub struct Sides<'a> {
+    pub big: &'a Term,
+    pub small: &'a Term,
+    pub gap: Int,
+    pub is_eq: bool,
+}
+
+pub fn sides(p: &Form) -> Option<Sides<'_>> {
     let (p, positive) = match p {
         Form::Not(p) => (&**p, false),
         p => (p, true),
     };
-    // `big - small - gap >= 0`
     let (big, small, gap) = match (p, positive) {
-        (Form::Lit(b), _) if *b != positive => {
-            return Constraint::Linear(Lin { c: -1, atoms: BTreeMap::new() }, false);
-        }
-        (Form::Cmp(Cmp::Le, a, b), true) => (b, a, 0),
+        (Form::Cmp(Cmp::Le | Cmp::Eq, a, b), true) => (b, a, 0),
         (Form::Cmp(Cmp::Lt, a, b), true) => (b, a, 1),
-        (Form::Cmp(Cmp::Eq, a, b), true) => (b, a, 0),
         (Form::Cmp(Cmp::Le, a, b), false) => (a, b, 1),
         (Form::Cmp(Cmp::Lt, a, b), false) => (a, b, 0),
-        _ => return Constraint::Other,
+        _ => return None,
     };
-    let mut e = Lin { c: -gap, atoms: BTreeMap::new() };
+    Some(Sides { big, small, gap, is_eq: matches!(p, Form::Cmp(Cmp::Eq, ..)) })
+}
+
+/// The constraint that `lin` reads from a formula.
+pub fn constraint(p: &Form) -> Constraint<'_> {
+    if *p == Form::Lit(false) || matches!(p, Form::Not(p) if **p == Form::Lit(true)) {
+        return Constraint::Linear(Lin { c: -1, ..Lin::default() }, false);
+    }
+    let Some(Sides { big, small, gap, is_eq }) = sides(p) else {
+        return Constraint::Other;
+    };
+    let mut e = Lin { c: -gap, ..Lin::default() };
     match e.add(big, 1).and_then(|()| e.add(small, -1)) {
-        Some(()) => Constraint::Linear(e, matches!(p, Form::Cmp(Cmp::Eq, ..))),
+        Some(()) => Constraint::Linear(e, is_eq),
         None => Constraint::Overflow,
     }
 }

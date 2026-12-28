@@ -1,4 +1,5 @@
-use troth_core::sexpr::parse;
+use std::collections::BTreeMap;
+use troth_core::sexpr::{Sexpr, parse};
 use troth_core::*;
 use troth_prover::{Limits, Outcome, Reason, check, prove};
 
@@ -191,7 +192,106 @@ fn valid() -> Vec<(&'static str, Ob)> {
                 "(and (le 0 (mul (var 0) (var 1))) (le (mul (var 0) (var 1)) 4294967295))",
             ),
         ),
+        ("row and column", ob(CELL, "(lt (add (mul (var 0) (var 3)) (var 2)) (mul (var 1) (var 3)))")),
+        (
+            "sum of a loop",
+            ob(
+                "(eq (var 0) (mul (var 1) (var 2))) (eq (var 3) (add (var 0) (var 2))) (eq (var 4) (add (var 1) 1))",
+                "(eq (var 3) (mul (var 4) (var 2)))",
+            ),
+        ),
+        (
+            "sum of odd numbers",
+            ob(
+                "(eq (var 0) (mul (var 1) (var 1))) (eq (var 2) (add (var 1) 1))",
+                "(eq (add (var 0) (add (mul 2 (var 1)) 1)) (mul (var 2) (var 2)))",
+            ),
+        ),
+        (
+            "difference of squares",
+            ob(
+                "",
+                "(eq (mul (add (var 0) (var 1)) (sub (var 0) (var 1))) (sub (mul (var 0) (var 0)) (mul (var 1) (var 1))))",
+            ),
+        ),
+        ("square", ob("", "(le 0 (mul (var 0) (var 0)))")),
+        (
+            "signed product",
+            ob(SIGNED, "(and (le -10000 (mul (var 0) (var 1))) (le (mul (var 0) (var 1)) 10000))"),
+        ),
+        (
+            "product of bounds",
+            ob(
+                "(le 0 (var 0)) (le (var 0) (var 2)) (le 0 (var 1)) (le (var 1) (var 3))",
+                "(le (mul (var 0) (var 1)) (mul (var 2) (var 3)))",
+            ),
+        ),
+        (
+            "integer square root",
+            ob(
+                "(lt (var 1) (mul (add (var 0) 1) (add (var 0) 1))) (le 0 (var 0)) (le (mul (var 2) (var 2)) (var 1))",
+                "(le (var 2) (var 0))",
+            ),
+        ),
+        (
+            "quotient",
+            ob(
+                "(le 0 (var 0)) (lt 0 (var 1))",
+                "(and (le 0 (div (var 0) (var 1))) (le (div (var 0) (var 1)) (var 0)))",
+            ),
+        ),
+        (
+            "signed quotient",
+            ob(
+                "(hasty (var 0) (int -128 127)) (hasty (var 1) (int -128 127)) (not (eq (var 1) 0)) (not (eq (var 1) -1))",
+                "(and (le -128 (div (var 0) (var 1))) (le (div (var 0) (var 1)) 127))",
+            ),
+        ),
+        (
+            "ring buffer",
+            ob(
+                "(le 0 (var 0)) (lt (var 0) (len (var 1)))",
+                "(lt (mod (add (var 0) 1) (len (var 1))) (len (var 1)))",
+            ),
+        ),
+        ("negative divisor", ob("(le 0 (var 0))", "(le (div (var 0) -2) 0)")),
+        ("aeq is symmetric", ob("(aeq (var 0) (var 1))", "(aeq (var 1) (var 0))")),
+        ("aeq is transitive", ob("(aeq (var 0) (var 1)) (aeq (var 1) (var 2))", "(aeq (var 0) (var 2))")),
+        (
+            "aeq from elements",
+            ob(
+                "(eq (len (var 0)) (len (var 1))) (all 0 (len (var 0)) (eq (sel (var 0) (bvar 0)) (sel (var 1) (bvar 0))))",
+                "(aeq (var 0) (var 1))",
+            ),
+        ),
+        (
+            "swap and swap back",
+            ob(
+                &format!("{INSIDE} (aeq (var 1) {}) (aeq (var 4) {})", swap(0), swap(1)),
+                "(aeq (var 4) (var 0))",
+            ),
+        ),
+        ("store of the same value", ob("", "(aeq (upd (var 0) (var 2) (sel (var 0) (var 2))) (var 0))")),
+        ("read outside", ob("(le (len (var 0)) (var 1))", "(eq (sel (var 0) (var 1)) 0)")),
+        (
+            "read anywhere",
+            ob(
+                "(hasty (var 0) (arr 0 9))",
+                "(and (le 0 (sel (var 0) (var 1))) (le (sel (var 0) (var 1)) 9))",
+            ),
+        ),
     ]
+}
+
+/// Row 0 of 1 and column 2 of 3.
+const CELL: &str = "(le 0 (var 0)) (lt (var 0) (var 1)) (le 0 (var 2)) (lt (var 2) (var 3))";
+const SIGNED: &str = "(hasty (var 0) (int -100 100)) (hasty (var 1) (int -100 100))";
+/// 2 and 3 are positions in 0.
+const INSIDE: &str = "(le 0 (var 2)) (lt (var 2) (len (var 0))) (le 0 (var 3)) (lt (var 3) (len (var 0)))";
+
+/// An array with elements 2 and 3 exchanged.
+fn swap(a: Var) -> String {
+    format!("(upd (upd (var {a}) (var 2) (sel (var {a}) (var 3))) (var 3) (sel (var {a}) (var 2)))")
 }
 
 /// Each is one step away from a valid one.
@@ -304,6 +404,68 @@ fn invalid() -> Vec<(&'static str, Ob)> {
                 "(le (mul (var 0) (var 1)) 18446744073709551615)",
             ),
         ),
+        (
+            "row and column",
+            ob(CELL, "(lt (add (mul (var 0) (var 3)) (var 2)) (sub (mul (var 1) (var 3)) 1))"),
+        ),
+        (
+            "sum of a loop",
+            ob(
+                "(eq (var 0) (mul (var 1) (var 2))) (eq (var 3) (add (var 0) (var 2))) (eq (var 4) (add (var 1) 2))",
+                "(eq (var 3) (mul (var 4) (var 2)))",
+            ),
+        ),
+        (
+            "difference of squares",
+            ob(
+                "",
+                "(eq (mul (add (var 0) (var 1)) (sub (var 0) (var 1))) (add (mul (var 0) (var 0)) (mul (var 1) (var 1))))",
+            ),
+        ),
+        ("square", ob("", "(lt 0 (mul (var 0) (var 0)))")),
+        ("signed product", ob(SIGNED, "(le (mul (var 0) (var 1)) 9999)")),
+        (
+            "product of bounds",
+            ob(
+                "(le (var 0) (var 2)) (le 0 (var 1)) (le (var 1) (var 3))",
+                "(le (mul (var 0) (var 1)) (mul (var 2) (var 3)))",
+            ),
+        ),
+        ("quotient", ob("(le 0 (var 0))", "(le 0 (div (var 0) (var 1)))")),
+        (
+            "signed quotient",
+            ob(
+                "(hasty (var 0) (int -128 127)) (hasty (var 1) (int -128 127)) (not (eq (var 1) 0))",
+                "(le (div (var 0) (var 1)) 127)",
+            ),
+        ),
+        ("remainder by a variable", ob("(le 0 (var 0))", "(lt (mod (var 0) (var 1)) (var 1))")),
+        ("aeq is transitive", ob("(aeq (var 0) (var 1)) (aeq (var 1) (var 2))", "(aeq (var 0) (var 3))")),
+        (
+            "aeq from elements",
+            ob(
+                "(eq (len (var 0)) (len (var 1))) (all 1 (len (var 0)) (eq (sel (var 0) (bvar 0)) (sel (var 1) (bvar 0))))",
+                "(aeq (var 0) (var 1))",
+            ),
+        ),
+        (
+            "aeq needs the length",
+            ob(
+                "(all 0 (len (var 0)) (eq (sel (var 0) (bvar 0)) (sel (var 1) (bvar 0))))",
+                "(aeq (var 0) (var 1))",
+            ),
+        ),
+        (
+            "swap and swap back",
+            ob(
+                &format!(
+                    "(le 0 (var 2)) (lt (var 2) (len (var 0))) (le 0 (var 3)) (aeq (var 1) {})",
+                    swap(0)
+                ),
+                "(aeq (var 1) (var 0))",
+            ),
+        ),
+        ("read outside", ob("(le (len (var 0)) (var 1))", "(eq (sel (var 0) (sub (var 1) 1)) 0)")),
     ]
 }
 
@@ -382,11 +544,8 @@ fn arr(v: Val) -> Vec<Int> {
 
 struct Env<'a> {
     vars: &'a [Val],
-    /// The value of an element outside the array, from the index and the length. Really 0.
-    outside: &'a dyn std::ops::Fn(Int, Int) -> Int,
-    /// Whether arrays are only equal if they come from the same writes to the same variable.
-    /// Really false.
-    same_writes: bool,
+    /// The quotient and remainder of a division by 0. Really 0 and the dividend.
+    by_zero: &'a dyn std::ops::Fn(Int) -> [Int; 2],
 }
 
 fn term(t: &Term, env: &Env, bound: &[Int]) -> Val {
@@ -403,15 +562,12 @@ fn term(t: &Term, env: &Env, bound: &[Int]) -> Val {
                 Op::Add => a + b,
                 Op::Sub => a - b,
                 Op::Mul => a * b,
-                Op::Div => a.checked_div(b).unwrap_or(0),
-                Op::Mod => a.checked_rem(b).unwrap_or(a),
+                Op::Div => a.checked_div(b).unwrap_or_else(|| (env.by_zero)(a)[0]),
+                Op::Mod => a.checked_rem(b).unwrap_or_else(|| (env.by_zero)(a)[1]),
             })
         }
         Term::Len(a) => Val::Int(arr(eval(a)).len() as Int),
-        Term::Sel(a, i) => {
-            let xs = arr(eval(a));
-            Val::Int(xs.get(at(i)).copied().unwrap_or_else(|| (env.outside)(int(eval(i)), xs.len() as Int)))
-        }
+        Term::Sel(a, i) => Val::Int(arr(eval(a)).get(at(i)).copied().unwrap_or(0)),
         Term::Upd(a, i, v) => {
             let mut xs = arr(eval(a));
             if let Some(x) = xs.get_mut(at(i)) {
@@ -419,15 +575,6 @@ fn term(t: &Term, env: &Env, bound: &[Int]) -> Val {
             }
             Val::Arr(xs)
         }
-    }
-}
-
-fn same_writes(a: &Term, b: &Term, env: &Env, bound: &[Int]) -> bool {
-    let same = |a: &Term, b: &Term| int(term(a, env, bound)) == int(term(b, env, bound));
-    match (a, b) {
-        (Term::Upd(a, i, v), Term::Upd(b, j, w)) => same(i, j) && same(v, w) && same_writes(a, b, env, bound),
-        (Term::Var(x), Term::Var(y)) => x == y,
-        _ => false,
     }
 }
 
@@ -442,7 +589,6 @@ fn form(p: &Form, env: &Env, bound: &mut Vec<Int>) -> bool {
                 Cmp::Eq => a == b,
             }
         }
-        Form::AEq(a, b) if env.same_writes => same_writes(a, b, env, bound),
         Form::AEq(a, b) => arr(term(a, env, bound)) == arr(term(b, env, bound)),
         Form::HasTy(t, ty) => match (term(t, env, bound), ty) {
             (Val::Int(n), Ty::Int(lo, hi)) => (*lo..=*hi).contains(&n),
@@ -470,20 +616,18 @@ fn holds(ob: &Ob, env: &Env) -> bool {
 }
 
 fn is_valid(ob: &Ob, domain: &[Vec<Val>]) -> bool {
-    domain.iter().all(|vars| holds(ob, &Env { vars, outside: &|_, _| 0, same_writes: false }))
+    domain.iter().all(|vars| holds(ob, &Env { vars, by_zero: &|a| [0, a] }))
 }
 
-/// Whether the obligation depends on something that no certificate rule says: that elements outside
-/// an array are 0, or that arrays with the same elements are equal. The rules are also sound for the
-/// other meanings tried here, so there is no certificate if one of those makes it false.
+/// Whether the obligation depends on the result of a division by 0, about which no certificate rule
+/// says anything. The rules are also sound for the results tried here, so there is no certificate if
+/// one of those makes it false.
 fn beyond_the_rules(ob: &Ob, domain: &[Vec<Val>]) -> bool {
     (0..60).any(|n: Int| {
-        let outside = |i: Int, len: Int| {
-            if n < 24 { n - 12 } else { (i * 7 + len * 3 + n) * n % 13 - 6 }
+        let by_zero = |a: Int| {
+            if n < 24 { [n - 12, 12 - n] } else { [(a * 7 + n) * n % 13 - 6, (a * 3 + n) * n % 11 - 5] }
         };
-        [false, true].iter().any(|&same_writes| {
-            domain.iter().any(|vars| !holds(ob, &Env { vars, outside: &outside, same_writes }))
-        })
+        domain.iter().any(|vars| !holds(ob, &Env { vars, by_zero: &by_zero }))
     })
 }
 
@@ -535,8 +679,15 @@ impl Gen {
             10 | 11 if self.kind == Kind::Arrays => {
                 format!("(sel {} {})", self.array(depth - 1, bound), self.term(depth - 1, bound))
             }
-            9 => format!("(div {} {})", self.term(depth - 1, bound), 1 + self.rng.below(3)),
-            10 => format!("(mod {} {})", self.term(depth - 1, bound), 1 + self.rng.below(3)),
+            n @ (9 | 10) => {
+                let a = self.term(depth - 1, bound);
+                let d = if self.kind == Kind::Products {
+                    self.term(depth - 1, bound)
+                } else {
+                    format!("{}", 1 + self.rng.below(3))
+                };
+                format!("({} {a} {d})", if n == 9 { "div" } else { "mod" })
+            }
             _ => format!("(add {} 1)", self.term(depth - 1, bound)),
         }
     }
@@ -551,7 +702,7 @@ impl Gen {
 
     fn form(&mut self, depth: u32, bound: u32) -> String {
         if depth == 0 || self.rng.below(3) == 0 {
-            if self.kind == Kind::Arrays && self.rng.below(12) == 0 {
+            if self.kind == Kind::Arrays && self.rng.below(5) == 0 {
                 return format!("(aeq {} {})", self.array(1, bound), self.array(1, bound));
             }
             let c = *self.rng.pick(&["le", "lt", "eq"]);
@@ -763,8 +914,17 @@ fn perturb(cert: &mut Cert, rng: &mut Rng) {
         },
         Cert::Lem(l, c) => match (here, l) {
             (true, Lemma::SelUpd(a, i, v, j)) => perturb_term([a, i, v, j][rng.below(4) as usize], rng),
-            (true, Lemma::CongSel(a, b, d) | Lemma::CongArr(a, b, d) | Lemma::MulMono(a, b, d)) => {
+            (
+                true,
+                Lemma::CongSel(a, b, d)
+                | Lemma::CongArr(a, b, d)
+                | Lemma::MulMono(a, b, d)
+                | Lemma::AEqTrans(a, b, d),
+            ) => {
                 perturb_term([a, b, d][rng.below(3) as usize], rng);
+            }
+            (true, Lemma::DivVar(a, b) | Lemma::SelOut(a, b) | Lemma::AEqExt(a, b)) => {
+                perturb_term([a, b][rng.below(2) as usize], rng);
             }
             (true, Lemma::Div(_, d)) => *d -= 1,
             (true, Lemma::AEqRefl(a)) => perturb_term(a, rng),
@@ -773,11 +933,11 @@ fn perturb(cert: &mut Cert, rng: &mut Rng) {
     }
 }
 
-/// Changes one number or comparison.
+/// Changes one number or comparison, if there is one.
 fn perturb_ob(ob: &Ob, rng: &mut Rng) -> Ob {
     let hyps: Vec<_> = ob.hyps.iter().map(|p| p.to_string()).collect();
     let text = format!("(ob 0 0 test ({}) {} ())", hyps.join(" "), ob.goal);
-    loop {
+    for _ in 0..100 {
         let mut words: Vec<String> =
             text.replace('(', "( ").replace(')', " )").split(' ').map(String::from).collect();
         let n = rng.below(words.len() as u64 - 4) as usize + 4;
@@ -793,6 +953,7 @@ fn perturb_ob(ob: &Ob, rng: &mut Rng) -> Ob {
         words[n] = new;
         return Ob::read(&parse(&words.join(" ")).unwrap()[0]).unwrap();
     }
+    ob.clone()
 }
 
 #[test]
@@ -898,6 +1059,38 @@ fn hostile_input_does_not_panic() {
 }
 
 #[test]
+fn large_products_are_no_trouble() {
+    let mul = |a: Term, b: Term| Term::Bin(Op::Mul, Box::new(a), Box::new(b));
+    fn balanced(first: Var, depth: u32) -> Term {
+        if depth == 0 {
+            return Term::Var(first);
+        }
+        let halves = [first, first + (1 << (depth - 1))].map(|x| Box::new(balanced(x, depth - 1)));
+        let [a, b] = halves;
+        Term::Bin(Op::Mul, a, b)
+    }
+    let sum = |first: Var| {
+        let add = |t, x| Term::Bin(Op::Add, Box::new(t), Box::new(Term::Var(x)));
+        (first + 1..first + 8).fold(Term::Var(first), add)
+    };
+    let chain = |t: Term| (0..900).fold(t, |t, x| mul(t, Term::Var(x % 5)));
+    let large = mul(sum(0), mul(sum(10), Term::Bin(Op::Add, Box::new(sum(20)), Box::new(sum(30)))));
+    for (t, cost) in [
+        (balanced(0, 14), "balanced"),
+        (chain(Term::Var(0)), "chain"),
+        (chain(mul(sum(0), sum(10))), "chain of sums"),
+        (chain(large), "chain of a product that isn't multiplied out"),
+    ] {
+        let start = std::time::Instant::now();
+        let goal = Form::Cmp(Cmp::Le, Term::Lit(0), t);
+        let ob = Ob { func: 0, label: 0, kind: String::new(), hyps: vec![], goal, vars: vec![] };
+        let outcome = prove(&ob, &Limits::default());
+        println!("{cost}: {:?}", start.elapsed());
+        assert!(matches!(outcome, Outcome::Failed { .. }), "{cost}: {outcome:?}");
+    }
+}
+
+#[test]
 fn limits_are_kept_and_outcomes_repeat() {
     let tight = Limits { steps: 200 };
     for (_, ob) in valid() {
@@ -962,4 +1155,190 @@ fn garbage_does_not_panic() {
         }] += 1;
     }
     println!("garbage: {seen:?} saturated, timeout, overflow, proved");
+}
+
+// ---- Against the checker in Lean ----
+
+fn trothck(command: &str, files: &[&str]) -> Vec<Sexpr> {
+    let built = concat!(env!("CARGO_MANIFEST_DIR"), "/../../formal/.lake/build/bin/trothck");
+    let path = std::env::var_os("TROTHCK").unwrap_or(built.into());
+    let dir = std::env::temp_dir().join(format!("troth-prover-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let files: Vec<_> = files.iter().enumerate().map(|(n, text)| (dir.join(n.to_string()), text)).collect();
+    files.iter().for_each(|(path, text)| std::fs::write(path, text).unwrap());
+    let out = std::process::Command::new(&path).arg(command).args(files.iter().map(|f| &f.0)).output();
+    std::fs::remove_dir_all(&dir).unwrap();
+    let out = out.unwrap_or_else(|e| {
+        panic!("can't run {}: {e}; build it with `lake build` in formal/, or set TROTHCK", path.display())
+    });
+    let errors = String::from_utf8_lossy(&out.stderr);
+    assert!(matches!(out.status.code(), Some(0 | 1)), "trothck {command}: {errors}");
+    parse(&String::from_utf8(out.stdout).unwrap()).unwrap()
+}
+
+/// A program with a function for each obligation, which has to be well-typed. The checker adds the
+/// types of the variables to the hypotheses.
+fn program<'a>(obs: impl Iterator<Item = &'a Ob>) -> String {
+    fn visit(t: &Term, is_array: bool, vars: &mut BTreeMap<Var, bool>) {
+        match t {
+            Term::Lit(_) | Term::BVar(_) => {}
+            Term::Var(x) => drop(vars.insert(*x, is_array)),
+            Term::Bin(_, a, b) => [a, b].iter().for_each(|t| visit(t, false, vars)),
+            Term::Len(a) => visit(a, true, vars),
+            Term::Sel(a, i) => {
+                visit(a, true, vars);
+                visit(i, false, vars);
+            }
+            Term::Upd(a, i, v) => {
+                visit(a, true, vars);
+                [i, v].iter().for_each(|t| visit(t, false, vars));
+            }
+        }
+    }
+    fn visit_form(p: &Form, vars: &mut BTreeMap<Var, bool>) {
+        match p {
+            Form::Lit(_) => {}
+            Form::Cmp(_, a, b) => [a, b].iter().for_each(|t| visit(t, false, vars)),
+            Form::AEq(a, b) => [a, b].iter().for_each(|t| visit(t, true, vars)),
+            Form::HasTy(t, ty) => visit(t, matches!(ty, Ty::Arr(..)), vars),
+            Form::Not(p) => visit_form(p, vars),
+            Form::And(p, q) | Form::Or(p, q) | Form::Imp(p, q) => {
+                visit_form(p, vars);
+                visit_form(q, vars);
+            }
+            Form::All(lo, hi, p) => {
+                [lo, hi].iter().for_each(|t| visit(t, false, vars));
+                visit_form(p, vars);
+            }
+        }
+    }
+    let mut text = String::from("(program");
+    for ob in obs {
+        let mut vars = BTreeMap::new();
+        ob.hyps.iter().chain([&ob.goal]).for_each(|p| visit_form(p, &mut vars));
+        let params: String = vars
+            .iter()
+            .map(|(x, is_array)| {
+                format!("({x} ({} {} {}))", if *is_array { "arr" } else { "int" }, -BIG, BIG)
+            })
+            .collect();
+        let req = ob.hyps.iter().rev().fold("true".to_string(), |q, p| format!("(and {p} {q})"));
+        // Each part of a conjunction would be an obligation of its own.
+        let goal = match &ob.goal {
+            Form::And(..) => format!("(or false {})", ob.goal),
+            goal => goal.to_string(),
+        };
+        text += &format!(
+            "\n(fn f (params {params}) (locals) (rets) (req {req}) (ens true) (seq (prove 1 {goal}) (ret 2 ())))"
+        );
+    }
+    text + ")"
+}
+
+const BIG: Int = 1 << 100;
+
+/// The same value with the factors of products in another order, or multiplied out in part.
+fn rearrange(t: &Term, rng: &mut Rng) -> Term {
+    let Term::Bin(op, a, b) = t else { return t.clone() };
+    let (a, b) = (rearrange(a, rng), rearrange(b, rng));
+    let bin = |op, a: &Term, b: &Term| Term::Bin(op, Box::new(a.clone()), Box::new(b.clone()));
+    match (op, rng.below(4), &a, &b) {
+        (Op::Mul, 0, Term::Bin(Op::Mul, c, d), _) => bin(Op::Mul, c, &bin(Op::Mul, d, &b)),
+        (Op::Mul, 1, Term::Bin(o @ (Op::Add | Op::Sub), c, d), _) => {
+            bin(*o, &bin(Op::Mul, c, &b), &bin(Op::Mul, d, &b))
+        }
+        (Op::Mul, 0..3, ..) => bin(Op::Mul, &b, &a),
+        _ => bin(*op, &a, &b),
+    }
+}
+
+/// Goals `t <= u`, which one multiplier proves if both sides are the same when multiplied out.
+fn equal_products(rng: &mut Rng) -> Vec<Ob> {
+    let sum = |first: u32, n: u32| {
+        (1..n).fold(format!("(var {first})"), |t, x| format!("(add {t} (var {}))", first + x))
+    };
+    let (s, t) = (sum(0, 8), sum(10, 9));
+    let mul = |a: &str, b: &str| format!("(mul {a} {b})");
+    let (z, len, len_upd) = ("(var 20)", "(len (var 21))", "(len (upd (var 21) 0 1))");
+    let large = mul(&s, &t);
+    let mut pairs = vec![
+        // 64 products, the same with a constant, 72, and 72 of which 8 cancel first.
+        (mul(&s, &sum(10, 8)), mul(&sum(10, 8), &s)),
+        (mul(&format!("(add {s} 5)"), &sum(10, 8)), mul(&sum(10, 8), &format!("(add 5 {s})"))),
+        (large.clone(), mul(&t, &s)),
+        (large.clone(), large.clone()),
+        (mul(&s, &format!("(sub {t} (var 18))")), mul(&sum(10, 8), &s)),
+        // The factors of what isn't multiplied out stay as they are written.
+        (mul(&large, z), mul(z, &large)),
+        (mul(&large, z), mul(&mul(z, &t), &s)),
+        (mul(&large, &mul(z, z)), mul(z, &mul(&large, z))),
+        (mul(&mul(&s, &mul("2", &t)), z), mul(z, &mul(&s, &mul(&t, "2")))),
+        (mul(&mul(&s, &mul("2", &t)), z), mul("2", &mul(z, &large))),
+        (mul(&large, len), mul(len_upd, &large)),
+        (mul(&mul(&s, &mul(&t, len)), z), mul(&mul(&large, z), len)),
+        (mul(&mul(&s, &mul(&t, len_upd)), z), mul(&mul(&large, z), len)),
+        (mul("0", &large), "0".into()),
+        (mul(&large, "(sub (var 0) (var 0))"), "0".into()),
+        (
+            mul("(add (var 0) (var 1))", "(sub (var 0) (var 1))"),
+            "(sub (mul (var 0) (var 0)) (mul (var 1) (var 1)))".into(),
+        ),
+    ];
+    let mut random = Gen { rng: Rng(8), kind: Kind::Products };
+    for n in 0..300 {
+        let mut factor =
+            || if n % 2 == 0 { random.term(3, 0) } else { sum(rng.below(4) as u32, 6 + rng.below(5) as u32) };
+        let text = mul(&mul(&factor(), &factor()), &factor());
+        let form = Ob::read(&parse(&format!("(ob 0 0 p () (le {text} 0) ())")).unwrap()[0]).unwrap().goal;
+        let Form::Cmp(_, t, _) = form else { unreachable!() };
+        let same = (0..3).fold(t, |t, _| rearrange(&t, rng));
+        pairs.push((text, same.to_string()));
+    }
+    pairs
+        .iter()
+        .flat_map(|(t, u)| [ob("", &format!("(le {t} {u})")), ob("", &format!("(le {u} {t})"))])
+        .collect()
+}
+
+#[test]
+fn agrees_with_trothck() {
+    let mut rng = Rng(7);
+    let products = equal_products(&mut rng);
+    let table = valid().into_iter().chain(invalid()).map(|(_, ob)| ob);
+    let mut obs: Vec<Ob> = products.iter().cloned().chain(table).collect();
+    for kind in [Kind::Linear, Kind::Products, Kind::Arrays] {
+        obs.extend(fuzz(9, 300, kind).1.into_iter().map(|(ob, _)| ob));
+    }
+    // Each is followed by one that is slightly different.
+    let obs: Vec<Ob> =
+        obs.into_iter().flat_map(|ob| [perturb_ob(&ob, &mut rng), ob].into_iter().rev()).collect();
+    let read = |lines: Vec<Sexpr>| lines.iter().map(|line| Ob::read(line).unwrap()).collect::<Vec<_>>();
+    let seen = read(trothck("vcgen", &[&program(obs.iter())]));
+    assert_eq!(seen.len(), obs.len());
+
+    let mut cases = vec![];
+    for (n, (pair, ours)) in seen.chunks(2).zip(obs.chunks(2)).enumerate() {
+        let cert = if n < products.len() {
+            Cert::Lin(vec![(pair[0].hyps.len() as u32, 1)])
+        } else if let Outcome::Proved(cert) = prove(&pair[0], &Limits::default()) {
+            cert
+        } else {
+            continue;
+        };
+        for k in 0..if n < products.len() { 1 } else { 6 } {
+            let mut cert = cert.clone();
+            (0..k / 2).for_each(|_| perturb(&mut cert, &mut rng));
+            cases.push((&ours[k % 2], &pair[k % 2], cert));
+        }
+    }
+    let certs: String = cases.iter().map(|(.., cert)| format!("\n{cert}")).collect();
+    let verdicts = trothck("check", &[&program(cases.iter().map(|c| c.0)), &format!("(certs {certs})")]);
+    assert_eq!(verdicts.len(), cases.len());
+    let mut accepted = 0;
+    for (verdict, (_, ob, cert)) in verdicts.iter().zip(&cases) {
+        let lean = verdict.to_string().ends_with(" ok)");
+        assert_eq!(check(ob, cert), lean, "{ob:?}\n{cert}\n{verdict}");
+        accepted += usize::from(lean);
+    }
+    println!("{} certificates, of which both checkers accept the same {accepted}", cases.len());
 }
