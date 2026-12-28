@@ -145,21 +145,13 @@ pub fn refute(context: Vec<Form>, limits: &Limits) -> Result<Cert, (Reason, Opti
     };
     let n = context.len() as u32;
     for p in &context {
-        terms(p, &mut |t| {
-            search.first_skolem = search.first_skolem.max(above_vars(t))
-        });
+        terms(p, &mut |t| search.first_skolem = search.first_skolem.max(above_vars(t)));
     }
-    let proof = context
-        .into_iter()
-        .try_for_each(|p| search.push(p, 0))
-        .and_then(|()| search.solve(1, 0));
+    let proof = context.into_iter().try_for_each(|p| search.push(p, 0)).and_then(|()| search.solve(1, 0));
     match proof {
         Ok(p) => {
-            let mut emit = Emit {
-                facts: (0..n).collect(),
-                vars: BTreeMap::new(),
-            };
-            Ok(emit.cert(p.node, n, search.first_skolem as Var))
+            let mut emit = Emit { facts: (0..n).collect(), vars: BTreeMap::new() };
+            Ok(emit.cert(p.node, n, search.first_skolem))
         }
         Err(reason) => Err((reason, search.model)),
     }
@@ -198,11 +190,7 @@ impl Search {
         if self.facts.len() >= MAX_FACTS || !fits(&form, MAX_DEPTH) {
             return Err(Reason::Timeout);
         }
-        self.facts.push(Fact {
-            form: Rc::new(form),
-            generation,
-            duplicate: false,
-        });
+        self.facts.push(Fact { form: Rc::new(form), generation, duplicate: false });
         Ok(())
     }
 
@@ -223,13 +211,7 @@ impl Search {
             Rule::Lem(l) => lemma_args(l).into_iter().for_each(vars),
             Rule::Split(p) => terms(p, &mut vars),
         }
-        self.steps.push(Step {
-            rule,
-            at: self.facts.len() as u32,
-            n,
-            deps,
-            closed,
-        });
+        self.steps.push(Step { rule, at: self.facts.len() as u32, n, deps, closed });
     }
 
     fn skolem_facts(&self, t: &Term, out: &mut Vec<u32>) {
@@ -273,37 +255,17 @@ impl Search {
 
     /// Wraps the steps since `base` around a proof, except those it doesn't use.
     fn finish(&mut self, mut p: Proof, base: usize) -> Proof {
-        for Step {
-            rule,
-            at,
-            n,
-            deps,
-            closed,
-        } in self.steps.drain(base..).rev()
-        {
+        for Step { rule, at, n, deps, closed } in self.steps.drain(base..).rev() {
             if (at..at + n).filter(|i| p.used.remove(i)).count() == 0 {
                 continue;
             }
             p.used.extend(deps);
             p.node = match closed {
-                None => Node::Step {
-                    rule,
-                    at,
-                    n,
-                    next: Box::new(p.node),
-                },
+                None => Node::Step { rule, at, n, next: Box::new(p.node) },
                 Some((side, other)) => {
                     p.used.extend(other.used.into_iter().filter(|i| *i != at));
-                    let sides = if side == 0 {
-                        [other.node, p.node]
-                    } else {
-                        [p.node, other.node]
-                    };
-                    Node::Branch {
-                        rule,
-                        at,
-                        sides: Box::new(sides),
-                    }
+                    let sides = if side == 0 { [other.node, p.node] } else { [p.node, other.node] };
+                    Node::Branch { rule, at, sides: Box::new(sides) }
                 }
             };
         }
@@ -314,9 +276,7 @@ impl Search {
 
     /// Takes in one fact: its ground terms, its linear constraint or its parts.
     fn process(&mut self, id: usize) -> Res<Option<Proof>> {
-        let Fact {
-            form, generation, ..
-        } = &self.facts[id];
+        let Fact { form, generation, .. } = &self.facts[id];
         let (form, generation, i) = (Rc::clone(form), *generation, id as u32);
         let (side, key) = signed(&form);
         if self.known[side].contains_key(key) {
@@ -324,11 +284,7 @@ impl Search {
             return Ok(None);
         }
         if let Some(&j) = self.known[1 - side].get(key) {
-            return Ok(Some(leaf(if side == 1 {
-                Node::Contra(i, j)
-            } else {
-                Node::Contra(j, i)
-            })));
+            return Ok(Some(leaf(if side == 1 { Node::Contra(i, j) } else { Node::Contra(j, i) })));
         }
         self.known[side].insert(key.clone(), i);
         let mut nodes = 1;
@@ -372,10 +328,8 @@ impl Search {
         *nodes += 1;
         let mut ground = !matches!(t, Term::BVar(_));
         subterms(t, &mut |s| ground &= self.collect(s, generation, nodes));
-        let interesting = matches!(
-            t,
-            Term::Sel(..) | Term::Upd(..) | Term::Bin(Op::Mul | Op::Div | Op::Mod, ..)
-        );
+        let interesting =
+            matches!(t, Term::Sel(..) | Term::Upd(..) | Term::Bin(Op::Mul | Op::Div | Op::Mod, ..));
         if ground && interesting {
             let x = self.atom(Atom::Term(t));
             if self.present.insert(x) {
@@ -386,11 +340,7 @@ impl Search {
     }
 
     fn sum(&mut self, e: &Lin) -> Sum {
-        let mut sum: Sum = e
-            .atoms
-            .iter()
-            .map(|(atom, k)| (self.atom(*atom), *k))
-            .collect();
+        let mut sum: Sum = e.atoms.iter().map(|(atom, k)| (self.atom(*atom), *k)).collect();
         sum.sort_unstable();
         sum
     }
@@ -405,14 +355,7 @@ impl Search {
         }
         let x = self.lp.new_atom();
         map.insert(t.clone(), x);
-        self.names.insert(
-            x,
-            if let Atom::Len(a) = atom {
-                len(a)
-            } else {
-                t.clone()
-            },
-        );
+        self.names.insert(x, if let Atom::Len(a) = atom { len(a) } else { t.clone() });
         x
     }
 
@@ -462,22 +405,14 @@ impl Search {
                 Cmp::Eq => o == Ordering::Equal,
             }),
             Form::HasTy(t, Ty::Int(lo, hi)) => {
-                let above = self
-                    .compare(t, &Term::Lit(*lo))?
-                    .map(|o| o != Ordering::Less);
-                let below = self
-                    .compare(t, &Term::Lit(*hi))?
-                    .map(|o| o != Ordering::Greater);
+                let above = self.compare(t, &Term::Lit(*lo))?.map(|o| o != Ordering::Less);
+                let below = self.compare(t, &Term::Lit(*hi))?.map(|o| o != Ordering::Greater);
                 above.zip(below).map(|(a, b)| a && b)
             }
             Form::AEq(a, b) if a == b => Some(true),
             Form::AEq(..) | Form::HasTy(..) => self.literally(p),
             Form::All(lo, hi, _) => match self.literally(p) {
-                None if matches!(
-                    self.compare(lo, hi)?,
-                    Some(Ordering::Equal | Ordering::Greater)
-                ) =>
-                {
+                None if matches!(self.compare(lo, hi)?, Some(Ordering::Equal | Ordering::Greater)) => {
                     Some(true)
                 }
                 known => known,
@@ -539,11 +474,7 @@ impl Search {
                     return Ok(None);
                 }
                 let id = next;
-                next = if id + 1 < self.facts.len() {
-                    id + 1
-                } else {
-                    from
-                };
+                next = if id + 1 < self.facts.len() { id + 1 } else { from };
                 idle += 1;
                 if self.is_open(id)? {
                     match self.unit(id, depth)? {
@@ -563,11 +494,7 @@ impl Search {
             return Ok(Unit::Open);
         };
         // The smaller side first, so that a large one isn't searched twice.
-        let order = if weight(&p) <= weight(&q) {
-            [0, 1]
-        } else {
-            [1, 0]
-        };
+        let order = if weight(&p) <= weight(&q) { [0, 1] } else { [1, 0] };
         let generation = self.facts[id].generation;
         let unit = self.one_sided(Rule::Cases(id as u32), [p, q], order, generation, depth)?;
         if matches!(unit, Unit::Added) {
@@ -587,9 +514,7 @@ impl Search {
         for side in order {
             let mark = self.mark();
             self.push(sides[side].clone(), generation)?;
-            let proof = self
-                .settle(mark.facts, depth - 1)?
-                .map(|p| self.finish(p, mark.steps));
+            let proof = self.settle(mark.facts, depth - 1)?.map(|p| self.finish(p, mark.steps));
             self.undo(&mark)?;
             if let Some(proof) = proof {
                 if !proof.used.contains(&(mark.facts as u32)) {
@@ -638,11 +563,7 @@ impl Search {
                 continue;
             } else {
                 self.model = Some(self.candidate());
-                return Err(if self.overflow {
-                    Reason::Overflow
-                } else {
-                    Reason::Saturated
-                });
+                return Err(if self.overflow { Reason::Overflow } else { Reason::Saturated });
             };
             let mark = self.mark();
             self.push(p, generation)?;
@@ -702,8 +623,7 @@ impl Search {
                 && self.relevant(**x)
                 && above_vars(t) <= self.first_skolem
         });
-        ours.map(|(x, t)| (t.clone(), self.lp.value(*x).floor()))
-            .collect()
+        ours.map(|(x, t)| (t.clone(), self.lp.value(*x).floor())).collect()
     }
 
     // ---- Lemmas and instances ----
@@ -744,10 +664,8 @@ impl Search {
                                 added |= self.propose(rule, element(fact, i), g)?;
                             }
                             Form::AEq(b, c) if *b == **a || *c == **a => {
-                                added |= self.lemma(
-                                    Lemma::CongArr(b.clone(), c.clone(), (**i).clone()),
-                                    g,
-                                )?;
+                                added |=
+                                    self.lemma(Lemma::CongArr(b.clone(), c.clone(), (**i).clone()), g)?;
                             }
                             _ => {}
                         }
@@ -780,14 +698,7 @@ impl Search {
     }
 
     /// Compares the product `t = a * c` with the bounds of `a` times `c`, and with other products by `c`.
-    fn products(
-        &mut self,
-        t: &Term,
-        a: &Term,
-        c: &Term,
-        before: &[(Term, u32)],
-        g: u32,
-    ) -> Res<bool> {
+    fn products(&mut self, t: &Term, a: &Term, c: &Term, before: &[(Term, u32)], g: u32) -> Res<bool> {
         let mut e = Lin::default();
         if e.add(t, 1).is_none() || !e.atoms.contains_key(&Atom::Term(t)) {
             return Ok(false);
@@ -816,19 +727,14 @@ impl Search {
 
     /// Appends instances up to generation `level` that the model doesn't satisfy.
     fn instantiate(&mut self, level: u32) -> Res<bool> {
-        let facts: Vec<_> = self
-            .facts
-            .iter()
-            .map(|f| (Rc::clone(&f.form), f.generation, f.duplicate))
-            .collect();
+        let facts: Vec<_> =
+            self.facts.iter().map(|f| (Rc::clone(&f.form), f.generation, f.duplicate)).collect();
         let classes = Classes::new(facts.iter().map(|f| &*f.0));
         let indices: Vec<(Term, Term, u32)> = self
             .ground
             .iter()
             .filter_map(|(t, g)| match t {
-                Term::Sel(a, i) | Term::Upd(a, i, _) => {
-                    Some((classes.of(a).clone(), (**i).clone(), *g))
-                }
+                Term::Sel(a, i) | Term::Upd(a, i, _) => Some((classes.of(a).clone(), (**i).clone(), *g)),
                 _ => None,
             })
             .collect();
@@ -870,8 +776,7 @@ impl Search {
                 let mut e = Lin::default();
                 if g < level && e.add(&t, 1).is_some() && seen.insert((self.sum(&e), e.c)) {
                     let form = instance(form, &t);
-                    added |=
-                        self.propose(Rule::Inst(id as u32, t), form, g.max(*generation) + 1)?;
+                    added |= self.propose(Rule::Inst(id as u32, t), form, g.max(*generation) + 1)?;
                 }
             }
         }
@@ -897,17 +802,10 @@ fn aeq_refl(p: &Form) -> Lemma {
 /// The sum of the terms times their coefficients, plus `c`.
 fn linear_term(sum: impl Iterator<Item = (Term, Int)>, c: Int) -> Term {
     let scaled = |(t, k)| {
-        if k == 1 {
-            t
-        } else {
-            bin(Op::Mul, Term::Lit(k), t)
-        }
+        if k == 1 { t } else { bin(Op::Mul, Term::Lit(k), t) }
     };
     let constant = (c != 0).then_some(Term::Lit(c));
-    sum.map(scaled)
-        .chain(constant)
-        .reduce(|a, b| bin(Op::Add, a, b))
-        .unwrap_or(Term::Lit(0))
+    sum.map(scaled).chain(constant).reduce(|a, b| bin(Op::Add, a, b)).unwrap_or(Term::Lit(0))
 }
 
 // ---- Instances ----
@@ -995,9 +893,7 @@ fn index_triggers(t: &Term, d: u32, out: &mut Vec<Trigger>) {
         let mut e = Lin::default();
         if e.add(i, 1).is_some()
             && let Some(offset) = Offset::read(&e, d)
-            && !out
-                .iter()
-                .any(|t| matches!(t, Trigger::Index(b, o) if *b == **a && *o == offset))
+            && !out.iter().any(|t| matches!(t, Trigger::Index(b, o) if *b == **a && *o == offset))
         {
             out.push(Trigger::Index((**a).clone(), offset));
         }
@@ -1021,9 +917,8 @@ impl<'a> Classes<'a> {
         for fact in facts {
             if let Form::AEq(a, b) = fact {
                 let pair = [root(a), root(b)];
-                let (joined, mut rest): (Vec<_>, Vec<_>) = classes
-                    .into_iter()
-                    .partition(|c| c.iter().any(|t| pair.contains(t)));
+                let (joined, mut rest): (Vec<_>, Vec<_>) =
+                    classes.into_iter().partition(|c| c.iter().any(|t| pair.contains(t)));
                 rest.push(joined.into_iter().flatten().chain(pair).collect());
                 classes = rest;
             }
@@ -1047,26 +942,17 @@ struct Emit {
 }
 
 impl Emit {
-    fn cert(&mut self, mut node: Node, mut n: u32, mut fresh: Var) -> Cert {
+    fn cert(&mut self, mut node: Node, mut n: u32, mut fresh: u64) -> Cert {
         let mut path = vec![];
         let mut cert = loop {
             match node {
                 Node::Lin(sum) => {
-                    break Cert::Lin(
-                        sum.iter()
-                            .map(|(i, k)| (self.facts[*i as usize], *k))
-                            .collect(),
-                    );
+                    break Cert::Lin(sum.iter().map(|(i, k)| (self.facts[*i as usize], *k)).collect());
                 }
                 Node::Contra(i, j) => {
                     break Cert::Contra(self.facts[i as usize], self.facts[j as usize]);
                 }
-                Node::Step {
-                    rule,
-                    at,
-                    n: new,
-                    next,
-                } => {
+                Node::Step { rule, at, n: new, next } => {
                     let rule = self.rename(rule, fresh);
                     if let Rule::Skolem(..) = rule {
                         fresh += 1;
@@ -1112,7 +998,7 @@ impl Emit {
         self.facts[old] = new;
     }
 
-    fn rename(&mut self, rule: Rule, fresh: Var) -> Rule {
+    fn rename(&mut self, rule: Rule, fresh: u64) -> Rule {
         let fact = |i: u32| self.facts[i as usize];
         let term = |t: &Term| rename_term(t, &self.vars);
         match rule {
@@ -1120,8 +1006,9 @@ impl Emit {
             Rule::Cases(i) => Rule::Cases(fact(i)),
             Rule::Skolem(i, y) => {
                 let i = fact(i);
-                self.vars.insert(y, fresh);
-                Rule::Skolem(i, fresh)
+                // Fits, because it is at most `y`.
+                self.vars.insert(y, fresh as Var);
+                Rule::Skolem(i, fresh as Var)
             }
             Rule::Inst(i, t) => Rule::Inst(fact(i), term(&t)),
             Rule::Elem(i, t) => Rule::Elem(fact(i), term(&t)),

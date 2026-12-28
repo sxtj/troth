@@ -1,0 +1,2 @@
+// error: undefined-name
+fn f() { let x = x; }

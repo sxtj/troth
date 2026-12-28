@@ -1,0 +1,2 @@
+// error: spec-division
+fn f(x: i64) requires { x % 0 == 1 } { }

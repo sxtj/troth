@@ -114,9 +114,7 @@ impl Gen {
             0 | 1 => Ty::Arr(Ty::Int(i64::MIN.into(), i64::MAX.into()).into()),
             2 => Ty::Arr(self.scalar_ty().into()),
             3 | 4 if depth > 0 && !self.structs.is_empty() => Ty::Struct(self.below(self.structs.len())),
-            5 if depth > 0 => {
-                Ty::Tuple((0..2 + self.below(2)).map(|_| self.ty(depth - 1)).collect())
-            }
+            5 if depth > 0 => Ty::Tuple((0..2 + self.below(2)).map(|_| self.ty(depth - 1)).collect()),
             _ => self.scalar_ty(),
         }
     }
@@ -124,9 +122,7 @@ impl Gen {
     fn components(&self, ty: &Ty) -> Vec<(String, Ty)> {
         match ty {
             Ty::Struct(s) => self.structs[*s].clone(),
-            Ty::Tuple(tys) => {
-                tys.iter().enumerate().map(|(i, t)| (i.to_string(), t.clone())).collect()
-            }
+            Ty::Tuple(tys) => tys.iter().enumerate().map(|(i, t)| (i.to_string(), t.clone())).collect(),
             _ => vec![],
         }
     }
@@ -189,8 +185,7 @@ impl Gen {
             Ty::Bool | Ty::Int(..) => true,
             Ty::Arr(_) => self.paths().iter().any(|p| p.ty == *ty),
             _ => {
-                self.paths().iter().any(|p| p.ty == *ty)
-                    || self.components(ty).iter().all(|c| self.can(&c.1))
+                self.paths().iter().any(|p| p.ty == *ty) || self.components(ty).iter().all(|c| self.can(&c.1))
             }
         }
     }
@@ -298,7 +293,9 @@ impl Gen {
 
     /// Faults, one way or another. Two of these in one expression show which is evaluated first.
     fn fault(&mut self, ty: &Ty) -> String {
-        let Ty::Int(lo, _) = ty else { return self.expr(ty) };
+        let Ty::Int(lo, _) = ty else {
+            return self.expr(ty);
+        };
         let min = format!("({lo} as {})", show(ty));
         match self.path(|p| p.ty == Ty::Arr(ty.clone().into())) {
             Some(a) if self.chance(50) => format!("{}[9]", a.name),
@@ -407,12 +404,15 @@ impl Gen {
                 let shadowed = if self.chance(20) { self.pick(&locals) } else { None };
                 let name = shadowed.map_or_else(|| self.fresh(), |v| v.name);
                 let mutable = self.chance(70);
-                let text = format!("let {}{name}: {} = {init};\n", if mutable { "mut " } else { "" }, show(&ty));
+                let text =
+                    format!("let {}{name}: {} = {init};\n", if mutable { "mut " } else { "" }, show(&ty));
                 self.vars.push(Var { name, ty, mutable });
                 text
             }
             2..=4 => {
-                let Some(p) = self.path(|p| p.mutable) else { return String::new() };
+                let Some(p) = self.path(|p| p.mutable) else {
+                    return String::new();
+                };
                 match &p.ty {
                     Ty::Arr(elem) if self.chance(80) => {
                         format!("{}[{}] = {};\n", p.name, self.index(), self.expr(elem))
@@ -458,8 +458,10 @@ impl Gen {
                 let mutable = self.chance(10);
                 self.vars.push(Var { name: i.clone(), ty: ty.clone(), mutable });
                 self.pure = true;
-                let extra = if self.chance(30) { format!(" && {}", self.expr(&Ty::Bool)) } else { String::new() };
-                let measure = if self.chance(50) { format!(" decreases {limit} - {i}") } else { String::new() };
+                let extra =
+                    if self.chance(30) { format!(" && {}", self.expr(&Ty::Bool)) } else { String::new() };
+                let measure =
+                    if self.chance(50) { format!(" decreases {limit} - {i}") } else { String::new() };
                 self.pure = false;
                 let step = i.clone();
                 let body = self.block(2, move |_| format!("{step} = {step} + 1;"));
@@ -535,7 +537,11 @@ impl Gen {
             6 => {
                 let c = self.formula(vars, depth - 1);
                 let (a, b) = (self.term(vars, depth - 1), self.term(vars, depth - 1));
-                if self.chance(50) { format!("pick({c}, {a}, {b})") } else { format!("(if {c} {{ {a} }} else {{ {b} }})") }
+                if self.chance(50) {
+                    format!("pick({c}, {a}, {b})")
+                } else {
+                    format!("(if {c} {{ {a} }} else {{ {b} }})")
+                }
             }
             _ => self.pick(&ints).map_or(small.to_string(), |p| p.name.clone()),
         }
@@ -546,7 +552,11 @@ impl Gen {
             match self.below(9) {
                 n @ 0..=2 => {
                     let op = ["&&", "||", "==>"][n];
-                    return format!("({} {op} {})", self.formula(vars, depth - 1), self.formula(vars, depth - 1));
+                    return format!(
+                        "({} {op} {})",
+                        self.formula(vars, depth - 1),
+                        self.formula(vars, depth - 1)
+                    );
                 }
                 3 => return format!("!{}", self.formula(vars, depth - 1)),
                 n @ (4 | 5) => {
@@ -628,7 +638,9 @@ impl Gen {
         });
         let ret_text = show(&ret);
         self.fns.push((params.into_iter().map(|p| p.ty).collect(), ret));
-        format!("fn f{f}({text}) -> {ret_text}\nrequires {{ {requires} }}\nensures {{ {ensures} }}\n{{\n{body}\n}}\n")
+        format!(
+            "fn f{f}({text}) -> {ret_text}\nrequires {{ {requires} }}\nensures {{ {ensures} }}\n{{\n{body}\n}}\n"
+        )
     }
 }
 

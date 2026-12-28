@@ -50,14 +50,17 @@ pub fn mutate(compiled: &Compiled, checker: &Checker) -> Result<Vec<Mutant>, Str
         .skip(core.len())
         .map(|s| s.counterexample.map(|(args, outcome)| Fate::Killed(args, outcome)))
         .collect();
-    let open: Vec<_> = all.iter().zip(&fates).filter(|(_, fate)| fate.is_none()).map(|(m, _)| m.clone()).collect();
+    let open: Vec<_> =
+        all.iter().zip(&fates).filter(|(_, fate)| fate.is_none()).map(|(m, _)| m.clone()).collect();
     let report = verify::prove(&with_mutants(core, &open), checker, &LIMITS)?;
     let mut status = report.status[core.len()..].iter();
     for fate in fates.iter_mut().filter(|fate| fate.is_none()) {
         *fate = Some(if status.next() == Some(&Status::Proved) { Fate::Survived } else { Fate::Unknown });
     }
     let mutants = all.into_iter().zip(fates);
-    Ok(mutants.map(|((func, label, change, _), fate)| Mutant { func, label, change, fate: fate.unwrap() }).collect())
+    Ok(mutants
+        .map(|((func, label, change, _), fate)| Mutant { func, label, change, fate: fate.unwrap() })
+        .collect())
 }
 
 /// The program with its mutants after it, where a recursive mutant calls itself.
@@ -89,28 +92,44 @@ type Changes<T> = Vec<(String, T)>;
 /// A body that returns zeros at once.
 fn zero(f: &Fn) -> Option<(Label, String, Stmt)> {
     let ints = f.rets.iter().all(|(_, t)| matches!(t, Ty::Int(..))) && !f.rets.is_empty();
-    ints.then(|| (first_label(&f.body), "return zeros at once".into(), Stmt::Ret(0, vec![AExp::Lit(0); f.rets.len()])))
+    ints.then(|| {
+        (first_label(&f.body), "return zeros at once".into(), Stmt::Ret(0, vec![AExp::Lit(0); f.rets.len()]))
+    })
 }
 
 fn first_label(s: &Stmt) -> Label {
     match s {
         Stmt::Skip => 0,
-        Stmt::Seq(a, b) => if **a == Stmt::Skip { first_label(b) } else { first_label(a) },
-        Stmt::Assign(l, ..) | Stmt::AssignB(l, ..) | Stmt::Store(l, ..) | Stmt::Ite(l, ..) | Stmt::While(l, ..) => *l,
+        Stmt::Seq(a, b) => {
+            if **a == Stmt::Skip {
+                first_label(b)
+            } else {
+                first_label(a)
+            }
+        }
+        Stmt::Assign(l, ..)
+        | Stmt::AssignB(l, ..)
+        | Stmt::Store(l, ..)
+        | Stmt::Ite(l, ..)
+        | Stmt::While(l, ..) => *l,
         Stmt::Assert(l, _) | Stmt::Prove(l, _) | Stmt::Call(l, ..) | Stmt::Ret(l, _) => *l,
     }
 }
 
 /// Every statement that differs from `s` by one change. Assertions and annotations stay as they are.
 fn stmt(s: &Stmt) -> Vec<(Label, String, Stmt)> {
-    let at = |l: Label, changes: Changes<Stmt>| changes.into_iter().map(move |(d, s)| (l, d, s)).collect::<Vec<_>>();
+    let at = |l: Label, changes: Changes<Stmt>| {
+        changes.into_iter().map(move |(d, s)| (l, d, s)).collect::<Vec<_>>()
+    };
     let inside = |s: &Stmt, wrap: &dyn std::ops::Fn(Box<Stmt>) -> Stmt| {
         stmt(s).into_iter().map(|(l, d, s)| (l, d, wrap(Box::new(s)))).collect::<Vec<_>>()
     };
     let gone = |l: Label, what: &str| vec![(l, format!("remove this {what}"), Stmt::Skip)];
     match s {
         Stmt::Skip | Stmt::Assert(..) | Stmt::Prove(..) => vec![],
-        Stmt::Assign(l, x, e) => [gone(*l, "assignment"), at(*l, map(aexp(e), |e| Stmt::Assign(*l, *x, e)))].concat(),
+        Stmt::Assign(l, x, e) => {
+            [gone(*l, "assignment"), at(*l, map(aexp(e), |e| Stmt::Assign(*l, *x, e)))].concat()
+        }
         Stmt::AssignB(l, x, b) => at(*l, map(bexp(b), |b| Stmt::AssignB(*l, *x, b))),
         Stmt::Store(l, a, i, e) => [
             gone(*l, "store"),
@@ -182,7 +201,10 @@ fn aexp(e: &AExp) -> Changes<AExp> {
 
 fn bexp(b: &BExp) -> Changes<BExp> {
     let mut out = vec![("negate this condition".into(), BExp::Not(Box::new(b.clone())))];
-    let both = |a: &BExp, b: &BExp, join: fn(Box<BExp>, Box<BExp>) -> BExp, other: fn(Box<BExp>, Box<BExp>) -> BExp| {
+    let both = |a: &BExp,
+                b: &BExp,
+                join: fn(Box<BExp>, Box<BExp>) -> BExp,
+                other: fn(Box<BExp>, Box<BExp>) -> BExp| {
         let (l, r) = (Box::new(a.clone()), Box::new(b.clone()));
         let mut out: Changes<BExp> = vec![
             ("swap `&&` and `||`".into(), other(l.clone(), r.clone())),

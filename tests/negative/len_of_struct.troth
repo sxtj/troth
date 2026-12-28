@@ -1,0 +1,3 @@
+// error: not-an-array
+struct R { len: u64 }
+fn f(r: R) -> u64 { r.len() }

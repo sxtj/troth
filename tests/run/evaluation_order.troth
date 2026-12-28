@@ -1,0 +1,74 @@
+// run: call_after_index [1] 0 0 => div-zero
+// run: call_after_index [1] 5 0 => bounds
+// run: call_after_index [1] 0 2 => 6
+// run: index_after_call [1] 5 0 => div-zero
+// run: greater 0 => div-zero
+// run: store_index_first [1] => div-zero
+// run: store_value_before_bounds [1] => overflow
+// run: arguments => overflow
+// run: fields_as_written => overflow
+// run: fields_as_declared => div-zero
+// run: dropped_component 0 => div-zero
+// run: dropped_component 1 => 2
+// run: discarded [] => bounds
+// run: block_changes_variable 1 => 11
+// run: block_changes_array [1,2] => 1
+// run: block_changes_index [10,20] => [10, 7]
+// run: short_circuit 0 => true
+// run: short_circuit 1 => false
+// run: guarded_block 0 => 0
+// run: guarded_block 4 => 104
+// run: swap_fields => (2, 1)
+// run: swap_tuple => (2, 1)
+
+struct P { x: i64, y: i64 }
+
+fn half(d: i64) -> i64 { 10 / d }
+
+fn call_after_index(a: [i64], i: i64, d: i64) -> i64 { a[i] + half(d) }
+
+fn index_after_call(a: [i64], i: i64, d: i64) -> i64 { half(d) + a[i] }
+
+fn max() -> i64 { 9223372036854775807 }
+
+fn greater(d: i64) -> bool { 1 / d > max() + 1 }
+
+fn store_index_first(mut a: [i64]) -> [i64] { a[1 / (a[0] - 1)] = max() + 1; a }
+
+fn store_value_before_bounds(mut a: [i64]) -> [i64] { a[9] = max() + 1; a }
+
+fn sum(a: i64, b: i64) -> i64 { a + b }
+
+fn arguments() -> i64 { sum(max() + 1, half(0)) }
+
+fn fields_as_written() -> P { let zero = 0; P { y: max() + 1, x: 1 / zero } }
+
+fn fields_as_declared() -> P { let zero = 0; P { x: 1 / zero, y: max() + 1 } }
+
+fn dropped_component(d: i64) -> i64 { (1 / d, 2).1 }
+
+fn discarded(a: [i64]) -> i64 { a[0]; 1 }
+
+/// The left operand is read before the block changes it.
+fn block_changes_variable(n: i64) -> i64 { let mut x = n; x + if x == 1 { x = 5; x * 2 } else { 0 } }
+
+fn block_changes_array(mut a: [i64]) -> i64 { a[if a[0] == 1 { a[0] = 9; 0 } else { 1 }] }
+
+/// The value of `i` is read before the block runs, but the array that is changed is the current one.
+fn block_changes_index(mut a: [i64]) -> [i64] {
+    let mut i = 1;
+    a[i] = if a[0] == 10 { i = 0; a[1] = 3; 7 } else { 8 };
+    a
+}
+
+fn short_circuit(d: i64) -> bool { (d == 0 || 1 / d > 5) && !(d != 0 && 1 / d == 0) }
+
+/// The right of `&&` is a block, which only runs if the left is true.
+fn guarded_block(d: i64) -> i64 {
+    let mut n = d;
+    if d != 0 && (if 8 / d == 2 { n = n + 100; true } else { false }) { n } else { 0 }
+}
+
+fn swap_fields() -> P { let mut p = P { x: 1, y: 2 }; p = P { x: p.y, y: p.x }; p }
+
+fn swap_tuple() -> (i64, i64) { let mut t = (1, 2); t = (t.1, t.0); t }

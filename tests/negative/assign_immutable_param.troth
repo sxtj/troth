@@ -1,0 +1,2 @@
+// error: assign-immutable
+fn f(x: i64) -> i64 { x = 2; x }

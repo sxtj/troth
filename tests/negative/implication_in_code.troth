@@ -1,0 +1,2 @@
+// error: spec-only
+fn f(a: bool, b: bool) -> bool { a ==> b }

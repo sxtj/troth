@@ -1,0 +1,2 @@
+// error: cast-in-spec
+fn f(x: u8) -> u8 requires { x as i64 < 3 } { x }

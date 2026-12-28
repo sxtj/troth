@@ -1,0 +1,2 @@
+// error: old-not-mut-param
+fn f(x: i64) -> i64 ensures { result == old(x) } { x }

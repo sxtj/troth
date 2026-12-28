@@ -1,0 +1,3 @@
+// error: wrong-arg-count
+fn g(x: i64) -> i64 { x }
+fn f() -> i64 { g() }

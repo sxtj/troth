@@ -1,0 +1,154 @@
+//! What `prove` accepts, and what it must not.
+
+use troth::checker::Checker;
+use troth::verify::{Report, prove};
+
+fn verify(src: &str) -> (Report, bool) {
+    let c = troth::compile(src).unwrap_or_else(|d| panic!("{d:?}\n{src}"));
+    let report = prove(&c.core, &Checker::find().unwrap(), &Default::default()).unwrap();
+    (report, (0..c.core.len()).all(|i| c.is_total(i)))
+}
+
+/// Accepts the example, and rejects it after each replacement.
+fn example(name: &str, wrong: &[(&str, &str)]) {
+    let path = format!("{}/../../examples/{name}.troth", env!("CARGO_MANIFEST_DIR"));
+    let src = std::fs::read_to_string(path).unwrap();
+    let (report, total) = verify(&src);
+    assert!(report.accepted, "{name}");
+    assert!(total, "{name}");
+    for (from, to) in wrong {
+        assert_eq!(src.matches(from).count(), 1, "{name}: {from}");
+        let changed = src.replace(from, to);
+        assert_ne!(changed, src);
+        assert!(!verify(&changed).0.accepted, "{name} is accepted with `{to}`");
+    }
+}
+
+#[test]
+fn binary_search() {
+    let absent = "result == a.len() ==> forall k in 0..a.len(): a[k] != target";
+    let wrong_contract = (absent, "result == a.len() ==> forall k in 0..a.len(): a[k] < target");
+    let skips_an_element = ("else { hi = mid; }", "else { hi = mid - 1; }");
+    let runs_forever = ("{ lo = mid + 1; }", "{ lo = mid; }");
+    example("binary_search", &[wrong_contract, skips_an_element, runs_forever]);
+}
+
+#[test]
+fn bounded() {
+    let rounds_up = ("result == (a + b) / 2", "result == (a + b + 1) / 2");
+    let returns_the_smaller = ("if a > b { a } else { b }", "if a > b { b } else { a }");
+    let overflows = ("if a <= 255 - b", "if a <= 255");
+    example("bounded", &[rounds_up, returns_the_smaller, overflows]);
+}
+
+#[test]
+fn ledger() {
+    let wrong_contract =
+        ("result[to] == old(balances)[to] + amount", "result[to] == old(balances)[to] - amount");
+    let wrong_balance = ("balances[to] = moved.to;", "balances[to] = moved.from;");
+    let forgets_one = ("balances[from] = moved.from;", "");
+    example("ledger", &[wrong_contract, wrong_balance, forgets_one]);
+}
+
+#[test]
+fn array_ops() {
+    let wrong_contract = ("forall k in 0..a.len(): a[k] <= result", "forall k in 0..a.len(): a[k] < result");
+    let finds_the_smallest = ("if a[i] > a[best]", "if a[i] < a[best]");
+    let swaps_too_little = ("    a[j] = t;\n", "");
+    example("array_ops", &[wrong_contract, finds_the_smallest, swaps_too_little]);
+}
+
+#[test]
+fn ring_buffer() {
+    let wrong_contract = ("at(result.0, i) == at(old(r), i + 1)", "at(result.0, i) == at(old(r), i)");
+    let does_not_wrap = ("else { r.len - room }", "else { r.len }");
+    let loses_the_length = ("    r.len = r.len + 1;\n", "");
+    example("ring_buffer", &[wrong_contract, does_not_wrap, loses_the_length]);
+}
+
+/// `old(p)` in every place where it is allowed. The differential test can't see invariants and `prove`,
+/// because they never run. Each first claim needs the value on entry. Each second one would hold
+/// if `old(p)` were the current value.
+#[test]
+fn old_is_the_value_on_entry() {
+    let cases = [
+        (
+            "fn f(mut x: i64) -> i64 requires { x < 100 } ensures { CLAIM } { x = x + 1; x }",
+            "result == old(x) + 1",
+            "result == old(x)",
+        ),
+        (
+            "fn f(mut n: u64) { let mut c: u64 = 0;
+             while n > 0 invariant { CLAIM } decreases n { n = n - 1; c = c + 1; } }",
+            "c + n == old(n)",
+            "n == old(n)",
+        ),
+        (
+            "fn f(mut x: i64) requires { x < 100 } { x = x + 1; prove CLAIM; }",
+            "old(x) == x - 1",
+            "old(x) == x",
+        ),
+        (
+            "fn f(mut a: [i64]) requires { a.len() > 0, a[0] == 3 } { a[0] = 4; prove CLAIM; }",
+            "old(a)[0] == 3 && a[0] == 4",
+            "old(a)[0] == 4",
+        ),
+        (
+            "struct P { x: i64, y: bool }
+             fn f(mut p: P) requires { p.x == 3, p.y } { p.y = false; p.x = 4; prove CLAIM; }",
+            "old(p) == P { x: 3, y: true }",
+            "old(p) == p",
+        ),
+    ];
+    for (src, on_entry, now) in cases {
+        let (report, total) = verify(&src.replace("CLAIM", on_entry));
+        assert!(report.accepted && total, "{on_entry}");
+        assert!(!verify(&src.replace("CLAIM", now)).0.accepted, "{now}");
+    }
+    let measure = "fn f(mut n: u64) -> u64 decreases old(n) { if n == 0 { return 0; } n = n - 1; f(n) }";
+    let (report, total) = verify(measure);
+    assert!(report.accepted && total);
+}
+
+/// A function is only total if everything that it needs is.
+#[test]
+fn totality() {
+    let totals = |src: &str| {
+        let c = troth::compile(src).unwrap_or_else(|d| panic!("{d:?}"));
+        assert_eq!(Checker::find().unwrap().well_typed(&c.core), Ok(true));
+        (0..c.core.len()).map(|i| c.is_total(i)).collect::<Vec<_>>()
+    };
+    let even_odd = "fn even(n: u64) -> bool decreases n { if n == 0 { true } else { odd(n - 1) } }
+         fn odd(n: u64) -> bool decreases n { if n == 0 { false } else { even(n - 1) } }
+         fn user(n: u64) -> bool { even(n) }
+         fn other() { }";
+    assert_eq!(totals(even_odd), [true, true, true, true]);
+    assert!(verify(even_odd).0.accepted);
+    let one_measure = even_odd.replacen("decreases n ", "", 1);
+    assert_eq!(totals(&one_measure), [false, false, false, true]);
+    let loops = "fn a() { while true { } } fn b() { while false decreases 0 { a(); } }
+         fn c() { while false decreases 0 { } } fn d() { c(); c(); }";
+    assert_eq!(totals(loops), [false, false, true, true]);
+}
+
+/// Each of these has the opposite truth value if it is grouped the other way.
+#[test]
+fn grouping_in_specifications() {
+    let holds = |claim: &str| verify(&format!("fn f() {{ prove {claim}; }}")).0.accepted;
+    for claim in [
+        "false ==> false ==> false",
+        "false && true ==> false",
+        "forall k in 0..0: true ==> false",
+        "true || true && false",
+        "!(exists k in 0..1: k == 0 && false)",
+        "10 - 4 - 3 == 3",
+        "1 + 2 * 3 == 7",
+        "100 / 10 / 5 == 2",
+        "7 % 4 * 2 == 6",
+    ] {
+        assert!(holds(claim), "{claim}");
+    }
+    for claim in ["true || true ==> false", "(false ==> false) ==> false", "10 - (4 - 3) == 3"] {
+        assert!(!holds(claim), "{claim}");
+    }
+}

@@ -52,8 +52,7 @@ fn check_seed(lean: &Checker, seed: u64, n: &mut Counts) {
     let compiled = troth::compile(&src).unwrap_or_else(|d| panic!("seed {seed}: {d:?}\n{src}"));
     assert_eq!(lean.well_typed(&compiled.core), Ok(true), "seed {seed}\n{src}");
     let index = |name: &str| compiled.program.fns.iter().position(|f| f.name == name).unwrap();
-    let calls: Vec<(usize, Vec<Value>)> =
-        calls.into_iter().map(|(f, args)| (index(&f), args)).collect();
+    let calls: Vec<(usize, Vec<Value>)> = calls.into_iter().map(|(f, args)| (index(&f), args)).collect();
     let texts: Vec<_> = calls.iter().map(|(f, args)| (*f, core_text(args))).collect();
     let runs = lean.run(&compiled.core, &texts, FUEL).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
     for ((f, args), run) in calls.into_iter().zip(runs) {

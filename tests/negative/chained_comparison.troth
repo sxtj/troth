@@ -1,0 +1,2 @@
+// error: chained-comparison
+fn f(a: i64, b: i64) -> bool { 0 < a < b }

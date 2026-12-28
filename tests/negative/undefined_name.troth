@@ -1,0 +1,2 @@
+// error: undefined-name
+fn f() -> i64 { x }

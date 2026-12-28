@@ -1,0 +1,2 @@
+// error: bare-mut-param
+fn f(mut x: i64) -> i64 ensures { result == x } { x }

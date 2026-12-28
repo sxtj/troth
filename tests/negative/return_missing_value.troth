@@ -1,0 +1,2 @@
+// error: type-mismatch
+fn f() -> i64 { return; }

@@ -1,0 +1,2 @@
+// error: missing-else
+fn f(x: i64) requires { if x > 0 { true } } { }

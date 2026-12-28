@@ -95,7 +95,11 @@ fn prove(file: &str, as_json: bool, evidence: Option<&str>) -> Result<(), ExitCo
     if let Some(dir) = evidence {
         proof.write_evidence(Path::new(dir), &checker).map_err(|e| usage(&e))?;
     }
-    if as_json { println!("{}", proof.json()) } else { print!("{}", proof.text()) }
+    if as_json {
+        println!("{}", proof.json())
+    } else {
+        print!("{}", proof.text())
+    }
     if proof.report.accepted { Ok(()) } else { Err(ExitCode::from(1)) }
 }
 
@@ -144,8 +148,7 @@ fn run_function(file: &str, args: &[&str]) -> Result<(), ExitCode> {
         let (want, found) = (params.len(), args.len());
         return Err(usage(&format!("`{name}` takes {want} arguments, not {found}")));
     }
-    let values: Result<Vec<_>, _> =
-        args.iter().zip(params).map(|(a, p)| parse_value(a, &p.ty)).collect();
+    let values: Result<Vec<_>, _> = args.iter().zip(params).map(|(a, p)| parse_value(a, &p.ty)).collect();
     let result = run(program, f, values.map_err(|e| usage(&e))?, FUEL, false);
     if result.requires == Ok(false) {
         eprintln!("note: these arguments don't satisfy `requires`");

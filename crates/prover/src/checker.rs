@@ -112,11 +112,7 @@ pub fn has_bvar(t: &Term) -> bool {
 
 /// The least number above every variable of the term.
 pub fn above_vars(t: &Term) -> u64 {
-    let mut n = if let Term::Var(x) = t {
-        u64::from(*x) + 1
-    } else {
-        0
-    };
+    let mut n = if let Term::Var(x) = t { u64::from(*x) + 1 } else { 0 };
     subterms(t, &mut |s| n = n.max(above_vars(s)));
     n
 }
@@ -228,10 +224,7 @@ pub fn element(p: &Form, i: &Term) -> Option<Form> {
     };
     let x = sel(a, i);
     let inside = and(le(&Term::Lit(0), i), lt(i, &len(a)));
-    Some(imp(
-        inside,
-        and(le(&Term::Lit(*lo), &x), le(&x, &Term::Lit(*hi))),
-    ))
+    Some(imp(inside, and(le(&Term::Lit(*lo), &x), le(&x, &Term::Lit(*hi)))))
 }
 
 /// What `lem` appends.
@@ -239,37 +232,23 @@ pub fn statement(l: &Lemma) -> Option<Form> {
     let zero = Term::Lit(0);
     Some(match l {
         Lemma::SelUpd(a, i, v, j) => {
-            let x = sel(
-                &Term::Upd(
-                    Box::new(a.clone()),
-                    Box::new(i.clone()),
-                    Box::new(v.clone()),
-                ),
-                j,
-            );
+            let x = sel(&Term::Upd(Box::new(a.clone()), Box::new(i.clone()), Box::new(v.clone())), j);
             let hit = and(eq(i, j), and(le(&zero, i), lt(i, &len(a))));
             and(imp(hit, eq(&x, v)), imp(not(eq(i, j)), eq(&x, &sel(a, j))))
         }
         Lemma::Div(a, d) if *d > 0 => {
             let d = Term::Lit(*d);
-            let (q, r) = (
-                bin(Op::Div, a.clone(), d.clone()),
-                bin(Op::Mod, a.clone(), d.clone()),
-            );
+            let (q, r) = (bin(Op::Div, a.clone(), d.clone()), bin(Op::Mod, a.clone(), d.clone()));
             let sum = bin(Op::Add, bin(Op::Mul, d.clone(), q), r.clone());
             let pos = imp(le(&zero, a), and(le(&zero, &r), lt(&r, &d)));
-            let neg = imp(
-                lt(a, &zero),
-                and(lt(&bin(Op::Sub, zero.clone(), d), &r), le(&r, &zero)),
-            );
+            let neg = imp(lt(a, &zero), and(lt(&bin(Op::Sub, zero.clone(), d), &r), le(&r, &zero)));
             and(eq(a, &sum), and(pos, neg))
         }
         Lemma::Div(..) => return None,
         Lemma::CongSel(a, i, j) => imp(eq(i, j), eq(&sel(a, i), &sel(a, j))),
-        Lemma::CongArr(a, b, i) => imp(
-            Form::AEq(a.clone(), b.clone()),
-            and(eq(&sel(a, i), &sel(b, i)), eq(&len(a), &len(b))),
-        ),
+        Lemma::CongArr(a, b, i) => {
+            imp(Form::AEq(a.clone(), b.clone()), and(eq(&sel(a, i), &sel(b, i)), eq(&len(a), &len(b))))
+        }
         Lemma::MulMono(a, b, c) => {
             let times_c = |t: &Term| bin(Op::Mul, t.clone(), c.clone());
             imp(and(le(a, b), le(&zero, c)), le(&times_c(a), &times_c(b)))
@@ -341,10 +320,7 @@ impl<'a> Lin<'a> {
 
     pub fn add_lin(&mut self, other: &Lin<'a>, k: Int) -> Option<()> {
         self.c = self.c.checked_add(other.c.checked_mul(k)?)?;
-        other
-            .atoms
-            .iter()
-            .try_for_each(|(&atom, n)| self.add_atom(atom, n.checked_mul(k)?))
+        other.atoms.iter().try_for_each(|(&atom, n)| self.add_atom(atom, n.checked_mul(k)?))
     }
 }
 
@@ -365,13 +341,7 @@ pub fn constraint(p: &Form) -> Constraint<'_> {
     // `big - small - gap >= 0`
     let (big, small, gap) = match (p, positive) {
         (Form::Lit(b), _) if *b != positive => {
-            return Constraint::Linear(
-                Lin {
-                    c: -1,
-                    atoms: BTreeMap::new(),
-                },
-                false,
-            );
+            return Constraint::Linear(Lin { c: -1, atoms: BTreeMap::new() }, false);
         }
         (Form::Cmp(Cmp::Le, a, b), true) => (b, a, 0),
         (Form::Cmp(Cmp::Lt, a, b), true) => (b, a, 1),
@@ -380,10 +350,7 @@ pub fn constraint(p: &Form) -> Constraint<'_> {
         (Form::Cmp(Cmp::Lt, a, b), false) => (a, b, 0),
         _ => return Constraint::Other,
     };
-    let mut e = Lin {
-        c: -gap,
-        atoms: BTreeMap::new(),
-    };
+    let mut e = Lin { c: -gap, atoms: BTreeMap::new() };
     match e.add(big, 1).and_then(|()| e.add(small, -1)) {
         Some(()) => Constraint::Linear(e, matches!(p, Form::Cmp(Cmp::Eq, ..))),
         None => Constraint::Overflow,
@@ -394,6 +361,8 @@ struct Context {
     facts: Vec<Form>,
     /// The number `skolem` uses next.
     fresh: u64,
+    /// A sum was rejected only because it doesn't fit in `Int`.
+    overflow: bool,
 }
 
 impl Context {
@@ -410,16 +379,19 @@ impl Context {
         self.facts.get(i as usize)
     }
 
-    fn contradictory(&self, sum: &[(u32, Int)]) -> Option<bool> {
+    fn contradictory(&mut self, sum: &[(u32, Int)]) -> Option<bool> {
         let mut total = Lin::default();
         for &(i, k) in sum {
-            let Constraint::Linear(e, is_eq) = constraint(self.get(i)?) else {
-                return None;
+            let fits = match constraint(self.facts.get(i as usize)?) {
+                Constraint::Other => return None,
+                Constraint::Linear(_, false) if k < 0 => return None,
+                Constraint::Linear(e, _) => total.add_lin(&e, k).is_some(),
+                Constraint::Overflow => false,
             };
-            if k < 0 && !is_eq {
+            if !fits {
+                self.overflow = true;
                 return None;
             }
-            total.add_lin(&e, k)?;
         }
         Some(total.atoms.is_empty() && total.c < 0)
     }
@@ -436,9 +408,7 @@ impl Context {
                     return Some(**p == *self.get(*m)?);
                 }
                 Cert::Expand(n, c) => {
-                    parts(self.get(*n)?)
-                        .into_iter()
-                        .try_for_each(|p| self.push(p))?;
+                    parts(self.get(*n)?).into_iter().try_for_each(|p| self.push(p))?;
                     c
                 }
                 Cert::Cases(n, c, d) => {
@@ -465,9 +435,7 @@ impl Context {
                 }
                 Cert::Skolem(n, c) => {
                     let y = Term::Var(self.fresh.try_into().ok()?);
-                    skolemize(self.get(*n)?, &y)?
-                        .into_iter()
-                        .try_for_each(|p| self.push(p))?;
+                    skolemize(self.get(*n)?, &y)?.into_iter().try_for_each(|p| self.push(p))?;
                     c
                 }
                 Cert::Elem(n, t, c) => {
@@ -510,20 +478,100 @@ pub fn lemma_args(l: &Lemma) -> Vec<&Term> {
     }
 }
 
+pub enum Verdict {
+    Accepted,
+    Rejected,
+    /// This checker can't tell, because a number doesn't fit in `Int`.
+    Overflow,
+}
+
+pub fn verdict(ob: &Ob, cert: &Cert) -> Verdict {
+    let mut cx = Context { facts: vec![], fresh: 0, overflow: false };
+    if !fits(&ob.goal, MAX_DEPTH) || !ob.hyps.iter().all(|p| fits(p, MAX_DEPTH)) {
+        return Verdict::Rejected;
+    }
+    let mut start = ob.hyps.iter().cloned().chain([not(ob.goal.clone())]);
+    let start = start.try_for_each(|p| cx.push(p));
+    match start.and_then(|()| cx.refuted(cert, MAX_BRANCH_DEPTH)) {
+        Some(true) => Verdict::Accepted,
+        _ if cx.overflow => Verdict::Overflow,
+        _ => Verdict::Rejected,
+    }
+}
+
 /// Whether `cert` refutes the hypotheses and the negated goal.
 pub fn check(ob: &Ob, cert: &Cert) -> bool {
-    let mut cx = Context {
-        facts: vec![],
-        fresh: 0,
-    };
-    if !fits(&ob.goal, MAX_DEPTH) || !ob.hyps.iter().all(|p| fits(p, MAX_DEPTH)) {
-        return false;
+    matches!(verdict(ob, cert), Verdict::Accepted)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use troth_core::sexpr::parse;
+
+    fn term(text: &str) -> Term {
+        Term::read(&parse(text).unwrap()[0]).unwrap()
     }
-    let start = ob
-        .hyps
-        .iter()
-        .cloned()
-        .chain([not(ob.goal.clone())])
-        .try_for_each(|p| cx.push(p));
-    start.is_some() && cx.refuted(cert, MAX_BRANCH_DEPTH) == Some(true)
+    fn form(text: &str) -> Form {
+        Form::read(&parse(text).unwrap()[0]).unwrap()
+    }
+
+    /// The statements as CORE.md writes them.
+    #[test]
+    fn lemmas_are_as_specified() {
+        let [a, b, i, j] = ["(var 0)", "(var 1)", "(var 2)", "(var 3)"].map(term);
+        for (lemma, text) in [
+            (
+                Lemma::SelUpd(a.clone(), i.clone(), Term::Lit(9), j.clone()),
+                "(and (imp (and (eq (var 2) (var 3)) (and (le 0 (var 2)) (lt (var 2) (len (var 0)))))
+                    (eq (sel (upd (var 0) (var 2) 9) (var 3)) 9)) (imp (not (eq (var 2) (var 3)))
+                    (eq (sel (upd (var 0) (var 2) 9) (var 3)) (sel (var 0) (var 3)))))",
+            ),
+            (
+                Lemma::Div(i.clone(), 7),
+                "(and (eq (var 2) (add (mul 7 (div (var 2) 7)) (mod (var 2) 7)))
+                    (and (imp (le 0 (var 2)) (and (le 0 (mod (var 2) 7)) (lt (mod (var 2) 7) 7)))
+                    (imp (lt (var 2) 0) (and (lt (sub 0 7) (mod (var 2) 7)) (le (mod (var 2) 7) 0)))))",
+            ),
+            (
+                Lemma::CongSel(a.clone(), i.clone(), j.clone()),
+                "(imp (eq (var 2) (var 3)) (eq (sel (var 0) (var 2)) (sel (var 0) (var 3))))",
+            ),
+            (
+                Lemma::CongArr(a.clone(), b.clone(), i.clone()),
+                "(imp (aeq (var 0) (var 1)) (and (eq (sel (var 0) (var 2)) (sel (var 1) (var 2)))
+                    (eq (len (var 0)) (len (var 1)))))",
+            ),
+            (
+                Lemma::MulMono(i.clone(), j.clone(), Term::Lit(4)),
+                "(imp (and (le (var 2) (var 3)) (le 0 4)) (le (mul (var 2) 4) (mul (var 3) 4)))",
+            ),
+            (Lemma::AEqRefl(a.clone()), "(aeq (var 0) (var 0))"),
+        ] {
+            assert_eq!(statement(&lemma), Some(form(text)));
+        }
+        assert_eq!(statement(&Lemma::Div(i, 0)), None);
+    }
+
+    #[test]
+    fn bodies_must_be_scoped() {
+        let y = Term::Var(4);
+        let body = |p: &str| instance(&form(&format!("(all 0 5 {p})")), &y);
+        let expected = "(imp (and (le 0 (var 4)) (lt (var 4) 5)) (all (var 4) 9 (lt (bvar 0) (var 4))))";
+        assert_eq!(body("(all (bvar 0) 9 (lt (bvar 0) (bvar 1)))"), Some(form(expected)));
+        assert_eq!(body("(lt (bvar 1) 0)"), None);
+        assert_eq!(body("(lt (sel (bvar 0) 0) 0)"), None);
+    }
+
+    #[test]
+    fn deep_certificates_are_refused() {
+        let ob = Ob { func: 0, label: 0, kind: String::new(), hyps: vec![], goal: Form::Lit(true) };
+        // The negated goal is `(not true)`.
+        let close = || Box::new(Cert::Lin(vec![(0, 1)]));
+        let long = (0..3000).fold(close(), |c, _| Box::new(Cert::Expand(0, c)));
+        assert!(check(&ob, &long));
+        let splits = |n| (0..n).fold(close(), |c, _| Box::new(Cert::Split(Form::Lit(true), c, close())));
+        assert!(check(&ob, &splits(MAX_BRANCH_DEPTH)));
+        assert!(!check(&ob, &splits(MAX_BRANCH_DEPTH + 1)));
+    }
 }

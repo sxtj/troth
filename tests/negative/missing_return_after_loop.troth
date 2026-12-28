@@ -1,0 +1,2 @@
+// error: missing-return
+fn f() -> i64 { while true { return 1; } }

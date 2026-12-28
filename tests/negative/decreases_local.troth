@@ -1,0 +1,2 @@
+// error: undefined-name
+fn f(n: u64) -> u64 decreases m { let m = n; if m == 0 { 0 } else { f(m - 1) } }

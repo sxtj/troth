@@ -1,0 +1,2 @@
+// error: duplicate-name
+fn f() { let (a, a) = (1, 2); }

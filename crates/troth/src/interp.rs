@@ -324,12 +324,8 @@ impl Machine<'_> {
             Kind::Var(v) => fr.vars[*v].clone(),
             Kind::Neg(a) => fit(int(self.eval(a, fr)?).checked_neg())?,
             Kind::Not(a) => Value::Bool(!truth(self.eval(a, fr)?)),
-            Kind::Bin(BinOp::And, a, b) => {
-                Value::Bool(truth(self.eval(a, fr)?) && truth(self.eval(b, fr)?))
-            }
-            Kind::Bin(BinOp::Or, a, b) => {
-                Value::Bool(truth(self.eval(a, fr)?) || truth(self.eval(b, fr)?))
-            }
+            Kind::Bin(BinOp::And, a, b) => Value::Bool(truth(self.eval(a, fr)?) && truth(self.eval(b, fr)?)),
+            Kind::Bin(BinOp::Or, a, b) => Value::Bool(truth(self.eval(a, fr)?) || truth(self.eval(b, fr)?)),
             Kind::Bin(op, a, b) => {
                 let x = self.eval(a, fr)?;
                 let y = self.eval(b, fr)?;
@@ -454,13 +450,10 @@ impl Machine<'_> {
             }
             Kind::Len(a) => Value::Int(array(self.spec(a, fr)?).len() as i128),
             Kind::SpecCall(f, args) => {
-                let args: Vec<Value> =
-                    args.iter().map(|a| self.spec(a, fr)).collect::<Result<_, _>>()?;
+                let args: Vec<Value> = args.iter().map(|a| self.spec(a, fr)).collect::<Result<_, _>>()?;
                 self.spec(&self.p.specs[*f].body, &mut Frame::new(args))?
             }
-            Kind::Tuple(es) => {
-                Value::Tuple(es.iter().map(|e| self.spec(e, fr)).collect::<Result<_, _>>()?)
-            }
+            Kind::Tuple(es) => Value::Tuple(es.iter().map(|e| self.spec(e, fr)).collect::<Result<_, _>>()?),
             Kind::Struct(fields) => {
                 let mut vs = vec![unit(); fields.len()];
                 for (i, e) in fields {

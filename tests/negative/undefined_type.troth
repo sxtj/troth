@@ -1,0 +1,2 @@
+// error: undefined-type
+fn f(x: i128) { }

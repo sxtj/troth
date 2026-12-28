@@ -7,6 +7,7 @@ mod checker;
 mod search;
 mod simplex;
 
+use checker::Verdict;
 pub use checker::check;
 use troth_core::{Cert, Form, Int, Ob, Term};
 
@@ -46,25 +47,18 @@ impl Default for Limits {
 
 pub fn prove(ob: &Ob, limits: &Limits) -> Outcome {
     // Before anything that recurses, such as `clone`.
-    if !ob
-        .hyps
-        .iter()
-        .chain([&ob.goal])
-        .all(|p| checker::fits(p, checker::MAX_DEPTH - 1))
-    {
-        return Outcome::Failed {
-            model: None,
-            reason: Reason::Timeout,
-        };
+    if !ob.hyps.iter().chain([&ob.goal]).all(|p| checker::fits(p, checker::MAX_DEPTH - 1)) {
+        return Outcome::Failed { model: None, reason: Reason::Timeout };
     }
     let mut context = ob.hyps.clone();
     context.push(Form::Not(Box::new(ob.goal.clone())));
-    match search::refute(context, limits) {
-        Ok(cert) if check(ob, &cert) => Outcome::Proved(cert),
-        Ok(_) => Outcome::Failed {
-            model: None,
-            reason: Reason::Saturated,
-        },
-        Err((reason, model)) => Outcome::Failed { model, reason },
+    let cert = match search::refute(context, limits) {
+        Ok(cert) => cert,
+        Err((reason, model)) => return Outcome::Failed { model, reason },
+    };
+    match checker::verdict(ob, &cert) {
+        Verdict::Accepted => Outcome::Proved(cert),
+        Verdict::Rejected => Outcome::Failed { model: None, reason: Reason::Saturated },
+        Verdict::Overflow => Outcome::Failed { model: None, reason: Reason::Overflow },
     }
 }

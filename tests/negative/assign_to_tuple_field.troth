@@ -1,0 +1,2 @@
+// error: bad-place
+fn f() -> i64 { let mut t = (1, 2); t.0 = 3; t.0 }

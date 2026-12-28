@@ -1,0 +1,2 @@
+// error: duplicate-name
+fn f(a: i64, a: i64) { }

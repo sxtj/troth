@@ -1,0 +1,2 @@
+// error: spec-division
+fn f(x: i64, y: i64) requires { x / y == 1 } { }

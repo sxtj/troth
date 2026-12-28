@@ -1,0 +1,2 @@
+// error: complex-loop-condition
+fn f(a: bool) { while if a { true } else { false } { return; } }

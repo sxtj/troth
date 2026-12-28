@@ -21,8 +21,7 @@ struct Parser<'a> {
 }
 
 pub fn parse(src: &str) -> Res<File> {
-    let mut p =
-        Parser { src, toks: lex(src)?, pos: 0, depth: 0, height: 0, no_struct: false };
+    let mut p = Parser { src, toks: lex(src)?, pos: 0, depth: 0, height: 0, no_struct: false };
     let mut file = File::default();
     while *p.peek() != Tok::Eof {
         if p.eat("struct") {
@@ -34,9 +33,8 @@ pub fn parse(src: &str) -> Res<File> {
             p.expect("fn")?;
             let name = p.ident()?;
             p.expect("(")?;
-            let params = p.list(")", |p| {
-                Ok(Param { mutable: false, name: p.ident()?, ty: p.annotation()? })
-            })?;
+            let params =
+                p.list(")", |p| Ok(Param { mutable: false, name: p.ident()?, ty: p.annotation()? }))?;
             p.expect("->")?;
             let ret = p.ty()?;
             p.expect("{")?;
@@ -164,7 +162,11 @@ impl Parser<'_> {
                 p.expect("]")?;
                 TypeKind::Array(Box::new(elem))
             } else if p.eat("(") {
-                TypeKind::Tuple(p.list(")", Self::ty)?)
+                let tys = p.list(")", Self::ty)?;
+                if tys.len() == 1 && p.toks[p.pos - 2].0 == Tok::Sym(",") {
+                    return err("syntax", p.since(start), "a tuple needs at least two types");
+                }
+                TypeKind::Tuple(tys)
             } else if matches!(p.peek(), Tok::Name(_)) {
                 TypeKind::Name(p.ident()?.name)
             } else {
@@ -177,9 +179,8 @@ impl Parser<'_> {
     fn function(&mut self) -> Res<Fn> {
         let name = self.ident()?;
         self.expect("(")?;
-        let params = self.list(")", |p| {
-            Ok(Param { mutable: p.eat("mut"), name: p.ident()?, ty: p.annotation()? })
-        })?;
+        let params =
+            self.list(")", |p| Ok(Param { mutable: p.eat("mut"), name: p.ident()?, ty: p.annotation()? }))?;
         let ret = if self.eat("->") { Some(self.ty()?) } else { None };
         let requires = self.clauses("requires")?;
         let ensures = self.clauses("ensures")?;
@@ -302,7 +303,9 @@ impl Parser<'_> {
     }
 
     fn binop(&self) -> Option<(BinOp, u8)> {
-        let Tok::Sym(sym) = self.peek() else { return None };
+        let Tok::Sym(sym) = self.peek() else {
+            return None;
+        };
         Some(match *sym {
             "||" => (BinOp::Or, 0),
             "&&" => (BinOp::And, 1),

@@ -1,0 +1,2 @@
+// error: statement-in-spec
+fn f(x: i64) requires { if x > 0 { let y = 1; true } else { false } } { }

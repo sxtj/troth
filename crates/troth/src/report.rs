@@ -25,7 +25,8 @@ const SHOWN: usize = 12;
 impl Proof<'_> {
     /// A function that was accepted but fails on a sample. That would be a bug in troth itself.
     pub fn contradiction(&self) -> Option<&str> {
-        let bad = |i: &usize| self.report.status[*i] == Status::Proved && self.samples[*i].counterexample.is_some();
+        let bad =
+            |i: &usize| self.report.status[*i] == Status::Proved && self.samples[*i].counterexample.is_some();
         (0..self.samples.len()).find(bad).map(|i| self.compiled.core[i].name.as_str())
     }
 
@@ -39,7 +40,11 @@ impl Proof<'_> {
             let s = &self.samples[i];
             let (own, ok) = self.count(i);
             let total = if self.compiled.is_total(i) { "total  " } else { "partial" };
-            out += &format!("{:width$}  {:11}  {total}  {ok}/{own} obligations", f.name, status_name(self.report.status[i]));
+            out += &format!(
+                "{:width$}  {:11}  {total}  {ok}/{own} obligations",
+                f.name,
+                status_name(self.report.status[i])
+            );
             out += &format!("  {}/{} samples satisfy `requires`\n", s.admitted, s.ran);
             if self.vacuous[i] {
                 out += "    warning: nothing satisfies `requires`, so this contract says nothing\n";
@@ -50,7 +55,11 @@ impl Proof<'_> {
         }
         let ok = self.report.obs.iter().filter(|c| c.verdict == Verdict::Ok).count();
         let verdict = if self.report.accepted { "verified" } else { "NOT verified" };
-        out + &format!("{}: {verdict}, trothck accepted {ok} of {} obligations\n", self.file, self.report.obs.len())
+        out + &format!(
+            "{}: {verdict}, trothck accepted {ok} of {} obligations\n",
+            self.file,
+            self.report.obs.len()
+        )
     }
 
     /// Obligations of a function, and how many of them hold.
@@ -80,7 +89,10 @@ impl Proof<'_> {
     fn args(&self, i: usize, args: &[Value]) -> String {
         let names = &self.compiled.names[i];
         let params = self.compiled.core[i].params.iter().zip(args);
-        params.map(|((x, ty), v)| format!("{} = {}", names[*x as usize], value(v, ty))).collect::<Vec<_>>().join(", ")
+        params
+            .map(|((x, ty), v)| format!("{} = {}", names[*x as usize], value(v, ty)))
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 
     pub fn json(&self) -> String {
@@ -103,12 +115,18 @@ impl Proof<'_> {
             )
         });
         let status = if self.report.accepted { "verified" } else { "unproved" };
-        format!("{{\"schema\":1,\"status\":{},\"file\":{},\"functions\":{}}}", quote(status), quote(self.file), array(functions))
+        format!(
+            "{{\"schema\":1,\"status\":{},\"file\":{},\"functions\":{}}}",
+            quote(status),
+            quote(self.file),
+            array(functions)
+        )
     }
 
     fn obligation(&self, c: &Checked) -> String {
         let span = self.compiled.spans[c.ob.label as usize];
-        let ((line, col), (end_line, end_col)) = (line_col(self.src, span.start), line_col(self.src, span.end));
+        let ((line, col), (end_line, end_col)) =
+            (line_col(self.src, span.start), line_col(self.src, span.end));
         let mut out = format!(
             "{{\"id\":{},\"kind\":{},\"line\":{line},\"col\":{col},\"end_line\":{end_line},\"end_col\":{end_col},\"proved\":{}",
             quote(&id(&c.ob)),
@@ -131,10 +149,12 @@ impl Proof<'_> {
     pub fn write_evidence(&self, dir: &Path, checker: &Checker) -> Result<(), String> {
         let core = sexpr::program(&self.compiled.core);
         let certs = certs_text(&self.report.certs);
-        let binary = std::fs::read(&checker.path).map_err(|e| format!("can't read {}: {e}", checker.path.display()))?;
+        let binary = std::fs::read(&checker.path)
+            .map_err(|e| format!("can't read {}: {e}", checker.path.display()))?;
         let manifest = self.manifest(&core, &certs, &sha256::hex(&binary));
         std::fs::create_dir_all(dir).map_err(|e| format!("can't create {}: {e}", dir.display()))?;
-        for (name, text) in [("program.core", &core), ("program.certs", &certs), ("manifest.json", &manifest)] {
+        for (name, text) in [("program.core", &core), ("program.certs", &certs), ("manifest.json", &manifest)]
+        {
             let path = dir.join(name);
             std::fs::write(&path, text).map_err(|e| format!("can't write {}: {e}", path.display()))?;
         }
@@ -157,7 +177,8 @@ impl Proof<'_> {
                 (true, None) => "ProvenByCheckedCertificate",
                 (false, None) => "Unknown",
             };
-            let returns = if self.report.accepted && self.compiled.is_total(i) { contract } else { "Unknown" };
+            let returns =
+                if self.report.accepted && self.compiled.is_total(i) { contract } else { "Unknown" };
             [
                 property(i, "if `requires` holds, no run faults", contract),
                 property(i, "if `requires` holds and the function returns, `ensures` holds", contract),
@@ -176,8 +197,17 @@ impl Proof<'_> {
             quote(checker),
             array(properties),
             strings(&["propext", "Classical.choice", "Quot.sound"]),
-            strings(&["Lean kernel, compiler and runtime", "trothck's reader and exit code", "troth's front end and lowering", "operating system and hardware"]),
-            strings(&["running out of memory or stack", "running time", "whether the contracts say what was meant"]),
+            strings(&[
+                "Lean kernel, compiler and runtime",
+                "trothck's reader and exit code",
+                "troth's front end and lowering",
+                "operating system and hardware"
+            ]),
+            strings(&[
+                "running out of memory or stack",
+                "running time",
+                "whether the contracts say what was meant"
+            ]),
         )
     }
 }
@@ -236,7 +266,8 @@ pub fn outcome_text(o: &Outcome) -> String {
 }
 
 pub fn value(v: &Value, ty: &Ty) -> String {
-    let one = |n: i128, lo: i128, hi: i128| if (lo, hi) == (0, 1) { (n == 1).to_string() } else { n.to_string() };
+    let one =
+        |n: i128, lo: i128, hi: i128| if (lo, hi) == (0, 1) { (n == 1).to_string() } else { n.to_string() };
     match (v, *ty) {
         (Value::Int(n), Ty::Int(lo, hi) | Ty::Arr(lo, hi)) => one(*n, lo, hi),
         (Value::Arr(xs), Ty::Int(lo, hi) | Ty::Arr(lo, hi)) => {
@@ -282,7 +313,9 @@ impl Show<'_> {
     fn form(&self, p: &Form, depth: u32) -> String {
         let term = |t: &Term| self.term(t, depth);
         let part = |p: &Form| match p {
-            Form::And(..) | Form::Or(..) | Form::Imp(..) | Form::All(..) | Form::Not(..) => format!("({})", self.form(p, depth)),
+            Form::And(..) | Form::Or(..) | Form::Imp(..) | Form::All(..) | Form::Not(..) => {
+                format!("({})", self.form(p, depth))
+            }
             _ => self.form(p, depth),
         };
         match p {
@@ -308,7 +341,13 @@ impl Show<'_> {
             Form::Or(p, q) => format!("{} || {}", part(p), part(q)),
             Form::Imp(p, q) => format!("{} ==> {}", part(p), part(q)),
             Form::All(lo, hi, p) => {
-                format!("forall {} in {}..{}: {}", self.bound(depth), term(lo), term(hi), self.form(p, depth + 1))
+                format!(
+                    "forall {} in {}..{}: {}",
+                    self.bound(depth),
+                    term(lo),
+                    term(hi),
+                    self.form(p, depth + 1)
+                )
             }
         }
     }

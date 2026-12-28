@@ -1,0 +1,3 @@
+// error: recursive-spec-fn
+spec fn p(x: i64) -> bool { q(x) }
+spec fn q(x: i64) -> bool { p(x - 1) }

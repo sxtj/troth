@@ -39,14 +39,7 @@ impl Rat {
     pub fn new(n: Int, d: Int) -> Res<Rat> {
         let g = fit(Int::try_from(gcd(n, d)).ok())?;
         let (n, d) = (n / g, d / g);
-        if d < 0 {
-            Ok(Rat {
-                n: fit(n.checked_neg())?,
-                d: fit(d.checked_neg())?,
-            })
-        } else {
-            Ok(Rat { n, d })
-        }
+        if d < 0 { Ok(Rat { n: fit(n.checked_neg())?, d: fit(d.checked_neg())? }) } else { Ok(Rat { n, d }) }
     }
     pub fn int(n: Int) -> Rat {
         Rat { n, d: 1 }
@@ -63,17 +56,10 @@ impl Rat {
             return Ok(self);
         }
         if a.d == 1 && b.d == 1 && self.d == 1 {
-            return Ok(Rat::int(fit(a
-                .n
-                .checked_mul(b.n)
-                .and_then(|p| p.checked_add(self.n)))?));
+            return Ok(Rat::int(fit(a.n.checked_mul(b.n).and_then(|p| p.checked_add(self.n)))?));
         }
         let p = a.mul(b)?;
-        let sum = || {
-            self.n
-                .checked_mul(p.d)?
-                .checked_add(p.n.checked_mul(self.d)?)
-        };
+        let sum = || self.n.checked_mul(p.d)?.checked_add(p.n.checked_mul(self.d)?);
         Rat::new(fit(sum())?, fit(self.d.checked_mul(p.d))?)
     }
     pub fn mul(self, o: Rat) -> Res<Rat> {
@@ -139,18 +125,11 @@ pub struct Snapshot {
 }
 
 fn coefficient(cols: &[(usize, Rat)], x: usize) -> Option<Rat> {
-    cols.binary_search_by_key(&x, |c| c.0)
-        .ok()
-        .map(|i| cols[i].1)
+    cols.binary_search_by_key(&x, |c| c.0).ok().map(|i| cols[i].1)
 }
 
 /// `a + k * b`, without column `skip` of `a`.
-fn combine(
-    a: &[(usize, Rat)],
-    k: Rat,
-    b: &[(usize, Rat)],
-    skip: Option<usize>,
-) -> Res<Vec<(usize, Rat)>> {
+fn combine(a: &[(usize, Rat)], k: Rat, b: &[(usize, Rat)], skip: Option<usize>) -> Res<Vec<(usize, Rat)>> {
     let mut out = Vec::with_capacity(a.len() + b.len());
     let mut b = b.iter().peekable();
     for &(x, n) in a.iter().filter(|c| Some(c.0) != skip) {
@@ -174,29 +153,17 @@ fn combine(
 
 impl Simplex {
     pub fn new(limit: u64) -> Simplex {
-        Simplex {
-            limit,
-            ..Simplex::default()
-        }
+        Simplex { limit, ..Simplex::default() }
     }
 
     pub fn tick(&mut self, n: usize) -> Res<()> {
         self.work = self.work.saturating_add(n as u64);
-        if self.work > self.limit {
-            Err(Reason::Timeout)
-        } else {
-            Ok(())
-        }
+        if self.work > self.limit { Err(Reason::Timeout) } else { Ok(()) }
     }
 
     pub fn new_atom(&mut self) -> usize {
         let x = self.columns.len();
-        self.columns.push(Column {
-            value: Rat::ZERO,
-            bounds: [None; 2],
-            row: None,
-            form: vec![(x, 1)],
-        });
+        self.columns.push(Column { value: Rat::ZERO, bounds: [None; 2], row: None, form: vec![(x, 1)] });
         x
     }
 
@@ -231,9 +198,7 @@ impl Simplex {
     }
 
     fn eval(&self, form: &Sum) -> Res<Rat> {
-        form.iter().try_fold(Rat::ZERO, |sum, &(x, k)| {
-            sum.add_mul(Rat::int(k), self.columns[x].value)
-        })
+        form.iter().try_fold(Rat::ZERO, |sum, &(x, k)| sum.add_mul(Rat::int(k), self.columns[x].value))
     }
 
     pub fn value(&self, x: usize) -> Rat {
@@ -241,9 +206,7 @@ impl Simplex {
     }
     /// Lower and upper bound of an atom, rounded down, with the facts they come from.
     pub fn bounds(&self, x: usize) -> [Option<(Int, u32)>; 2] {
-        self.columns[x]
-            .bounds
-            .map(|b| b.map(|b| (b.at.floor(), b.fact)))
+        self.columns[x].bounds.map(|b| b.map(|b| (b.at.floor(), b.fact)))
     }
 
     /// Asserts `form + c >= 0`, or `= 0`. Returns multipliers if it contradicts another bound.
@@ -256,11 +219,7 @@ impl Simplex {
         let coef = if first < 0 { -g } else { g };
         let primitive = form.iter().map(|&(x, k)| Some((x, k.checked_div(coef)?)));
         let x = self.variable(&fit(primitive.collect())?)?;
-        let bound = Bound {
-            at: Rat::new(fit(c.checked_neg())?, coef)?,
-            fact,
-            coef,
-        };
+        let bound = Bound { at: Rat::new(fit(c.checked_neg())?, coef)?, fact, coef };
         for side in 0..2 {
             if (is_eq || (coef > 0) == (side == 0))
                 && let Some(conflict) = self.bound(x, side, bound)?
@@ -273,14 +232,8 @@ impl Simplex {
 
     fn bound(&mut self, x: usize, side: usize, b: Bound) -> Res<Option<Farkas>> {
         // `past(p, q)`: `p` is a strictly stronger bound than `q` on this side.
-        let past = |p: Rat, q: Rat| {
-            Ok(p.cmp(q)?
-                == if side == 0 {
-                    Ordering::Greater
-                } else {
-                    Ordering::Less
-                })
-        };
+        let past =
+            |p: Rat, q: Rat| Ok(p.cmp(q)? == if side == 0 { Ordering::Greater } else { Ordering::Less });
         let column = &self.columns[x];
         if let Some(old) = column.bounds[side]
             && !past(b.at, old.at)?
@@ -363,10 +316,7 @@ impl Simplex {
                     used.push((
                         fit(self.columns[y].bounds[s])?,
                         s,
-                        Rat {
-                            n: fit(k.n.checked_abs())?,
-                            d: k.d,
-                        },
+                        Rat { n: fit(k.n.checked_abs())?, d: k.d },
                     ));
                 }
                 return farkas(&used).map(Some);
@@ -402,10 +352,7 @@ impl Simplex {
     }
 
     pub fn snapshot(&self) -> Snapshot {
-        Snapshot {
-            values: self.columns.iter().map(|c| c.value).collect(),
-            trail: self.trail.len(),
-        }
+        Snapshot { values: self.columns.iter().map(|c| c.value).collect(), trail: self.trail.len() }
     }
 
     /// Restores the bounds and the values. Variables that were added since then stay, without bounds.
@@ -436,21 +383,14 @@ impl Simplex {
         }
         let mut moved = false;
         for x in 0..self.columns.len() {
-            let Column {
-                value,
-                bounds: [lower, upper],
-                row,
-                ..
-            } = &self.columns[x];
+            let Column { value, bounds: [lower, upper], row, .. } = &self.columns[x];
             if row.is_some() || value.is_int() {
                 continue;
             }
             for to in [value.floor(), value.floor() + 1].map(Rat::int) {
                 let above = |b: &Bound| Ok::<_, Reason>(to.cmp(b.at)? != Ordering::Less);
                 let below = |b: &Bound| Ok::<_, Reason>(to.cmp(b.at)? != Ordering::Greater);
-                if lower.as_ref().map_or(Ok(true), above)?
-                    && upper.as_ref().map_or(Ok(true), below)?
-                {
+                if lower.as_ref().map_or(Ok(true), above)? && upper.as_ref().map_or(Ok(true), below)? {
                     self.shift(x, to)?;
                     moved = true;
                     break;
@@ -465,11 +405,7 @@ impl Simplex {
     pub fn fractional(&self, relevant: impl Fn(usize) -> bool) -> Res<Vec<(Sum, Int)>> {
         let mut out = vec![];
         // After `check_rounded` this is a fractional bound, so one side of the split contradicts it.
-        for c in self
-            .columns
-            .iter()
-            .filter(|c| c.row.is_none() && !c.value.is_int())
-        {
+        for c in self.columns.iter().filter(|c| c.row.is_none() && !c.value.is_int()) {
             out.push((c.form.clone(), c.value.floor()));
         }
         if !out.is_empty() {
@@ -483,11 +419,7 @@ impl Simplex {
             {
                 let cut = self.cut(x, r)?;
                 let usable = cut.0.iter().all(|c| relevant(c.0));
-                out.push(if usable {
-                    cut
-                } else {
-                    (c.form.clone(), c.value.floor())
-                });
+                out.push(if usable { cut } else { (c.form.clone(), c.value.floor()) });
             }
         }
         Ok(out)
@@ -496,18 +428,11 @@ impl Simplex {
     /// The split behind the Gomory cut for row `r`: subtract an integer multiple of every column,
     /// rounded so that moving away from the bounds helps the least.
     fn cut(&self, x: usize, r: usize) -> Res<(Sum, Int)> {
-        let f0 = self.columns[x]
-            .value
-            .sub(Rat::int(self.columns[x].value.floor()))?;
+        let f0 = self.columns[x].value.sub(Rat::int(self.columns[x].value.floor()))?;
         let mut sum = self.columns[x].form.clone();
         let mut value = self.columns[x].value;
         for &(y, k) in &self.rows[r].cols {
-            let Column {
-                value: v,
-                bounds: [lower, upper],
-                form,
-                ..
-            } = &self.columns[y];
+            let Column { value: v, bounds: [lower, upper], form, .. } = &self.columns[y];
             let at = |b: &Option<Bound>| b.is_some_and(|b| b.at == *v);
             let f = k.sub(Rat::int(k.floor()))?;
             let round_up = !k.is_int()
@@ -516,11 +441,7 @@ impl Simplex {
                 } else {
                     f.cmp(f0)? != Ordering::Less
                 };
-            let times = if at(lower) && at(upper) {
-                0
-            } else {
-                k.floor() + Int::from(round_up)
-            };
+            let times = if at(lower) && at(upper) { 0 } else { k.floor() + Int::from(round_up) };
             for &(z, m) in form {
                 let m = fit(m.checked_mul(times).and_then(Int::checked_neg))?;
                 match sum.binary_search_by_key(&z, |c| c.0) {
@@ -552,7 +473,38 @@ fn farkas(used: &[(Bound, usize, Rat)]) -> Res<Farkas> {
         scale = fit((k.d / g).checked_mul(scale))?;
     }
     sums.retain(|s| s.1 != Rat::ZERO);
-    sums.iter()
-        .map(|(fact, k)| Ok((*fact, fit(k.n.checked_mul(scale / k.d))?)))
-        .collect()
+    sums.iter().map(|(fact, k)| Ok((*fact, fit(k.n.checked_mul(scale / k.d))?))).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn multipliers_cancel_the_atoms() {
+        let mut lp = Simplex::new(1000);
+        let [x, y] = [lp.new_atom(), lp.new_atom()];
+        // x - 2y >= 0, 3y - 4 >= 0 and 2 - x >= 0
+        let rows: [(Sum, Int); 3] = [(vec![(x, 1), (y, -2)], 0), (vec![(y, 3)], -4), (vec![(x, -1)], 2)];
+        for (fact, (form, c)) in rows.iter().enumerate() {
+            assert_eq!(lp.assert(fact as u32, form, *c, false), Ok(None));
+        }
+        let conflict = lp.check().unwrap().unwrap();
+        let total = |f: &dyn Fn(&(Sum, Int)) -> Int| -> Int {
+            conflict.iter().map(|(fact, k)| k * f(&rows[*fact as usize])).sum()
+        };
+        let atom = |x: usize| move |r: &(Sum, Int)| r.0.iter().filter(|c| c.0 == x).map(|c| c.1).sum();
+        assert_eq!((total(&atom(x)), total(&atom(y))), (0, 0));
+        assert!(total(&|r| r.1) < 0 && conflict.iter().all(|c| c.1 > 0));
+    }
+
+    #[test]
+    fn numbers_that_do_not_fit_are_reported() {
+        let big = Rat::int(Int::MAX);
+        assert_eq!(big.mul(Rat::int(2)), Err(Reason::Overflow));
+        assert_eq!(big.add_mul(big, Rat::int(1)), Err(Reason::Overflow));
+        assert_eq!(Rat::new(Int::MIN, -1), Err(Reason::Overflow));
+        assert_eq!(Rat::new(6, -4), Ok(Rat { n: -3, d: 2 }));
+        assert_eq!(Rat { n: -3, d: 2 }.floor(), -2);
+    }
 }

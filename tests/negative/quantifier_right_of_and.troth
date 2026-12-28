@@ -1,0 +1,2 @@
+// error: syntax
+fn f(a: [i64]) requires { a.len() > 0 && forall k in 0..a.len(): a[k] > 0 } { }

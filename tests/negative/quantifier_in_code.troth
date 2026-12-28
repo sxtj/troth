@@ -1,0 +1,2 @@
+// error: spec-only
+fn f(a: [i64]) { assert forall k in 0..a.len(): a[k] > 0; }

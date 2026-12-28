@@ -322,7 +322,9 @@ mod tests {
     #[test]
     fn obligations_round_trip() {
         let hyp = "(all 0 (len (var 1)) (le (sel (var 1) (bvar 0)) (add (var 2) -5)))";
-        let text = format!("(ob 0 7 bounds ({hyp} (hasty (var 1) (arr 0 255))) (not (aeq (var 1) (upd (var 1) 0 1))))");
+        let text = format!(
+            "(ob 0 7 bounds ({hyp} (hasty (var 1) (arr 0 255))) (not (aeq (var 1) (upd (var 1) 0 1))))"
+        );
         let ob = Ob::read(&parse(&text).unwrap()[0]).unwrap();
         assert_eq!(ob.hyps[0].to_string(), hyp);
         assert_eq!((ob.label, ob.kind.as_str(), ob.hyps.len()), (7, "bounds", 2));

@@ -89,7 +89,12 @@ pub enum StmtKind {
     Expr(Expr),
     /// An `if` in statement position, whose blocks have no value.
     If(Expr),
-    While { cond: Expr, invariants: Vec<Expr>, decreases: Option<Expr>, body: Block },
+    While {
+        cond: Expr,
+        invariants: Vec<Expr>,
+        decreases: Option<Expr>,
+        body: Block,
+    },
     Return(Option<Expr>),
     Assert(Expr),
     Prove(Expr),

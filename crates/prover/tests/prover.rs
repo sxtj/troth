@@ -18,31 +18,14 @@ const MID: &str = "(add (var 2) (div (sub (var 3) (var 2)) 2))";
 
 fn valid() -> Vec<(&'static str, Ob)> {
     let search = |more: &str, goal: &str| {
-        ob(
-            &format!("{SEARCH} {more}").replace("MID", MID),
-            &goal.replace("MID", MID),
-        )
+        ob(&format!("{SEARCH} {more}").replace("MID", MID), &goal.replace("MID", MID))
     };
-    let store = "(hasty (var 0) (arr 0 255)) (hasty (var 1) (int 0 255)) (le 0 (var 2)) (lt (var 2) (len (var 0)))";
+    let store =
+        "(hasty (var 0) (arr 0 255)) (hasty (var 1) (int 0 255)) (le 0 (var 2)) (lt (var 2) (len (var 0)))";
     vec![
-        (
-            "transitivity",
-            ob(
-                "(le (var 0) (var 1)) (le (var 1) (var 2))",
-                "(le (var 0) (var 2))",
-            ),
-        ),
-        (
-            "strict",
-            ob(
-                "(lt (var 0) (var 1)) (lt (var 1) (var 2))",
-                "(le (add (var 0) 2) (var 2))",
-            ),
-        ),
-        (
-            "parity",
-            ob("", "(not (eq (mul 2 (var 0)) (add (mul 2 (var 1)) 1)))"),
-        ),
+        ("transitivity", ob("(le (var 0) (var 1)) (le (var 1) (var 2))", "(le (var 0) (var 2))")),
+        ("strict", ob("(lt (var 0) (var 1)) (lt (var 1) (var 2))", "(le (add (var 0) 2) (var 2))")),
+        ("parity", ob("", "(not (eq (mul 2 (var 0)) (add (mul 2 (var 1)) 1)))")),
         (
             "parity of a system",
             ob(
@@ -50,16 +33,10 @@ fn valid() -> Vec<(&'static str, Ob)> {
                 "false",
             ),
         ),
-        (
-            "rounding",
-            ob("(lt 0 (mul 3 (var 0)))", "(le 3 (mul 3 (var 0)))"),
-        ),
+        ("rounding", ob("(lt 0 (mul 3 (var 0)))", "(le 3 (mul 3 (var 0)))")),
         (
             "mid does not overflow",
-            search(
-                "(lt (var 2) (var 3))",
-                "(and (le 0 MID) (le MID 18446744073709551615))",
-            ),
+            search("(lt (var 2) (var 3))", "(and (le 0 MID) (le MID 18446744073709551615))"),
         ),
         (
             "hi - lo does not overflow",
@@ -68,13 +45,7 @@ fn valid() -> Vec<(&'static str, Ob)> {
                 "(and (le 0 (sub (var 3) (var 2))) (le (sub (var 3) (var 2)) 18446744073709551615))",
             ),
         ),
-        (
-            "mid in bounds",
-            search(
-                "(lt (var 2) (var 3))",
-                "(and (le 0 MID) (lt MID (len (var 0))))",
-            ),
-        ),
+        ("mid in bounds", search("(lt (var 2) (var 3))", "(and (le 0 MID) (lt MID (len (var 0))))")),
         (
             "found",
             search(
@@ -117,13 +88,7 @@ fn valid() -> Vec<(&'static str, Ob)> {
                 "(all MID (len (var 0)) (lt (var 1) (sel (var 0) (bvar 0))))",
             ),
         ),
-        (
-            "hi step, bounds",
-            search(
-                "(lt (var 2) (var 3))",
-                "(and (le (var 2) MID) (le MID (len (var 0))))",
-            ),
-        ),
+        ("hi step, bounds", search("(lt (var 2) (var 3))", "(and (le (var 2) MID) (le MID (len (var 0))))")),
         (
             "entry",
             ob(
@@ -138,17 +103,8 @@ fn valid() -> Vec<(&'static str, Ob)> {
                 "(all 0 (len (var 0)) (imp (not (eq (bvar 0) (var 2))) (eq (sel (upd (var 0) (var 2) (var 1)) (bvar 0)) (sel (var 0) (bvar 0)))))",
             ),
         ),
-        (
-            "store",
-            ob(
-                store,
-                "(eq (sel (upd (var 0) (var 2) (var 1)) (var 2)) (var 1))",
-            ),
-        ),
-        (
-            "store keeps the length",
-            ob(store, "(lt (var 2) (len (upd (var 0) (var 2) (var 1))))"),
-        ),
+        ("store", ob(store, "(eq (sel (upd (var 0) (var 2) (var 1)) (var 2)) (var 1))")),
+        ("store keeps the length", ob(store, "(lt (var 2) (len (upd (var 0) (var 2) (var 1))))")),
         (
             "store extends an invariant",
             ob(
@@ -165,10 +121,7 @@ fn valid() -> Vec<(&'static str, Ob)> {
         ),
         (
             "element range",
-            ob(
-                store,
-                "(and (le 0 (add (sel (var 0) (var 2)) 1)) (le (add (sel (var 0) (var 2)) 1) 256))",
-            ),
+            ob(store, "(and (le 0 (add (sel (var 0) (var 2)) 1)) (le (add (sel (var 0) (var 2)) 1) 256))"),
         ),
         (
             "element range after a store",
@@ -177,19 +130,10 @@ fn valid() -> Vec<(&'static str, Ob)> {
                 "(le (sel (upd (var 0) (var 2) (var 1)) (var 3)) 255)",
             ),
         ),
-        (
-            "boolean",
-            ob(
-                "(hasty (var 0) (int 0 1)) (not (eq (var 0) 0))",
-                "(eq (var 0) 1)",
-            ),
-        ),
+        ("boolean", ob("(hasty (var 0) (int 0 1)) (not (eq (var 0) 0))", "(eq (var 0) 1)")),
         (
             "implication",
-            ob(
-                "(imp (lt (var 0) 5) (lt (var 1) 5)) (lt (var 0) 3)",
-                "(imp (lt 9 (var 2)) (lt (var 1) 7))",
-            ),
+            ob("(imp (lt (var 0) 5) (lt (var 1) 5)) (lt (var 0) 3)", "(imp (lt 9 (var 2)) (lt (var 1) 7))"),
         ),
         (
             "nested disjunctions",
@@ -205,34 +149,19 @@ fn valid() -> Vec<(&'static str, Ob)> {
                 "(or (eq (var 0) (var 1)) (or (eq (var 1) (var 2)) (eq (var 0) (var 2))))",
             ),
         ),
-        (
-            "aeq by reflexivity",
-            ob("", "(aeq (upd (var 0) 1 2) (upd (var 0) 1 2))"),
-        ),
+        ("aeq by reflexivity", ob("", "(aeq (upd (var 0) 1 2) (upd (var 0) 1 2))")),
         (
             "aeq by assumption",
-            ob(
-                "(imp (lt 0 (var 2)) (aeq (var 0) (var 1))) (eq (var 2) 4)",
-                "(aeq (var 0) (var 1))",
-            ),
+            ob("(imp (lt 0 (var 2)) (aeq (var 0) (var 1))) (eq (var 2) 4)", "(aeq (var 0) (var 1))"),
         ),
         (
             "aeq gives elements",
-            ob(
-                "(aeq (var 0) (upd (var 1) 2 5)) (lt 2 (len (var 1)))",
-                "(eq (sel (var 0) 2) 5)",
-            ),
+            ob("(aeq (var 0) (upd (var 1) 2 5)) (lt 2 (len (var 1)))", "(eq (sel (var 0) 2) 5)"),
         ),
-        (
-            "aeq gives the length",
-            ob("(aeq (var 0) (var 1))", "(eq (len (var 0)) (len (var 1)))"),
-        ),
+        ("aeq gives the length", ob("(aeq (var 0) (var 1))", "(eq (len (var 0)) (len (var 1)))")),
         (
             "congruence",
-            ob(
-                "(eq (add (var 1) 1) (var 2))",
-                "(eq (sel (var 0) (sub (var 2) 1)) (sel (var 0) (var 1)))",
-            ),
+            ob("(eq (add (var 1) 1) (var 2))", "(eq (sel (var 0) (sub (var 2) 1)) (sel (var 0) (var 1)))"),
         ),
         (
             "quantifier with an offset",
@@ -243,10 +172,7 @@ fn valid() -> Vec<(&'static str, Ob)> {
         ),
         (
             "quantifier without an array",
-            ob(
-                "(all 0 (var 0) (not (eq (bvar 0) (var 1)))) (le 0 (var 1))",
-                "(le (var 0) (var 1))",
-            ),
+            ob("(all 0 (var 0) (not (eq (bvar 0) (var 1)))) (le 0 (var 1))", "(le (var 0) (var 1))"),
         ),
         (
             "exists",
@@ -255,27 +181,9 @@ fn valid() -> Vec<(&'static str, Ob)> {
                 "(not (all 0 (var 0) (not (eq (sel (var 2) (bvar 0)) 3))))",
             ),
         ),
-        (
-            "remainder",
-            ob(
-                "(le 0 (var 0))",
-                "(and (le 0 (mod (var 0) 10)) (le (mod (var 0) 10) 9))",
-            ),
-        ),
-        (
-            "negative division",
-            ob(
-                "(eq (var 0) -7)",
-                "(and (eq (div (var 0) 2) -3) (eq (mod (var 0) 2) -1))",
-            ),
-        ),
-        (
-            "equal quotients",
-            ob(
-                "(eq (var 0) (var 1))",
-                "(eq (div (var 0) 3) (div (var 1) 3))",
-            ),
-        ),
+        ("remainder", ob("(le 0 (var 0))", "(and (le 0 (mod (var 0) 10)) (le (mod (var 0) 10) 9))")),
+        ("negative division", ob("(eq (var 0) -7)", "(and (eq (div (var 0) 2) -3) (eq (mod (var 0) 2) -1))")),
+        ("equal quotients", ob("(eq (var 0) (var 1))", "(eq (div (var 0) 3) (div (var 1) 3))")),
         (
             "product",
             ob(
@@ -289,31 +197,14 @@ fn valid() -> Vec<(&'static str, Ob)> {
 /// Each is one step away from a valid one.
 fn invalid() -> Vec<(&'static str, Ob)> {
     let search = |more: &str, goal: &str| {
-        ob(
-            &format!("{SEARCH} {more}").replace("MID", MID),
-            &goal.replace("MID", MID),
-        )
+        ob(&format!("{SEARCH} {more}").replace("MID", MID), &goal.replace("MID", MID))
     };
-    let store = "(hasty (var 0) (arr 0 255)) (hasty (var 1) (int 0 255)) (le 0 (var 2)) (le (var 2) (len (var 0)))";
+    let store =
+        "(hasty (var 0) (arr 0 255)) (hasty (var 1) (int 0 255)) (le 0 (var 2)) (le (var 2) (len (var 0)))";
     vec![
-        (
-            "transitivity",
-            ob(
-                "(le (var 0) (var 1)) (le (var 1) (var 2))",
-                "(lt (var 0) (var 2))",
-            ),
-        ),
-        (
-            "strict",
-            ob(
-                "(lt (var 0) (var 1)) (lt (var 1) (var 2))",
-                "(le (add (var 0) 3) (var 2))",
-            ),
-        ),
-        (
-            "parity",
-            ob("", "(not (eq (mul 2 (var 0)) (add (mul 2 (var 1)) 2)))"),
-        ),
+        ("transitivity", ob("(le (var 0) (var 1)) (le (var 1) (var 2))", "(lt (var 0) (var 2))")),
+        ("strict", ob("(lt (var 0) (var 1)) (lt (var 1) (var 2))", "(le (add (var 0) 3) (var 2))")),
+        ("parity", ob("", "(not (eq (mul 2 (var 0)) (add (mul 2 (var 1)) 2)))")),
         (
             "parity of a system",
             ob(
@@ -321,21 +212,12 @@ fn invalid() -> Vec<(&'static str, Ob)> {
                 "false",
             ),
         ),
-        (
-            "rounding",
-            ob("(lt 0 (mul 3 (var 0)))", "(le 4 (mul 3 (var 0)))"),
-        ),
+        ("rounding", ob("(lt 0 (mul 3 (var 0)))", "(le 4 (mul 3 (var 0)))")),
         (
             "lo + hi overflows",
-            search(
-                "(lt (var 2) (var 3))",
-                "(le (add (var 2) (var 3)) 9223372036854775807)",
-            ),
+            search("(lt (var 2) (var 3))", "(le (add (var 2) (var 3)) 9223372036854775807)"),
         ),
-        (
-            "mid in bounds without lo < hi",
-            search("", "(lt MID (len (var 0)))"),
-        ),
+        ("mid in bounds without lo < hi", search("", "(lt MID (len (var 0)))")),
         (
             "not found",
             search(
@@ -350,10 +232,7 @@ fn invalid() -> Vec<(&'static str, Ob)> {
                 "(all 0 (add MID 2) (lt (sel (var 0) (bvar 0)) (var 1)))",
             ),
         ),
-        (
-            "lo step, bounds",
-            search("(lt (var 2) (var 3))", "(le (add MID 2) (var 3))"),
-        ),
+        ("lo step, bounds", search("(lt (var 2) (var 3))", "(le (add MID 2) (var 3))")),
         (
             "hi step, above",
             search(
@@ -361,10 +240,7 @@ fn invalid() -> Vec<(&'static str, Ob)> {
                 "(all MID (len (var 0)) (lt (var 1) (sel (var 0) (bvar 0))))",
             ),
         ),
-        (
-            "hi step, bounds",
-            search("(lt (var 2) (var 3))", "(lt (var 2) MID)"),
-        ),
+        ("hi step, bounds", search("(lt (var 2) (var 3))", "(lt (var 2) MID)")),
         (
             "frame",
             ob(
@@ -372,13 +248,7 @@ fn invalid() -> Vec<(&'static str, Ob)> {
                 "(all 0 (len (var 0)) (eq (sel (upd (var 0) (var 2) (var 1)) (bvar 0)) (sel (var 0) (bvar 0))))",
             ),
         ),
-        (
-            "store out of bounds",
-            ob(
-                store,
-                "(eq (sel (upd (var 0) (var 2) (var 1)) (var 2)) (var 1))",
-            ),
-        ),
+        ("store out of bounds", ob(store, "(eq (sel (upd (var 0) (var 2) (var 1)) (var 2)) (var 1))")),
         (
             "store extends an invariant",
             ob(
@@ -386,22 +256,10 @@ fn invalid() -> Vec<(&'static str, Ob)> {
                 "(all 0 (add (var 2) 2) (lt (sel (upd (var 0) (var 2) (var 1)) (bvar 0)) 7))",
             ),
         ),
-        (
-            "element range",
-            ob(store, "(le (add (sel (var 0) (var 2)) 1) 255)"),
-        ),
-        (
-            "element of an unknown array",
-            ob("(hasty (var 0) (arr 0 9))", "(le (sel (var 1) 0) 9)"),
-        ),
+        ("element range", ob(store, "(le (add (sel (var 0) (var 2)) 1) 255)")),
+        ("element of an unknown array", ob("(hasty (var 0) (arr 0 9))", "(le (sel (var 1) 0) 9)")),
         ("boolean", ob("(hasty (var 0) (int 0 1))", "(eq (var 0) 1)")),
-        (
-            "implication",
-            ob(
-                "(imp (lt (var 0) 5) (lt (var 1) 5)) (lt (var 0) 6)",
-                "(lt (var 1) 7)",
-            ),
-        ),
+        ("implication", ob("(imp (lt (var 0) 5) (lt (var 1) 5)) (lt (var 0) 6)", "(lt (var 1) 7)")),
         (
             "nested disjunctions",
             ob(
@@ -409,20 +267,11 @@ fn invalid() -> Vec<(&'static str, Ob)> {
                 "(or (eq (var 0) 2) (eq (var 0) 1))",
             ),
         ),
-        (
-            "aeq",
-            ob("(eq (len (var 0)) (len (var 1)))", "(aeq (var 0) (var 1))"),
-        ),
-        (
-            "aeq of different stores",
-            ob("", "(aeq (upd (var 0) 1 2) (upd (var 0) 1 3))"),
-        ),
+        ("aeq", ob("(eq (len (var 0)) (len (var 1)))", "(aeq (var 0) (var 1))")),
+        ("aeq of different stores", ob("", "(aeq (upd (var 0) 1 2) (upd (var 0) 1 3))")),
         (
             "congruence",
-            ob(
-                "(eq (add (var 1) 1) (var 2))",
-                "(eq (sel (var 0) (var 2)) (sel (var 0) (var 1)))",
-            ),
+            ob("(eq (add (var 1) 1) (var 2))", "(eq (sel (var 0) (var 2)) (sel (var 0) (var 1)))"),
         ),
         (
             "quantifier with an offset",
@@ -433,10 +282,7 @@ fn invalid() -> Vec<(&'static str, Ob)> {
         ),
         (
             "quantifier without an array",
-            ob(
-                "(all 0 (var 0) (not (eq (bvar 0) (var 1))))",
-                "(le (var 0) (var 1))",
-            ),
+            ob("(all 0 (var 0) (not (eq (bvar 0) (var 1))))", "(le (var 0) (var 1))"),
         ),
         (
             "exists",
@@ -446,16 +292,10 @@ fn invalid() -> Vec<(&'static str, Ob)> {
             ),
         ),
         ("remainder", ob("", "(le 0 (mod (var 0) 10))")),
-        (
-            "negative division",
-            ob("(eq (var 0) -7)", "(eq (div (var 0) 2) -4)"),
-        ),
+        ("negative division", ob("(eq (var 0) -7)", "(eq (div (var 0) 2) -4)")),
         (
             "product",
-            ob(
-                "(hasty (var 0) (int -9 9)) (hasty (var 1) (int -9 9))",
-                "(le 0 (mul (var 0) (var 1)))",
-            ),
+            ob("(hasty (var 0) (int -9 9)) (hasty (var 1) (int -9 9))", "(le 0 (mul (var 0) (var 1)))"),
         ),
         (
             "product overflows",
@@ -481,22 +321,13 @@ fn proves_the_valid_obligations() {
 
 /// What `trothck vcgen` printed for insertion sort, partition, reverse and a remainder with a sign.
 fn real() -> Vec<Ob> {
-    parse(include_str!("obligations.txt"))
-        .unwrap()
-        .iter()
-        .map(|s| Ob::read(s).unwrap())
-        .collect()
+    parse(include_str!("obligations.txt")).unwrap().iter().map(|s| Ob::read(s).unwrap()).collect()
 }
 
 #[test]
 fn proves_real_obligations() {
     for ob in real() {
-        assert!(
-            matches!(prove(&ob, &Limits::default()), Outcome::Proved(_)),
-            "{} {}",
-            ob.kind,
-            ob.goal
-        );
+        assert!(matches!(prove(&ob, &Limits::default()), Outcome::Proved(_)), "{} {}", ob.kind, ob.goal);
     }
 }
 
@@ -504,10 +335,7 @@ fn proves_real_obligations() {
 #[test]
 #[ignore = "prints times"]
 fn timing() {
-    let table = valid()
-        .into_iter()
-        .chain(invalid())
-        .map(|(name, ob)| (name.to_string(), ob));
+    let table = valid().into_iter().chain(invalid()).map(|(name, ob)| (name.to_string(), ob));
     let mut times: Vec<_> = real()
         .into_iter()
         .enumerate()
@@ -531,13 +359,7 @@ fn fails_on_the_invalid_obligations() {
     for (name, ob) in invalid() {
         let outcome = prove(&ob, &Limits::default());
         assert!(
-            matches!(
-                outcome,
-                Outcome::Failed {
-                    model: Some(_),
-                    reason: Reason::Saturated
-                }
-            ),
+            matches!(outcome, Outcome::Failed { model: Some(_), reason: Reason::Saturated }),
             "{name}: {outcome:?}"
         );
     }
@@ -562,8 +384,9 @@ struct Env<'a> {
     vars: &'a [Val],
     /// The value of an element outside the array, from the index and the length. Really 0.
     outside: &'a dyn std::ops::Fn(Int, Int) -> Int,
-    /// Whether arrays are only equal if they are written the same. Really false.
-    same_term: bool,
+    /// Whether arrays are only equal if they come from the same writes to the same variable.
+    /// Really false.
+    same_writes: bool,
 }
 
 fn term(t: &Term, env: &Env, bound: &[Int]) -> Val {
@@ -587,11 +410,7 @@ fn term(t: &Term, env: &Env, bound: &[Int]) -> Val {
         Term::Len(a) => Val::Int(arr(eval(a)).len() as Int),
         Term::Sel(a, i) => {
             let xs = arr(eval(a));
-            Val::Int(
-                xs.get(at(i))
-                    .copied()
-                    .unwrap_or_else(|| (env.outside)(int(eval(i)), xs.len() as Int)),
-            )
+            Val::Int(xs.get(at(i)).copied().unwrap_or_else(|| (env.outside)(int(eval(i)), xs.len() as Int)))
         }
         Term::Upd(a, i, v) => {
             let mut xs = arr(eval(a));
@@ -600,6 +419,15 @@ fn term(t: &Term, env: &Env, bound: &[Int]) -> Val {
             }
             Val::Arr(xs)
         }
+    }
+}
+
+fn same_writes(a: &Term, b: &Term, env: &Env, bound: &[Int]) -> bool {
+    let same = |a: &Term, b: &Term| int(term(a, env, bound)) == int(term(b, env, bound));
+    match (a, b) {
+        (Term::Upd(a, i, v), Term::Upd(b, j, w)) => same(i, j) && same(v, w) && same_writes(a, b, env, bound),
+        (Term::Var(x), Term::Var(y)) => x == y,
+        _ => false,
     }
 }
 
@@ -614,7 +442,7 @@ fn form(p: &Form, env: &Env, bound: &mut Vec<Int>) -> bool {
                 Cmp::Eq => a == b,
             }
         }
-        Form::AEq(a, b) if env.same_term => a == b,
+        Form::AEq(a, b) if env.same_writes => same_writes(a, b, env, bound),
         Form::AEq(a, b) => arr(term(a, env, bound)) == arr(term(b, env, bound)),
         Form::HasTy(t, ty) => match (term(t, env, bound), ty) {
             (Val::Int(n), Ty::Int(lo, hi)) => (*lo..=*hi).contains(&n),
@@ -642,16 +470,7 @@ fn holds(ob: &Ob, env: &Env) -> bool {
 }
 
 fn is_valid(ob: &Ob, domain: &[Vec<Val>]) -> bool {
-    domain.iter().all(|vars| {
-        holds(
-            ob,
-            &Env {
-                vars,
-                outside: &|_, _| 0,
-                same_term: false,
-            },
-        )
-    })
+    domain.iter().all(|vars| holds(ob, &Env { vars, outside: &|_, _| 0, same_writes: false }))
 }
 
 /// Whether the obligation depends on something that no certificate rule says: that elements outside
@@ -660,23 +479,10 @@ fn is_valid(ob: &Ob, domain: &[Vec<Val>]) -> bool {
 fn beyond_the_rules(ob: &Ob, domain: &[Vec<Val>]) -> bool {
     (0..60).any(|n: Int| {
         let outside = |i: Int, len: Int| {
-            if n < 24 {
-                n - 12
-            } else {
-                (i * 7 + len * 3 + n) * n % 13 - 6
-            }
+            if n < 24 { n - 12 } else { (i * 7 + len * 3 + n) * n % 13 - 6 }
         };
-        [false, true].iter().any(|&same_term| {
-            domain.iter().any(|vars| {
-                !holds(
-                    ob,
-                    &Env {
-                        vars,
-                        outside: &outside,
-                        same_term,
-                    },
-                )
-            })
+        [false, true].iter().any(|&same_writes| {
+            domain.iter().any(|vars| !holds(ob, &Env { vars, outside: &outside, same_writes }))
         })
     })
 }
@@ -719,42 +525,18 @@ impl Gen {
             0 | 1 => format!("{}", self.rng.below(6) as i64 - 2),
             2 if bound > 0 => format!("(bvar {})", self.rng.below(bound.into())),
             2..=4 => format!("(var {})", self.rng.below(3)),
-            5 | 6 => format!(
-                "(add {} {})",
-                self.term(depth - 1, bound),
-                self.term(depth - 1, bound)
-            ),
-            7 => format!(
-                "(sub {} {})",
-                self.term(depth - 1, bound),
-                self.term(depth - 1, bound)
-            ),
-            8 if self.kind == Kind::Products => format!(
-                "(mul {} {})",
-                self.term(depth - 1, bound),
-                self.term(depth - 1, bound)
-            ),
-            8 => format!(
-                "(mul {} {})",
-                self.rng.below(7) as i64 - 3,
-                self.term(depth - 1, bound)
-            ),
+            5 | 6 => format!("(add {} {})", self.term(depth - 1, bound), self.term(depth - 1, bound)),
+            7 => format!("(sub {} {})", self.term(depth - 1, bound), self.term(depth - 1, bound)),
+            8 if self.kind == Kind::Products => {
+                format!("(mul {} {})", self.term(depth - 1, bound), self.term(depth - 1, bound))
+            }
+            8 => format!("(mul {} {})", self.rng.below(7) as i64 - 3, self.term(depth - 1, bound)),
             9 if self.kind == Kind::Arrays => format!("(len {})", self.array(depth - 1, bound)),
-            10 | 11 if self.kind == Kind::Arrays => format!(
-                "(sel {} {})",
-                self.array(depth - 1, bound),
-                self.term(depth - 1, bound)
-            ),
-            9 => format!(
-                "(div {} {})",
-                self.term(depth - 1, bound),
-                1 + self.rng.below(3)
-            ),
-            10 => format!(
-                "(mod {} {})",
-                self.term(depth - 1, bound),
-                1 + self.rng.below(3)
-            ),
+            10 | 11 if self.kind == Kind::Arrays => {
+                format!("(sel {} {})", self.array(depth - 1, bound), self.term(depth - 1, bound))
+            }
+            9 => format!("(div {} {})", self.term(depth - 1, bound), 1 + self.rng.below(3)),
+            10 => format!("(mod {} {})", self.term(depth - 1, bound), 1 + self.rng.below(3)),
             _ => format!("(add {} 1)", self.term(depth - 1, bound)),
         }
     }
@@ -762,11 +544,7 @@ impl Gen {
     fn array(&mut self, depth: u32, bound: u32) -> String {
         if depth > 0 && self.rng.below(3) == 0 {
             let a = self.array(depth - 1, bound);
-            return format!(
-                "(upd {a} {} {})",
-                self.term(depth - 1, bound),
-                self.term(depth - 1, bound)
-            );
+            return format!("(upd {a} {} {})", self.term(depth - 1, bound), self.term(depth - 1, bound));
         }
         format!("(var {})", 3 + self.rng.below(2))
     }
@@ -787,11 +565,7 @@ impl Gen {
             }
             n => {
                 let c = ["and", "or", "imp"][n as usize % 3];
-                format!(
-                    "({c} {} {})",
-                    self.form(depth - 1, bound),
-                    self.form(depth - 1, bound)
-                )
+                format!("({c} {} {})", self.form(depth - 1, bound), self.form(depth - 1, bound))
             }
         }
     }
@@ -831,11 +605,7 @@ fn domain(kind: Kind) -> Vec<Vec<Val>> {
         let choices = if x < 3 { &ints } else { &lists };
         all = all
             .iter()
-            .flat_map(|vars| {
-                choices
-                    .iter()
-                    .map(move |v| [&vars[..], std::slice::from_ref(v)].concat())
-            })
+            .flat_map(|vars| choices.iter().map(move |v| [&vars[..], std::slice::from_ref(v)].concat()))
             .collect();
     }
     all
@@ -864,10 +634,7 @@ fn closed_branches_leave_no_trace() {
 
 /// Returns how many obligations should have been proved but weren't, and those that were.
 fn fuzz(seed: u64, count: usize, kind: Kind) -> (usize, Vec<(Ob, Cert)>) {
-    let mut random = Gen {
-        rng: Rng(seed),
-        kind,
-    };
+    let mut random = Gen { rng: Rng(seed), kind };
     let domain = domain(kind);
     let (mut valid, mut proofs, mut missed, mut hopeless) = (0, vec![], 0, 0);
     for _ in 0..count {
@@ -938,13 +705,8 @@ fn perturb_term(t: &mut Term, rng: &mut Rng) {
 }
 
 fn perturb(cert: &mut Cert, rng: &mut Rng) {
-    let shift = |i: &mut u32, rng: &mut Rng| {
-        *i = if rng.below(2) == 0 {
-            *i + 1
-        } else {
-            i.saturating_sub(1)
-        }
-    };
+    let shift =
+        |i: &mut u32, rng: &mut Rng| *i = if rng.below(2) == 0 { *i + 1 } else { i.saturating_sub(1) };
     let here = rng.below(4) == 0;
     match cert {
         Cert::Lin(sum) if sum.is_empty() => {}
@@ -952,9 +714,9 @@ fn perturb(cert: &mut Cert, rng: &mut Rng) {
             let n = rng.below(sum.len() as u64) as usize;
             match rng.below(5) {
                 0 => shift(&mut sum[n].0, rng),
-                1 => sum[n].1 += 1,
-                2 => sum[n].1 -= 1,
-                3 => sum[n].1 = -sum[n].1,
+                1 => sum[n].1 = sum[n].1.wrapping_add(1),
+                2 => sum[n].1 = sum[n].1.wrapping_sub(1),
+                3 => sum[n].1 = sum[n].1.wrapping_neg(),
                 _ => drop(sum.remove(n)),
             }
         }
@@ -1000,9 +762,7 @@ fn perturb(cert: &mut Cert, rng: &mut Rng) {
             (_, side) => perturb(if side == 0 { c } else { d }, rng),
         },
         Cert::Lem(l, c) => match (here, l) {
-            (true, Lemma::SelUpd(a, i, v, j)) => {
-                perturb_term([a, i, v, j][rng.below(4) as usize], rng)
-            }
+            (true, Lemma::SelUpd(a, i, v, j)) => perturb_term([a, i, v, j][rng.below(4) as usize], rng),
             (true, Lemma::CongSel(a, b, d) | Lemma::CongArr(a, b, d) | Lemma::MulMono(a, b, d)) => {
                 perturb_term([a, b, d][rng.below(3) as usize], rng);
             }
@@ -1018,12 +778,8 @@ fn perturb_ob(ob: &Ob, rng: &mut Rng) -> Ob {
     let hyps: Vec<_> = ob.hyps.iter().map(|p| p.to_string()).collect();
     let text = format!("(ob 0 0 test ({}) {})", hyps.join(" "), ob.goal);
     loop {
-        let mut words: Vec<String> = text
-            .replace('(', "( ")
-            .replace(')', " )")
-            .split(' ')
-            .map(String::from)
-            .collect();
+        let mut words: Vec<String> =
+            text.replace('(', "( ").replace(')', " )").split(' ').map(String::from).collect();
         let n = rng.below(words.len() as u64 - 4) as usize + 4;
         let new = match (words[n - 1].as_str(), words[n].as_str()) {
             (_, "le") => "lt".into(),
@@ -1092,32 +848,16 @@ fn forged_certificates_prove_nothing_invalid() {
 #[test]
 fn hostile_input_does_not_panic() {
     let deep = |n: u32| {
-        let sum = (0..n).fold(Term::Var(0), |t, _| {
-            Term::Bin(Op::Add, Box::new(t), Box::new(Term::Lit(1)))
-        });
+        let sum = (0..n).fold(Term::Var(0), |t, _| Term::Bin(Op::Add, Box::new(t), Box::new(Term::Lit(1))));
         let goal = Form::Cmp(Cmp::Lt, Term::Var(0), sum);
         let nots = (0..2 * (n / 2)).fold(goal.clone(), |p, _| Form::Not(Box::new(p)));
-        let ors = (0..n).fold(goal.clone(), |p, _| {
-            Form::Or(Box::new(p), Box::new(Form::Lit(false)))
-        });
+        let ors = (0..n).fold(goal.clone(), |p, _| Form::Or(Box::new(p), Box::new(Form::Lit(false))));
         for goal in [goal, nots, ors] {
-            let ob = Ob {
-                func: 0,
-                label: 0,
-                kind: String::new(),
-                hyps: vec![],
-                goal,
-            };
+            let ob = Ob { func: 0, label: 0, kind: String::new(), hyps: vec![], goal };
             let outcome = prove(&ob, &Limits::default());
             match n {
                 10 => assert!(matches!(outcome, Outcome::Proved(_)), "{outcome:?}"),
-                5000 => assert_eq!(
-                    outcome,
-                    Outcome::Failed {
-                        model: None,
-                        reason: Reason::Timeout
-                    }
-                ),
+                5000 => assert_eq!(outcome, Outcome::Failed { model: None, reason: Reason::Timeout }),
                 _ => {}
             }
             assert!(!check(&ob, &Cert::Contra(7, 7)));
@@ -1125,25 +865,12 @@ fn hostile_input_does_not_panic() {
     };
     [10, 500, 900].into_iter().for_each(deep);
     // Dropping the deepest one overflows the usual stack, whatever `prove` does.
-    std::thread::Builder::new()
-        .stack_size(64 << 20)
-        .spawn(move || deep(5000))
-        .unwrap()
-        .join()
-        .unwrap();
+    std::thread::Builder::new().stack_size(64 << 20).spawn(move || deep(5000)).unwrap().join().unwrap();
 
     // Every one of these is a real case split.
-    let splits: String = (0..250)
-        .map(|x| format!("(or (lt (var {x}) 0) (lt 0 (var {x})))"))
-        .collect();
+    let splits: String = (0..250).map(|x| format!("(or (lt (var {x}) 0) (lt 0 (var {x})))")).collect();
     let outcome = prove(&ob(&splits, "false"), &Limits::default());
-    assert_eq!(
-        outcome,
-        Outcome::Failed {
-            model: None,
-            reason: Reason::Timeout
-        }
-    );
+    assert_eq!(outcome, Outcome::Failed { model: None, reason: Reason::Timeout });
 
     let max = Int::MAX;
     let min = Int::MIN;
@@ -1152,25 +879,12 @@ fn hostile_input_does_not_panic() {
             format!("(le (var 0) {max}) (le {min} (var 0))"),
             format!("(le (mul {max} (var 0)) (mul {min} (var 0)))"),
         ),
+        (format!("(lt (mul {min} (var 0)) (mul {min} (var 1)))"), format!("(le (sub {min} (var 0)) {max})")),
+        (format!("(eq (mul {max} (var 0)) (add (mul {min} (var 1)) 1))"), "false".into()),
+        (format!("(all {min} {max} (le (bvar 0) (var 0)))"), format!("(eq (div {min} -1) (mod {min} 0))")),
+        ("(eq (var 4294967295) 0)".into(), "(all 0 5 (lt (bvar 0) (var 4294967295)))".into()),
         (
-            format!("(lt (mul {min} (var 0)) (mul {min} (var 1)))"),
-            format!("(le (sub {min} (var 0)) {max})"),
-        ),
-        (
-            format!("(eq (mul {max} (var 0)) (add (mul {min} (var 1)) 1))"),
-            "false".into(),
-        ),
-        (
-            format!("(all {min} {max} (le (bvar 0) (var 0)))"),
-            format!("(eq (div {min} -1) (mod {min} 0))"),
-        ),
-        (
-            "(eq (var 4294967295) 0)".into(),
-            "(all 0 5 (lt (bvar 0) (var 4294967295)))".into(),
-        ),
-        (
-            "(all 0 5 (lt (bvar 3) (sel (bvar 0) (bvar 7)))) (hasty 7 (arr 0 1)) (aeq 1 (bvar 1))"
-                .into(),
+            "(all 0 5 (lt (bvar 3) (sel (bvar 0) (bvar 7)))) (hasty 7 (arr 0 1)) (aeq 1 (bvar 1))".into(),
             "(hasty (var 0) (int 5 -5))".into(),
         ),
         (
@@ -1179,10 +893,7 @@ fn hostile_input_does_not_panic() {
         ),
     ] {
         let outcome = prove(&ob(&hyps, &goal), &Limits::default());
-        assert!(
-            matches!(outcome, Outcome::Failed { .. }),
-            "{goal}: {outcome:?}"
-        );
+        assert!(matches!(outcome, Outcome::Failed { .. }), "{goal}: {outcome:?}");
     }
 }
 
@@ -1190,12 +901,65 @@ fn hostile_input_does_not_panic() {
 fn limits_are_kept_and_outcomes_repeat() {
     let tight = Limits { steps: 200 };
     for (_, ob) in valid() {
-        assert_eq!(
-            prove(&ob, &Limits::default()),
-            prove(&ob, &Limits::default())
-        );
+        assert_eq!(prove(&ob, &Limits::default()), prove(&ob, &Limits::default()));
         if let Outcome::Failed { reason, .. } = prove(&ob, &tight) {
             assert_eq!(reason, Reason::Timeout);
         }
     }
+}
+
+/// Ill-typed, out of scope and with numbers at the limits.
+fn garbage_term(rng: &mut Rng, depth: u32) -> Term {
+    const NUMBERS: [Int; 10] = [Int::MIN, Int::MIN + 1, Int::MAX, 1 << 126, 1 << 64, -(1 << 64), 0, 1, -1, 7];
+    let sub = |rng: &mut Rng| Box::new(garbage_term(rng, depth.saturating_sub(1)));
+    match rng.below(if depth == 0 { 4 } else { 10 }) {
+        0 => Term::Lit(*rng.pick(&NUMBERS)),
+        1 => Term::Lit(rng.below(9) as Int - 4),
+        2 => Term::Var(*rng.pick(&[0, 1, 2, Var::MAX - 1, Var::MAX])),
+        3 => Term::BVar(*rng.pick(&[0, 0, 1, u32::MAX])),
+        4 => Term::Len(sub(rng)),
+        5 | 6 => Term::Sel(sub(rng), sub(rng)),
+        7 => Term::Upd(sub(rng), sub(rng), sub(rng)),
+        _ => Term::Bin(rng.pick(&Op::ALL).0, sub(rng), sub(rng)),
+    }
+}
+
+fn garbage_form(rng: &mut Rng, depth: u32) -> Form {
+    let sub = |rng: &mut Rng| Box::new(garbage_form(rng, depth.saturating_sub(1)));
+    let (a, b) = (garbage_term(rng, 2), garbage_term(rng, 2));
+    match rng.below(if depth == 0 { 6 } else { 12 }) {
+        0..=2 => Form::Cmp(rng.pick(&Cmp::ALL).0, a, b),
+        3 => Form::AEq(a, b),
+        4 => Form::HasTy(a, Ty::Int(Int::MIN, Int::MAX)),
+        5 => Form::HasTy(a, Ty::Arr(-5, Int::MAX)),
+        6 | 7 => Form::Not(sub(rng)),
+        8 => Form::And(sub(rng), sub(rng)),
+        9 => Form::Or(sub(rng), sub(rng)),
+        10 => Form::Imp(sub(rng), sub(rng)),
+        _ => Form::All(a, b, sub(rng)),
+    }
+}
+
+#[test]
+fn garbage_does_not_panic() {
+    let count = std::env::var("GARBAGE").map_or(5000, |n| n.parse().unwrap());
+    let mut rng = Rng(6);
+    let mut seen = [0; 4];
+    for _ in 0..count {
+        let hyps = (0..rng.below(5)).map(|_| garbage_form(&mut rng, 3)).collect();
+        let goal = garbage_form(&mut rng, 2);
+        let ob = Ob { func: 0, label: 0, kind: String::new(), hyps, goal };
+        seen[match prove(&ob, &Limits { steps: 200_000 }) {
+            Outcome::Proved(mut cert) => {
+                perturb(&mut cert, &mut rng);
+                check(&ob, &cert);
+                3
+            }
+            Outcome::Failed { model, reason } => {
+                assert!(reason != Reason::Saturated || model.is_some(), "own certificate rejected: {ob:?}");
+                reason as usize
+            }
+        }] += 1;
+    }
+    println!("garbage: {seen:?} saturated, timeout, overflow, proved");
 }

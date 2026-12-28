@@ -1,0 +1,2 @@
+// error: result-not-allowed
+fn f() -> i64 { while false invariant { result == 1 } { } 1 }

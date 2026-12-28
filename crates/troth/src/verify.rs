@@ -65,7 +65,7 @@ pub fn vacuous(core: &Prog, limits: &Limits) -> Vec<bool> {
 }
 
 fn contradiction(f: &troth_core::Fn) -> Ob {
-    let types = f.params.iter().map(|(x, t)| Form::HasTy(Term::Var(*x), t.clone()));
+    let types = f.params.iter().map(|(x, t)| Form::HasTy(Term::Var(*x), *t));
     let hyps = types.chain([f.req.clone()]).collect();
     Ob { func: 0, label: 0, kind: "vacuous".into(), hyps, goal: Form::Lit(false) }
 }
@@ -87,7 +87,10 @@ fn search(obs: &[Ob], limits: &Limits) -> Vec<Outcome> {
                     send.send((i, troth_prover::prove(ob, limits))).expect("the receiver lives longer");
                 }
             };
-            std::thread::Builder::new().stack_size(256 << 20).spawn_scoped(s, work).expect("can't start a thread");
+            std::thread::Builder::new()
+                .stack_size(256 << 20)
+                .spawn_scoped(s, work)
+                .expect("can't start a thread");
         }
         drop(send);
         for (i, outcome) in receive {

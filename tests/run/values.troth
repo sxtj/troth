@@ -1,0 +1,63 @@
+// run: array_copy [1,2] => ([1, 2], [9, 2])
+// run: struct_copy => (1, 5)
+// run: struct_array [1,2] => ([1, 2], [1, 7])
+// run: callee_copy [1,2] => ([1, 2], [0, 2])
+// run: tuple_copy => (1, 2, 3)
+// run: nested_fields [6] => (6, 5, true)
+// run: replace_array [1,2,3] [4] => 1
+// run: shadow 3 => (3, 8, true)
+// run: shadow_in_block 3 => 3
+// run: bools [true,false] true => ([true, true], true, false)
+// run: compare_bools true false => (false, true)
+
+struct Inner { items: [i64], n: i64 }
+struct Outer { inner: Inner, pair: (i64, bool) }
+struct Point { x: i64, y: i64 }
+
+fn array_copy(a: [i64]) -> ([i64], [i64]) { let mut b = a; b[0] = 9; (a, b) }
+
+fn struct_copy() -> (i64, i64) {
+    let p = Point { x: 1, y: 2 };
+    let mut q = p;
+    q.x = 5;
+    (p.x, q.x)
+}
+
+fn struct_array(a: [i64]) -> ([i64], [i64]) {
+    let first = Inner { n: 1, items: a };
+    let mut second = first;
+    second.items[1] = 7;
+    (first.items, second.items)
+}
+
+fn clear(mut a: [i64]) -> [i64] { a[0] = 0; a }
+fn callee_copy(a: [i64]) -> ([i64], [i64]) { let b = clear(a); (a, b) }
+
+fn tuple_copy() -> (i64, i64, i64) {
+    let t = ((1, 2), 3);
+    let (mut pair, last) = t;
+    pair = (10, 20);
+    let (a, b) = t.0;
+    (a, b, last)
+}
+
+fn nested_fields(a: [i64]) -> (i64, i64, bool) {
+    let mut o = Outer { pair: (3, true), inner: Inner { items: a, n: 4 } };
+    o.inner.n = o.inner.n + 1;
+    o.pair = (0, o.pair.1);
+    (o.inner.items[0], o.inner.n, o.pair.1)
+}
+
+fn replace_array(a: [i64], b: [i64]) -> u64 { let mut c = a; c = b; c.len() }
+
+fn shadow(x: i64) -> (i64, i64, bool) { let y = x; let x = x + 5; let z = x; let x = true; (y, z, x) }
+
+fn shadow_in_block(x: i64) -> i64 { if x > 0 { let x = 100; x; } x }
+
+fn bools(mut a: [bool], b: bool) -> ([bool], bool, bool) {
+    a[1] = b && a[0];
+    let same = a[1] == b;
+    (a, same, !a[0])
+}
+
+fn compare_bools(a: bool, b: bool) -> (bool, bool) { (a == b, (a != b) == (1 < 2)) }

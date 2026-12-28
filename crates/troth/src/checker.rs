@@ -176,9 +176,7 @@ fn read_run(line: &Sexpr) -> Result<Option<Run>, String> {
 }
 
 pub fn certs_text(certs: &[Option<Cert>]) -> String {
-    let items: String = certs
-        .iter()
-        .map(|c| c.as_ref().map_or("none\n".into(), |c| format!("{c}\n")))
-        .collect();
+    let items: String =
+        certs.iter().map(|c| c.as_ref().map_or("none\n".into(), |c| format!("{c}\n"))).collect();
     format!("(certs\n{items})\n")
 }

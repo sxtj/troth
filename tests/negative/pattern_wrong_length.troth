@@ -1,0 +1,2 @@
+// error: type-mismatch
+fn f() { let (a, b, c) = (1, 2); }

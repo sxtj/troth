@@ -1,0 +1,2 @@
+// error: result-not-allowed
+fn f(n: u64) -> u64 decreases result { n }

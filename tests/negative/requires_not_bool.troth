@@ -1,0 +1,2 @@
+// error: type-mismatch
+fn f(x: i64) requires { x + 1 } { }

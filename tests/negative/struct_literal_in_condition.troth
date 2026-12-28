@@ -1,0 +1,3 @@
+// error: syntax
+struct P { x: i64 }
+fn f() { if P { x: 1 }.x == 1 { } }

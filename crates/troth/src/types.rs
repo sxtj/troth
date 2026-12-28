@@ -72,7 +72,13 @@ pub enum Kind {
     /// Field positions and values, in the order they were written.
     Struct(Vec<(usize, Expr)>),
     If(Box<Expr>, Box<Block>, Option<Box<Block>>),
-    Quant { forall: bool, var: VarId, lo: Box<Expr>, hi: Box<Expr>, body: Box<Expr> },
+    Quant {
+        forall: bool,
+        var: VarId,
+        lo: Box<Expr>,
+        hi: Box<Expr>,
+        body: Box<Expr>,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -95,7 +101,12 @@ pub enum Do {
     Let(Vec<VarId>, Expr),
     Assign(Place, Expr),
     Expr(Expr),
-    While { cond: Expr, invariants: Vec<Expr>, decreases: Option<Expr>, body: Block },
+    While {
+        cond: Expr,
+        invariants: Vec<Expr>,
+        decreases: Option<Expr>,
+        body: Block,
+    },
     Return(Option<Expr>),
     Assert(Expr),
     Prove(Expr),
@@ -222,7 +233,9 @@ fn order(uses: &[Vec<usize>]) -> Result<Vec<usize>, usize> {
         }
         next += 1;
     }
-    let Some(mut at) = waiting.iter().position(|&n| n > 0) else { return Ok(done) };
+    let Some(mut at) = waiting.iter().position(|&n| n > 0) else {
+        return Ok(done);
+    };
     // Every item that is left uses another one that is left, so following them ends in a cycle.
     for _ in 0..uses.len() {
         at = uses[at].iter().copied().find(|&u| waiting[u] > 0).unwrap_or(at);
@@ -309,8 +322,7 @@ impl Env {
         for f in &file.fns {
             let params: Vec<Ty> = f.params.iter().map(|p| self.ty(&p.ty)).collect::<Res<_>>()?;
             if f.name.name == "main"
-                && let Some(i) =
-                    params.iter().position(|t| matches!(t, Ty::Struct(_) | Ty::Tuple(_)))
+                && let Some(i) = params.iter().position(|t| matches!(t, Ty::Struct(_) | Ty::Tuple(_)))
             {
                 let message = "`main` takes integers, booleans and arrays, from the command line";
                 return err("main-params", f.params[i].ty.span, message);
@@ -367,9 +379,7 @@ impl Env {
             },
             // Parentheses around one type only group.
             TypeKind::Tuple(tys) if tys.len() == 1 => self.unsized_ty(&tys[0])?,
-            TypeKind::Tuple(tys) => {
-                Ty::Tuple(tys.iter().map(|t| self.unsized_ty(t)).collect::<Res<_>>()?)
-            }
+            TypeKind::Tuple(tys) => Ty::Tuple(tys.iter().map(|t| self.unsized_ty(t)).collect::<Res<_>>()?),
         })
     }
 
@@ -546,9 +556,7 @@ impl Checker<'_> {
     /// `block`, checked from `b`, has type `want` or always returns.
     fn expect_block(&self, block: &Block, b: &ast::Block, want: &Ty) -> Res<()> {
         match &block.ty {
-            Some(ty) if ty != want => {
-                self.mismatch(b.tail.as_ref().map_or(b.span, |e| e.span), want, ty)
-            }
+            Some(ty) if ty != want => self.mismatch(b.tail.as_ref().map_or(b.span, |e| e.span), want, ty),
             _ => Ok(()),
         }
     }
@@ -573,10 +581,8 @@ impl Checker<'_> {
                 let mut vars = vec![];
                 for ((mutable, name), ty) in names.iter().zip(tys) {
                     if self.has_ensures && self.vars[..self.params].iter().any(|p| p.name == name.name) {
-                        let message = format!(
-                            "`{}` would shadow a parameter, in a function with `ensures`",
-                            name.name
-                        );
+                        let message =
+                            format!("`{}` would shadow a parameter, in a function with `ensures`", name.name);
                         return err("shadowed-param", name.span, message);
                     }
                     vars.push(self.declare(name, ty, *mutable));
@@ -590,8 +596,7 @@ impl Checker<'_> {
             StmtKind::Expr(e) => Do::Expr(self.expr(e, None)?),
             StmtKind::If(e) => Do::Expr(self.check(e, &UNIT)?),
             StmtKind::While { cond, invariants, decreases, body } => {
-                let cond =
-                    self.without_calls("call-in-loop-condition", |c| c.check(cond, &Ty::Bool))?;
+                let cond = self.without_calls("call-in-loop-condition", |c| c.check(cond, &Ty::Bool))?;
                 let invariants = self.ghost(|c| c.clauses(invariants))?;
                 let decreases = self.ghost(|c| c.measure(decreases.as_ref()))?;
                 let block = self.block(body, Some(&UNIT))?;
@@ -792,8 +797,7 @@ impl Checker<'_> {
                     Some(Ty::Tuple(tys)) if tys.len() == es.len() => tys.iter().map(Some).collect(),
                     _ => vec![None; es.len()],
                 };
-                let xs: Vec<Expr> =
-                    es.iter().zip(wants).map(|(e, w)| self.expr(e, w)).collect::<Res<_>>()?;
+                let xs: Vec<Expr> = es.iter().zip(wants).map(|(e, w)| self.expr(e, w)).collect::<Res<_>>()?;
                 let ty = Ty::Tuple(xs.iter().map(|x| x.ty.clone()).collect());
                 self.env.sized(&ty, e.span)?;
                 (Kind::Tuple(xs), ty)
@@ -868,10 +872,7 @@ impl Checker<'_> {
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
                 let (x, y) = self.pair(a, b, want_int)?;
                 self.expect_int(&x)?;
-                if spec
-                    && matches!(op, BinOp::Div | BinOp::Rem)
-                    && !matches!(y.kind, Kind::Int(1..))
-                {
+                if spec && matches!(op, BinOp::Div | BinOp::Rem) && !matches!(y.kind, Kind::Int(1..)) {
                     let message = "in a specification, the divisor must be a literal above zero";
                     return err("spec-division", y.span, message);
                 }
@@ -905,8 +906,7 @@ impl Checker<'_> {
             return err(code, span, message);
         }
         if args.len() != sig.params.len() {
-            let message =
-                format!("`{}` takes {} arguments, not {}", name.name, sig.params.len(), args.len());
+            let message = format!("`{}` takes {} arguments, not {}", name.name, sig.params.len(), args.len());
             return err("wrong-arg-count", span, message);
         }
         let convert = |ty: &Ty| if spec { in_spec(ty) } else { ty.clone() };

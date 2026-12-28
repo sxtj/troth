@@ -1,0 +1,2 @@
+// error: shadowed-param
+fn f(x: i64) -> i64 ensures { result == x } { let x = 2; x }

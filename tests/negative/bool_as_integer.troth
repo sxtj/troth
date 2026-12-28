@@ -1,0 +1,2 @@
+// error: bad-cast
+fn f(a: bool) -> i64 { a as i64 }

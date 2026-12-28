@@ -1,0 +1,2 @@
+// error: no-such-field
+fn f(t: (i64, i64)) -> i64 { t.2 }

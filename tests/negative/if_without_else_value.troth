@@ -1,0 +1,2 @@
+// error: type-mismatch
+fn f(a: bool) -> i64 { let x: i64 = if a { 1 }; x }

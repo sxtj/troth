@@ -1,0 +1,276 @@
+//! Input that nobody would write. Every program is accepted or gets a diagnostic, and every run ends.
+//! These tests run on the small stacks of test threads, on purpose.
+
+use std::process::{Command, Output};
+use troth::checker::Checker;
+use troth::interp::{Outcome, run};
+use troth::lexer::{Tok, lex};
+
+/// The codes of the errors, after rendering them.
+fn codes(src: &str) -> Vec<&'static str> {
+    let diags = troth::compile(src).err().unwrap_or_default();
+    for d in &diags {
+        assert!(d.span.start <= d.span.end && d.span.end <= src.len());
+        assert!(!troth::diag::render("f", src, d).is_empty());
+    }
+    troth::diag::json("rejected", src, &diags);
+    diags.iter().map(|d| d.code).collect()
+}
+
+#[test]
+fn deep_nesting() {
+    let levels = 100_000;
+    // What comes before, what is repeated, the innermost part, and what closes one level.
+    let code = [
+        ("(", "1", ")"),
+        ("(1, ", "1", ")"),
+        ("a[", "0", "]"),
+        ("f(", "1", ")"),
+        ("-", "1", ""),
+        ("!", "true", ""),
+        ("if true { ", "1", " } else { 1 }"),
+        ("if (", "true", ") { 1 } else { 1 }"),
+        ("if true { 1 } else ", "{ 1 }", ""),
+        ("S { x: ", "1", " }"),
+        ("1 + ", "1", ""),
+        ("1 * (", "1", ")"),
+        ("true && ", "true", ""),
+        ("true ==> ", "true", ""),
+        ("forall k in 0..1: ", "true", ""),
+        ("forall k in ", "0..1: true", ""),
+        ("", "1", " as i64"),
+        ("", "a", ".len()"),
+        ("", "a", ".x"),
+        ("", "a", ".0"),
+        ("", "a", "[0]"),
+        ("while true { ", "", " }"),
+        ("{", "", "}"),
+    ];
+    let places = [
+        ("struct S { x: i64 } fn f(a: [i64]) -> i64 { ", " }"),
+        ("struct S { x: i64 } fn f(a: [i64]) requires { ", " } { }"),
+        ("fn f(a: [i64]) { while true decreases ", " { } }"),
+        ("spec fn p(a: [i64]) -> i64 { ", " }"),
+    ];
+    for (before, after) in places {
+        for (open, middle, close) in code {
+            let (opened, closed) = (open.repeat(levels), close.repeat(levels));
+            assert_eq!(codes(&format!("{before}{opened}{middle}{closed}{after}")).len(), 1, "{open}");
+            // Unterminated.
+            assert_eq!(codes(&format!("{before}{opened}")).len(), 1, "{open}");
+        }
+    }
+    for (open, close) in [("[", "]"), ("(", ")"), ("(i64, ", ")")] {
+        let ty = format!("{}i64{}", open.repeat(levels), close.repeat(levels));
+        assert_eq!(codes(&format!("fn f(a: {ty}) {{ }}")), ["nesting-too-deep"]);
+    }
+    // Chains inside the first operand of chains.
+    let quadratic = (0..150).fold("1".to_string(), |e, _| format!("({e}{})", " + 1".repeat(150)));
+    assert_eq!(codes(&format!("fn f() -> i64 {{ {quadratic} }}")), ["nesting-too-deep"]);
+}
+
+/// Just within the limit, every pass and the checker have to cope.
+#[test]
+fn nesting_that_is_allowed() {
+    let deep = |open: &str, close: &str, n| format!("{}1{}", open.repeat(n), close.repeat(n));
+    let src = format!(
+        "fn a() -> i64 {{ {} }} fn b(c: bool) -> i64 {{ {} }} fn c() -> i64 {{ {} }}
+         fn d(x: i64) requires {{ {} < 1 }} {{ prove {} true; }}",
+        deep("(1 - ", ")", 95),
+        deep("if c { ", " } else { 2 }", 60),
+        "1 - ".repeat(190) + "1",
+        "x + ".repeat(150) + "x",
+        "forall k in 0..1: ".to_string() + &"x > 1 ==> ".repeat(180),
+    );
+    let c = troth::compile(&src).unwrap_or_else(|d| panic!("{d:?}"));
+    assert_eq!(Checker::find().unwrap().well_typed(&c.core), Ok(true));
+    // Spec functions multiply the depth.
+    let mut src = "spec fn p0(x: i64) -> i64 { x }".to_string();
+    for i in 1..200 {
+        src += &format!(" spec fn p{i}(x: i64) -> i64 {{ 1 + p{}(x) }}", i - 1);
+    }
+    let c = troth::compile(&format!("{src} fn f(x: i64) requires {{ p199(x) > 0 }} {{ }}")).unwrap();
+    assert_eq!(Checker::find().unwrap().well_typed(&c.core), Ok(true));
+    let src = format!("{src} fn f(x: i64) requires {{ {}x{} > 0 }} {{ }}", "p199(".repeat(9), ")".repeat(9));
+    assert_eq!(codes(&src), ["spec-too-large"]);
+}
+
+#[test]
+fn large_programs() {
+    let n = 5_000;
+    let numbered = |f: fn(usize) -> String| (1..n).map(f).collect::<String>();
+    let accepted = [
+        format!("fn f() {{ let mut x = 0; {} }}", "x = 1; ".repeat(20 * n)),
+        format!("fn f() {{ {} }}", numbered(|i| format!("let x{i} = {i}; "))),
+        format!("fn f0() {{ }} {}", numbered(|i| format!("fn f{i}() {{ f{}(); }} ", i - 1))),
+        format!("{} fn f{n}() {{ }}", numbered(|i| format!("fn f{i}() {{ f{}(); }} ", i + 1))),
+        format!("fn f(x: i64) requires {{ {} }} {{ }}", "x > 1, ".repeat(n)),
+        format!("fn f({}) {{ }}", numbered(|i| format!("x{i}: i64, "))),
+        String::new(),
+        "// nothing".into(),
+        "\u{feff}".replace('\u{feff}', "\n\t\r\n"),
+    ];
+    for src in accepted {
+        assert_eq!(codes(&src), [""; 0], "{:.200}", src);
+        // Printing recurses too.
+        troth_core::sexpr::program(&troth::compile(&src).ok().unwrap().core);
+    }
+    let structs = numbered(|i| format!("struct S{} {{ x: S{i} }} ", i - 1));
+    assert_eq!(codes(&format!("{structs} struct S{} {{ x: i64 }}", n - 1)), ["type-too-large"]);
+    let doubled = "fn f(a: i64) { let x0 = (a, a); ".to_string()
+        + &numbered(|i| format!("let x{i} = (x{}, x{}); ", i - 1, i - 1));
+    assert_eq!(codes(&(doubled + "}")), ["type-too-large"]);
+    let equal = (0..60).fold("b".to_string(), |e, _| format!("({e} == b)"));
+    assert_eq!(codes(&format!("fn f(b: bool) requires {{ {equal} }} {{ }}")), ["spec-too-large"]);
+    let ifs = "(if b { 1 } else { 2 }) + ".repeat(60);
+    assert_eq!(codes(&format!("fn f(b: bool) requires {{ {ifs} 1 > 0 }} {{ }}")), ["spec-too-large"]);
+}
+
+#[test]
+fn strange_text() {
+    for literal in ["0x", "0b1", "1_000x", "0xg", "1e5", "1.5", "0x_"] {
+        assert_eq!(codes(&format!("fn f() -> i64 {{ {literal} }}")).len(), 1, "{literal}");
+    }
+    let digits = "9".repeat(100_000);
+    assert_eq!(codes(&format!("fn f() -> i64 {{ {digits} }}")), ["literal-out-of-range"]);
+    assert_eq!(codes(&format!("fn f(t: (i64, i64)) -> i64 {{ t.{digits} }}")).len(), 1);
+    // The largest literal of the lexer, negated and used in arithmetic.
+    let max = i128::MAX;
+    assert_eq!(codes(&format!("fn f() {{ prove -{max} - {max} < {max} * {max}; }}")), [""; 0]);
+    for src in ["\u{0}", "é", "fn é() {}", "fn f() { \u{202e} }", "\u{feff}fn f() { }", "'", "#", "@", "fn"]
+    {
+        assert_eq!(codes(src).len(), 1, "{src:?}");
+    }
+}
+
+/// Every prefix of the examples, and every example with a few tokens replaced or removed.
+#[test]
+fn damaged_programs() {
+    let lean = Checker::find().unwrap();
+    let mut seed = 1u64;
+    let mut random = |n: usize| {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (seed >> 33) as usize % n
+    };
+    let mut accepted = 0;
+    for name in ["array_ops", "binary_search", "bounded", "ledger", "ring_buffer"] {
+        let path = format!("{}/../../examples/{name}.troth", env!("CARGO_MANIFEST_DIR"));
+        let src = std::fs::read_to_string(path).unwrap();
+        for (end, _) in src.char_indices() {
+            codes(&src[..end]);
+        }
+        let kinds: Vec<Tok> = lex(&src).unwrap().into_iter().map(|t| t.0).collect();
+        let toks: Vec<&str> = lex(&src).unwrap().iter().map(|(_, span)| &src[span.start..span.end]).collect();
+        for _ in 0..1000 {
+            let mut damaged = toks.clone();
+            for _ in 0..1 + random(2) {
+                let at = random(damaged.len());
+                let from = random(toks.len());
+                match random(6) {
+                    0 => drop(damaged.remove(at)),
+                    1 => damaged.insert(at, toks[from]),
+                    2 => damaged[at] = toks[from],
+                    // Likelier to compile: another token of the same kind.
+                    _ => {
+                        if let Some(i) = (0..toks.len()).find(|i| toks[*i] == damaged[at]) {
+                            let same =
+                                |k: &Tok| std::mem::discriminant(k) == std::mem::discriminant(&kinds[i]);
+                            let after = (from..toks.len()).find(|j| same(&kinds[*j]));
+                            damaged[at] = after.map_or(damaged[at], |j| toks[j]);
+                        }
+                    }
+                }
+            }
+            let damaged = damaged.join(" ");
+            if let Ok(c) = troth::compile(&damaged) {
+                accepted += 1;
+                assert_eq!(lean.well_typed(&c.core), Ok(true), "{damaged}");
+            } else {
+                codes(&damaged);
+            }
+        }
+    }
+    println!("{accepted} damaged programs were accepted");
+    // Otherwise this only tests the parser.
+    assert!(accepted > 50, "{accepted}");
+}
+
+#[test]
+fn runs_end() {
+    let shapes = [
+        "fn main() -> i64 { main() }",
+        "fn main() -> i64 { 1 + main() }",
+        "fn main() { while true { } }",
+        "fn main() { while true { main(); } }",
+        "fn main() -> i64 { let x = if true { (main(), 1).0 } else { 2 }; x }",
+        "fn f(x: (i64, i64)) -> (i64, i64) { f((x.1, f(x).0)) } fn main() -> (i64, i64) { f((1, 2)) }",
+    ];
+    for src in shapes {
+        let c = troth::compile(src).unwrap_or_else(|d| panic!("{d:?}"));
+        let main = c.program.fns.len() - 1;
+        assert_eq!(run(&c.program, main, vec![], 3_000_000, true).outcome, Outcome::Fuel, "{src}");
+    }
+    // A specification that takes forever, and one that leaves `i128`.
+    let max = i128::MAX;
+    for spec in [format!("forall k in 0..{max}: k >= 0"), format!("{max} + 1 > 0")] {
+        let c = troth::compile(&format!("fn main() requires {{ {spec} }} {{ }}")).ok().unwrap();
+        let result = run(&c.program, 0, vec![], 1_000_000, true);
+        assert!(result.requires.is_err(), "{spec}");
+    }
+}
+
+fn troth(args: &[&str]) -> (Option<i32>, String, String) {
+    let Output { status, stdout, stderr } =
+        Command::new(env!("CARGO_BIN_EXE_troth")).args(args).output().unwrap();
+    let text = |bytes| String::from_utf8(bytes).unwrap();
+    (status.code(), text(stdout), text(stderr))
+}
+
+#[test]
+fn command_line() {
+    let dir = std::env::temp_dir().join(format!("troth-cli-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = |name: &str, bytes: &[u8]| {
+        std::fs::write(dir.join(name), bytes).unwrap();
+        dir.join(name).to_str().unwrap().to_string()
+    };
+    let empty = file("empty", b"");
+    let binary = file("binary", b"fn f() { \xff\xfe }");
+    let bad = file("bad", b"fn f() -> i64 {\n  \"x\n}");
+    let good = file("good", b"fn main(x: u8, a: [i64]) -> i64 { a[x] }\nfn g(t: (i64, i64)) { }");
+
+    assert_eq!(troth(&["check", &empty]).0, Some(0));
+    assert_eq!(troth(&["check", &empty, "--json"]).1, "{\"status\":\"ok\",\"diagnostics\":[]}\n");
+    assert_eq!(troth(&["run", &empty]).0, Some(2));
+    let (code, json, _) = troth(&["check", &bad, "--json"]);
+    let want = "{\"status\":\"rejected\",\"diagnostics\":[{\"code\":\"unexpected-character\",\
+                \"message\":\"unexpected character '\\\"'\",\
+                \"line\":2,\"col\":3,\"end_line\":2,\"end_col\":4}]}\n";
+    assert_eq!((code, json.as_str()), (Some(1), want));
+    for args in [
+        &[][..],
+        &["frobnicate"],
+        &["check"],
+        &["check", "/no/such/file"],
+        &["check", &binary],
+        &["core", &binary],
+        &["run", &binary],
+        &["check", dir.to_str().unwrap()],
+        &["run", &good, "main"],
+        &["run", &good, "main", "256", "[]"],
+        &["run", &good, "main", "true", "[]"],
+        &["run", &good, "main", "1", "[1"],
+        &["run", &good, "main", "1", "[1,,2]"],
+        &["run", &good, "g", "(1,2)"],
+        &["run", &good, "missing"],
+    ] {
+        let (code, out, message) = troth(args);
+        assert_eq!((code, out.as_str()), (Some(2), ""), "{args:?}");
+        assert!(!message.is_empty() && !message.contains("panicked"), "{args:?}: {message}");
+    }
+    assert_eq!(troth(&["run", &good, "1", "[4,-5]"]), (Some(0), "-5\n".into(), String::new()));
+    let (code, _, message) = troth(&["run", &good, "main", "2", "[4,5]"]);
+    assert_eq!(code, Some(1));
+    assert!(message.contains("good:1:35: fault: bounds"), "{message}");
+    std::fs::remove_dir_all(dir).unwrap();
+}

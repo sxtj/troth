@@ -391,7 +391,7 @@ impl Lower<'_> {
     /// Evaluates `e` now, so that its faults happen here.
     fn force(&mut self, e: &mut AExp, span: Span) {
         if !matches!(e, AExp::Var(_) | AExp::Lit(_)) {
-            self.to_temporary(e, span);
+            self.save(e, span);
         }
     }
 
@@ -400,11 +400,11 @@ impl Lower<'_> {
         match e {
             AExp::Lit(_) => {}
             AExp::Var(x) if self.stable[*x as usize] => {}
-            _ => self.to_temporary(e, span),
+            _ => self.save(e, span),
         }
     }
 
-    fn to_temporary(&mut self, e: &mut AExp, span: Span) {
+    fn save(&mut self, e: &mut AExp, span: Span) {
         let name = format!("tmp{}", self.types.len());
         let t = self.fresh_leaf(self.type_of(e), true, name);
         let label = self.label(span);
@@ -494,8 +494,7 @@ impl Lower<'_> {
                 let label = self.label(c.span);
                 let dest = self.temporary(&e.ty);
                 let ((), then) = self.capture(|l| l.block(a, &dest))?;
-                let ((), other) =
-                    self.capture(|l| b.as_ref().map_or(Ok(()), |b| l.block(b, &dest)))?;
+                let ((), other) = self.capture(|l| b.as_ref().map_or(Ok(()), |b| l.block(b, &dest)))?;
                 self.out.push(Stmt::Ite(label, cond, seq(then).into(), seq(other).into()));
                 dest.into_iter().map(AExp::Var).collect()
             }
@@ -646,14 +645,7 @@ impl Lower<'_> {
         })
     }
 
-    fn comparison(
-        &mut self,
-        op: BinOp,
-        a: &Expr,
-        b: &Expr,
-        sc: &Scope,
-        binders: u32,
-    ) -> Res<Form> {
+    fn comparison(&mut self, op: BinOp, a: &Expr, b: &Expr, sc: &Scope, binders: u32) -> Res<Form> {
         if !matches!(op, BinOp::Eq | BinOp::Ne) {
             let (x, y) = (self.term(a, sc, binders)?, self.term(b, sc, binders)?);
             return Ok(match op {
@@ -729,8 +721,7 @@ impl Lower<'_> {
                 Kind::Struct(fields) => {
                     let mut fields: Vec<_> = fields.iter().collect();
                     fields.sort_by_key(|f| f.0);
-                    let leaves: Res<Vec<_>> =
-                        fields.iter().map(|f| l.leaves(&f.1, sc, binders)).collect();
+                    let leaves: Res<Vec<_>> = fields.iter().map(|f| l.leaves(&f.1, sc, binders)).collect();
                     return Ok(leaves?.into_iter().flatten().collect());
                 }
                 Kind::Field(a, i) => {
@@ -764,9 +755,7 @@ impl Lower<'_> {
                     return l.leaves(tail(if then { a } else { b }), sc, binders);
                 }
                 Kind::Int(n) => Term::Lit(*n),
-                Kind::Neg(a) => {
-                    Term::Bin(Op::Sub, Term::Lit(0).into(), l.term(a, sc, binders)?.into())
-                }
+                Kind::Neg(a) => Term::Bin(Op::Sub, Term::Lit(0).into(), l.term(a, sc, binders)?.into()),
                 Kind::Bin(op, a, b) => {
                     let (a, b) = (l.term(a, sc, binders)?, l.term(b, sc, binders)?);
                     Term::Bin(arith(*op), a.into(), b.into())

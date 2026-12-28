@@ -1,0 +1,30 @@
+// run: subtract => 3
+// run: divide => 2
+// run: remainder_then_multiply => 6
+// run: multiply_first => 7
+// run: add_before_compare => true
+// run: and_before_or => true
+// run: compare_before_and => false
+// run: not_before_and true false => false
+// run: cast_before_multiply 200 => 400
+// run: negate_before_cast -5 => 5
+// run: negate_before_remainder 7 => -1
+// run: postfix_before_negate [3] => -3
+// run: parentheses => 9
+
+// Each result differs if the operators are grouped the other way. The differential test can't see
+// this, because the interpreter and the lowering share the parser.
+
+fn subtract() -> i64 { 10 - 4 - 3 }
+fn divide() -> i64 { 100 / 10 / 5 }
+fn remainder_then_multiply() -> i64 { 7 % 4 * 2 }
+fn multiply_first() -> i64 { 1 + 2 * 3 }
+fn add_before_compare() -> bool { 1 + 2 == 2 + 1 }
+fn and_before_or() -> bool { true || true && false }
+fn compare_before_and() -> bool { 1 < 2 && 2 < 1 }
+fn not_before_and(a: bool, b: bool) -> bool { !a && b }
+fn cast_before_multiply(x: u8) -> i64 { 2 * x as i64 }
+fn negate_before_cast(x: i8) -> u8 { -x as u8 }
+fn negate_before_remainder(x: i64) -> i64 { -x % 2 }
+fn postfix_before_negate(a: [i64]) -> i64 { -a[0] }
+fn parentheses() -> i64 { 10 - (4 - 3) }

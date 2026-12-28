@@ -1,0 +1,2 @@
+// error: syntax
+fn f() { let x: i64; }

@@ -1,0 +1,2 @@
+// error: syntax
+fn f(n: u64) -> u64 decreases n decreases n { n }

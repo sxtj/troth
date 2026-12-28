@@ -40,8 +40,7 @@ pub fn render(file: &str, src: &str, d: &Diag) -> String {
     let (line, col) = line_col(src, d.span.start);
     let text = src.lines().nth(line - 1).unwrap_or("");
     let width = src[d.span.start..d.span.end].lines().next().unwrap_or("").chars().count().max(1);
-    let pad: String =
-        text.chars().take(col - 1).map(|c| if c == '\t' { '\t' } else { ' ' }).collect();
+    let pad: String = text.chars().take(col - 1).map(|c| if c == '\t' { '\t' } else { ' ' }).collect();
     let Diag { code, message, .. } = d;
     format!("{file}:{line}:{col}: error[{code}]: {message}\n    {text}\n    {pad}{}\n", "^".repeat(width))
 }

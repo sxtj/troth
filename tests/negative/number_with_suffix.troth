@@ -1,0 +1,2 @@
+// error: bad-number
+fn f() -> u8 { 1u8 }

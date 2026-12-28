@@ -1,0 +1,2 @@
+// error: old-not-mut-param
+fn f(mut x: i64) { let mut x = 1; x = 2; prove old(x) == 1; }

@@ -12,14 +12,35 @@ pub enum Tok {
 }
 
 const KEYWORDS: [&str; 23] = [
-    "fn", "spec", "struct", "let", "mut", "if", "else", "while", "return", "assert", "prove", "true",
-    "false", "as", "requires", "ensures", "invariant", "decreases", "forall", "exists", "in", "result", "old",
+    "fn",
+    "spec",
+    "struct",
+    "let",
+    "mut",
+    "if",
+    "else",
+    "while",
+    "return",
+    "assert",
+    "prove",
+    "true",
+    "false",
+    "as",
+    "requires",
+    "ensures",
+    "invariant",
+    "decreases",
+    "forall",
+    "exists",
+    "in",
+    "result",
+    "old",
 ];
 
 /// Longer ones first.
 const PUNCTUATION: [&str; 28] = [
-    "==>", "..", "->", "==", "!=", "<=", ">=", "&&", "||", "(", ")", "{", "}", "[", "]", ",", ":", ";",
-    ".", "=", "<", ">", "+", "-", "*", "/", "%", "!",
+    "==>", "..", "->", "==", "!=", "<=", ">=", "&&", "||", "(", ")", "{", "}", "[", "]", ",", ":", ";", ".",
+    "=", "<", ">", "+", "-", "*", "/", "%", "!",
 ];
 
 /// The last token is always `Eof`.
