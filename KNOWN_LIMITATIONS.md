@@ -13,8 +13,6 @@
 - Running out of memory or stack is outside every theorem. A "total" function returns after finitely many steps of
   the semantics, which has unlimited memory and stack.
 - For a function reported as `partial`, "verified" doesn't mean that it returns.
-- The theorems are about a program that is accepted as a whole. `proved` for one function of a rejected program
-  follows from how the method works, but no theorem states it.
 - In a specification, `a[i]` out of bounds is 0. A clause without a guard can be true for the wrong reason.
 - Arithmetic proofs are mostly linear. Products are multiplied out, but a proof that needs a new product may need a
   `prove` step. Specifications can divide only by a literal above zero.

@@ -28,9 +28,9 @@ All are in `formal/Troth/` and are about the **core** program that `trothck` rea
 - Nothing about running out of memory or stack, time, or information leaks.
 - Nothing about whether a contract says what its author meant.
 - For a function that is reported as `partial`, nothing about termination.
-- The theorems are about the **whole** program. If the program is rejected, `prove` still reports which functions
-  have all their obligations and callees accepted. That is a sound reading of the method (a function depends only
-  on contracts of its callees), but no Lean theorem states it for a part of a program.
+- The theorems are about a whole program. If a program is rejected, `prove` makes a smaller one from the functions
+  whose own obligations and callees are fine, and has `trothck` check that. `proved` for a single function means
+  that this smaller program was accepted.
 
 ## Trusted
 

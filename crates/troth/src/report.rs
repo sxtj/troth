@@ -39,11 +39,11 @@ impl Proof<'_> {
         for (i, f) in self.compiled.core.iter().enumerate() {
             let s = &self.samples[i];
             let (own, ok) = self.count(i);
-            let total = if self.compiled.is_total(i) { "total  " } else { "partial" };
             out += &format!(
-                "{:width$}  {:11}  {total}  {ok}/{own} obligations",
+                "{:width$}  {:11}  {:7}  {ok}/{own} obligations",
                 f.name,
-                status_name(self.report.status[i])
+                status_name(self.report.status[i]),
+                self.termination(i)
             );
             out += &format!("  {}/{} samples satisfy `requires`\n", s.admitted, s.ran);
             if self.vacuous[i] {
@@ -60,6 +60,15 @@ impl Proof<'_> {
             self.file,
             self.report.obs.len()
         )
+    }
+
+    /// Whether the function is proved to return.
+    fn termination(&self, i: usize) -> &'static str {
+        match (self.report.status[i], self.compiled.is_total(i)) {
+            (Status::Proved, true) => "total",
+            (Status::Proved, false) => "partial",
+            _ => "unknown",
+        }
     }
 
     /// Obligations of a function, and how many of them hold.
@@ -106,7 +115,7 @@ impl Proof<'_> {
                 "{{\"name\":{},\"status\":{},\"termination\":{},\"vacuous\":{},\"samples\":{{\"ran\":{},\"admitted\":{},\"unfinished\":{}}},\"counterexample\":{counterexample},\"obligations\":{}}}",
                 quote(&self.compiled.core[i].name),
                 quote(status_name(self.report.status[i])),
-                quote(if self.compiled.is_total(i) { "total" } else { "partial" }),
+                quote(self.termination(i)),
                 self.vacuous[i],
                 s.ran,
                 s.admitted,
@@ -146,6 +155,7 @@ impl Proof<'_> {
     }
 
     /// Writes what `trothck check program.core program.certs` needs to repeat the verdict, and a manifest.
+    /// Only for an accepted program.
     pub fn write_evidence(&self, dir: &Path, checker: &Checker) -> Result<(), String> {
         let core = sexpr::program(&self.compiled.core);
         let certs = certs_text(&self.report.certs);
@@ -171,14 +181,8 @@ impl Proof<'_> {
             )
         };
         let properties = (0..self.compiled.core.len()).flat_map(|i| {
-            // The theorem is about a program that is accepted as a whole.
-            let contract = match (self.report.accepted, &self.samples[i].counterexample) {
-                (_, Some(_)) => "Refuted",
-                (true, None) => "ProvenByCheckedCertificate",
-                (false, None) => "Unknown",
-            };
-            let returns =
-                if self.report.accepted && self.compiled.is_total(i) { contract } else { "Unknown" };
+            let contract = "ProvenByCheckedCertificate";
+            let returns = if self.compiled.is_total(i) { contract } else { "Unknown" };
             [
                 property(i, "if `requires` holds, no run faults", contract),
                 property(i, "if `requires` holds and the function returns, `ensures` holds", contract),
@@ -187,9 +191,8 @@ impl Proof<'_> {
         });
         let strings = |items: &[&str]| array(items.iter().map(|s| quote(s)));
         format!(
-            "{{\"schema\":1,\n\"tool\":{},\n\"accepted\":{},\n\"source\":{{\"file\":{},\"sha256\":{}}},\n\"core_sha256\":{},\n\"certificates_sha256\":{},\n\"checker_sha256\":{},\n\"subject\":\"the core program, as defined by formal/Troth/Semantics.lean\",\n\"properties\":{},\n\"source_to_core\":\"Tested\",\n\"native_code\":\"none\",\n\"runtime_checks\":\"all kept\",\n\"solvers\":[],\n\"axioms\":{},\n\"trusted\":{},\n\"not_covered\":{}}}\n",
+            "{{\"schema\":1,\n\"tool\":{},\n\"source\":{{\"file\":{},\"sha256\":{}}},\n\"core_sha256\":{},\n\"certificates_sha256\":{},\n\"checker_sha256\":{},\n\"subject\":\"the core program, as defined by formal/Troth/Semantics.lean\",\n\"properties\":{},\n\"source_to_core\":\"Tested\",\n\"native_code\":\"none\",\n\"runtime_checks\":\"all kept\",\n\"solvers\":[],\n\"axioms\":{},\n\"trusted\":{},\n\"not_covered\":{}}}\n",
             quote(concat!("troth ", env!("CARGO_PKG_VERSION"))),
-            self.report.accepted,
             quote(self.file),
             quote(&sha256::hex(self.src.as_bytes())),
             quote(&sha256::hex(core.as_bytes())),

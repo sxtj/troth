@@ -69,22 +69,10 @@ fn with_mutants(core: &Prog, mutants: &[(usize, Label, String, Fn)]) -> Prog {
     for (old, _, _, f) in mutants {
         let new = out.len() as u32;
         let mut f = f.clone();
-        redirect(&mut f.body, *old as u32, new);
+        verify::renumber(&mut f.body, &|g| if g == *old as u32 { new } else { g });
         out.push(f);
     }
     out
-}
-
-fn redirect(s: &mut Stmt, old: u32, new: u32) {
-    match s {
-        Stmt::Call(_, _, f, _) if *f == old => *f = new,
-        Stmt::Seq(a, b) | Stmt::Ite(_, _, a, b) => {
-            redirect(a, old, new);
-            redirect(b, old, new);
-        }
-        Stmt::While(.., s) => redirect(s, old, new),
-        _ => {}
-    }
 }
 
 type Changes<T> = Vec<(String, T)>;
