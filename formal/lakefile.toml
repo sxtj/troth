@@ -1,0 +1,9 @@
+name = "troth"
+defaultTargets = ["Troth", "trothck"]
+
+[[lean_lib]]
+name = "Troth"
+
+[[lean_exe]]
+name = "trothck"
+root = "Main"

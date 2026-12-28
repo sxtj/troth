@@ -1,0 +1,10 @@
+[package]
+name = "troth-prover"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+troth-core = { path = "../core" }
+
+[lints]
+workspace = true

@@ -1,0 +1,168 @@
+# Troth Core: exchange format, obligations and certificates
+
+Status: normative for the text format. The meaning is defined by `formal/Troth/Syntax.lean` and
+`formal/Troth/Semantics.lean`; if this page disagrees with them, they win.
+
+## Who does what
+
+```
+source.troth --(Rust: parse, type check, lower)--> core text
+core text    --(trothck vcgen)--> obligations
+obligations  --(Rust: untrusted search)--> certificates
+core text + certificates --(trothck check)--> verdict per obligation
+```
+
+`trothck check` computes the obligations again from the core text. It never reads obligations
+from the Rust side, so a wrong or forged obligation can't lead to a wrong verdict.
+
+## Text format
+
+S-expressions. Atoms are separated by white space or parentheses; there are no strings and no
+comments. `N` is a natural number, `I` a decimal integer that may start with `-`.
+
+```
+ty    ::= (int I I) | (arr I I)                       inclusive range of the integer or elements
+aexp  ::= I | (var N) | (OP I I aexp aexp) | (cast I I aexp) | (len aexp) | (idx aexp aexp)
+OP    ::= add | sub | mul | div | mod                 the two I are the inclusive result range
+bexp  ::= true | false | (var N) | (CMP aexp aexp) | (not bexp) | (and bexp bexp) | (or bexp bexp)
+CMP   ::= le | lt | eq
+term  ::= I | (var N) | (bvar N) | (OP term term) | (len term) | (sel term term) | (upd term term term)
+form  ::= true | false | (CMP term term) | (aeq term term) | (hasty term ty)
+        | (not form) | (and form form) | (or form form) | (imp form form) | (all term term form)
+stmt  ::= (skip) | (assign N N aexp) | (assignb N N bexp) | (store N N aexp aexp)
+        | (seq stmt stmt) | (ite N bexp stmt stmt) | (while N bexp form stmt)
+        | (assert N bexp) | (prove N form) | (call N (N*) N (aexp*)) | (ret N (aexp*))
+fn    ::= (fn NAME (params (N ty)*) (locals (N ty)*) (rets (N ty)*) (req form) (ens form) stmt)
+prog  ::= (program fn*)
+```
+
+The first `N` of a statement is its label, which the compiler maps to a source span. In `assign`,
+`assignb` and `store` the second `N` is the variable. In `call`, the lists are the result variables,
+the function's position in the program, and the arguments.
+
+- A `bool` is a variable of type `(int 0 1)`; as a condition, `(var x)` means `x ≠ 0`.
+- `(all lo hi p)` means `∀ k, lo ≤ k < hi → p`. Inside `p`, `k` is `(bvar 0)`, and enclosing
+  quantifiers are `(bvar 1)`, and so on. `lo` and `hi` are outside the binder.
+- Terms are total: `sel` outside the array is 0, `upd` outside it changes nothing, and division by
+  zero is 0. Integers in terms and formulas are unbounded.
+- `div` and `mod` truncate toward zero, in expressions and in terms.
+
+## Static rules (checked by `trothck`)
+
+- Every variable that is used is in `params` or `locals`, once. `rets` don't clash with `params`.
+- `(OP lo hi a b)`: `a` and `b` are integers; the result has type `(int lo hi)`.
+- An integer expression may be used where a wider integer type is expected (`lo' ≤ lo`, `hi ≤ hi'`).
+  An array may only be used at exactly its own type.
+- A literal `n` has type `(int n n)`.
+- Types of locals contain the default value: 0, or the empty array. So do types of variables that
+  receive a result.
+- `store` needs an array variable and an element that fits. `call` and `ret` must match in number
+  and types; the variables that receive results are distinct.
+- `req` mentions only parameters. `ens` mentions only parameters and `rets`. Formulas in the body
+  mention only `params` and `locals`. Quantifier indices are in scope.
+
+## Run-time faults
+
+`overflow` (arithmetic or `cast` out of range), `divZero`, `bounds`, `assert`, `noReturn`, and `stuck`
+(ill-typed; a type-checked program never gets there). Operands are evaluated left to right. A `store`
+evaluates the index, then the value, then checks bounds. For `div` and `mod`, zero is checked first,
+then the range of the quotient, then the range of the result.
+
+## `trothck`
+
+```
+trothck types  CORE              exit 0 if the program type checks
+trothck vcgen  CORE              prints obligations, in order
+trothck check  CORE CERTS        prints a verdict per obligation; exit 0 only if all hold
+trothck run    CORE              reads runs from stdin, prints one result per line
+```
+
+`vcgen` prints one `(ob FN LABEL KIND (form*) form)` per obligation: the hypotheses and the goal. The
+functions are in program order, and each one's obligations are in a fixed order. `KIND` is one of
+`overflow`, `div-zero`, `bounds`, `assert`, `prove`, `inv-entry`, `inv-step`, `precondition`,
+`postcondition`, `no-return`.
+
+`check` reads `(certs ITEM*)`, with one `ITEM` per obligation, in the order of `vcgen`: a certificate
+or the atom `none`. It prints `(verdict FN LABEL KIND ok|missing|rejected)` for each.
+
+A run is `(run FN FUEL (VALUE*))`, where `VALUE` is `I` or `(arr I*)`. The result is one of
+
+```
+(done (VALUE*) (req BOOL) (ens BOOL))
+(fault NAME (req BOOL))
+(fuel (req BOOL))
+(ill-typed)                      the arguments don't have the parameters' types
+```
+
+## Certificates
+
+A certificate refutes a context, which is a list of formulas numbered from 0. It starts as the
+hypotheses followed by `(not goal)`. Rules only append.
+
+| Certificate | Meaning |
+|---|---|
+| `(lin (N I)*)` | Closes. The sum of the listed formulas times their multipliers is a contradiction (below). |
+| `(contra N M)` | Closes. Formula `N` is literally `(not p)`, where formula `M` is `p`. |
+| `(expand N c)` | Appends the parts of formula `N` (below). |
+| `(cases N c d)` | Formula `N` is a disjunction (below). `c` has the first part appended, `d` the second. |
+| `(split form c d)` | `c` has `form` appended, `d` has `(not form)`. |
+| `(inst N term c)` | Formula `N` is `(all lo hi p)`. Appends `(imp (and (le lo term) (lt term hi)) p[term])`. `term` has no `bvar`. |
+| `(skolem N c)` | Formula `N` is `(not (all lo hi p))`. Appends `(le lo y)`, `(lt y hi)` and `(not p[y])`, where `y` is `(var k)` and `k` is the least number above every variable in the context (0 if none). |
+| `(elem N term c)` | Formula `N` is `(hasty a (arr lo hi))`. Appends `(imp (and (le 0 term) (lt term (len a))) (and (le lo (sel a term)) (le (sel a term) hi)))`. |
+| `(lem lemma c)` | Appends the lemma's statement. |
+
+**Linear combinations.** Each listed formula becomes a constraint on a linear expression `e`:
+
+| Formula | Constraint | | Formula | Constraint |
+|---|---|---|---|---|
+| `(le a b)` | `b - a ≥ 0` | | `(not (le a b))` | `a - b - 1 ≥ 0` |
+| `(lt a b)` | `b - a - 1 ≥ 0` | | `(not (lt a b))` | `a - b ≥ 0` |
+| `(eq a b)` | `b - a = 0` | | `false`, `(not true)` | `-1 ≥ 0` |
+
+Other formulas are rejected. A multiplier may be negative only for an equality. The certificate is
+accepted if the weighted sum of the expressions has no atoms left and a negative constant.
+
+Terms are linearized like this: literals are constants; `add` and `sub` are followed; `mul` is followed
+if one side linearizes to a constant; `(len (upd a i v))` is `(len a)`, repeatedly. Anything else is an
+atom, and atoms are equal only if they are the same term. (A product of two non-constants, a `sel`, a
+`div`, a `mod`, a `var` or a `bvar` is an atom as written.)
+
+**Parts for `expand`.** Anything not listed has no parts.
+
+| Formula | Appended |
+|---|---|
+| `(and p q)` | `p`, `q` |
+| `(not (or p q))` | `(not p)`, `(not q)` |
+| `(not (imp p q))` | `p`, `(not q)` |
+| `(not (not p))` | `p` |
+| `(hasty t (int lo hi))` | `(le lo t)`, `(le t hi)` |
+| `(hasty a (arr lo hi))` | `(le 0 (len a))`, `(le (len a) 9223372036854775807)` |
+
+**Disjunctions for `cases`.**
+
+| Formula | First | Second |
+|---|---|---|
+| `(or p q)` | `p` | `q` |
+| `(imp p q)` | `(not p)` | `q` |
+| `(not (and p q))` | `(not p)` | `(not q)` |
+| `(not (eq a b))` | `(lt a b)` | `(lt b a)` |
+
+**Lemmas.**
+
+| Lemma | Statement |
+|---|---|
+| `(selupd a i v j)` | `(and (imp (and (eq i j) (and (le 0 i) (lt i (len a)))) (eq (sel (upd a i v) j) v)) (imp (not (eq i j)) (eq (sel (upd a i v) j) (sel a j))))` |
+| `(div a D)`, `D` a literal above 0 | With `q = (div a D)` and `r = (mod a D)`: `(and (eq a (add (mul D q) r)) (and (imp (le 0 a) (and (le 0 r) (lt r D))) (imp (lt a 0) (and (lt (sub 0 D) r) (le r 0)))))` |
+| `(congsel a i j)` | `(imp (eq i j) (eq (sel a i) (sel a j)))` |
+| `(congarr a b i)` | `(imp (aeq a b) (and (eq (sel a i) (sel b i)) (eq (len a) (len b))))` |
+| `(mulmono a b c)` | `(imp (and (le a b) (le 0 c)) (le (mul a c) (mul b c)))` |
+| `(aeqrefl a)` | `(aeq a a)` |
+
+Lemma arguments may contain any terms.
+
+## Obligations for a function
+
+The hypotheses start with `(hasty (var i) ty)` for each parameter, then `req`. The checker walks the
+body, keeping for each program variable a term for its current value, and creates new logical variables
+where a value becomes unknown: at a loop for each variable that its body assigns, and for the results
+of a call. A branch splits the walk, and the code after an `if` is walked once per branch.

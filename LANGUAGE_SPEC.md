@@ -1,0 +1,129 @@
+# The Troth language, version 0.1
+
+Status: normative for the surface syntax and its lowering. Everything here is implemented unless it is
+under "Not in 0.1". The core language it lowers to is defined in Lean ([CORE.md](docs/specification/CORE.md)).
+
+## Example
+
+```troth
+spec fn sorted(a: [i64]) -> bool {
+    forall i in 0..a.len(): forall j in i..a.len(): a[i] <= a[j]
+}
+
+/// Index of `target`, or `a.len()` if it isn't there.
+fn find(a: [i64], target: i64) -> u64
+    requires { sorted(a) }
+    ensures {
+        result <= a.len(),
+        result < a.len() ==> a[result] == target,
+        result == a.len() ==> forall k in 0..a.len(): a[k] != target,
+    }
+{
+    let mut lo: u64 = 0;
+    let mut hi: u64 = a.len();
+    while lo < hi
+        invariant {
+            lo <= hi, hi <= a.len(),
+            forall k in 0..lo: a[k] < target,
+            forall k in hi..a.len(): a[k] > target,
+        }
+    {
+        let mid = lo + (hi - lo) / 2;
+        if a[mid] == target { return mid; }
+        if a[mid] < target { lo = mid + 1; } else { hi = mid; }
+    }
+    a.len()
+}
+```
+
+## Lexical structure
+
+Identifiers are `[A-Za-z_][A-Za-z0-9_]*`. Integers are decimal, or hexadecimal with `0x`, with optional `_`
+separators. `//` starts a comment that ends with the line.
+
+Keywords: `fn spec struct let mut if else while return assert prove true false as requires ensures
+invariant forall exists in result old`. They can't be identifiers.
+
+## Grammar
+
+```
+file      ::= item*
+item      ::= fn | specfn | struct
+struct    ::= "struct" NAME "{" (NAME ":" type),* "}"
+fn        ::= "fn" NAME "(" param,* ")" ("->" type)? ("requires" clauses)? ("ensures" clauses)? block
+param     ::= "mut"? NAME ":" type
+specfn    ::= "spec" "fn" NAME "(" (NAME ":" type),* ")" "->" type "{" spec "}"
+clauses   ::= "{" spec,* "}"
+type      ::= "bool" | "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64"
+            | "[" type "]" | NAME | "(" type,* ")"
+block     ::= "{" stmt* expr? "}"
+stmt      ::= "let" "mut"? NAME (":" type)? "=" expr ";"
+            | "let" "(" ("mut"? NAME),* ")" "=" expr ";"
+            | place "=" expr ";" | expr ";"
+            | "if" expr block ("else" (block | if))?
+            | "while" expr ("invariant" clauses)? block
+            | "return" expr? ";" | "assert" expr ";" | "prove" spec ";"
+place     ::= NAME ("." NAME)* ("[" expr "]")?
+```
+
+Expressions, loosest first: `||`; `&&`; `== != < <= > >=` (not associative); `+ -`; `* / %`; `as type`;
+unary `- !`; postfix `.field`, `.0`, `[i]`, `.len()`, `f(..)`. Primaries: literals, names, `( .. )`, tuples
+`(a, b)`, struct literals `Name { field: e, .. }`, and `if c { .. } else { .. }`. A struct literal can't
+appear directly in the condition of an `if` or `while`.
+
+Specifications use the same expression syntax, plus, looser than `||`: `==>` (right associative) and the
+quantifiers `forall k in lo..hi: P` and `exists k in lo..hi: P`, whose body extends as far as possible.
+
+## Types and values
+
+- Integers have a fixed width. There is no implicit conversion, and a literal takes the type its context
+  gives it. Without one, it is `i64`. A literal that doesn't fit is a compile-time error.
+- `e as T` converts between integer types and **faults if the value doesn't fit**. It never truncates.
+- `[T]` is an array of integers or booleans with a length that is fixed when it is created. Arrays, structs
+  and tuples are values: assigning or passing one copies it. There are no references in 0.1.
+- Struct fields may have any type except `()`. A struct can't contain itself.
+
+## Evaluation
+
+- Strict, left to right. `a[i] = e` evaluates `i`, then `e`, then checks the bounds. `&&` and `||` stop early.
+- `+ - *`, unary `-`, `/`, `%` and `as` fault if the result doesn't fit the type. `/` and `%` truncate
+  toward zero and fault on zero, and also when the quotient doesn't fit, as in `i64` `MIN % -1`.
+- `a[i]` faults if `i` is out of bounds. The index can have any integer type.
+- A fault ends the program. It can't be caught. The faults are `overflow`, `div-zero`, `bounds` and `assert`.
+- A function without a result type returns `()`. Otherwise every path must return a value, or it is a
+  compile-time error.
+- Running out of memory or stack is outside the semantics, and no theorem speaks about it.
+
+## Specifications
+
+- Integers in specifications are mathematical integers, so `a + b` can't overflow there. `as` isn't
+  allowed. `/` and `%` need a literal divisor above zero.
+- In a specification, `a[i]` out of bounds is 0. It isn't an error, so guard it.
+- `==` and `!=` on arrays, structs and tuples compare the contents, only in specifications.
+- `requires` can mention parameters. `ensures` can also mention `result`. A parameter there means its
+  **value on entry**. For a `mut` parameter this must be written `old(p)`; a bare `p` is an error, so that
+  the clause can't be misread.
+- `invariant` and `prove` mention every variable in scope with its current value. `old(p)` is the value of
+  a `mut` parameter on entry.
+- `assert e` is executable and is checked at run time. `prove P` is ghost: it never runs.
+- A `spec fn` is a non-recursive definition that is expanded where it is used. It exists only in
+  specifications. Executable functions can't be called in specifications, and the other way around.
+- A name bound by a quantifier can't shadow another name. A `let` may shadow an earlier `let` or
+  parameter, except that a function with `ensures` can't shadow a parameter.
+
+## What verification establishes
+
+`troth prove` succeeds if the Lean checker accepts a certificate for every obligation. Then, for every
+input that satisfies `requires` and has the right types, and at every point of the run, the core program
+hasn't faulted, and if it returned, `ensures` holds. This is **partial correctness**: the program may also
+run forever. The statement is about the lowered core program; see [SOUNDNESS.md](SOUNDNESS.md) for what is trusted.
+
+## Rejected in 0.1, with an error
+
+Calls in a loop condition or on the right of `&&` or `||`; arrays of arrays, structs or tuples; recursion
+through structs; reading an uninitialized variable (every `let` has an initializer).
+
+## Not in 0.1
+
+Ownership and references, enums and `match`, generics, modules, closures, effects, error handling,
+termination proofs, wrapping and saturating operators, strings, floating point, native code.
