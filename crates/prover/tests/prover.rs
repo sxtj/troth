@@ -937,7 +937,8 @@ fn arrays_are_sound() {
 
 #[test]
 fn permutations_are_sound() {
-    // Counting the elements proves more than swaps do.
+    // Some goals need more than swaps, such as counting the elements, or that both sides are equal
+    // although no known fact or write connects them.
     let (missed, proofs) = fuzz(3, 1500, Kind::Perms);
     assert!(missed * 10 <= proofs.len());
 }
@@ -1408,12 +1409,22 @@ fn equal_products(rng: &mut Rng) -> Vec<Ob> {
         .collect()
 }
 
+/// The search has other ways to prove this. Facts 0 to 2 are types, and 5 is the negated goal.
+fn proof_with_aeqtrans() -> (Ob, Cert) {
+    let ob = ob("(aeq (var 0) (var 1)) (aeq (var 2) (var 1))", "(aeq (var 0) (var 2))");
+    let premises = Cert::Cases(7, Box::new(Cert::Contra(8, 3)), Box::new(Cert::Contra(8, 4)));
+    let use_it = Cert::Cases(6, Box::new(premises), Box::new(Cert::Contra(5, 7)));
+    let [a, b, c] = [0, 1, 2].map(Term::Var);
+    (ob, Cert::Lem(Lemma::AEqTrans(a, b, c), Box::new(use_it)))
+}
+
 #[test]
 fn agrees_with_trothck() {
     let mut rng = Rng(7);
     let products = equal_products(&mut rng);
     let table = valid().into_iter().chain(invalid()).map(|(_, ob)| ob);
-    let mut obs: Vec<Ob> = products.iter().cloned().chain(table).collect();
+    let (by_hand, aeqtrans) = proof_with_aeqtrans();
+    let mut obs: Vec<Ob> = products.iter().cloned().chain([by_hand]).chain(table).collect();
     for kind in [Kind::Linear, Kind::Products, Kind::Arrays, Kind::Perms] {
         obs.extend(fuzz(9, 300, kind).1.into_iter().map(|(ob, _)| ob));
     }
@@ -1428,6 +1439,9 @@ fn agrees_with_trothck() {
     for (n, (pair, ours)) in seen.chunks(2).zip(obs.chunks(2)).enumerate() {
         let cert = if n < products.len() {
             Cert::Lin(vec![(pair[0].hyps.len() as u32, 1)])
+        } else if n == products.len() {
+            assert!(check(&pair[0], &aeqtrans));
+            aeqtrans.clone()
         } else if let Outcome::Proved(cert) = prove(&pair[0], &Limits::default()) {
             cert
         } else {
@@ -1440,6 +1454,24 @@ fn agrees_with_trothck() {
         }
     }
     let certs: String = cases.iter().map(|(.., cert)| format!("\n{cert}")).collect();
+    for lemma in [
+        "selupd",
+        "div",
+        "congsel",
+        "congarr",
+        "mulmono",
+        "aeqrefl",
+        "divvar",
+        "selout",
+        "aeqtrans",
+        "aeqext",
+        "permeq",
+        "permtrans",
+        "permlen",
+        "permswap",
+    ] {
+        assert!(certs.contains(&format!("(lem ({lemma} ")), "no certificate uses {lemma}");
+    }
     let verdicts = trothck("check", &[&program(cases.iter().map(|c| c.0)), &format!("(certs {certs})")]);
     assert_eq!(verdicts.len(), cases.len());
     let mut accepted = 0;
