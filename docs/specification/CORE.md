@@ -102,7 +102,7 @@ A run is `(run FN FUEL (VALUE*))`, where `VALUE` is `I` or `(arr I*)`. The resul
 (fault NAME (req BOOL))
 (fuel (req BOOL))
 (ill-typed)                      the arguments don't have the parameters' types
-(limit)                          a `fill` or a quantifier's range has more than 100000 elements
+(limit)                          a `fill` or a quantifier's range has more than 10000 elements
 ```
 
 ## Certificates

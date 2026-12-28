@@ -210,10 +210,10 @@ fn runs_end() {
         "fn main() { while true { } }",
         "fn main() { while true { main(); } }",
         // Arrays that would fill the memory, and copies of them.
-        "fn main() -> i64 { let a = [0; 100000]; main() + a[0] }",
-        "fn main() { while true { let a = [0; 100000]; } }",
-        "fn f(mut a: [i64]) -> i64 { a[0] = 1; f(a) + a[0] } fn main() -> i64 { f([0; 100000]) }",
-        "fn main() { let a = [0; 100000]; while true { let mut b = a; b[0] = 1; } }",
+        "fn main() -> i64 { let a = [0; 10000]; main() + a[0] }",
+        "fn main() { while true { let a = [0; 10000]; } }",
+        "fn f(mut a: [i64]) -> i64 { a[0] = 1; f(a) + a[0] } fn main() -> i64 { f([0; 10000]) }",
+        "fn main() { let a = [0; 10000]; while true { let mut b = a; b[0] = 1; } }",
         "fn main() -> i64 { let x = if true { (main(), 1).0 } else { 2 }; x }",
         "fn f(x: (i64, i64)) -> (i64, i64) { f((x.1, f(x).0)) } fn main() -> (i64, i64) { f((1, 2)) }",
     ];
@@ -229,7 +229,7 @@ fn runs_end() {
         let result = run(&c.program, 0, vec![], 1_000_000, true);
         assert!(result.requires.is_err(), "{spec}");
     }
-    let compares = "fn main() -> [i64] ensures { forall k in 0..1000000: result == result } { [0; 100000] }";
+    let compares = "fn main() -> [i64] ensures { forall k in 0..1000000: result == result } { [0; 10000] }";
     let result = run(&troth::compile(compares).ok().unwrap().program, 0, vec![], 3_000_000, true);
     assert_eq!(result.ensures, Some(Err(SpecErr::Fuel)));
 }
@@ -290,6 +290,6 @@ fn command_line() {
     let huge = file("huge", b"fn main() -> u64 { [0; 9223372036854775807].len() }");
     let (code, out, message) = troth(&["run", &huge]);
     assert_eq!((code, out.as_str()), (Some(1), ""));
-    assert!(message.contains("more than 100000 elements"), "{message}");
+    assert!(message.contains("more than 10000 elements"), "{message}");
     std::fs::remove_dir_all(dir).unwrap();
 }

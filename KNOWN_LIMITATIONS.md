@@ -16,7 +16,7 @@
 - In a specification, `a[i]` out of bounds is 0. A clause without a guard can be true for the wrong reason.
 - Arithmetic proofs are mostly linear. Products are multiplied out, but a proof that needs a new product may need a
   `prove` step. Specifications can divide only by a literal above zero.
-- Specifications have no sequences, sets, multisets or recursive definitions, so "is a permutation" can't be written.
+- Specifications have no sequences, sets, multisets or recursive definitions. `permutation(a, b)` is built in.
 - The code after an `if` is walked once per branch, so obligations double with each `if` in a row
   ([BENCHMARKS.md](BENCHMARKS.md)).
 - Loop invariants and measures must be written by hand.
@@ -25,6 +25,8 @@
 ## Tools
 
 - Sample runs and mutation tests use a few hundred small inputs per function. Finding nothing means little.
+- Both interpreters give up on a single array with more than 10,000 elements. Many smaller arrays can still use a
+  lot of memory.
 - A mutant that loops forever is "unknown", because a run can't show that it never ends.
 - A mutant that still meets its contract may be equivalent to the original. Someone has to look.
 - Messages show a value that no variable holds any more, such as one from before an assignment, as `?7`.

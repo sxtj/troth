@@ -6,8 +6,8 @@
 // run: fill_unsigned 9223372036854775808 => overflow
 // run: fill_unsigned 18446744073709551615 => overflow
 // run: fill_unsigned 9223372036854775807 => limit
-// run: fill_unsigned 100001 => limit
-// run: largest => 100000
+// run: fill_unsigned 10001 => limit
+// run: largest => 10000
 // run: huge => limit
 // run: context 4 => ([1, 2], [255, 255], [4, 1], [1, 4, 2], [4, 4])
 // run: defaults => -5000000000
@@ -37,7 +37,7 @@ fn literal(x: i64) -> [i64] { [1, x, 3] }
 fn one() -> [i64] { [5,] }
 fn fill(n: i8) -> [i64] { [9; n] }
 fn fill_unsigned(n: u64) -> u64 { [0; n].len() }
-fn largest() -> u64 { [0; 100000].len() }
+fn largest() -> u64 { [0; 10000].len() }
 fn huge() -> u64 { [0; 9223372036854775807].len() }
 
 /// The type of the elements comes from the context, or from an element that isn't a literal.

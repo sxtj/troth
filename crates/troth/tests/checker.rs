@@ -144,3 +144,14 @@ fn formulas_with_mixed_sorts_are_rejected() {
         assert_eq!(types(&format!("mixed-{i}"), req, ens, measure), 2, "{req} {ens} {measure}");
     }
 }
+
+/// Samples that are too large to run are left out, rather than counted as if `requires` were false. They also
+/// must not take long: this once took a minute.
+#[test]
+fn oversized_samples_do_not_count() {
+    let src = "fn f(n: u16) -> [i64] ensures { forall k in 0..n: result[k] == 7 } { [7; n] }";
+    let core = troth::compile(src).unwrap().core;
+    let samples = troth::sample::sample(&core, &Checker::find().unwrap(), 300, 20_000).unwrap();
+    assert!(samples[0].ran > 200 && samples[0].ran < 300, "{samples:?}");
+    assert_eq!(samples[0].admitted, samples[0].ran);
+}

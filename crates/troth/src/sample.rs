@@ -6,6 +6,7 @@ use troth_core::{Int, Prog, Ty};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Samples {
+    /// Inputs whose run needs too large an array, or too large a range in a contract, don't count.
     pub ran: usize,
     /// How many inputs satisfied `requires`.
     pub admitted: usize,
@@ -49,6 +50,9 @@ pub fn sample(core: &Prog, checker: &Checker, count: usize, fuel: u64) -> Result
     for ((f, args), run) in inputs.into_iter().zip(checker.run(core, &calls, fuel)?) {
         let Run { req, outcome } = run.ok_or("a sample input doesn't have the parameters' types")?;
         let s = &mut out[f];
+        if outcome == Outcome::Limit {
+            continue;
+        }
         s.ran += 1;
         if !req {
             continue;

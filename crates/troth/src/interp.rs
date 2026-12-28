@@ -12,7 +12,7 @@ use std::sync::Arc;
 const MAX_DEPTH: usize = 20_000;
 
 /// Limit on the length of an array that a program creates. `trothck run` has the same one.
-pub const MAX_ARRAY: usize = 100_000;
+pub const MAX_ARRAY: usize = 10_000;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Value {

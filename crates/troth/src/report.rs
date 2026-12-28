@@ -265,7 +265,7 @@ pub fn outcome_text(o: &Outcome) -> String {
         Outcome::Done(results, false) => format!("returns {results}, which breaks `ensures`"),
         Outcome::Fault(name) => format!("fault: {name}"),
         Outcome::Fuel => "doesn't finish within the limit".into(),
-        Outcome::Limit => "needs too much memory to run".into(),
+        Outcome::Limit => "is too large to run".into(),
     }
 }
 

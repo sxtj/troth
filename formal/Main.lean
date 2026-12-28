@@ -283,8 +283,8 @@ def numbered (P : Prog) : List (Nat × Ob) :=
 /-! ## Running -/
 
 /-- Runs give up on arrays and quantifier ranges that are larger than this, instead of using all memory
-or running forever. Only `run` does this. Verdicts don't depend on it. -/
-def sizeLimit : Int := 100000
+or running forever: arrays are linked lists, so a quantifier over one takes quadratic time. Only `run` does this. Verdicts don't depend on it. -/
+def sizeLimit : Int := 10000
 
 /-- `Form.eval`, or `none` if a quantifier ranges over too much. -/
 def Troth.Form.tryEval (α : Var → Val) : Form → List Int → Option Bool

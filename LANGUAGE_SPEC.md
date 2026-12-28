@@ -171,7 +171,7 @@ The compiler rejects a program, with an error, if
   expanding the `spec fn`s.
 
 `troth run` gives up, and says so, after 100,000,000 steps, at 20,000 nested calls and expressions, or if the
-program creates an array with more than 100,000 elements. Creating, copying or comparing an array takes as many
+program creates an array with more than 10,000 elements. Creating, copying or comparing an array takes as many
 steps as it has elements. These limits aren't part of the semantics, and what `troth prove` establishes doesn't
 depend on them.
 
