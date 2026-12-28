@@ -1,0 +1,396 @@
+import Troth.Semantics
+
+/-!
+# Troth source programs
+
+What a Troth program means, before it is lowered to core. The front end reads the text, resolves names and
+types, and prints the tree that is defined here. Everything that a program does or claims is defined by
+`Src.runFn` and `Src.Spec.eval`.
+
+Structs and tuples are nested pairs that end in `unit`: `(a, b)` is `pair a (pair b unit)`. A `bool` is an integer
+that is 0 or 1.
+-/
+
+namespace Troth.Src
+
+/-- Integers and array elements have an inclusive range. -/
+inductive Ty where
+  | unit
+  | int (lo hi : Int)
+  | arr (lo hi : Int)
+  | pair (a b : Ty)
+  deriving Repr, DecidableEq, Inhabited
+
+inductive Val where
+  | unit
+  | int (n : Int)
+  | arr (xs : List Int)
+  | pair (a b : Val)
+  deriving Repr, DecidableEq, Inhabited
+
+def Val.hasTy : Val → Ty → Bool
+  | .unit, .unit => true
+  | .int n, .int lo hi => inRange lo hi n
+  | .arr xs, .arr lo hi => decide (xs.length ≤ maxLen) && xs.all (inRange lo hi)
+  | .pair v w, .pair a b => v.hasTy a && w.hasTy b
+  | _, _ => false
+
+/-- What a variable holds before the program gives it a value. -/
+def Ty.default : Ty → Val
+  | .unit => .unit
+  | .int _ _ => .int 0
+  | .arr _ _ => .arr []
+  | .pair a b => .pair a.default b.default
+
+def ofBool (b : Bool) : Val := .int (if b then 1 else 0)
+
+/-- As a condition. Anything but an integer is ill-typed. -/
+def Val.truth? : Val → Option Bool
+  | .int n => some (n != 0)
+  | _ => none
+
+def Val.fst : Val → Val
+  | .pair a _ => a
+  | _ => .unit
+
+def Val.snd : Val → Val
+  | .pair _ b => b
+  | _ => .unit
+
+/-- Component `i` of a tuple. -/
+def Val.nth : Val → Nat → Val
+  | .pair a _, 0 => a
+  | .pair _ b, i + 1 => b.nth i
+  | _, _ => .unit
+
+/-- The components of a tuple. -/
+def Val.comps : Val → List Val
+  | .pair a b => a :: b.comps
+  | _ => []
+
+def tuple : List Val → Val
+  | [] => .unit
+  | v :: vs => .pair v (tuple vs)
+
+/-- The components of a tuple of integers. -/
+def Val.ints? : Val → Option (List Int)
+  | .unit => some []
+  | .pair (.int n) r => (n :: ·) <$> r.ints?
+  | _ => none
+
+/-! ## Primitive operations
+
+Each takes one value. Two operands are a pair. `none` means that the operand is ill-typed.
+-/
+
+inductive Prim where
+  /-- Arithmetic on `(a, b)` whose result must be between `lo` and `hi`. -/
+  | bin (op : Op) (lo hi : Int)
+  | cast (lo hi : Int)
+  /-- Comparison of integers `(a, b)`. -/
+  | cmp (c : Cmp)
+  | not
+  | len
+  /-- `(a, i)` is `a[i]`. -/
+  | idx
+  /-- `(e, n)` is an array of `n` copies of `e`. Its elements have the range `[lo, hi]`. -/
+  | fill (lo hi : Int)
+  /-- An array of the components of a tuple of integers, at least one. -/
+  | collect (lo hi : Int)
+  /-- The tuple of the components at these positions. A struct literal may give the fields in any order. -/
+  | pick (positions : List Nat)
+  deriving Repr, DecidableEq, Inhabited
+
+def fit (lo hi n : Int) : Except Fault Val := if inRange lo hi n then .ok (.int n) else .error .overflow
+
+def Prim.eval : Prim → Val → Option (Except Fault Val)
+  | .bin op lo hi, .pair (.int a) (.int b) => some <|
+    if op.isDiv && b == 0 then .error .divZero
+    -- A remainder also faults if the quotient doesn't fit.
+    else if op.isDiv && !inRange lo hi (Int.tdiv a b) then .error .overflow
+    else fit lo hi (op.eval a b)
+  | .cast lo hi, .int n => some (fit lo hi n)
+  | .cmp c, .pair (.int a) (.int b) => some (.ok (ofBool (c.eval a b)))
+  | .not, .int n => some (.ok (ofBool (n == 0)))
+  | .len, .arr xs => some (.ok (.int xs.length))
+  | .idx, .pair (.arr xs) (.int i) => some (if inBounds xs i then .ok (.int (getI xs i)) else .error .bounds)
+  | .fill _ _, .pair (.int e) (.int n) =>
+    some (if inRange 0 maxLen n then .ok (.arr (List.replicate n.toNat e)) else .error .overflow)
+  | .collect _ _, v => v.ints?.map fun xs => .ok (.arr xs)
+  | .pick is, v => some (.ok (tuple (is.map v.nth)))
+  | _, _ => none
+
+/-! ## Variables
+
+The variables of a function are numbered, parameters first.
+-/
+
+abbrev Env := List Val
+
+def Env.get (env : Env) (x : Nat) : Val := env.getD x .unit
+
+/-- What an assignment writes to: a variable, a component of one, or several at once. -/
+inductive Place where
+  | unit
+  | var (x : Nat)
+  | fst (p : Place)
+  | snd (p : Place)
+  | pair (p q : Place)
+  deriving Repr, DecidableEq, Inhabited
+
+def Place.read (env : Env) : Place → Val
+  | .unit => .unit
+  | .var x => env.get x
+  | .fst p => (p.read env).fst
+  | .snd p => (p.read env).snd
+  | .pair p q => .pair (p.read env) (q.read env)
+
+def Place.write (env : Env) : Place → Val → Env
+  | .unit, _ => env
+  | .var x, v => env.set x v
+  | .fst p, v => p.write env (.pair v (p.read env).snd)
+  | .snd p, v => p.write env (.pair (p.read env).fst v)
+  | .pair p q, v => q.write (p.write env v.fst) v.snd
+
+/-! ## Specifications
+
+They are total. An index outside an array gives 0, and so does a division by zero.
+-/
+
+inductive Spec where
+  | unit
+  | lit (n : Int)
+  /-- The value of a variable now. -/
+  | var (x : Nat)
+  /-- The value of a parameter on entry. -/
+  | old (x : Nat)
+  | result
+  /-- The variable of a quantifier. The innermost one is 0. -/
+  | bound (i : Nat)
+  /-- Inside a specification function, the tuple of its arguments. -/
+  | arg
+  | pair (a b : Spec)
+  | fst (a : Spec)
+  | snd (a : Spec)
+  | bin (op : Op) (a b : Spec)
+  | len (a : Spec)
+  | idx (a i : Spec)
+  | cmp (c : Cmp) (a b : Spec)
+  /-- Equality of values of any type. -/
+  | same (a b : Spec)
+  /-- One array is a rearrangement of the other. -/
+  | perm (a b : Spec)
+  | not (p : Spec)
+  | and (p q : Spec)
+  | or (p q : Spec)
+  | imp (p q : Spec)
+  | ite (c a b : Spec)
+  /-- `p` holds for every integer from `lo` up to but not including `hi`. -/
+  | all (lo hi p : Spec)
+  /-- A specification function with body `f`, which sees only its argument `a`. -/
+  | app (f a : Spec)
+  deriving Repr, DecidableEq, Inhabited
+
+/-- What a specification can refer to. -/
+structure View where
+  vars : Env
+  old : Env
+  result : Val := .unit
+  bound : List Int := []
+  arg : Val := .unit
+
+def Val.toInt : Val → Int
+  | .int n => n
+  | _ => 0
+
+def Val.toArr : Val → List Int
+  | .arr xs => xs
+  | _ => []
+
+def Val.truth (v : Val) : Bool := v.toInt != 0
+
+def Spec.eval (V : View) : Spec → Val
+  | .unit => .unit
+  | .lit n => .int n
+  | .var x => V.vars.get x
+  | .old x => V.old.get x
+  | .result => V.result
+  | .bound i => .int (V.bound.getD i 0)
+  | .arg => V.arg
+  | .pair a b => .pair (a.eval V) (b.eval V)
+  | .fst a => (a.eval V).fst
+  | .snd a => (a.eval V).snd
+  | .bin op a b => .int (op.eval (a.eval V).toInt (b.eval V).toInt)
+  | .len a => .int (a.eval V).toArr.length
+  | .idx a i => .int (getI (a.eval V).toArr (i.eval V).toInt)
+  | .cmp c a b => ofBool (c.eval (a.eval V).toInt (b.eval V).toInt)
+  | .same a b => ofBool (decide (a.eval V = b.eval V))
+  | .perm a b => ofBool (decide ((a.eval V).toArr.Perm (b.eval V).toArr))
+  | .not p => ofBool (!(p.eval V).truth)
+  | .and p q => ofBool ((p.eval V).truth && (q.eval V).truth)
+  | .or p q => ofBool ((p.eval V).truth || (q.eval V).truth)
+  | .imp p q => ofBool (!(p.eval V).truth || (q.eval V).truth)
+  | .ite c a b => if (c.eval V).truth then a.eval V else b.eval V
+  | .all lo hi p =>
+    ofBool (allInRange (lo.eval V).toInt (hi.eval V).toInt fun k => (p.eval { V with bound := k :: V.bound }).truth)
+  | .app f a => f.eval { vars := [], old := [], arg := a.eval V }
+
+def Spec.holds (p : Spec) (V : View) : Prop := (p.eval V).truth = true
+
+/-! ## Code -/
+
+/-- Expressions and statements. A statement is an expression whose value is `unit`. -/
+inductive Exp where
+  | unit
+  | lit (n : Int)
+  | var (x : Nat)
+  | pair (a b : Exp)
+  | fst (a : Exp)
+  | snd (a : Exp)
+  | prim (p : Prim) (a : Exp)
+  /-- `b` is evaluated only if `a` is true. -/
+  | and (a b : Exp)
+  /-- `b` is evaluated only if `a` is false. -/
+  | or (a b : Exp)
+  /-- `t` is the type of both branches. -/
+  | ite (t : Ty) (c a b : Exp)
+  /-- Evaluates `a`, drops its value, and then evaluates `b`. -/
+  | seq (a b : Exp)
+  | assign (p : Place) (a : Exp)
+  /-- The value of `a` is `(i, v)`. Then element `i` of the array at `p` becomes `v`. -/
+  | store (p : Place) (a : Exp)
+  /-- The invariant and the measure have no effect on a run. -/
+  | loop (c : Exp) (inv : Spec) (dec : Option Spec) (body : Exp)
+  /-- Leaves the function. `t` is the type that this expression has where it stands. -/
+  | ret (t : Ty) (a : Exp)
+  | assert (c : Exp)
+  /-- No effect on a run. -/
+  | prove (p : Spec)
+  /-- The value of `a` is the tuple of the arguments. -/
+  | call (f : Nat) (a : Exp)
+  /-- `a` is at source position `l`. This only matters for messages. -/
+  | at (l : Nat) (a : Exp)
+  deriving Repr, Inhabited
+
+structure Fn where
+  name : String
+  params : List Ty
+  /-- Types of the other variables. -/
+  locals : List Ty
+  ret : Ty
+  /-- Sees the parameters. -/
+  req : Spec
+  /-- Sees the parameters, with their values on entry, and the result. -/
+  ens : Spec
+  /-- Rank and measure. See `Troth.Fn.dec`. -/
+  dec : Option (Nat × Spec)
+  body : Exp
+  deriving Repr, Inhabited
+
+/-- Functions are referred to by position. -/
+abbrev Prog := List Fn
+
+/-! ## Runs
+
+`timeout` means that the fuel was used up. Only calls and the iterations of loops use fuel.
+-/
+
+/-- The outcome of an expression. -/
+inductive Out where
+  | ok (v : Val) (env : Env)
+  | ret (v : Val)
+  | fault (f : Fault)
+  | timeout
+  deriving Repr, Inhabited
+
+/-- The outcome of a function. -/
+inductive End where
+  | done (v : Val)
+  | fault (f : Fault)
+  | timeout
+  deriving Repr, DecidableEq, Inhabited
+
+def Out.andThen (o : Out) (k : Val → Env → Out) : Out :=
+  match o with
+  | .ok v env => k v env
+  | o => o
+
+/-- Continues with a condition. -/
+def Out.test (o : Out) (k : Bool → Env → Out) : Out :=
+  o.andThen fun v env =>
+    match v.truth? with
+    | some b => k b env
+    | none => .fault .stuck
+
+/-- At most `n` rounds. -/
+def rounds (c body : Env → Out) : Nat → Env → Out
+  | 0, _ => .timeout
+  | n + 1, env =>
+    (c env).test fun b env => if b then (body env).andThen fun _ env => rounds c body n env else .ok .unit env
+
+/-- `call` runs a function on its arguments, and `n` limits the rounds of each loop. -/
+def Exp.run (call : Nat → List Val → End) (n : Nat) : Exp → Env → Out
+  | .unit, env => .ok .unit env
+  | .lit k, env => .ok (.int k) env
+  | .var x, env => .ok (env.get x) env
+  | .pair a b, env => (a.run call n env).andThen fun v env => (b.run call n env).andThen fun w env => .ok (.pair v w) env
+  | .fst a, env => (a.run call n env).andThen fun v env => .ok v.fst env
+  | .snd a, env => (a.run call n env).andThen fun v env => .ok v.snd env
+  | .prim p a, env => (a.run call n env).andThen fun v env =>
+    match p.eval v with
+    | some (.ok w) => .ok w env
+    | some (.error f) => .fault f
+    | none => .fault .stuck
+  | .and a b, env => (a.run call n env).test fun x env => if x then (b.run call n env).test fun y env => .ok (ofBool y) env
+    else .ok (ofBool false) env
+  | .or a b, env => (a.run call n env).test fun x env => if x then .ok (ofBool true) env
+    else (b.run call n env).test fun y env => .ok (ofBool y) env
+  | .ite _ c a b, env => (c.run call n env).test fun x env => if x then a.run call n env else b.run call n env
+  | .seq a b, env => (a.run call n env).andThen fun _ env => b.run call n env
+  | .assign p a, env => (a.run call n env).andThen fun v env => .ok .unit (p.write env v)
+  | .store p a, env => (a.run call n env).andThen fun v env =>
+    match v, p.read env with
+    | .pair (.int i) (.int e), .arr xs =>
+      if inBounds xs i then .ok .unit (p.write env (.arr (setI xs i e))) else .fault .bounds
+    | _, _ => .fault .stuck
+  | .loop c _ _ body, env => rounds (c.run call n) (body.run call n) n env
+  | .ret _ a, env => (a.run call n env).andThen fun v _ => .ret v
+  | .assert c, env => (c.run call n env).test fun x env => if x then .ok .unit env else .fault .assert
+  | .prove _, env => .ok .unit env
+  | .call f a, env => (a.run call n env).andThen fun v env =>
+    match call f v.comps with
+    | .done w => .ok w env
+    | .fault f => .fault f
+    | .timeout => .timeout
+  | .at _ a, env => a.run call n env
+
+/-- The variables on entry. -/
+def Fn.entry (f : Fn) (args : List Val) : Env := args ++ f.locals.map Ty.default
+
+/-- Runs function `f` with fuel `n`. -/
+def runFn (S : Prog) : Nat → Nat → List Val → End
+  | 0, _, _ => .timeout
+  | n + 1, f, args =>
+    match S[f]? with
+    | none => .fault .stuck
+    | some fd =>
+      match fd.body.run (runFn S n) n (fd.entry args) with
+      | .ok v _ | .ret v => .done v
+      | .fault f => .fault f
+      | .timeout => .timeout
+
+/-! ## Contracts -/
+
+def argsFit : List Val → List Ty → Bool
+  | [], [] => true
+  | v :: vs, t :: ts => v.hasTy t && argsFit vs ts
+  | _, _ => false
+
+/-- The arguments satisfy `requires`. -/
+def Fn.pre (f : Fn) (args : List Val) : Prop := f.req.holds { vars := args, old := args }
+
+/-- The result satisfies `ensures`. -/
+def Fn.post (f : Fn) (args : List Val) (v : Val) : Prop :=
+  f.ens.holds { vars := args, old := args, result := v }
+
+end Troth.Src
