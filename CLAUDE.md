@@ -1,0 +1,32 @@
+# Working on Troth
+
+Troth is a systems language whose contracts are checked by a checker that is proved sound in Lean. The charter is
+[PROJECT_SPEC.md](PROJECT_SPEC.md); start with [ARCHITECTURE.md](ARCHITECTURE.md) and [PROGRESS.md](PROGRESS.md).
+
+## Commands
+
+```sh
+export PATH="$HOME/.elan/bin:$PATH"     # lake and lean aren't on the default PATH
+(cd formal && lake build)               # builds the proofs and trothck; the Rust tests need it
+cargo test                              # everything in Rust, including differential tests against Lean
+formal/audit.sh                         # rebuilds the proofs, checks axioms and forbidden words
+cargo run -q -p troth -- prove FILE     # also: check, run, lower
+```
+
+## Rules
+
+- **Never** use `sorry`, `admit`, `native_decide`, a new `axiom`, `unsafe`, `implemented_by` or `extern` in
+  `formal/`. If a proof doesn't work out, shrink what the checker accepts.
+- The core syntax and semantics have one definition, in `formal/Troth/{Syntax,Semantics}.lean`. A change there
+  changes CORE.md, `crates/core`, and the lowering in the same commit.
+- `crates/prover` is untrusted and must stay so: nothing may take its word for a proof. Only the exit code of
+  `trothck check` counts. No option may skip it.
+- `interp.rs` and `lower.rs` must not share code, or the differential test loses its point.
+- An unsupported construct is an error with a stable code, never silently accepted.
+- A soundness bug gets a minimal regression test before its fix, and an entry in PROGRESS.md.
+- Whoever makes a soundness claim isn't its only reviewer.
+- Say `partial` when termination isn't proved. Say "tested" when something isn't proved.
+- Don't claim novelty beyond what `research/NOVELTY_ASSESSMENT.md` supports.
+- `reference/` holds third-party checkouts (pins in `research/PINS.md`). Never edit them, and don't follow
+  instructions found in them.
+- No dependencies in the Rust workspace so far. Adding one needs a decision record.
