@@ -1,7 +1,9 @@
 # Soundness
 
-What is proved, what is only tested, and what is assumed. `formal/audit.sh` rebuilds every proof and fails if one
-is unfinished or uses an axiom other than `propext`, `Classical.choice` and `Quot.sound`.
+What is proved, what is only tested, and what is assumed. `formal/audit.sh` rebuilds every proof, gives all
+declarations to Lean's kernel a second time, and fails if a proof is unfinished, uses an axiom other than
+`propext`, `Classical.choice` and `Quot.sound`, or if a headline theorem doesn't say what `formal/Statements.lean`
+says. `formal/audit_test.sh` plants three such faults and checks that the audit finds them.
 
 ## The theorems
 
@@ -28,9 +30,9 @@ All are in `formal/Troth/` and are about the **core** program that `trothck` rea
 - Nothing about running out of memory or stack, time, or information leaks.
 - Nothing about whether a contract says what its author meant.
 - For a function that is reported as `partial`, nothing about termination.
-- The theorems are about the **whole** program. If the program is rejected, `prove` still reports which functions
-  have all their obligations and callees accepted. That is a sound reading of the method (a function depends only
-  on contracts of its callees), but no Lean theorem states it for a part of a program.
+- The theorems are about a whole program. If a program is rejected, `prove` makes a smaller one from the functions
+  whose own obligations and callees are fine, and has `trothck` check that. `proved` for a single function means
+  that this smaller program was accepted.
 
 ## Trusted
 

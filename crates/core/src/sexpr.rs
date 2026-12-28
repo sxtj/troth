@@ -154,6 +154,7 @@ impl Display for Form {
             Form::Lit(b) => write!(f, "{b}"),
             Form::Cmp(c, a, b) => write!(f, "({c} {a} {b})"),
             Form::AEq(a, b) => write!(f, "(aeq {a} {b})"),
+            Form::Perm(a, b) => write!(f, "(perm {a} {b})"),
             Form::HasTy(t, ty) => write!(f, "(hasty {t} {ty})"),
             Form::Not(p) => write!(f, "(not {p})"),
             Form::And(p, q) => write!(f, "(and {p} {q})"),
@@ -220,6 +221,10 @@ impl Display for Lemma {
             Lemma::SelOut(a, i) => write!(f, "(selout {a} {i})"),
             Lemma::AEqTrans(a, b, c) => write!(f, "(aeqtrans {a} {b} {c})"),
             Lemma::AEqExt(a, b) => write!(f, "(aeqext {a} {b})"),
+            Lemma::PermEq(a, b) => write!(f, "(permeq {a} {b})"),
+            Lemma::PermTrans(a, b, c) => write!(f, "(permtrans {a} {b} {c})"),
+            Lemma::PermLen(a, b) => write!(f, "(permlen {a} {b})"),
+            Lemma::PermSwap(a, i, j) => write!(f, "(permswap {a} {i} {j})"),
         }
     }
 }
@@ -289,6 +294,7 @@ impl Form {
         let (head, rest) = s.node()?;
         Ok(match (head, rest) {
             ("aeq", [a, b]) => Form::AEq(Term::read(a)?, Term::read(b)?),
+            ("perm", [a, b]) => Form::Perm(Term::read(a)?, Term::read(b)?),
             ("hasty", [t, ty]) => Form::HasTy(Term::read(t)?, Ty::read(ty)?),
             ("not", [p]) => Form::Not(sub(p)?),
             ("and", [p, q]) => Form::And(sub(p)?, sub(q)?),

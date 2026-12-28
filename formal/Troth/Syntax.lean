@@ -61,6 +61,8 @@ inductive Form where
   | cmp (c : Cmp) (a b : Term)
   /-- Equality of arrays. -/
   | aeq (a b : Term)
+  /-- One array is a rearrangement of the other. -/
+  | perm (a b : Term)
   | hasTy (t : Term) (ty : Ty)
   | not (p : Form)
   | and (p q : Form)

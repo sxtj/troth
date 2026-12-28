@@ -18,7 +18,7 @@ from the Rust side, so a wrong or forged obligation can't lead to a wrong verdic
 ## Text format
 
 S-expressions. Atoms are separated by white space or parentheses; there are no strings and no
-comments. `N` is a natural number, `I` a decimal integer that may start with `-`.
+comments. `N` is a natural number, `I` an integer that may start with `-`. Both are decimal digits only.
 
 ```
 ty    ::= (int I I) | (arr I I)                       inclusive range of the integer or elements
@@ -27,8 +27,8 @@ OP    ::= add | sub | mul | div | mod                 the two I are the inclusiv
 bexp  ::= true | false | (var N) | (CMP aexp aexp) | (not bexp) | (and bexp bexp) | (or bexp bexp)
 CMP   ::= le | lt | eq
 term  ::= I | (var N) | (bvar N) | (OP term term) | (len term) | (sel term term) | (upd term term term)
-form  ::= true | false | (CMP term term) | (aeq term term) | (hasty term ty)
-        | (not form) | (and form form) | (or form form) | (imp form form) | (all term term form)
+form  ::= true | false | (CMP term term) | (aeq term term) | (perm term term)
+        | (hasty term ty) | (not form) | (and form form) | (or form form) | (imp form form) | (all term term form)
 stmt  ::= (skip) | (assign N N aexp) | (assignb N N bexp) | (store N N aexp aexp) | (fill N N aexp aexp)
         | (seq stmt stmt) | (ite N bexp stmt stmt) | (while N bexp form (dec term)? stmt)
         | (assert N bexp) | (prove N form) | (call N (N*) N (aexp*)) | (ret N (aexp*))
@@ -46,8 +46,10 @@ the function's position in the program, and the arguments.
 - A `bool` is a variable of type `(int 0 1)`; as a condition, `(var x)` means `x ≠ 0`.
 - `(all lo hi p)` means `∀ k, lo ≤ k < hi → p`. Inside `p`, `k` is `(bvar 0)`, and enclosing
   quantifiers are `(bvar 1)`, and so on. `lo` and `hi` are outside the binder.
-- Terms are total: `sel` outside the array is 0, `upd` outside it changes nothing, and division by
-  zero is 0. Integers in terms and formulas are unbounded.
+- Terms are total: `sel` outside the array is 0, `upd` outside it changes nothing, `(div a 0)` is 0 and
+  `(mod a 0)` is `a`. Integers in terms and formulas are unbounded.
+- `(aeq a b)`: the arrays have the same length and elements. `(perm a b)`: one is a rearrangement of the other.
+- Functions are identified by position. Names are only for messages, and may repeat.
 - `div` and `mod` truncate toward zero, in expressions and in terms.
 
 ## Static rules (checked by `trothck`)
@@ -57,14 +59,16 @@ the function's position in the program, and the arguments.
 - An integer expression may be used where a wider integer type is expected (`lo' ≤ lo`, `hi ≤ hi'`).
   An array may only be used at exactly its own type.
 - A literal `n` has type `(int n n)`.
-- Types of locals contain the default value: 0, or the empty array. So do types of variables that
-  receive a result.
+- Types of locals contain the default value: 0, or the empty array. A parameter's type may even be empty, and
+  then the contract says nothing, as with a `req` that is never true.
 - `store` and `fill` need an array variable and an element that fits. The length in `fill` must fit
   `(int 0 9223372036854775807)`. `call` and `ret` must match in number
   and types; the variables that receive results are distinct.
 - `req` mentions only parameters. `ens` mentions only parameters and `rets`. Formulas in the body
   mention only `params` and `locals`. Quantifier indices are in scope. Measures follow the same rules:
   a loop's sees the variables, a function's sees the parameters.
+- Arrays and integers aren't mixed in formulas: `aeq`, `perm`, `len` and the first argument of `sel` and `upd`
+  take arrays, everything else takes integers, and `(hasty t ty)` takes what `ty` is.
 
 ## Run-time faults
 
@@ -168,6 +172,10 @@ grouping of its factors. Anything else is an atom as written, and atoms are equa
 | `(selout a i)` | `(imp (or (lt i 0) (le (len a) i)) (eq (sel a i) 0))` |
 | `(aeqtrans a b c)` | `(imp (and (aeq a b) (aeq c b)) (aeq a c))` |
 | `(aeqext a b)`, both without `bvar` | `(imp (and (eq (len a) (len b)) (all 0 (len a) (eq (sel a (bvar 0)) (sel b (bvar 0))))) (aeq a b))` |
+| `(permeq a b)` | `(imp (aeq a b) (perm a b))` |
+| `(permtrans a b c)` | `(imp (and (perm a b) (perm c b)) (perm a c))` |
+| `(permlen a b)` | `(imp (perm a b) (eq (len a) (len b)))` |
+| `(permswap a i j)` | `(imp (and (and (le 0 i) (lt i (len a))) (and (le 0 j) (lt j (len a)))) (perm (upd (upd a i (sel a j)) j (sel a i)) a))` |
 
 Lemma arguments may contain any terms.
 
@@ -181,6 +189,6 @@ after an `if` is walked once per branch. Every top-level conjunct of a contract 
 is an obligation of its own, and may use the earlier ones.
 
 **Termination** (`decreases`). In a loop with a measure `t`, an iteration must start with `0 ≤ t` and end with a
-smaller `t`. If the function has a `dec`, every loop must have a measure, and every call must go to a function
+smaller `t`. If the function has a `dec`, every loop that can be reached must have a measure, and every call must go to a function
 with a `dec` that has a lower rank, or the same rank, `0 ≤ m`, and `m' < m`, where `m` is the caller's measure
 on entry and `m'` is the callee's for its arguments. Ranks are chosen by the compiler and need no trust.

@@ -779,7 +779,7 @@ fn size(p: &Form) -> usize {
     }
     1 + match p {
         Form::Lit(_) => 0,
-        Form::Cmp(_, a, b) | Form::AEq(a, b) => term(a) + term(b),
+        Form::Cmp(_, a, b) | Form::AEq(a, b) | Form::Perm(a, b) => term(a) + term(b),
         Form::HasTy(t, _) => term(t),
         Form::Not(p) => size(p),
         Form::And(p, q) | Form::Or(p, q) | Form::Imp(p, q) => size(p) + size(q),

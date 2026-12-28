@@ -8,7 +8,7 @@ use troth_prover::{Limits, Outcome, Reason};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
-    /// `trothck` accepted every obligation of the function and of everything that it calls.
+    /// `trothck` accepted a program that has this function and everything that it calls.
     Proved,
     /// Its own obligations hold, but it calls a function that isn't proved.
     Conditional,
@@ -26,7 +26,7 @@ pub struct Report {
     pub obs: Vec<Checked>,
     /// One per function of the core program.
     pub status: Vec<Status>,
-    /// The checker's decision about the whole program, which is what its theorem is about.
+    /// The checker's decision about the whole program.
     pub accepted: bool,
     pub certs: Vec<Option<Cert>>,
 }
@@ -47,6 +47,13 @@ pub fn prove(core: &Prog, checker: &Checker, limits: &Limits) -> Result<Report, 
     let status = status(core, &obs, &verdicts);
     if accepted != status.iter().all(|s| *s == Status::Proved) {
         return Err("trothck's decision doesn't agree with its verdicts".into());
+    }
+    if !accepted {
+        // The theorem is about whole programs, so check the proved functions as a program of their own.
+        let (part, part_certs) = proved_part(core, &obs, &certs, &status);
+        if !checker.check(&part, &part_certs)?.1 {
+            return Err("trothck rejects the proved functions on their own".into());
+        }
     }
     let obs = obs
         .into_iter()
@@ -122,6 +129,34 @@ fn status(core: &Prog, obs: &[Ob], verdicts: &[Verdict]) -> Vec<Status> {
         (false, false) => Status::Failed,
     };
     own.into_iter().zip(proved).map(status).collect()
+}
+
+/// The proved functions, which only call each other, with their certificates.
+fn proved_part(
+    core: &Prog,
+    obs: &[Ob],
+    certs: &[Option<Cert>],
+    status: &[Status],
+) -> (Prog, Vec<Option<Cert>>) {
+    let kept: Vec<usize> = (0..core.len()).filter(|i| status[*i] == Status::Proved).collect();
+    let new_index = |f: u32| kept.iter().position(|i| *i == f as usize).expect("callees are proved") as u32;
+    let mut part: Prog = kept.iter().map(|i| core[*i].clone()).collect();
+    part.iter_mut().for_each(|f| renumber(&mut f.body, &new_index));
+    let certs = obs.iter().zip(certs).filter(|(ob, _)| status[ob.func as usize] == Status::Proved);
+    (part, certs.map(|(_, c)| c.clone()).collect())
+}
+
+/// Replaces the function index of every call.
+pub fn renumber(s: &mut Stmt, new_index: &dyn Fn(u32) -> u32) {
+    match s {
+        Stmt::Call(_, _, f, _) => *f = new_index(*f),
+        Stmt::Seq(a, b) | Stmt::Ite(_, _, a, b) => {
+            renumber(a, new_index);
+            renumber(b, new_index);
+        }
+        Stmt::While(.., s) => renumber(s, new_index),
+        _ => {}
+    }
 }
 
 fn callees(s: &Stmt) -> Vec<usize> {

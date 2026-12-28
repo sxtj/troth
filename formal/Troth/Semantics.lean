@@ -260,6 +260,7 @@ def Form.eval (α : Var → Val) (ρ : List Int) : Form → Bool
   | .lit b => b
   | .cmp c a b => c.eval (a.eval α ρ).toInt (b.eval α ρ).toInt
   | .aeq a b => decide ((a.eval α ρ).toArr = (b.eval α ρ).toArr)
+  | .perm a b => decide ((a.eval α ρ).toArr.Perm (b.eval α ρ).toArr)
   | .hasTy t ty => (t.eval α ρ).hasTy ty
   | .not p => !p.eval α ρ
   | .and p q => p.eval α ρ && q.eval α ρ

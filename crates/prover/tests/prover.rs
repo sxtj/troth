@@ -590,6 +590,12 @@ fn form(p: &Form, env: &Env, bound: &mut Vec<Int>) -> bool {
             }
         }
         Form::AEq(a, b) => arr(term(a, env, bound)) == arr(term(b, env, bound)),
+        Form::Perm(a, b) => {
+            let (mut a, mut b) = (arr(term(a, env, bound)), arr(term(b, env, bound)));
+            a.sort();
+            b.sort();
+            a == b
+        }
         Form::HasTy(t, ty) => match (term(t, env, bound), ty) {
             (Val::Int(n), Ty::Int(lo, hi)) => (*lo..=*hi).contains(&n),
             (Val::Arr(xs), Ty::Arr(lo, hi)) => xs.iter().all(|n| (*lo..=*hi).contains(n)),

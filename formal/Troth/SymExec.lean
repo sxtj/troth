@@ -265,7 +265,7 @@ theorem scoped_subst {Γ Δ : TyEnv} {B : Nat} {σ₀ : Store} {st : Sym} {α : 
     (h : Rel Γ B σ₀ st α σ) (hΔ : ∀ x, Δ.has x = true → Γ.has x = true) {p : Form}
     (hp : p.scoped Δ = true) : (p.subst st.look).eval α [] = p.eval σ.get [] := by
   simp only [Form.scoped, Bool.and_eq_true] at hp
-  exact Form.eval_subst (S := Δ.has) (fun x hx => h.look x (hΔ x hx)) p [] hp.1
+  exact Form.eval_subst (S := Δ.has) (fun x hx => h.look x (hΔ x hx)) p [] hp.1.1
 
 theorem bindT_spec {S : Var → Bool} {δ : Var → Term} {α : Var → Val} {σ : Store} :
     ∀ {xs : List Var} {ts : List Term}, distinct xs = true → xs.length = ts.length →
@@ -411,7 +411,7 @@ theorem contract_subst {P : Prog} {f : Fn} (hf : f.Ok P) {α : Var → Val} {δ 
   simp only [Form.scoped, Bool.and_eq_true] at hens
   unfold Fn.post Form.holds
   rw [Form.eval_subst (S := TyEnv.has (f.params ++ f.rets))
-    (β := ((f.entry vs).setMany (names f.rets) (ts.map (·.eval α []))).get) ?_ f.ens [] hens.1]
+    (β := ((f.entry vs).setMany (names f.rets) (ts.map (·.eval α []))).get) ?_ f.ens [] hens.1.1]
   refine bindT_spec hf.rets hl hc ?_
   intro y hy hn
   rw [has_append, Bool.or_eq_true, has_iff, has_iff] at hy
@@ -433,7 +433,7 @@ theorem measure_subst {Γ : TyEnv} {B : Nat} {σ₀ : Store} {st : Sym} {α : Va
     (h : Rel Γ B σ₀ st α σ) {t : Term} (ht : t.scoped Γ = true) :
     ((t.subst st.look).eval α []).toInt = t.measure σ := by
   simp only [Term.scoped, Bool.and_eq_true] at ht
-  rw [Term.measure, Term.eval_subst (S := Γ.has) h.look t [] ht.1]
+  rw [Term.measure, Term.eval_subst (S := Γ.has) h.look t [] ht.1.1]
 
 theorem allInRange_iff {lo hi : Int} {f : Int → Bool} :
     allInRange lo hi f = true ↔ ∀ k, lo ≤ k → k < hi → f k = true := by
@@ -751,7 +751,7 @@ theorem walk_sound {P : Prog} (hP : P.ok = true) {F : Fn} (hF : F.Ok P) {B : Nat
         simp only [Form.scoped, Bool.and_eq_true] at hscope
         have := hpar α (fun _ _ => rfl)
         rw [Form.eval_subst (S := TyEnv.has fd.params) (fun x hx => this x (has_iff.mp hx)) fd.req []
-          hscope.1] at hreq
+          hscope.1.1] at hreq
         exact hreq
       · intro r m hrm
         simp only [Fn.claim, Option.map_eq_some_iff, Prod.mk.injEq] at hrm
@@ -761,7 +761,7 @@ theorem walk_sound {P : Prog} (hP : P.ok = true) {F : Fn} (hF : F.Ok P) {B : Nat
         simp only [Term.scoped, Bool.and_eq_true] at ht
         have ht' : (t.eval α []).toInt = t.measure (F.entry vs₀) := by
           rw [Term.measure, Term.eval_congr (S := TyEnv.has F.params) (fun x hx => hr.entry x (hB x ?_))
-            t [] ht.1]
+            t [] ht.1.1]
           rw [Fn.env, has_append, hx, Bool.true_or]
         split at hcl
         · have := hcl _ (List.mem_singleton.mpr rfl)
@@ -777,7 +777,7 @@ theorem walk_sound {P : Prog} (hP : P.ok = true) {F : Fn} (hF : F.Ok P) {B : Nat
               simp only [Term.scoped, Bool.and_eq_true] at hs'
               simp only [Form.eval, Cmp.eval, Term.eval_lit, Bool.and_eq_true, decide_eq_true_eq, ht',
                 Term.eval_subst (S := TyEnv.has fd.params)
-                  (fun x hx => hpar α (fun _ _ => rfl) x (has_iff.mp hx)) t' [] hs'.1] at h5
+                  (fun x hx => hpar α (fun _ _ => rfl) x (has_iff.mp hx)) t' [] hs'.1.1] at h5
               exact .inr ⟨h, h5⟩
             · have := hcl _ (List.mem_singleton.mpr rfl)
               simp [Form.eval] at this

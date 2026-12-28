@@ -92,7 +92,7 @@ fn prove(file: &str, as_json: bool, evidence: Option<&str>) -> Result<(), ExitCo
     if let Some(f) = proof.contradiction() {
         return Err(unchecked(format!("`{f}` was accepted but fails on a sample. This is a bug in troth")));
     }
-    if let Some(dir) = evidence {
+    if let Some(dir) = evidence.filter(|_| proof.report.accepted) {
         proof.write_evidence(Path::new(dir), &checker).map_err(|e| usage(&e))?;
     }
     if as_json {
