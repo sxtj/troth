@@ -66,7 +66,7 @@ the function's position in the program, and the arguments.
 
 ## Run-time faults
 
-`overflow` (arithmetic or `cast` out of range), `divZero`, `bounds`, `assert`, `noReturn`, and `stuck`
+`overflow` (arithmetic or `cast` out of range), `div-zero`, `bounds`, `assert`, `no-return`, and `stuck`
 (ill-typed; a type-checked program never gets there). Operands are evaluated left to right. A `store`
 evaluates the index, then the value, then checks bounds. For `div` and `mod`, zero is checked first,
 then the range of the quotient, then the range of the result.

@@ -1,0 +1,171 @@
+//! Talks to `trothck`, the checker that is proved sound in Lean.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
+use troth_core::sexpr::{self, Sexpr};
+use troth_core::{Cert, Ob, Prog};
+
+pub struct Checker {
+    pub path: PathBuf,
+}
+
+/// A directory for one exchange with the checker, removed when dropped.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> Result<Scratch, String> {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("troth-{}-{n}", std::process::id()));
+        // Fails if it exists, so nobody else can have prepared it.
+        std::fs::create_dir(&dir).map_err(|e| format!("can't create {}: {e}", dir.display()))?;
+        Ok(Scratch(dir))
+    }
+    fn file(&self, name: &str, text: &str) -> Result<PathBuf, String> {
+        let path = self.0.join(name);
+        std::fs::write(&path, text).map_err(|e| format!("can't write {}: {e}", path.display()))?;
+        Ok(path)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    Ok,
+    Missing,
+    Rejected,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// Results, and whether `ensures` holds of them.
+    Done(String, bool),
+    Fault(String),
+    Fuel,
+}
+
+/// The outcome of one run, and whether the arguments satisfy `requires`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Run {
+    pub req: bool,
+    pub outcome: Outcome,
+}
+
+impl Checker {
+    /// `$TROTHCK`, then next to this program, then the build directory of this repository.
+    pub fn find() -> Result<Checker, String> {
+        if let Some(path) = std::env::var_os("TROTHCK") {
+            return Ok(Checker { path: path.into() });
+        }
+        let beside = std::env::current_exe().ok().map(|p| p.with_file_name("trothck"));
+        let built = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../formal/.lake/build/bin/trothck");
+        beside
+            .into_iter()
+            .chain([built])
+            .find(|p| p.is_file())
+            .map(|path| Checker { path })
+            .ok_or("can't find trothck; build it with `lake build` in formal/, or set TROTHCK".into())
+    }
+
+    fn call(&self, command: &str, files: &[&Path], input: &str) -> Result<Output, String> {
+        let fail = |e: std::io::Error| format!("can't run {}: {e}", self.path.display());
+        let mut child = Command::new(&self.path)
+            .arg(command)
+            .args(files)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(fail)?;
+        let mut stdin = child.stdin.take().unwrap();
+        // From a second thread, so that neither side blocks on a full pipe.
+        std::thread::scope(|s| {
+            s.spawn(move || stdin.write_all(input.as_bytes()));
+            child.wait_with_output()
+        })
+        .map_err(fail)
+    }
+
+    fn lines(&self, command: &str, files: &[&Path], input: &str) -> Result<(Vec<Sexpr>, bool), String> {
+        let out = self.call(command, files, input)?;
+        // 0 is success and 1 a negative verdict. Anything else means there is no answer.
+        if !matches!(out.status.code(), Some(0 | 1)) {
+            return Err(format!("trothck {command}: {}", String::from_utf8_lossy(&out.stderr).trim()));
+        }
+        let text = String::from_utf8(out.stdout).map_err(|e| e.to_string())?;
+        Ok((sexpr::parse(&text)?, out.status.success()))
+    }
+
+    pub fn well_typed(&self, core: &Prog) -> Result<bool, String> {
+        let dir = Scratch::new()?;
+        Ok(self.lines("types", &[&dir.file("core", &sexpr::program(core))?], "")?.1)
+    }
+
+    pub fn obligations(&self, core: &Prog) -> Result<Vec<Ob>, String> {
+        let dir = Scratch::new()?;
+        let (lines, _) = self.lines("vcgen", &[&dir.file("core", &sexpr::program(core))?], "")?;
+        lines.iter().map(Ob::read).collect()
+    }
+
+    /// A verdict per obligation, and whether the checker accepts the program as a whole.
+    pub fn check(&self, core: &Prog, certs: &[Option<Cert>]) -> Result<(Vec<Verdict>, bool), String> {
+        let dir = Scratch::new()?;
+        let core = dir.file("core", &sexpr::program(core))?;
+        let certs = dir.file("certs", &certs_text(certs))?;
+        let (lines, accepted) = self.lines("check", &[&core, &certs], "")?;
+        let verdicts = lines
+            .iter()
+            .map(|line| match line.node()? {
+                ("verdict", [.., v]) => match v.atom()? {
+                    "ok" => Ok(Verdict::Ok),
+                    "missing" => Ok(Verdict::Missing),
+                    "rejected" => Ok(Verdict::Rejected),
+                    _ => Err(format!("bad verdict {line}")),
+                },
+                _ => Err(format!("bad verdict {line}")),
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        Ok((verdicts, accepted))
+    }
+
+    /// Runs the core program in the Lean semantics, once per argument list.
+    pub fn run(&self, core: &Prog, calls: &[(usize, String)], fuel: u64) -> Result<Vec<Option<Run>>, String> {
+        let dir = Scratch::new()?;
+        let input: String = calls.iter().map(|(f, args)| format!("(run {f} {fuel} ({args}))\n")).collect();
+        let (lines, _) = self.lines("run", &[&dir.file("core", &sexpr::program(core))?], &input)?;
+        if lines.len() != calls.len() {
+            return Err(format!("trothck run: {} results for {} calls", lines.len(), calls.len()));
+        }
+        lines.iter().map(read_run).collect()
+    }
+}
+
+/// `None` if the arguments were ill-typed.
+fn read_run(line: &Sexpr) -> Result<Option<Run>, String> {
+    let flag = |s: &Sexpr| Ok::<bool, String>(s.node()?.1.first().ok_or("empty flag")?.atom()? == "true");
+    Ok(Some(match line.node()? {
+        ("done", [results, req, ens]) => {
+            let text = results.list()?.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(" ");
+            Run { req: flag(req)?, outcome: Outcome::Done(text, flag(ens)?) }
+        }
+        ("fault", [name, req]) => Run { req: flag(req)?, outcome: Outcome::Fault(name.atom()?.into()) },
+        ("fuel", [req]) => Run { req: flag(req)?, outcome: Outcome::Fuel },
+        ("ill-typed", []) => return Ok(None),
+        _ => return Err(format!("bad result {line}")),
+    }))
+}
+
+pub fn certs_text(certs: &[Option<Cert>]) -> String {
+    let items: String = certs
+        .iter()
+        .map(|c| c.as_ref().map_or("none\n".into(), |c| format!("{c}\n")))
+        .collect();
+    format!("(certs\n{items})\n")
+}
