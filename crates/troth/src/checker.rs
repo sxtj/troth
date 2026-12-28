@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use troth_core::sexpr::{self, Sexpr};
-use troth_core::{Cert, Ob, Prog};
+use troth_core::source::{self, Prog};
+use troth_core::{Cert, Ob};
 
 pub struct Checker {
     pub path: PathBuf,
@@ -108,10 +109,10 @@ impl Checker {
         Ok((sexpr::parse(&text)?, out.status.success()))
     }
 
-    /// The functions that don't type check.
-    pub fn ill_typed(&self, core: &Prog) -> Result<Vec<usize>, String> {
+    /// The functions that `trothck` can't lower to core, or that don't type check there.
+    pub fn ill_typed(&self, tree: &Prog) -> Result<Vec<usize>, String> {
         let dir = Scratch::new()?;
-        let (lines, ok) = self.lines("types", &[&dir.file("core", &sexpr::program(core))?], "")?;
+        let (lines, ok) = self.lines("types", &[&dir.file("tree", &source::program(tree))?], "")?;
         let bad = lines
             .iter()
             .map(|line| match line.node()? {
@@ -122,22 +123,32 @@ impl Checker {
         if ok == bad.is_empty() { Ok(bad) } else { Err("trothck types: the exit code doesn't match".into()) }
     }
 
-    pub fn well_typed(&self, core: &Prog) -> Result<bool, String> {
-        Ok(self.ill_typed(core)?.is_empty())
+    pub fn well_typed(&self, tree: &Prog) -> Result<bool, String> {
+        Ok(self.ill_typed(tree)?.is_empty())
     }
 
-    pub fn obligations(&self, core: &Prog) -> Result<Vec<Ob>, String> {
+    /// The core program, as text.
+    pub fn core(&self, tree: &Prog) -> Result<String, String> {
         let dir = Scratch::new()?;
-        let (lines, _) = self.lines("vcgen", &[&dir.file("core", &sexpr::program(core))?], "")?;
+        let out = self.call("core", &[&dir.file("tree", &source::program(tree))?], "")?;
+        if !out.status.success() {
+            return Err(format!("trothck core: {}", String::from_utf8_lossy(&out.stderr).trim()));
+        }
+        String::from_utf8(out.stdout).map_err(|e| e.to_string())
+    }
+
+    pub fn obligations(&self, tree: &Prog) -> Result<Vec<Ob>, String> {
+        let dir = Scratch::new()?;
+        let (lines, _) = self.lines("vcgen", &[&dir.file("tree", &source::program(tree))?], "")?;
         lines.iter().map(Ob::read).collect()
     }
 
     /// A verdict per obligation, and whether the checker accepts the program as a whole.
-    pub fn check(&self, core: &Prog, certs: &[Option<Cert>]) -> Result<(Vec<Verdict>, bool), String> {
+    pub fn check(&self, tree: &Prog, certs: &[Option<Cert>]) -> Result<(Vec<Verdict>, bool), String> {
         let dir = Scratch::new()?;
-        let core = dir.file("core", &sexpr::program(core))?;
+        let tree = dir.file("tree", &source::program(tree))?;
         let certs = dir.file("certs", &certs_text(certs))?;
-        let (lines, accepted) = self.lines("check", &[&core, &certs], "")?;
+        let (lines, accepted) = self.lines("check", &[&tree, &certs], "")?;
         let verdicts = lines
             .iter()
             .map(|line| match line.node()? {
@@ -153,11 +164,11 @@ impl Checker {
         Ok((verdicts, accepted))
     }
 
-    /// Runs the core program in the Lean semantics, once per argument list.
-    pub fn run(&self, core: &Prog, calls: &[(usize, String)], fuel: u64) -> Result<Vec<Option<Run>>, String> {
+    /// Runs functions in the Lean semantics, once per argument list.
+    pub fn run(&self, tree: &Prog, calls: &[(usize, String)], fuel: u64) -> Result<Vec<Option<Run>>, String> {
         let dir = Scratch::new()?;
         let input: String = calls.iter().map(|(f, args)| format!("(run {f} {fuel} ({args}))\n")).collect();
-        let (lines, _) = self.lines("run", &[&dir.file("core", &sexpr::program(core))?], &input)?;
+        let (lines, _) = self.lines("run", &[&dir.file("tree", &source::program(tree))?], &input)?;
         if lines.len() != calls.len() {
             return Err(format!("trothck run: {} results for {} calls", lines.len(), calls.len()));
         }

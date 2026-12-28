@@ -88,14 +88,14 @@ fn nesting_that_is_allowed() {
         "forall k in 0..1: ".to_string() + &"x > 1 ==> ".repeat(180),
     );
     let c = troth::compile(&src).unwrap_or_else(|d| panic!("{d:?}"));
-    assert_eq!(Checker::find().unwrap().well_typed(&c.core), Ok(true));
+    assert_eq!(Checker::find().unwrap().well_typed(&c.tree), Ok(true));
     // Spec functions multiply the depth.
     let mut src = "spec fn p0(x: i64) -> i64 { x }".to_string();
     for i in 1..200 {
         src += &format!(" spec fn p{i}(x: i64) -> i64 {{ 1 + p{}(x) }}", i - 1);
     }
     let c = troth::compile(&format!("{src} fn f(x: i64) requires {{ p199(x) > 0 }} {{ }}")).unwrap();
-    assert_eq!(Checker::find().unwrap().well_typed(&c.core), Ok(true));
+    assert_eq!(Checker::find().unwrap().well_typed(&c.tree), Ok(true));
     let src = format!("{src} fn f(x: i64) requires {{ {}x{} > 0 }} {{ }}", "p199(".repeat(9), ")".repeat(9));
     assert_eq!(codes(&src), ["spec-too-large"]);
 }
@@ -111,8 +111,8 @@ fn large_programs() {
         format!("{} fn f{n}() {{ }}", numbered(|i| format!("fn f{i}() {{ f{}(); }} ", i + 1))),
         format!("fn f(x: i64) requires {{ {} }} {{ }}", "x > 1, ".repeat(n)),
         format!("fn f({}) {{ }}", numbered(|i| format!("x{i}: i64, "))),
-        format!("fn f() -> u64 {{ [{}].len() }}", "1, ".repeat(20 * n)),
-        format!("fn g() -> i64 {{ 1 }} fn f() -> u64 {{ [{}].len() }}", "g(), ".repeat(20 * n)),
+        format!("fn f() -> u64 {{ [{}].len() }}", "1, ".repeat(1000)),
+        format!("fn g() -> i64 {{ 1 }} fn f() -> u64 {{ [{}].len() }}", "g(), ".repeat(1000)),
         String::new(),
         "// nothing".into(),
         "\u{feff}".replace('\u{feff}', "\n\t\r\n"),
@@ -120,8 +120,9 @@ fn large_programs() {
     for src in accepted {
         assert_eq!(codes(&src), [""; 0], "{:.200}", src);
         // Printing recurses too.
-        troth_core::sexpr::program(&troth::compile(&src).ok().unwrap().core);
+        troth_core::source::program(&troth::compile(&src).ok().unwrap().tree);
     }
+    assert_eq!(codes(&format!("fn f() -> u64 {{ [{}].len() }}", "1, ".repeat(20 * n))), ["list-too-long"]);
     let structs = numbered(|i| format!("struct S{} {{ x: S{i} }} ", i - 1));
     assert_eq!(codes(&format!("{structs} struct S{} {{ x: i64 }}", n - 1)), ["type-too-large"]);
     let doubled = "fn f(a: i64) { let x0 = (a, a); ".to_string()
@@ -191,7 +192,7 @@ fn damaged_programs() {
             let damaged = damaged.join(" ");
             if let Ok(c) = troth::compile(&damaged) {
                 accepted += 1;
-                assert_eq!(lean.well_typed(&c.core), Ok(true), "{damaged}");
+                assert_eq!(lean.well_typed(&c.tree), Ok(true), "{damaged}");
             } else {
                 codes(&damaged);
             }

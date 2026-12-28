@@ -37,7 +37,7 @@ fn expected_results() {
     for (path, src) in [programs("examples"), programs("tests/run")].concat() {
         let path = path.display();
         let c = troth::compile(&src).unwrap_or_else(|d| panic!("{path}: {d:?}"));
-        assert_eq!(lean.well_typed(&c.core), Ok(true), "{path}");
+        assert_eq!(lean.well_typed(&c.tree), Ok(true), "{path}");
         for line in src.lines().filter_map(|l| l.strip_prefix("// run: ")) {
             runs += 1;
             let (call, want) = line.split_once(" => ").expect("a result");
@@ -49,7 +49,7 @@ fn expected_results() {
             assert_eq!(args.len(), params.len(), "{path}: {line}");
 
             let in_core = [(f, core_text(&args))];
-            let core = lean.run(&c.core, &in_core, FUEL).unwrap().remove(0).expect("well-typed");
+            let core = lean.run(&c.tree, &in_core, FUEL).unwrap().remove(0).expect("well-typed");
             let ours = run(&c.program, f, args, FUEL, false);
             let ours = match (ours.outcome, core.outcome) {
                 (Outcome::Done(v), checker::Outcome::Done(text, _)) => {
@@ -99,11 +99,11 @@ fn permutations() {
     let logic = [("[true,false]", "[false,true]", true), ("[true,false]", "[true,true]", false)];
     let lean = Checker::find().unwrap();
     for (c, cases) in [(&c, &ints[..]), (&bools, &logic[..])] {
-        assert_eq!(lean.well_typed(&c.core), Ok(true));
+        assert_eq!(lean.well_typed(&c.tree), Ok(true));
         for (f, function) in c.program.fns.iter().enumerate() {
             for (a, b, want) in cases {
                 let args = [a, b].map(|text| parse_value(text, &function.vars[0].ty).unwrap()).to_vec();
-                let core = lean.run(&c.core, &[(f, core_text(&args))], FUEL).unwrap().remove(0).unwrap();
+                let core = lean.run(&c.tree, &[(f, core_text(&args))], FUEL).unwrap().remove(0).unwrap();
                 let ours = run(&c.program, f, args, FUEL, false);
                 assert_eq!((ours.requires, core.req), (Ok(*want), *want), "{}: {a} {b}", function.name);
             }
@@ -116,10 +116,17 @@ fn core_variables_have_source_names() {
     let src = "struct P { x: i64, on: bool }
         fn f(mut p: P, a: [i64]) -> (i64, P) { let q = (p, 1); p.x = f(p, a).0; (q.1, p) }";
     let c = troth::compile(src).unwrap();
-    let names = |vars: &[(u32, troth_core::Ty)]| {
-        vars.iter().map(|(x, _)| c.names[0][*x as usize].as_str()).collect::<Vec<_>>()
+    let params = ["old(p).x", "old(p).on", "a"];
+    let results = ["result.0", "result.1.x", "result.1.on"];
+    let vars = ["p.x", "p.on", "a", "q.0.x", "q.0.on", "q.1"];
+    assert_eq!(c.names[0], [&params[..], &results, &vars].concat());
+    // The lowering in Lean uses the same order.
+    let core = Checker::find().unwrap().core(&c.tree).unwrap();
+    let program = troth_core::sexpr::parse(&core).unwrap();
+    let core = &program[0].list().unwrap()[1].list().unwrap()[2..5];
+    let numbers = |i: usize| -> Vec<usize> {
+        core[i].list().unwrap()[1..].iter().map(|v| v.list().unwrap()[0].num().unwrap()).collect()
     };
-    assert_eq!(names(&c.core[0].params), ["old(p).x", "old(p).on", "a"]);
-    assert_eq!(names(&c.core[0].rets), ["result.0", "result.1.x", "result.1.on"]);
-    assert_eq!(names(&c.core[0].locals)[..5], ["q.0.x", "q.0.on", "q.1", "p.x", "p.on"]);
+    assert_eq!((numbers(0), numbers(2)), (vec![0, 1, 2], vec![3, 4, 5]));
+    assert_eq!(numbers(1)[..6], [6, 7, 8, 9, 10, 11]);
 }

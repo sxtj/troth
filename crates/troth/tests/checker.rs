@@ -4,7 +4,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use troth::checker::{Checker, certs_text};
-use troth_core::{Cert, Form, sexpr};
+use troth_core::Cert;
+use troth_core::source::{self, Spec};
 use troth_prover::{Outcome, prove};
 
 const GOOD: &str = "fn inc(x: i32) -> i32 requires { x < 10 } ensures { result == x + 1 } { x + 1 }";
@@ -65,12 +66,12 @@ fn a_missing_checker_proves_nothing() {
 }
 
 /// Exit code of `trothck check` on raw text.
-fn check(name: &str, core: &str, certs: &str) -> i32 {
+fn check(name: &str, tree: &str, certs: &str) -> i32 {
     let dir = scratch(name);
-    std::fs::write(dir.join("core"), core).unwrap();
+    std::fs::write(dir.join("tree"), tree).unwrap();
     std::fs::write(dir.join("certs"), certs).unwrap();
     let mut trothck = Command::new(Checker::find().unwrap().path);
-    let out = trothck.arg("check").args([dir.join("core"), dir.join("certs")]).output().unwrap();
+    let out = trothck.arg("check").args([dir.join("tree"), dir.join("certs")]).output().unwrap();
     std::fs::remove_dir_all(dir).unwrap();
     out.status.code().unwrap()
 }
@@ -78,7 +79,7 @@ fn check(name: &str, core: &str, certs: &str) -> i32 {
 #[test]
 fn certificates_belong_to_one_program() {
     let compiled = troth::compile(GOOD).unwrap();
-    let obs = Checker::find().unwrap().obligations(&compiled.core).unwrap();
+    let obs = Checker::find().unwrap().obligations(&compiled.tree).unwrap();
     let certs: Vec<Option<Cert>> = obs
         .iter()
         .map(|ob| match prove(ob, &Default::default()) {
@@ -87,56 +88,70 @@ fn certificates_belong_to_one_program() {
         })
         .collect();
     assert!(certs.len() >= 2);
-    let core = sexpr::program(&compiled.core);
+    let tree = source::program(&compiled.tree);
     let text = certs_text(&certs);
-    assert_eq!(check("same", &core, &text), 0);
+    assert_eq!(check("same", &tree, &text), 0);
 
-    let mut other = compiled.core.clone();
-    other[0].req = Form::Lit(true);
-    assert_eq!(check("weaker-requires", &sexpr::program(&other), &text), 1);
+    let mut other = compiled.tree.clone();
+    other[0].req = Spec::Lit(1);
+    assert_eq!(check("weaker-requires", &source::program(&other), &text), 1);
     let shorter = certs_text(&certs[1..]);
-    assert_eq!(check("too-few", &core, &shorter), 1);
+    assert_eq!(check("too-few", &tree, &shorter), 1);
     let longer = certs_text(&[certs.clone(), certs.clone()].concat());
-    assert_eq!(check("too-many", &core, &longer), 1);
-    assert_eq!(check("none", &core, "(certs)"), 1);
-    assert_eq!(check("garbage", &core, "(certs (lin"), 2);
-    assert_eq!(check("empty", &core, ""), 2);
-    assert_eq!(check("two-lists", &core, &format!("{text}{text}")), 2);
-    assert_eq!(check("two-programs", &format!("{core}{core}"), &text), 2);
-    assert_eq!(check("garbage-after", &format!("{core} x"), &text), 2);
+    assert_eq!(check("too-many", &tree, &longer), 1);
+    assert_eq!(check("none", &tree, "(certs)"), 1);
+    assert_eq!(check("garbage", &tree, "(certs (lin"), 2);
+    assert_eq!(check("empty", &tree, ""), 2);
+    assert_eq!(check("two-lists", &tree, &format!("{text}{text}")), 2);
+    assert_eq!(check("two-programs", &format!("{tree}{tree}"), &text), 2);
+    assert_eq!(check("garbage-after", &format!("{tree} x"), &text), 2);
+}
+
+/// Exit code of `trothck check` on a function `f(a: [0..=9], n: 0..=9) -> [0..=9]`, without certificates. 2 means
+/// that it doesn't type check.
+fn check_fn(name: &str, req: &str, ens: &str, measure: &str, body: &str) -> i32 {
+    let tree = format!(
+        "(program (fn f (params (arr 0 9) (int 0 9)) (locals (int 0 9) (pair (int 0 9) unit)) (ret (arr 0 9))
+            (req {req}) (ens {ens}) (dec 0 {measure}) {body}))"
+    );
+    check(name, &tree, "(certs)")
 }
 
 /// An array that is used as an integer would count as 0, so `eq` on two arrays would always hold.
 #[test]
-fn formulas_with_mixed_sorts_are_rejected() {
-    let types = |name: &str, req: &str, ens: &str, measure: &str| {
-        let core = format!(
-            "(program (fn f (params (0 (arr 0 9)) (1 (int 0 9))) (locals) (rets (2 (arr 0 9)))
-                (req {req}) (ens {ens}) (dec 0 {measure}) (ret 1 ((var 0)))))"
-        );
-        check(name, &core, "(certs)")
-    };
-    // 1: it type checks, but the obligations have no certificates.
-    assert_eq!(types("fine", "(le 0 (len (var 0)))", "(aeq (var 2) (var 0))", "(var 1)"), 1);
-    assert_eq!(
-        types("fine-elem", "(hasty (var 0) (arr 0 5))", "(perm (var 2) (var 0))", "(sel (var 0) 1)"),
-        1
-    );
+fn specifications_with_mixed_types_are_rejected() {
+    let types = |name: &str, req, ens, measure| check_fn(name, req, ens, measure, "(var 0)");
+    assert_eq!(types("fine", "(le 0 (len (var 0)))", "(same result (var 0))", "(var 1)"), 1);
+    assert_eq!(types("fine-elem", "(var 1)", "(perm result (old 0))", "(idx (var 0) 1)"), 1);
     for (i, (req, ens, measure)) in [
-        ("(not (eq (var 0) (var 0)))", "true", "0"),
-        ("true", "(eq (var 2) (var 0))", "0"),
-        ("true", "(aeq (var 2) (var 1))", "0"),
-        ("true", "(perm (var 1) (var 0))", "0"),
-        ("(le (len (var 1)) 0)", "true", "0"),
-        ("(le (sel (var 1) 0) 0)", "true", "0"),
-        ("(le (sel (var 0) (var 0)) 0)", "true", "0"),
-        ("(le (add (var 0) 1) 0)", "true", "0"),
-        ("(all 0 (var 0) true)", "true", "0"),
-        ("(aeq (var 0) (upd (var 0) 0 (var 0)))", "true", "0"),
-        ("(hasty (var 0) (int 0 9))", "true", "0"),
-        ("(hasty (var 1) (arr 0 9))", "true", "0"),
-        ("true", "true", "(var 0)"),
-        ("(le 0 1_0)", "true", "0"),
+        ("(not (eq (var 0) (var 0)))", "1", "0"),
+        ("1", "(eq result (var 0))", "0"),
+        ("1", "(same result (var 1))", "0"),
+        ("(same (pair 1 unit) 1)", "1", "0"),
+        ("(perm (var 1) (var 0))", "1", "0"),
+        ("(le (len (var 1)) 0)", "1", "0"),
+        ("(le (idx (var 1) 0) 0)", "1", "0"),
+        ("(le (idx (var 0) (var 0)) 0)", "1", "0"),
+        ("(le (add (var 0) 1) 0)", "1", "0"),
+        ("(all 0 (var 0) 1)", "1", "0"),
+        ("(var 0)", "1", "0"),
+        ("unit", "1", "0"),
+        ("(not (var 0))", "1", "0"),
+        ("(ite (var 0) 1 1)", "1", "0"),
+        ("(fst (var 0))", "1", "0"),
+        // Names that nothing stands for.
+        ("result", "1", "0"),
+        ("(var 2)", "1", "0"),
+        ("(old 2)", "1", "0"),
+        ("arg", "1", "0"),
+        ("(bound 0)", "1", "0"),
+        ("(all 0 1 (bound 1))", "1", "0"),
+        ("(app (var 1) 1)", "1", "0"),
+        ("(all 0 1 (app (bound 0) 1))", "1", "0"),
+        ("1", "1", "(var 0)"),
+        ("1", "1", "(le 0 1)"),
+        ("1", "1", "(ite (var 1) 1 2)"),
+        ("(le 0 1_0)", "1", "0"),
     ]
     .iter()
     .enumerate()
@@ -145,20 +160,71 @@ fn formulas_with_mixed_sorts_are_rejected() {
     }
 }
 
+/// `troth` doesn't produce these, but the checker must not depend on that.
+#[test]
+fn ill_typed_code_is_rejected() {
+    let code = |name: &str, body: &str| check_fn(name, "1", "1", "0", &format!("(seq {body} (var 0))"));
+    for (i, body) in
+        ["unit", "(var 0)", "(assign (var 2) 5)", "(assign (fst (var 3)) (var 1))"].iter().enumerate()
+    {
+        assert_ne!(code(&format!("code-fine-{i}"), body), 2, "{body}");
+    }
+    for (i, body) in [
+        "(assign (var 0) 5)",
+        // A literal that doesn't fit the variable.
+        "(assign (var 2) 10)",
+        "(assign (var 4) 1)",
+        "(assign (fst (var 2)) 1)",
+        "(assign (pair (var 2) unit) (pair 1 1))",
+        "(store (var 2) (pair 0 1))",
+        "(store (var 0) (pair 0 10))",
+        "(store (var 0) 1)",
+        "(add 0 9 (pair (var 0) 1))",
+        "(add 0 9 1)",
+        "(eq (pair (var 0) (var 0)))",
+        "(len (var 1))",
+        "(idx (pair (var 1) 0))",
+        "(fill 0 9 (pair (var 0) 1))",
+        "(collect 0 9 unit)",
+        "(collect 0 9 (pair (var 0) unit))",
+        "(pick (1) (pair 1 unit))",
+        "(ite unit (var 0) unit unit)",
+        "(ite unit 1 2 unit)",
+        "(ret unit unit)",
+        "(ret (arr 0 9) (var 1))",
+        "(call 1 unit)",
+        "(call 0 (pair (var 0) unit))",
+        "(call 0 (pair (var 1) (pair (var 0) unit)))",
+        "(loop (var 0) 1 unit)",
+        "(loop (call 0 (pair (var 0) (pair 1 unit))) 1 unit)",
+        "(assert (var 0))",
+        "(assert unit)",
+        "(and 1 (var 0))",
+        "(fst 1)",
+        "(var 4)",
+        "(sum 1 2)",
+    ]
+    .iter()
+    .enumerate()
+    {
+        assert_eq!(code(&format!("code-{i}"), body), 2, "{body}");
+    }
+}
+
 /// Samples that are too large to run are left out, rather than counted as if `requires` were false. They also
 /// must not take long: this once took a minute.
 #[test]
 fn oversized_samples_do_not_count() {
     let src = "fn f(n: u16) -> [i64] ensures { forall k in 0..n: result[k] == 7 } { [7; n] }";
-    let core = troth::compile(src).unwrap().core;
-    let samples = troth::sample::sample(&core, &Checker::find().unwrap(), 300, 20_000).unwrap();
+    let tree = troth::compile(src).unwrap().tree;
+    let samples = troth::sample::sample(&tree, &Checker::find().unwrap(), 300, 20_000).unwrap();
     assert!(samples[0].ran > 200 && samples[0].ran < 300, "{samples:?}");
     assert_eq!(samples[0].admitted, samples[0].ran);
     // The ranges of nested quantifiers multiply. This took minutes.
     let nested = "fn f() ensures { forall i in 0..3000: forall j in 0..3000: i + j >= 0 } { }
         fn g() ensures { forall i in 0..90: forall j in 0..90: i + j >= 0 } { }";
-    let core = troth::compile(nested).unwrap().core;
-    let samples = troth::sample::sample(&core, &Checker::find().unwrap(), 300, 20_000).unwrap();
+    let tree = troth::compile(nested).unwrap().tree;
+    let samples = troth::sample::sample(&tree, &Checker::find().unwrap(), 300, 20_000).unwrap();
     assert_eq!([samples[0].ran, samples[1].ran], [0, 300]);
 }
 
@@ -212,7 +278,7 @@ fn evidence_is_never_stale_or_mixed() {
     assert_eq!(files(), 3);
     // Not even a link that leads nowhere is followed.
     std::fs::create_dir(dir.join("links")).unwrap();
-    std::os::unix::fs::symlink(dir.join("new"), dir.join("links/program.core")).unwrap();
+    std::os::unix::fs::symlink(dir.join("new"), dir.join("links/program.tree")).unwrap();
     assert_eq!(troth(&dir, &["prove", "good.troth", "--evidence", "links"]).0, 2);
     assert!(!dir.join("new").exists());
     // If the folder can't be read, old evidence may be in it.

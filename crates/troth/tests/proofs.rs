@@ -5,8 +5,8 @@ use troth::verify::{Report, prove};
 
 fn verify(src: &str) -> (Report, bool) {
     let c = troth::compile(src).unwrap_or_else(|d| panic!("{d:?}\n{src}"));
-    let report = prove(&c.core, &Checker::find().unwrap(), &Default::default()).unwrap();
-    (report, (0..c.core.len()).all(|i| c.is_total(i)))
+    let report = prove(&c.tree, &Checker::find().unwrap(), &Default::default()).unwrap();
+    (report, (0..c.tree.len()).all(|i| c.is_total(i)))
 }
 
 /// Accepts the example, and rejects it after each replacement.
@@ -206,8 +206,8 @@ fn old_is_the_value_on_entry() {
 fn totality() {
     let totals = |src: &str| {
         let c = troth::compile(src).unwrap_or_else(|d| panic!("{d:?}"));
-        assert_eq!(Checker::find().unwrap().well_typed(&c.core), Ok(true));
-        (0..c.core.len()).map(|i| c.is_total(i)).collect::<Vec<_>>()
+        assert_eq!(Checker::find().unwrap().well_typed(&c.tree), Ok(true));
+        (0..c.tree.len()).map(|i| c.is_total(i)).collect::<Vec<_>>()
     };
     let even_odd = "fn even(n: u64) -> bool decreases n { if n == 0 { true } else { odd(n - 1) } }
          fn odd(n: u64) -> bool decreases n { if n == 0 { false } else { even(n - 1) } }

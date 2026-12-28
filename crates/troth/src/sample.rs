@@ -2,7 +2,8 @@
 //! can't be proved, and checks that a contract isn't empty: some input must satisfy `requires`.
 
 use crate::checker::{Checker, Outcome, Run};
-use troth_core::{Int, Prog, Ty};
+use troth_core::source::Prog;
+use troth_core::{Int, Ty};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Samples {
@@ -36,18 +37,18 @@ impl std::fmt::Display for Value {
 }
 
 /// `count` inputs for every function, the same ones each time.
-pub fn sample(core: &Prog, checker: &Checker, count: usize, fuel: u64) -> Result<Vec<Samples>, String> {
+pub fn sample(tree: &Prog, checker: &Checker, count: usize, fuel: u64) -> Result<Vec<Samples>, String> {
     let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
-    let inputs: Vec<(usize, Vec<Value>)> = (0..core.len())
+    let inputs: Vec<(usize, Vec<Value>)> = (0..tree.len())
         .flat_map(|f| std::iter::repeat_n(f, count))
-        .map(|f| (f, rng.args(core[f].params.iter().map(|p| &p.1))))
+        .map(|f| (f, rng.args(tree[f].params.iter().flat_map(|t| t.leaves()))))
         .collect();
     let calls: Vec<(usize, String)> = inputs
         .iter()
         .map(|(f, args)| (*f, args.iter().map(Value::to_string).collect::<Vec<_>>().join(" ")))
         .collect();
-    let mut out = vec![Samples::default(); core.len()];
-    for ((f, args), run) in inputs.into_iter().zip(checker.run(core, &calls, fuel)?) {
+    let mut out = vec![Samples::default(); tree.len()];
+    for ((f, args), run) in inputs.into_iter().zip(checker.run(tree, &calls, fuel)?) {
         let Run { req, outcome } = run.ok_or("a sample input doesn't have the parameters' types")?;
         let s = &mut out[f];
         if outcome == Outcome::Limit {
@@ -79,11 +80,11 @@ impl Rng {
     }
 
     /// Mostly small numbers and limits, and often a number that relates to an earlier argument.
-    fn args<'a>(&mut self, types: impl Iterator<Item = &'a Ty>) -> Vec<Value> {
+    fn args(&mut self, types: impl Iterator<Item = Ty>) -> Vec<Value> {
         let mut seen: Vec<Int> = vec![];
         let mut out = vec![];
         for ty in types {
-            match *ty {
+            match ty {
                 Ty::Int(lo, hi) => {
                     let n = self.int(lo, hi, &seen);
                     seen.push(n);

@@ -61,11 +61,11 @@ fn compare(ours: &interp::Run, lean: &checker::Run, n: &mut Counts) -> Result<()
 fn check_seed(lean: &Checker, seed: u64, n: &mut Counts) {
     let (src, calls) = troth::r#gen::generate(seed);
     let compiled = troth::compile(&src).unwrap_or_else(|d| panic!("seed {seed}: {d:?}\n{src}"));
-    assert_eq!(lean.well_typed(&compiled.core), Ok(true), "seed {seed}\n{src}");
+    assert_eq!(lean.well_typed(&compiled.tree), Ok(true), "seed {seed}\n{src}");
     let index = |name: &str| compiled.program.fns.iter().position(|f| f.name == name).unwrap();
     let calls: Vec<(usize, Vec<Value>)> = calls.into_iter().map(|(f, args)| (index(&f), args)).collect();
     let texts: Vec<_> = calls.iter().map(|(f, args)| (*f, core_text(args))).collect();
-    let runs = lean.run(&compiled.core, &texts, FUEL).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
+    let runs = lean.run(&compiled.tree, &texts, FUEL).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
     for ((f, args), run) in calls.into_iter().zip(runs) {
         let run = run.expect("the arguments have the right types");
         let ours = interp::run(&compiled.program, f, args.clone(), FUEL, false);

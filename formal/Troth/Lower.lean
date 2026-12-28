@@ -126,12 +126,16 @@ def Cases.bind (k : LVal → Option Cases) : Cases → Option Cases
 
 def LVal.form : LVal → Option Form
   | .bool p => some p
+  | .int (.lit n) => some (.lit (n != 0))
   | .int t => some (.not (.cmp .eq t (.lit 0)))
   | _ => none
 
-def Cases.form : Cases → Option Form
-  | .one v => v.form
-  | .ite p a b => return .and (.imp p (← a.form)) (.imp (.not p) (← b.form))
+/-- One implication for each case. `gs` are the conditions around it, the innermost first. -/
+def Cases.under (gs : List Form) : Cases → Option Form
+  | .one v => v.form.map fun p => gs.foldl (fun q g => .imp g q) p
+  | .ite p a b => return .and (← a.under (p :: gs)) (← b.under (.not p :: gs))
+
+def Cases.form (c : Cases) : Option Form := c.under []
 
 def LVal.shift (k : Nat) : LVal → LVal
   | .unit => .unit
@@ -244,7 +248,8 @@ def Ctx.slots (C : Ctx) (x : Nat) (t : Ty) : List Var := List.range' (C.base + w
 
 def Exp.ty (C : Ctx) : Exp → Option Ty
   | .unit | .assign _ _ | .store _ _ | .loop _ _ _ _ | .assert _ | .prove _ => some .unit
-  | .lit n => some (.int n n)
+  -- With 0, because a new variable of this type starts as 0.
+  | .lit n => some (.int (min n 0) (max n 0))
   | .var x => C.Γ[x]?
   | .pair a b => return .pair (← a.ty C) (← b.ty C)
   | .fst a => match a.ty C with | some (.pair s _) => some s | _ => none
@@ -388,6 +393,12 @@ def Place.slots (C : Ctx) : Place → Option (List Var × Ty)
     let (ys, b) ← q.slots C
     some (xs ++ ys, .pair a b)
 
+/-- The source position of the value, if `l` is the one of the code around it. -/
+def Exp.label (l : Nat) : Exp → Nat
+  | .at l a => a.label l
+  | .seq _ b => b.label l
+  | _ => l
+
 abbrev Low := Ty → List Var → Temps → Option (Stmt × Temps)
 
 /-- Puts the value in new variables. -/
@@ -418,7 +429,7 @@ def condition (C : Ctx) (a : Exp) (low : Low) (m : Temps) : Option (Stmt × BExp
 
 /-- Code that puts the value of an expression in `xs`, as a value of type `t`. The label is `l`. -/
 def Exp.lower (C : Ctx) (e : Exp) (l : Nat) (t : Ty) (xs : List Var) (m : Temps) : Option (Stmt × Temps) :=
-  match (do if (← e.ty C).like t then (← e.code C).assign l xs else none) with
+  match (do if (← e.ty C).like t then (← e.code C).assign (e.label l) xs else none) with
   | some s => some (s, m)
   | none =>
     match e with
@@ -448,20 +459,20 @@ def Exp.lower (C : Ctx) (e : Exp) (l : Nat) (t : Ty) (xs : List Var) (m : Temps)
       | .int _ _, [x] => do
         let (s, c, m) ← condition C a (a.lower C l) m
         let (r, d, m) ← condition C b (b.lower C l) m
-        some (s.then (.ite l c (r.then (.assignB l x d)) (.assignB l x (.lit false))), m)
+        some (s.then (.ite (a.label l) c (r.then (.assignB (b.label l) x d)) (.assignB l x (.lit false))), m)
       | _, _ => none
     | .or a b =>
       match t, xs with
       | .int _ _, [x] => do
         let (s, c, m) ← condition C a (a.lower C l) m
         let (r, d, m) ← condition C b (b.lower C l) m
-        some (s.then (.ite l c (.assignB l x (.lit true)) (r.then (.assignB l x d))), m)
+        some (s.then (.ite (a.label l) c (.assignB l x (.lit true)) (r.then (.assignB (b.label l) x d))), m)
       | _, _ => none
     | .ite _ c a b => do
-      let (s, c, m) ← condition C c (c.lower C l) m
+      let (s, test, m) ← condition C c (c.lower C l) m
       let (r, m) ← a.lower C l t xs m
       let (r', m) ← b.lower C l t xs m
-      some (s.then (.ite l c r r'), m)
+      some (s.then (.ite (c.label l) test r r'), m)
     | .seq a b => do
       let (s, _, _, m) ← atoms C a (a.lower C l) m
       let (r, m) ← b.lower C l t xs m
@@ -533,7 +544,7 @@ def Fn.lower (P : Prog) (f : Fn) : Option Troth.Fn := do
       req := ← f.req.form f.scope
       ens := ← f.ens.form { f.scope with result := some (.ofVars n f.ret) }
       dec := ← optional (fun (r, d) => (d.term f.scope).map (r, ·)) f.dec
-      body := copy.then (s.then (.ret 0 es)) }
+      body := copy.then (s.then (.ret (f.body.label 0) es)) }
   else none
 
 def Prog.lower (P : Prog) : Option Troth.Prog := P.mapM (Fn.lower P)

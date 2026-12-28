@@ -1,8 +1,10 @@
-//! Troth Core: the abstract syntax shared with the Lean checker, and its S-expression form.
+//! What is exchanged with the Lean checker: source trees, obligations and certificates.
 //!
-//! `formal/Troth/Syntax.lean` is normative. `docs/specification/CORE.md` defines the text format.
+//! The logic is that of Troth Core. `formal/Troth/Syntax.lean` is normative, and
+//! `docs/specification/CORE.md` defines the text format.
 
 pub mod sexpr;
+pub mod source;
 
 pub type Var = u32;
 /// Every literal in a program fits in `i128`; the Lean side is unbounded.
@@ -32,26 +34,6 @@ pub enum Cmp {
     Eq,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum AExp {
-    Lit(Int),
-    Var(Var),
-    Bin(Op, Int, Int, Box<AExp>, Box<AExp>),
-    Cast(Int, Int, Box<AExp>),
-    Len(Box<AExp>),
-    Idx(Box<AExp>, Box<AExp>),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum BExp {
-    Lit(bool),
-    Var(Var),
-    Cmp(Cmp, AExp, AExp),
-    Not(Box<BExp>),
-    And(Box<BExp>, Box<BExp>),
-    Or(Box<BExp>, Box<BExp>),
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Term {
     Lit(Int),
@@ -79,39 +61,6 @@ pub enum Form {
 }
 
 pub type Label = u32;
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Stmt {
-    Skip,
-    Assign(Label, Var, AExp),
-    AssignB(Label, Var, BExp),
-    Store(Label, Var, AExp, AExp),
-    /// The variable becomes a new array: element, then length.
-    Fill(Label, Var, AExp, AExp),
-    Seq(Box<Stmt>, Box<Stmt>),
-    Ite(Label, BExp, Box<Stmt>, Box<Stmt>),
-    /// Condition, invariant, measure, body.
-    While(Label, BExp, Form, Option<Term>, Box<Stmt>),
-    Assert(Label, BExp),
-    Prove(Label, Form),
-    Call(Label, Vec<Var>, u32, Vec<AExp>),
-    Ret(Label, Vec<AExp>),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Fn {
-    pub name: String,
-    pub params: Vec<(Var, Ty)>,
-    pub locals: Vec<(Var, Ty)>,
-    pub rets: Vec<(Var, Ty)>,
-    pub req: Form,
-    pub ens: Form,
-    /// Rank and measure, if the function claims to return.
-    pub dec: Option<(u32, Term)>,
-    pub body: Stmt,
-}
-
-pub type Prog = Vec<Fn>;
 
 /// One proof obligation, as printed by `trothck vcgen`: `hyps` entail `goal`.
 #[derive(Clone, Debug, PartialEq, Eq)]

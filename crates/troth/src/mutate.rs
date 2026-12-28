@@ -7,7 +7,8 @@ use crate::Compiled;
 use crate::checker::{Checker, Outcome};
 use crate::sample::{Value, sample};
 use crate::verify::{self, Status};
-use troth_core::{AExp, BExp, Cmp, Fn, Form, Label, Op, Prog, Stmt, Ty};
+use troth_core::source::{Exp, Fn, Prim, Prog, Ty};
+use troth_core::{Cmp, Label, Op};
 use troth_prover::Limits;
 
 pub enum Fate {
@@ -31,32 +32,35 @@ const LIMITS: Limits = Limits { steps: 1_000_000 };
 
 /// Mutants of every function that has `ensures`, is proved, and has a `requires` that something may satisfy.
 pub fn mutate(compiled: &Compiled, checker: &Checker) -> Result<Vec<Mutant>, String> {
-    let core = &compiled.core;
-    let status = verify::prove(core, checker, &Limits::default())?.status;
+    let tree = &compiled.tree;
+    let status = verify::prove(tree, checker, &Limits::default())?.status;
+    let vacuous = verify::vacuous(tree, checker, &Limits::default())?;
     let mut all: Vec<(usize, Label, String, Fn)> = vec![];
-    let vacuous = verify::vacuous(core, &Limits::default());
-    let worth = |i: usize, f: &Fn| f.ens != Form::Lit(true) && status[i] == Status::Proved && !vacuous[i];
-    for (i, f) in core.iter().enumerate().filter(|(i, f)| worth(*i, f)) {
-        for (label, change, body) in stmt(&f.body).into_iter().chain(zero(f)) {
+    for (i, f) in tree.iter().enumerate() {
+        if compiled.program.fns[i].ensures.is_empty() || status[i] != Status::Proved || vacuous[i] {
+            continue;
+        }
+        let zeros = zero(&f.ret).map(|e| (first_label(&f.body), "return zeros at once".into(), e));
+        for (label, change, body) in changes(&f.body, 0).into_iter().chain(zeros) {
             all.push((i, label, change, Fn { name: format!("{}-{}", f.name, all.len()), body, ..f.clone() }));
         }
     }
-    let bad = checker.ill_typed(&with_mutants(core, &all))?;
-    let mut n = core.len();
+    let bad = checker.ill_typed(&with_mutants(tree, &all))?;
+    let mut n = tree.len();
     all.retain(|_| {
         n += 1;
         !bad.contains(&(n - 1))
     });
-    let runs = sample(&with_mutants(core, &all), checker, SAMPLES, FUEL)?;
+    let runs = sample(&with_mutants(tree, &all), checker, SAMPLES, FUEL)?;
     let mut fates: Vec<Option<Fate>> = runs
         .into_iter()
-        .skip(core.len())
+        .skip(tree.len())
         .map(|s| s.counterexample.map(|(args, outcome)| Fate::Killed(args, outcome)))
         .collect();
     let open: Vec<_> =
         all.iter().zip(&fates).filter(|(_, fate)| fate.is_none()).map(|(m, _)| m.clone()).collect();
-    let report = verify::prove(&with_mutants(core, &open), checker, &LIMITS)?;
-    let mut status = report.status[core.len()..].iter();
+    let report = verify::prove(&with_mutants(tree, &open), checker, &LIMITS)?;
+    let mut status = report.status[tree.len()..].iter();
     for fate in fates.iter_mut().filter(|fate| fate.is_none()) {
         *fate = Some(if status.next() == Some(&Status::Proved) { Fate::Survived } else { Fate::Unknown });
     }
@@ -67,113 +71,57 @@ pub fn mutate(compiled: &Compiled, checker: &Checker) -> Result<Vec<Mutant>, Str
 }
 
 /// The program with its mutants after it, where a recursive mutant calls itself.
-fn with_mutants(core: &Prog, mutants: &[(usize, Label, String, Fn)]) -> Prog {
-    let mut out = core.clone();
+fn with_mutants(tree: &Prog, mutants: &[(usize, Label, String, Fn)]) -> Prog {
+    let mut out = tree.clone();
     for (old, _, _, f) in mutants {
-        let new = out.len() as u32;
+        let new = out.len();
         let mut f = f.clone();
-        verify::renumber(&mut f.body, &|g| if g == *old as u32 { new } else { g });
+        f.body.renumber(&|g| if g == *old { new } else { g });
         out.push(f);
     }
     out
 }
 
-type Changes<T> = Vec<(String, T)>;
-
-/// A body that returns zeros at once.
-fn zero(f: &Fn) -> Option<(Label, String, Stmt)> {
-    let ints = f.rets.iter().all(|(_, t)| matches!(t, Ty::Int(..))) && !f.rets.is_empty();
-    ints.then(|| {
-        (first_label(&f.body), "return zeros at once".into(), Stmt::Ret(0, vec![AExp::Lit(0); f.rets.len()]))
-    })
-}
-
-fn first_label(s: &Stmt) -> Label {
-    match s {
-        Stmt::Skip => 0,
-        Stmt::Seq(a, b) => {
-            if **a == Stmt::Skip {
-                first_label(b)
-            } else {
-                first_label(a)
-            }
+/// A value made of zeros, if there is one with something in it.
+fn zero(t: &Ty) -> Option<Exp> {
+    fn value(t: &Ty) -> Option<Exp> {
+        match t {
+            Ty::Unit => Some(Exp::Unit),
+            Ty::Int(..) => Some(Exp::Lit(0)),
+            Ty::Arr(..) => None,
+            Ty::Pair(a, b) => Some(Exp::Pair(value(a)?.into(), value(b)?.into())),
         }
-        Stmt::Assign(l, ..)
-        | Stmt::AssignB(l, ..)
-        | Stmt::Store(l, ..)
-        | Stmt::Fill(l, ..)
-        | Stmt::Ite(l, ..)
-        | Stmt::While(l, ..) => *l,
-        Stmt::Assert(l, _) | Stmt::Prove(l, _) | Stmt::Call(l, ..) | Stmt::Ret(l, _) => *l,
     }
+    value(t).filter(|_| !t.leaves().is_empty())
 }
 
-/// Every statement that differs from `s` by one change. Assertions and annotations stay as they are.
-fn stmt(s: &Stmt) -> Vec<(Label, String, Stmt)> {
-    let at = |l: Label, changes: Changes<Stmt>| {
-        changes.into_iter().map(move |(d, s)| (l, d, s)).collect::<Vec<_>>()
-    };
-    let inside = |s: &Stmt, wrap: &dyn std::ops::Fn(Box<Stmt>) -> Stmt| {
-        stmt(s).into_iter().map(|(l, d, s)| (l, d, wrap(Box::new(s)))).collect::<Vec<_>>()
-    };
-    let gone = |l: Label, what: &str| vec![(l, format!("remove this {what}"), Stmt::Skip)];
-    match s {
-        Stmt::Skip | Stmt::Assert(..) | Stmt::Prove(..) => vec![],
-        Stmt::Assign(l, x, e) => {
-            [gone(*l, "assignment"), at(*l, map(aexp(e), |e| Stmt::Assign(*l, *x, e)))].concat()
-        }
-        Stmt::AssignB(l, x, b) => at(*l, map(bexp(b), |b| Stmt::AssignB(*l, *x, b))),
-        Stmt::Store(l, a, i, e) => [
-            gone(*l, "store"),
-            at(*l, map(aexp(i), |i| Stmt::Store(*l, *a, i, e.clone()))),
-            at(*l, map(aexp(e), |e| Stmt::Store(*l, *a, i.clone(), e))),
-        ]
-        .concat(),
-        Stmt::Fill(l, a, e, n) => [
-            at(*l, map(aexp(e), |e| Stmt::Fill(*l, *a, e, n.clone()))),
-            at(*l, map(aexp(n), |n| Stmt::Fill(*l, *a, e.clone(), n))),
-        ]
-        .concat(),
-        Stmt::Seq(a, b) => {
-            [inside(a, &|a| Stmt::Seq(a, b.clone())), inside(b, &|b| Stmt::Seq(a.clone(), b))].concat()
-        }
-        Stmt::Ite(l, b, s, t) => [
-            at(*l, map(bexp(b), |b| Stmt::Ite(*l, b, s.clone(), t.clone()))),
-            inside(s, &|s| Stmt::Ite(*l, b.clone(), s, t.clone())),
-            inside(t, &|t| Stmt::Ite(*l, b.clone(), s.clone(), t)),
-        ]
-        .concat(),
-        Stmt::While(l, b, inv, dec, s) => [
-            at(*l, map(bexp(b), |b| Stmt::While(*l, b, inv.clone(), dec.clone(), s.clone()))),
-            inside(s, &|s| Stmt::While(*l, b.clone(), inv.clone(), dec.clone(), s)),
-        ]
-        .concat(),
-        Stmt::Call(l, xs, f, args) => at(*l, map(one_of(args), |args| Stmt::Call(*l, xs.clone(), *f, args))),
-        Stmt::Ret(l, es) => at(*l, map(one_of(es), |es| Stmt::Ret(*l, es))),
+/// Every expression that differs from `e` by one change, with the position of the change. `label` is the position of
+/// the code around `e`. Assertions and annotations stay as they are.
+fn changes(e: &Exp, label: Label) -> Vec<(Label, String, Exp)> {
+    if let Exp::Assert(_) = e {
+        return vec![];
     }
+    let label = if let Exp::At(l, _) = e { *l } else { label };
+    let mut out: Vec<_> = here(e).into_iter().map(|(change, e)| (label, change, e)).collect();
+    for (i, part) in e.parts().into_iter().enumerate() {
+        for (label, change, new) in changes(part, label) {
+            let mut e = e.clone();
+            *e.parts_mut()[i] = new;
+            out.push((label, change, e));
+        }
+    }
+    out
 }
 
-fn map<A, B>(changes: Changes<A>, f: impl std::ops::Fn(A) -> B) -> Changes<B> {
-    changes.into_iter().map(|(d, a)| (d, f(a))).collect()
-}
-
-fn one_of(es: &[AExp]) -> Changes<Vec<AExp>> {
-    let change = |i: usize| {
-        map(aexp(&es[i]), move |e| {
-            let mut es = es.to_vec();
-            es[i] = e;
-            es
-        })
-    };
-    (0..es.len()).flat_map(change).collect()
-}
-
-fn aexp(e: &AExp) -> Changes<AExp> {
-    let sub = |e: &AExp, wrap: &dyn std::ops::Fn(Box<AExp>) -> AExp| map(aexp(e), |e| wrap(Box::new(e)));
+/// Changes of `e` itself, not of its parts.
+fn here(e: &Exp) -> Vec<(String, Exp)> {
+    let negated = |c: &Exp| Exp::Prim(Prim::Not, c.clone().into());
+    let negate = "negate this condition".to_string();
     match e {
-        AExp::Var(_) => vec![],
-        AExp::Lit(n) => [n - 1, n + 1].map(|m| (format!("{n} becomes {m}"), AExp::Lit(m))).into(),
-        AExp::Bin(op, lo, hi, a, b) => {
+        Exp::Lit(n) => [n - 1, n + 1].map(|m| (format!("{n} becomes {m}"), Exp::Lit(m))).into(),
+        Exp::Assign(..) => vec![("remove this assignment".into(), Exp::Unit)],
+        Exp::Store(..) => vec![("remove this store".into(), Exp::Unit)],
+        Exp::Prim(Prim::Bin(op, lo, hi), a) => {
             let (name, other, new) = match op {
                 Op::Add => ("+", Op::Sub, "-"),
                 Op::Sub => ("-", Op::Add, "+"),
@@ -181,51 +129,59 @@ fn aexp(e: &AExp) -> Changes<AExp> {
                 Op::Div => ("/", Op::Mod, "%"),
                 Op::Mod => ("%", Op::Div, "/"),
             };
-            let swapped = AExp::Bin(other, *lo, *hi, a.clone(), b.clone());
-            let mut out = vec![
-                (format!("`{name}` becomes `{new}`"), swapped),
-                (format!("drop the right side of `{name}`"), (**a).clone()),
-            ];
-            out.extend(sub(a, &|a| AExp::Bin(*op, *lo, *hi, a, b.clone())));
-            out.extend(sub(b, &|b| AExp::Bin(*op, *lo, *hi, a.clone(), b)));
+            let swapped = Exp::Prim(Prim::Bin(other, *lo, *hi), a.clone());
+            let mut out = vec![(format!("`{name}` becomes `{new}`"), swapped)];
+            if let Exp::Pair(left, _) = &**a {
+                out.push((format!("drop the right side of `{name}`"), (**left).clone()));
+            }
             out
         }
-        AExp::Cast(lo, hi, e) => sub(e, &|e| AExp::Cast(*lo, *hi, e)),
-        AExp::Len(a) => sub(a, &AExp::Len),
-        AExp::Idx(a, i) => sub(i, &|i| AExp::Idx(a.clone(), i)),
+        Exp::Prim(Prim::Cmp(c), a) => {
+            let (name, other, new) = match c {
+                Cmp::Le => ("<=", Cmp::Lt, "<"),
+                Cmp::Lt => ("<", Cmp::Le, "<="),
+                Cmp::Eq => ("==", Cmp::Le, "<="),
+            };
+            let swapped = Exp::Prim(Prim::Cmp(other), a.clone());
+            vec![(negate, negated(e)), (format!("`{name}` becomes `{new}`"), swapped)]
+        }
+        Exp::And(a, b) | Exp::Or(a, b) => {
+            let (a, b) = (a.clone(), b.clone());
+            let swapped = if let Exp::And(..) = e {
+                Exp::Or(a.clone(), b.clone())
+            } else {
+                Exp::And(a.clone(), b.clone())
+            };
+            vec![
+                (negate, negated(e)),
+                ("swap `&&` and `||`".into(), swapped),
+                ("drop the right side of the condition".into(), *a),
+                ("drop the left side of the condition".into(), *b),
+            ]
+        }
+        // Other conditions are negated above.
+        Exp::Ite(t, c, a, b) if is_value(c) => {
+            vec![(negate, Exp::Ite(t.clone(), negated(c).into(), a.clone(), b.clone()))]
+        }
+        Exp::Loop(c, inv, dec, body) if is_value(c) => {
+            vec![(negate, Exp::Loop(negated(c).into(), inv.clone(), dec.clone(), body.clone()))]
+        }
+        _ => vec![],
     }
 }
 
-fn bexp(b: &BExp) -> Changes<BExp> {
-    let mut out = vec![("negate this condition".into(), BExp::Not(Box::new(b.clone())))];
-    let both = |a: &BExp,
-                b: &BExp,
-                join: fn(Box<BExp>, Box<BExp>) -> BExp,
-                other: fn(Box<BExp>, Box<BExp>) -> BExp| {
-        let (l, r) = (Box::new(a.clone()), Box::new(b.clone()));
-        let mut out: Changes<BExp> = vec![
-            ("swap `&&` and `||`".into(), other(l.clone(), r.clone())),
-            ("drop the right side of the condition".into(), a.clone()),
-            ("drop the left side of the condition".into(), b.clone()),
-        ];
-        out.extend(map(bexp(a), |a| join(Box::new(a), r.clone())));
-        out.extend(map(bexp(b), |b| join(l.clone(), Box::new(b))));
-        out
-    };
-    match b {
-        BExp::Lit(_) | BExp::Var(_) => {}
-        BExp::Cmp(c, x, y) => {
-            match c {
-                Cmp::Le => out.push(("`<=` becomes `<`".into(), BExp::Cmp(Cmp::Lt, x.clone(), y.clone()))),
-                Cmp::Lt => out.push(("`<` becomes `<=`".into(), BExp::Cmp(Cmp::Le, x.clone(), y.clone()))),
-                Cmp::Eq => out.push(("`==` becomes `<=`".into(), BExp::Cmp(Cmp::Le, x.clone(), y.clone()))),
-            }
-            out.extend(map(aexp(x), |x| BExp::Cmp(*c, x, y.clone())));
-            out.extend(map(aexp(y), |y| BExp::Cmp(*c, x.clone(), y)));
-        }
-        BExp::Not(b) => out = map(bexp(b), |b| BExp::Not(Box::new(b))),
-        BExp::And(a, b) => out.extend(both(a, b, BExp::And, BExp::Or)),
-        BExp::Or(a, b) => out.extend(both(a, b, BExp::Or, BExp::And)),
+/// Whether a condition is just a variable, a call and the like.
+fn is_value(c: &Exp) -> bool {
+    match c {
+        Exp::At(_, c) => is_value(c),
+        _ => !matches!(c, Exp::Prim(Prim::Cmp(_) | Prim::Not, _) | Exp::And(..) | Exp::Or(..) | Exp::Lit(_)),
     }
-    out
+}
+
+fn first_label(e: &Exp) -> Label {
+    match e {
+        Exp::Seq(a, _) => first_label(a),
+        Exp::At(l, a) if !matches!(**a, Exp::Seq(..)) => *l,
+        _ => e.parts().first().map_or(0, |a| first_label(a)),
+    }
 }

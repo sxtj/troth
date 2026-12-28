@@ -3,7 +3,7 @@
 
 use std::time::Instant;
 use troth::checker::{Checker, certs_text};
-use troth_core::sexpr;
+use troth_core::source;
 use troth_prover::{Outcome, prove};
 
 const ROUNDS: usize = 20;
@@ -39,10 +39,10 @@ fn row(name: &str, src: &str, checker: &Checker) {
             step += 1;
             last = Instant::now();
         };
-        let core = troth::compile(src).unwrap_or_else(|d| panic!("{name}: {d:?}")).core;
-        std::hint::black_box(sexpr::program(&core));
+        let tree = troth::compile(src).unwrap_or_else(|d| panic!("{name}: {d:?}")).tree;
+        std::hint::black_box(source::program(&tree));
         lap();
-        let obs = checker.obligations(&core).unwrap();
+        let obs = checker.obligations(&tree).unwrap();
         lap();
         let certs: Vec<_> = obs
             .iter()
@@ -52,7 +52,7 @@ fn row(name: &str, src: &str, checker: &Checker) {
             })
             .collect();
         lap();
-        assert!(checker.check(&core, &certs).unwrap().1);
+        assert!(checker.check(&tree, &certs).unwrap().1);
         lap();
         (obligations, bytes) = (obs.len(), certs_text(&certs).len());
     }

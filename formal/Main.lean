@@ -3,9 +3,9 @@ import Troth
 /-!
 # `trothck`
 
-The command line around `Prog.check`. The format is described in `docs/specification/CORE.md`.
-Reading the core text is trusted: a program that is read wrongly is a different program. Reading
-certificates is not, because `Cert.check` judges whatever was read.
+The command line around `Src.Prog.check`. The formats are described in `docs/specification/SOURCE.md` and
+`docs/specification/CORE.md`. Reading a source tree is trusted: a program that is read wrongly is a different
+program. Reading certificates is not, because `Cert.check` judges whatever was read.
 -/
 
 open Troth
@@ -84,31 +84,6 @@ def cmp? : String → Option Cmp
   | "eq" => some .eq
   | _ => none
 
-partial def readAExp : Sexpr → Read AExp
-  | .list [.atom "var", x] => return .var (← nat x)
-  | .list [.atom "cast", lo, hi, a] => return .cast (← int lo) (← int hi) (← readAExp a)
-  | .list [.atom "len", a] => return .len (← readAExp a)
-  | .list [.atom "idx", a, i] => return .idx (← readAExp a) (← readAExp i)
-  | .list [.atom o, lo, hi, a, b] =>
-    match op? o with
-    | some op => return .bin op (← int lo) (← int hi) (← readAExp a) (← readAExp b)
-    | none => bad "expression" (.atom o)
-  | .atom a => return .lit (← int (.atom a))
-  | s => bad "expression" s
-
-partial def readBExp : Sexpr → Read BExp
-  | .atom "true" => return .lit true
-  | .atom "false" => return .lit false
-  | .list [.atom "var", x] => return .var (← nat x)
-  | .list [.atom "not", a] => return .not (← readBExp a)
-  | .list [.atom "and", a, b] => return .and (← readBExp a) (← readBExp b)
-  | .list [.atom "or", a, b] => return .or (← readBExp a) (← readBExp b)
-  | .list [.atom c, a, b] =>
-    match cmp? c with
-    | some c => return .cmp c (← readAExp a) (← readAExp b)
-    | none => bad "condition" (.atom c)
-  | s => bad "condition" s
-
 partial def readTerm : Sexpr → Read Term
   | .list [.atom "var", x] => return .var (← nat x)
   | .list [.atom "bvar", i] => return .bvar (← nat i)
@@ -139,52 +114,110 @@ partial def readForm : Sexpr → Read Form
     | none => bad "formula" (.atom c)
   | s => bad "formula" s
 
-partial def readStmt : Sexpr → Read Stmt
-  | .list [.atom "skip"] => return .skip
-  | .list [.atom "assign", l, x, e] => return .assign (← nat l) (← nat x) (← readAExp e)
-  | .list [.atom "assignb", l, x, b] => return .assignB (← nat l) (← nat x) (← readBExp b)
-  | .list [.atom "store", l, a, i, e] =>
-    return .store (← nat l) (← nat a) (← readAExp i) (← readAExp e)
-  | .list [.atom "fill", l, a, e, n] =>
-    return .fill (← nat l) (← nat a) (← readAExp e) (← readAExp n)
-  | .list [.atom "seq", s, t] => return .seq (← readStmt s) (← readStmt t)
-  | .list [.atom "ite", l, b, s, t] =>
-    return .ite (← nat l) (← readBExp b) (← readStmt s) (← readStmt t)
-  | .list [.atom "while", l, b, inv, s] =>
-    return .while (← nat l) (← readBExp b) (← readForm inv) none (← readStmt s)
-  | .list [.atom "while", l, b, inv, .list [.atom "dec", t], s] =>
-    return .while (← nat l) (← readBExp b) (← readForm inv) (some (← readTerm t)) (← readStmt s)
-  | .list [.atom "assert", l, b] => return .assert (← nat l) (← readBExp b)
-  | .list [.atom "prove", l, p] => return .prove (← nat l) (← readForm p)
-  | .list [.atom "call", l, xs, f, args] =>
-    return .call (← nat l) (← (← list xs).mapM nat) (← nat f) (← (← list args).mapM readAExp)
-  | .list [.atom "ret", l, es] => return .ret (← nat l) (← (← list es).mapM readAExp)
-  | s => bad "statement" s
+/-! ## Source trees
 
-def readVars (kind : String) : Sexpr → Read (List (Var × Ty))
-  | .list (.atom k :: ds) => do
-    unless k == kind do bad kind (.atom k)
-    ds.mapM fun
-      | .list [x, t] => return (← nat x, ← readTy t)
-      | s => bad "declaration" s
-  | s => bad kind s
+Every constructor in `Troth/Source.lean` has one form here.
+-/
 
-def readFn : Sexpr → Read Fn
-  | .list (.atom "fn" :: .atom name :: ps :: ls :: rs :: .list [.atom "req", p] ::
-      .list [.atom "ens", q] :: rest) => do
+partial def readSrcTy : Sexpr → Read Src.Ty
+  | .atom "unit" => return .unit
+  | .list [.atom "int", lo, hi] => return .int (← int lo) (← int hi)
+  | .list [.atom "arr", lo, hi] => return .arr (← int lo) (← int hi)
+  | .list [.atom "pair", a, b] => return .pair (← readSrcTy a) (← readSrcTy b)
+  | s => bad "type" s
+
+partial def readSpec : Sexpr → Read Src.Spec
+  | .atom "unit" => return .unit
+  | .atom "result" => return .result
+  | .atom "arg" => return .arg
+  | .list [.atom "var", x] => return .var (← nat x)
+  | .list [.atom "old", x] => return .old (← nat x)
+  | .list [.atom "bound", i] => return .bound (← nat i)
+  | .list [.atom "pair", a, b] => return .pair (← readSpec a) (← readSpec b)
+  | .list [.atom "fst", a] => return .fst (← readSpec a)
+  | .list [.atom "snd", a] => return .snd (← readSpec a)
+  | .list [.atom "len", a] => return .len (← readSpec a)
+  | .list [.atom "idx", a, i] => return .idx (← readSpec a) (← readSpec i)
+  | .list [.atom "same", a, b] => return .same (← readSpec a) (← readSpec b)
+  | .list [.atom "perm", a, b] => return .perm (← readSpec a) (← readSpec b)
+  | .list [.atom "not", p] => return .not (← readSpec p)
+  | .list [.atom "and", p, q] => return .and (← readSpec p) (← readSpec q)
+  | .list [.atom "or", p, q] => return .or (← readSpec p) (← readSpec q)
+  | .list [.atom "imp", p, q] => return .imp (← readSpec p) (← readSpec q)
+  | .list [.atom "ite", c, a, b] => return .ite (← readSpec c) (← readSpec a) (← readSpec b)
+  | .list [.atom "all", lo, hi, p] => return .all (← readSpec lo) (← readSpec hi) (← readSpec p)
+  | .list [.atom "app", f, a] => return .app (← readSpec f) (← readSpec a)
+  | .list [.atom o, a, b] =>
+    match op? o, cmp? o with
+    | some op, _ => return .bin op (← readSpec a) (← readSpec b)
+    | _, some c => return .cmp c (← readSpec a) (← readSpec b)
+    | _, _ => bad "specification" (.atom o)
+  | .atom a => return .lit (← int (.atom a))
+  | s => bad "specification" s
+
+partial def readPlace : Sexpr → Read Src.Place
+  | .atom "unit" => return .unit
+  | .list [.atom "var", x] => return .var (← nat x)
+  | .list [.atom "fst", p] => return .fst (← readPlace p)
+  | .list [.atom "snd", p] => return .snd (← readPlace p)
+  | .list [.atom "pair", p, q] => return .pair (← readPlace p) (← readPlace q)
+  | s => bad "place" s
+
+partial def readExp : Sexpr → Read Src.Exp
+  | .atom "unit" => return .unit
+  | .list [.atom "var", x] => return .var (← nat x)
+  | .list [.atom "pair", a, b] => return .pair (← readExp a) (← readExp b)
+  | .list [.atom "fst", a] => return .fst (← readExp a)
+  | .list [.atom "snd", a] => return .snd (← readExp a)
+  | .list [.atom "cast", lo, hi, a] => return .prim (.cast (← int lo) (← int hi)) (← readExp a)
+  | .list [.atom "not", a] => return .prim .not (← readExp a)
+  | .list [.atom "len", a] => return .prim .len (← readExp a)
+  | .list [.atom "idx", a] => return .prim .idx (← readExp a)
+  | .list [.atom "fill", lo, hi, a] => return .prim (.fill (← int lo) (← int hi)) (← readExp a)
+  | .list [.atom "collect", lo, hi, a] => return .prim (.collect (← int lo) (← int hi)) (← readExp a)
+  | .list [.atom "pick", is, a] => return .prim (.pick (← (← list is).mapM nat)) (← readExp a)
+  | .list [.atom "and", a, b] => return .and (← readExp a) (← readExp b)
+  | .list [.atom "or", a, b] => return .or (← readExp a) (← readExp b)
+  | .list [.atom "ite", t, c, a, b] => return .ite (← readSrcTy t) (← readExp c) (← readExp a) (← readExp b)
+  | .list [.atom "seq", a, b] => return .seq (← readExp a) (← readExp b)
+  | .list [.atom "assign", p, a] => return .assign (← readPlace p) (← readExp a)
+  | .list [.atom "store", p, a] => return .store (← readPlace p) (← readExp a)
+  | .list [.atom "loop", c, inv, a] => return .loop (← readExp c) (← readSpec inv) none (← readExp a)
+  | .list [.atom "loop", c, inv, .list [.atom "dec", d], a] =>
+    return .loop (← readExp c) (← readSpec inv) (some (← readSpec d)) (← readExp a)
+  | .list [.atom "ret", t, a] => return .ret (← readSrcTy t) (← readExp a)
+  | .list [.atom "assert", c] => return .assert (← readExp c)
+  | .list [.atom "prove", p] => return .prove (← readSpec p)
+  | .list [.atom "call", f, a] => return .call (← nat f) (← readExp a)
+  | .list [.atom "at", l, a] => return .at (← nat l) (← readExp a)
+  | .list [.atom c, a] =>
+    match cmp? c with
+    | some c => return .prim (.cmp c) (← readExp a)
+    | none => bad "expression" (.atom c)
+  | .list [.atom o, lo, hi, a] =>
+    match op? o with
+    | some op => return .prim (.bin op (← int lo) (← int hi)) (← readExp a)
+    | none => bad "expression" (.atom o)
+  | .atom a => return .lit (← int (.atom a))
+  | s => bad "expression" s
+
+def readFn : Sexpr → Read Src.Fn
+  | .list (.atom "fn" :: .atom name :: .list (.atom "params" :: ps) :: .list (.atom "locals" :: ls) ::
+      .list [.atom "ret", r] :: .list [.atom "req", p] :: .list [.atom "ens", q] :: rest) => do
     let (dec, body) ← match rest with
-      | [.list [.atom "dec", r, t], b] => pure (some (← nat r, ← readTerm t), b)
+      | [.list [.atom "dec", k, d], b] => pure (some (← nat k, ← readSpec d), b)
       | [b] => pure (none, b)
       | _ => bad "function" (.atom name)
-    return { name, params := ← readVars "params" ps, locals := ← readVars "locals" ls,
-             rets := ← readVars "rets" rs, req := ← readForm p, ens := ← readForm q, dec,
-             body := ← readStmt body }
+    return { name, params := ← ps.mapM readSrcTy, locals := ← ls.mapM readSrcTy, ret := ← readSrcTy r,
+             req := ← readSpec p, ens := ← readSpec q, dec, body := ← readExp body }
   | s => bad "function" s
 
-def readProg (text : String) : Read Prog := do
+def readProg (text : String) : Read Src.Prog := do
   match ← parse text with
   | [.list (.atom "program" :: fs)] => fs.mapM readFn
   | _ => throw "expected one (program ..)"
+
+/-! ## Certificates -/
 
 def readLemma : Sexpr → Read Lemma
   | .list [.atom "selupd", a, i, v, j] =>
@@ -225,6 +258,12 @@ def readCerts (text : String) : Read (List (Option Cert)) := do
   | [.list (.atom "certs" :: cs)] => return cs.map fun s => (readCert s).toOption
   | _ => throw "expected one (certs ..)"
 
+/-- An obligation as `vcgen` prints it. Its last field is only for messages. -/
+def readOb : Sexpr → Read Ob
+  | .list [.atom "ob", _, l, .atom kind, hyps, goal, _] =>
+    return { lbl := ← nat l, kind, hyps := ← (← list hyps).mapM readForm, goal := ← readForm goal, vars := [] }
+  | s => bad "obligation" s
+
 /-! ## Printing -/
 
 def Troth.Op.text : Op → String
@@ -263,6 +302,46 @@ def Troth.Form.text : Form → String
   | .or p q => s!"(or {p.text} {q.text})"
   | .imp p q => s!"(imp {p.text} {q.text})"
   | .all lo hi p => s!"(all {lo.text} {hi.text} {p.text})"
+
+def Troth.AExp.text : AExp → String
+  | .lit n => toString n
+  | .var x => s!"(var {x})"
+  | .bin op lo hi a b => s!"({op.text} {lo} {hi} {a.text} {b.text})"
+  | .cast lo hi a => s!"(cast {lo} {hi} {a.text})"
+  | .len a => s!"(len {a.text})"
+  | .idx a i => s!"(idx {a.text} {i.text})"
+
+def Troth.BExp.text : BExp → String
+  | .lit b => toString b
+  | .var x => s!"(var {x})"
+  | .cmp c a b => s!"({c.text} {a.text} {b.text})"
+  | .not a => s!"(not {a.text})"
+  | .and a b => s!"(and {a.text} {b.text})"
+  | .or a b => s!"(or {a.text} {b.text})"
+
+def words {α : Type} (f : α → String) (xs : List α) : String := "(" ++ " ".intercalate (xs.map f) ++ ")"
+
+def Troth.Stmt.text : Stmt → String
+  | .skip => "(skip)"
+  | .assign l x e => s!"(assign {l} {x} {e.text})"
+  | .assignB l x b => s!"(assignb {l} {x} {b.text})"
+  | .store l a i e => s!"(store {l} {a} {i.text} {e.text})"
+  | .fill l a e n => s!"(fill {l} {a} {e.text} {n.text})"
+  | .seq s t => s!"(seq {s.text}\n{t.text})"
+  | .ite l b s t => s!"(ite {l} {b.text}\n{s.text}\n{t.text})"
+  | .while l b inv dec s =>
+    s!"(while {l} {b.text}\n{inv.text}\n{dec.elim "" fun t => s!"(dec {t.text})\n"}{s.text})"
+  | .assert l b => s!"(assert {l} {b.text})"
+  | .prove l p => s!"(prove {l} {p.text})"
+  | .call l xs f args => s!"(call {l} {words toString xs} {f} {words AExp.text args})"
+  | .ret l es => s!"(ret {l} {words AExp.text es})"
+
+def Troth.Fn.text (f : Fn) : String :=
+  let vars := fun (kind : String) (xs : List (Var × Ty)) =>
+    "(" ++ " ".intercalate (kind :: xs.map fun (x, t) => s!"({x} {t.text})") ++ ")"
+  "\n".intercalate <| [s!"(fn {f.name}", vars "params" f.params, vars "locals" f.locals, vars "rets" f.rets,
+    s!"(req {f.req.text})", s!"(ens {f.ens.text})"] ++
+    f.dec.toList.map (fun (r, t) => s!"(dec {r} {t.text})") ++ [f.body.text ++ ")"]
 
 def Troth.Val.text : Val → String
   | .int n => toString n
@@ -332,10 +411,20 @@ def runLine (P : Prog) (line : String) : Read String := do
       return s!"(done ({" ".intercalate (rs.map Val.text)}) (req {req}) (ens {ens}))"
   | _ => throw "expected (run FN FUEL (VALUE*))"
 
-def load (path : String) : IO Prog := do
-  match readProg (← IO.FS.readFile path) with
-  | .ok P => return P
-  | .error e => throw (.userError e)
+def load (path : String) : IO Src.Prog := do IO.ofExcept (readProg (← IO.FS.readFile path))
+
+/-- The functions that can't be lowered or that don't type check in core. -/
+def illTyped (S : Src.Prog) : List (Nat × Src.Fn) :=
+  let gs := S.map (Src.Fn.lower S)
+  -- In place of a function that can't be lowered, so that the others keep their positions.
+  let P : Prog := gs.map (·.getD default)
+  (S.zipIdx.zip gs).filterMap fun ((f, i), g) => if g.any (·.ok P) then none else some (i, f)
+
+/-- The program in core, if it type checks. -/
+def lowered (S : Src.Prog) : IO Prog := do
+  let some P := S.lower | throw (.userError "the program can't be lowered")
+  unless P.ok do throw (.userError "the program doesn't type check")
+  return P
 
 /-- `(X N)` if the current value of program variable `X` is the logical variable `N`. -/
 def current (vars : List (Var × Term)) : List String :=
@@ -348,46 +437,51 @@ def main (args : List String) : IO UInt32 := do
   let out ← IO.getStdout
   try
     match args with
-    | ["types", core] =>
-      let P ← load core
-      for (f, i) in P.zipIdx do
-        unless f.ok P do IO.println s!"(ill-typed {i} {f.name})"
-      return if P.ok then 0 else 1
-    | ["vcgen", core] =>
-      let P ← load core
-      unless P.ok do throw (.userError "the program doesn't type check")
-      for (i, o) in numbered P do
+    | ["types", file] =>
+      let bad := illTyped (← load file)
+      for (i, f) in bad do out.putStrLn s!"(ill-typed {i} {f.name})"
+      return if bad.isEmpty then 0 else 1
+    | ["core", file] =>
+      let P ← lowered (← load file)
+      out.putStrLn s!"(program {"\n".intercalate (P.map Fn.text)})"
+      return 0
+    | ["vcgen", file] =>
+      for (i, o) in numbered (← lowered (← load file)) do
         out.putStrLn s!"(ob {i} {o.lbl} {o.kind} ({" ".intercalate (o.hyps.map Form.text)}) {o.goal.text} ({" ".intercalate (current o.vars)}))"
       return 0
-    | ["check", core, certs] =>
-      let P ← load core
-      unless P.ok do throw (.userError "the program doesn't type check")
-      let cs ← match readCerts (← IO.FS.readFile certs) with
-        | .ok cs => pure cs
-        | .error e => throw (.userError e)
+    | ["check", file, certs] =>
+      let S ← load file
+      let P ← lowered S
+      let cs ← IO.ofExcept (readCerts (← IO.FS.readFile certs))
       for ((i, o), k) in (numbered P).zipIdx do
         let verdict := match (cs[k]?).join with
           | none => "missing"
           | some c => if o.check c then "ok" else "rejected"
         out.putStrLn s!"(verdict {i} {o.lbl} {o.kind} {verdict})"
-      -- The exit code is the decision that `verified_sound` is about.
+      -- The exit code is the decision that `Src.source_sound` is about.
       match cs.mapM id with
-      | some cs => return if P.check cs then 0 else 1
+      | some cs => return if S.check cs then 0 else 1
       | none => return 1
-    | ["run", core] =>
-      let P ← load core
-      unless P.ok do throw (.userError "the program doesn't type check")
+    | ["refute", obs, certs] =>
+      -- For tests of the search: obligations that don't come from a program.
+      let os ← IO.ofExcept ((parse (← IO.FS.readFile obs)).bind (·.mapM readOb))
+      let cs ← IO.ofExcept (readCerts (← IO.FS.readFile certs))
+      unless os.length == cs.length do throw (.userError "expected one certificate for each obligation")
+      for (o, c) in os.zip cs do
+        out.putStrLn s!"(verdict {o.kind} {if c.any o.check then "ok" else "rejected"})"
+      return 0
+    | ["run", file] =>
+      -- Runs the core program. By `Src.source_run` the source program has the same outcomes.
+      let P ← lowered (← load file)
       let stdin ← IO.getStdin
       repeat
         let line ← stdin.getLine
         if line.isEmpty then break
         if line.trimAscii.isEmpty then continue
-        match runLine P line with
-        | .ok r => out.putStrLn r
-        | .error e => throw (.userError e)
+        out.putStrLn (← IO.ofExcept (runLine P line))
       return 0
     | _ =>
-      IO.eprintln "usage: trothck types|vcgen|run CORE\n       trothck check CORE CERTS"
+      IO.eprintln "usage: trothck types|core|vcgen|run TREE\n       trothck check TREE CERTS\n       trothck refute OBLIGATIONS CERTS"
       return 2
   catch e =>
     IO.eprintln s!"trothck: {e}"

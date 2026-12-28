@@ -100,21 +100,41 @@ theorem formula_eval {p : Option Form} {d : Cases} (h : formula p = some d) :
   exact ⟨q, rfl, rfl⟩
 
 theorem LVal.form_eval {v : LVal} {p : Form} (h : v.form = some p) : p.eval α ρ = (v.eval α ρ).truth := by
-  cases v <;> simp only [LVal.form, Option.some.injEq, reduceCtorEq] at h <;> subst h
+  unfold LVal.form at h
+  split at h <;> simp only [Option.some.injEq, reduceCtorEq] at h <;> subst h
+  · simp [LVal.eval]
+  · rfl
   · simp only [Form.eval, LVal.eval, Val.truth, Cmp.eval, Term.eval, toInt_int, Troth.Val.toInt, bne]
     rfl
-  · simp [LVal.eval]
 
-theorem Cases.form_eval : ∀ {c : Cases} {p : Form}, c.form = some p → p.eval α ρ = (c.eval α ρ).truth := by
+theorem imps_eval {gs : List Form} : ∀ {p : Form},
+    (gs.foldl (fun q g => .imp g q) p).eval α ρ = (!gs.all (·.eval α ρ) || p.eval α ρ) := by
+  induction gs with
+  | nil => simp
+  | cons g gs ih =>
+    intro p
+    simp only [List.foldl_cons, ih, Form.eval, List.all_cons]
+    cases g.eval α ρ <;> simp
+
+theorem Cases.under_eval : ∀ {c : Cases} {gs : List Form} {p : Form}, c.under gs = some p →
+    p.eval α ρ = (!gs.all (·.eval α ρ) || (c.eval α ρ).truth) := by
   intro c
   induction c with
-  | one v => intro p h; exact LVal.form_eval h
+  | one v =>
+    intro gs p h
+    simp only [Cases.under, Option.map_eq_some_iff] at h
+    obtain ⟨q, hq, rfl⟩ := h
+    rw [imps_eval, LVal.form_eval hq]
+    rfl
   | ite q a b iha ihb =>
-    intro p h
-    simp only [Cases.form, Bind.bind, Pure.pure, Option.bind_eq_some_iff, Option.some.injEq] at h
+    intro gs p h
+    simp only [Cases.under, Bind.bind, Pure.pure, Option.bind_eq_some_iff, Option.some.injEq] at h
     obtain ⟨a', ha, b', hb, rfl⟩ := h
-    simp only [Form.eval, Cases.eval, iha ha, ihb hb]
+    simp only [Form.eval, Cases.eval, iha ha, ihb hb, List.all_cons]
     cases q.eval α ρ <;> simp
+
+theorem Cases.form_eval {c : Cases} {p : Form} (h : c.form = some p) : p.eval α ρ = (c.eval α ρ).truth := by
+  simpa using Cases.under_eval h
 
 theorem LVal.same_eval : ∀ {v w : LVal} {p : Form}, v.same w = some p →
     p.eval α ρ = decide (v.eval α ρ = w.eval α ρ) := by

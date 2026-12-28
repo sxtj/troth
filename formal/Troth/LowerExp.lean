@@ -791,7 +791,7 @@ theorem Env.get_set {env : Env} {x y : Nat} {v : Val} (h : x < env.length) :
     Env.get (env.set x v) y = if x = y then v else env.get y := by
   simp only [Env.get, List.getD_eq_getElem?_getD, List.getElem?_set]
   split
-  · next h' => subst h'; simp [h]
+  · next h' => subst h'; simp
   · rfl
 
 /-- The slots of a place hold its value. -/

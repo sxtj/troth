@@ -7,7 +7,7 @@ use crate::sample::{Samples, Value};
 use crate::sha256;
 use crate::verify::{Checked, Report, Status};
 use std::path::Path;
-use troth_core::{Cmp, Form, Ob, Op, Term, Ty, Var, sexpr};
+use troth_core::{Cmp, Form, Ob, Op, Term, Ty, Var, source};
 use troth_prover::Reason;
 
 pub struct Proof<'a> {
@@ -27,7 +27,7 @@ impl Proof<'_> {
     pub fn contradiction(&self) -> Option<&str> {
         let bad =
             |i: &usize| self.report.status[*i] == Status::Proved && self.samples[*i].counterexample.is_some();
-        (0..self.samples.len()).find(bad).map(|i| self.compiled.core[i].name.as_str())
+        (0..self.samples.len()).find(bad).map(|i| self.compiled.tree[i].name.as_str())
     }
 
     pub fn text(&self) -> String {
@@ -35,8 +35,8 @@ impl Proof<'_> {
         for c in self.report.obs.iter().filter(|c| c.verdict != Verdict::Ok) {
             out += &self.unproved(c);
         }
-        let width = self.compiled.core.iter().map(|f| f.name.len()).max().unwrap_or(0);
-        for (i, f) in self.compiled.core.iter().enumerate() {
+        let width = self.compiled.tree.iter().map(|f| f.name.len()).max().unwrap_or(0);
+        for (i, f) in self.compiled.tree.iter().enumerate() {
             let s = &self.samples[i];
             let (own, ok) = self.count(i);
             out += &format!(
@@ -96,16 +96,13 @@ impl Proof<'_> {
 
     /// Sample arguments with their names, in source notation.
     fn args(&self, i: usize, args: &[Value]) -> String {
-        let names = &self.compiled.names[i];
-        let params = self.compiled.core[i].params.iter().zip(args);
-        params
-            .map(|((x, ty), v)| format!("{} = {}", names[*x as usize], value(v, ty)))
-            .collect::<Vec<_>>()
-            .join(", ")
+        let types = self.compiled.tree[i].params.iter().flat_map(|t| t.leaves());
+        let params = self.compiled.names[i].iter().zip(types).zip(args);
+        params.map(|((name, ty), v)| format!("{name} = {}", value(v, &ty))).collect::<Vec<_>>().join(", ")
     }
 
     pub fn json(&self) -> String {
-        let functions = (0..self.compiled.core.len()).map(|i| {
+        let functions = (0..self.compiled.tree.len()).map(|i| {
             let s = &self.samples[i];
             let counterexample = s.counterexample.as_ref().map_or("null".into(), |(args, outcome)| {
                 format!("{{\"arguments\":{},\"outcome\":{}}}", quote(&self.args(i, args)), quote(&outcome_text(outcome)))
@@ -113,7 +110,7 @@ impl Proof<'_> {
             let obligations = self.report.obs.iter().filter(|c| c.ob.func as usize == i).map(|c| self.obligation(c));
             format!(
                 "{{\"name\":{},\"status\":{},\"termination\":{},\"vacuous\":{},\"samples\":{{\"ran\":{},\"admitted\":{},\"unfinished\":{}}},\"counterexample\":{counterexample},\"obligations\":{}}}",
-                quote(&self.compiled.core[i].name),
+                quote(&self.compiled.tree[i].name),
                 quote(status_name(self.report.status[i])),
                 quote(self.termination(i)),
                 self.vacuous[i],
@@ -154,33 +151,33 @@ impl Proof<'_> {
         out + "}"
     }
 
-    /// Writes what `trothck check program.core program.certs` needs to repeat the verdict, and a manifest.
+    /// Writes what `trothck check program.tree program.certs` needs to repeat the verdict, and a manifest.
     /// Only for an accepted program.
     pub fn write_evidence(&self, dir: &Path, checker: &Checker) -> Result<(), String> {
-        let core = sexpr::program(&self.compiled.core);
+        let tree = source::program(&self.compiled.tree);
         let certs = certs_text(&self.report.certs);
         let binary = std::fs::read(&checker.path)
             .map_err(|e| format!("can't read {}: {e}", checker.path.display()))?;
-        let manifest = self.manifest(&core, &certs, &sha256::hex(&binary));
+        let manifest = self.manifest(&tree, &certs, &sha256::hex(&binary));
         std::fs::create_dir_all(dir).map_err(|e| format!("can't create {}: {e}", dir.display()))?;
         // The manifest comes last, so a folder that has one is complete.
-        for (name, text) in EVIDENCE.iter().zip([core, certs, manifest]) {
+        for (name, text) in EVIDENCE.iter().zip([tree, certs, manifest]) {
             let path = dir.join(name);
             std::fs::write(&path, text).map_err(|e| format!("can't write {}: {e}", path.display()))?;
         }
         Ok(())
     }
 
-    fn manifest(&self, core: &str, certs: &str, checker: &str) -> String {
+    fn manifest(&self, tree: &str, certs: &str, checker: &str) -> String {
         let property = |i: usize, property: &str, evidence: &str| {
             format!(
                 "{{\"function\":{},\"property\":{},\"evidence\":{}}}",
-                quote(&self.compiled.core[i].name),
+                quote(&self.compiled.tree[i].name),
                 quote(property),
                 quote(evidence)
             )
         };
-        let properties = (0..self.compiled.core.len()).flat_map(|i| {
+        let properties = (0..self.compiled.tree.len()).flat_map(|i| {
             let contract = "ProvenByCheckedCertificate";
             let returns = if self.compiled.is_total(i) { contract } else { "Unknown" };
             [
@@ -191,14 +188,14 @@ impl Proof<'_> {
         });
         let strings = |items: &[&str]| array(items.iter().map(|s| quote(s)));
         // Their contracts say nothing, because nothing satisfies `requires`.
-        let fns = self.compiled.core.iter().zip(&self.vacuous);
+        let fns = self.compiled.tree.iter().zip(&self.vacuous);
         let vacuous: Vec<&str> = fns.filter(|(_, v)| **v).map(|(f, _)| f.name.as_str()).collect();
         format!(
-            "{MANIFEST_START}{}\",\n\"source\":{{\"file\":{},\"sha256\":{}}},\n\"core_sha256\":{},\n\"certificates_sha256\":{},\n\"checker_sha256\":{},\n\"subject\":\"the core program, as defined by formal/Troth/Semantics.lean\",\n\"properties\":{},\n\"source_to_core\":\"Tested\",\n\"native_code\":\"none\",\n\"runtime_checks\":\"all kept\",\n\"solvers\":[],\n\"vacuous\":{},\n\"axioms\":{},\n\"trusted\":{},\n\"not_covered\":{}}}\n",
+            "{MANIFEST_START}{}\",\n\"source\":{{\"file\":{},\"sha256\":{}}},\n\"tree_sha256\":{},\n\"certificates_sha256\":{},\n\"checker_sha256\":{},\n\"subject\":\"the source tree, as defined by formal/Troth/Source.lean\",\n\"properties\":{},\n\"text_to_tree\":\"Tested\",\n\"native_code\":\"none\",\n\"runtime_checks\":\"all kept\",\n\"solvers\":[],\n\"vacuous\":{},\n\"axioms\":{},\n\"trusted\":{},\n\"not_covered\":{}}}\n",
             env!("CARGO_PKG_VERSION"),
             quote(self.file),
             quote(&sha256::hex(self.src.as_bytes())),
-            quote(&sha256::hex(core.as_bytes())),
+            quote(&sha256::hex(tree.as_bytes())),
             quote(&sha256::hex(certs.as_bytes())),
             quote(checker),
             array(properties),
@@ -207,7 +204,7 @@ impl Proof<'_> {
             strings(&[
                 "Lean kernel, compiler and runtime",
                 "trothck's reader and exit code",
-                "troth's front end and lowering",
+                "troth's front end, from the text to the tree",
                 "operating system and hardware"
             ]),
             strings(&[
@@ -219,8 +216,8 @@ impl Proof<'_> {
     }
 }
 
-const EVIDENCE: [&str; 3] = ["program.core", "program.certs", "manifest.json"];
-const MANIFEST_START: &str = "{\"schema\":1,\n\"tool\":\"troth ";
+const EVIDENCE: [&str; 3] = ["program.tree", "program.certs", "manifest.json"];
+const MANIFEST_START: &str = "{\"schema\":2,\n\"tool\":\"troth ";
 
 /// Deletes earlier evidence, so that it can't be mistaken for that of a program that isn't accepted now.
 /// Fails if a file is in the way that isn't exactly what `write_evidence` wrote.
@@ -236,7 +233,7 @@ pub fn clear_evidence(dir: &Path) -> Result<(), String> {
     }
     let manifest = std::fs::read_to_string(dir.join(EVIDENCE[2])).unwrap_or_default();
     for (name, path) in &found {
-        let key = if *name == EVIDENCE[0] { "core" } else { "certificates" };
+        let key = if *name == EVIDENCE[0] { "tree" } else { "certificates" };
         let ours = manifest.starts_with(MANIFEST_START)
             && (*name == EVIDENCE[2]
                 || std::fs::read(path).is_ok_and(|text| {
@@ -340,8 +337,10 @@ impl Show<'_> {
         match t {
             Term::Lit(n) => n.to_string(),
             Term::Var(x) => {
-                let current = self.now.iter().find(|(_, n)| n == x).map_or(x, |(y, _)| y);
-                self.names.get(*current as usize).cloned().unwrap_or(format!("?{x}"))
+                // Temporaries have no name.
+                let mut names =
+                    self.now.iter().filter(|(_, n)| n == x).filter_map(|(y, _)| self.names.get(*y as usize));
+                names.next().cloned().unwrap_or(format!("?{x}"))
             }
             Term::BVar(n) => depth.checked_sub(n + 1).map_or("?".into(), |level| self.bound(level)),
             Term::Bin(op, a, b) => {

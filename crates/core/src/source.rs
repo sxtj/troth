@@ -1,0 +1,277 @@
+//! Source trees: what a program means, before `trothck` lowers it to core. `formal/Troth/Source.lean` is
+//! normative, and `docs/specification/SOURCE.md` defines the text format.
+
+use crate::{Cmp, Int, Op};
+use std::fmt::{self, Display, Formatter};
+
+/// Structs and tuples are nested pairs that end in `Unit`. A `bool` is an integer from 0 to 1.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Ty {
+    Unit,
+    Int(Int, Int),
+    Arr(Int, Int),
+    Pair(Box<Ty>, Box<Ty>),
+}
+
+/// An operation on one value. Two operands are a pair.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Prim {
+    Bin(Op, Int, Int),
+    Cast(Int, Int),
+    Cmp(Cmp),
+    Not,
+    Len,
+    Idx,
+    Fill(Int, Int),
+    Collect(Int, Int),
+    Pick(Vec<usize>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Place {
+    Unit,
+    Var(usize),
+    Fst(Box<Place>),
+    Snd(Box<Place>),
+    Pair(Box<Place>, Box<Place>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Spec {
+    Unit,
+    Lit(Int),
+    Var(usize),
+    Old(usize),
+    Result,
+    Bound(usize),
+    Arg,
+    Pair(Box<Spec>, Box<Spec>),
+    Fst(Box<Spec>),
+    Snd(Box<Spec>),
+    Bin(Op, Box<Spec>, Box<Spec>),
+    Len(Box<Spec>),
+    Idx(Box<Spec>, Box<Spec>),
+    Cmp(Cmp, Box<Spec>, Box<Spec>),
+    Same(Box<Spec>, Box<Spec>),
+    Perm(Box<Spec>, Box<Spec>),
+    Not(Box<Spec>),
+    And(Box<Spec>, Box<Spec>),
+    Or(Box<Spec>, Box<Spec>),
+    Imp(Box<Spec>, Box<Spec>),
+    Ite(Box<Spec>, Box<Spec>, Box<Spec>),
+    All(Box<Spec>, Box<Spec>, Box<Spec>),
+    App(Box<Spec>, Box<Spec>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Exp {
+    Unit,
+    Lit(Int),
+    Var(usize),
+    Pair(Box<Exp>, Box<Exp>),
+    Fst(Box<Exp>),
+    Snd(Box<Exp>),
+    Prim(Prim, Box<Exp>),
+    And(Box<Exp>, Box<Exp>),
+    Or(Box<Exp>, Box<Exp>),
+    Ite(Ty, Box<Exp>, Box<Exp>, Box<Exp>),
+    Seq(Box<Exp>, Box<Exp>),
+    Assign(Place, Box<Exp>),
+    Store(Place, Box<Exp>),
+    /// Condition, invariant, measure, body.
+    Loop(Box<Exp>, Spec, Option<Spec>, Box<Exp>),
+    Ret(Ty, Box<Exp>),
+    Assert(Box<Exp>),
+    Prove(Spec),
+    Call(usize, Box<Exp>),
+    At(u32, Box<Exp>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fn {
+    pub name: String,
+    pub params: Vec<Ty>,
+    pub locals: Vec<Ty>,
+    pub ret: Ty,
+    pub req: Spec,
+    pub ens: Spec,
+    /// Rank and measure, if the function claims to return.
+    pub dec: Option<(u32, Spec)>,
+    pub body: Exp,
+}
+
+pub type Prog = Vec<Fn>;
+
+impl Ty {
+    /// The integers and arrays in a value, in order. Each becomes a variable in core.
+    pub fn leaves(&self) -> Vec<crate::Ty> {
+        match self {
+            Ty::Unit => vec![],
+            Ty::Int(lo, hi) => vec![crate::Ty::Int(*lo, *hi)],
+            Ty::Arr(lo, hi) => vec![crate::Ty::Arr(*lo, *hi)],
+            Ty::Pair(a, b) => [a.leaves(), b.leaves()].concat(),
+        }
+    }
+}
+
+impl Exp {
+    /// The expressions directly inside this one, in the order they are evaluated.
+    pub fn parts(&self) -> Vec<&Exp> {
+        match self {
+            Exp::Unit | Exp::Lit(_) | Exp::Var(_) | Exp::Prove(_) => vec![],
+            Exp::Fst(a) | Exp::Snd(a) | Exp::Prim(_, a) | Exp::Assign(_, a) | Exp::Store(_, a) => vec![a],
+            Exp::Ret(_, a) | Exp::Assert(a) | Exp::Call(_, a) | Exp::At(_, a) => vec![a],
+            Exp::Pair(a, b) | Exp::And(a, b) | Exp::Or(a, b) | Exp::Seq(a, b) => vec![a, b],
+            Exp::Loop(a, _, _, b) => vec![a, b],
+            Exp::Ite(_, a, b, c) => vec![a, b, c],
+        }
+    }
+
+    pub fn parts_mut(&mut self) -> Vec<&mut Exp> {
+        match self {
+            Exp::Unit | Exp::Lit(_) | Exp::Var(_) | Exp::Prove(_) => vec![],
+            Exp::Fst(a) | Exp::Snd(a) | Exp::Prim(_, a) | Exp::Assign(_, a) | Exp::Store(_, a) => vec![a],
+            Exp::Ret(_, a) | Exp::Assert(a) | Exp::Call(_, a) | Exp::At(_, a) => vec![a],
+            Exp::Pair(a, b) | Exp::And(a, b) | Exp::Or(a, b) | Exp::Seq(a, b) => vec![a, b],
+            Exp::Loop(a, _, _, b) => vec![a, b],
+            Exp::Ite(_, a, b, c) => vec![a, b, c],
+        }
+    }
+
+    /// The functions that this calls.
+    pub fn callees(&self) -> Vec<usize> {
+        let mut out: Vec<usize> = self.parts().into_iter().flat_map(Exp::callees).collect();
+        if let Exp::Call(f, _) = self {
+            out.push(*f);
+        }
+        out
+    }
+
+    /// Replaces the function index of every call.
+    pub fn renumber(&mut self, new_index: &dyn std::ops::Fn(usize) -> usize) {
+        if let Exp::Call(f, _) = self {
+            *f = new_index(*f);
+        }
+        self.parts_mut().into_iter().for_each(|e| e.renumber(new_index));
+    }
+}
+
+/// `(head part..)`
+fn node(f: &mut Formatter, head: &dyn Display, parts: &[&dyn Display]) -> fmt::Result {
+    write!(f, "({head}")?;
+    parts.iter().try_for_each(|p| write!(f, " {p}"))?;
+    f.write_str(")")
+}
+
+impl Display for Ty {
+    fn fmt(&self, f: &mut Formatter) -> fmt::Result {
+        match self {
+            Ty::Unit => f.write_str("unit"),
+            Ty::Int(lo, hi) => node(f, &"int", &[lo, hi]),
+            Ty::Arr(lo, hi) => node(f, &"arr", &[lo, hi]),
+            Ty::Pair(a, b) => node(f, &"pair", &[a, b]),
+        }
+    }
+}
+
+impl Display for Place {
+    fn fmt(&self, f: &mut Formatter) -> fmt::Result {
+        match self {
+            Place::Unit => f.write_str("unit"),
+            Place::Var(x) => node(f, &"var", &[x]),
+            Place::Fst(p) => node(f, &"fst", &[p]),
+            Place::Snd(p) => node(f, &"snd", &[p]),
+            Place::Pair(p, q) => node(f, &"pair", &[p, q]),
+        }
+    }
+}
+
+impl Display for Spec {
+    fn fmt(&self, f: &mut Formatter) -> fmt::Result {
+        match self {
+            Spec::Unit => f.write_str("unit"),
+            Spec::Lit(n) => write!(f, "{n}"),
+            Spec::Var(x) => node(f, &"var", &[x]),
+            Spec::Old(x) => node(f, &"old", &[x]),
+            Spec::Result => f.write_str("result"),
+            Spec::Bound(i) => node(f, &"bound", &[i]),
+            Spec::Arg => f.write_str("arg"),
+            Spec::Pair(a, b) => node(f, &"pair", &[a, b]),
+            Spec::Fst(a) => node(f, &"fst", &[a]),
+            Spec::Snd(a) => node(f, &"snd", &[a]),
+            Spec::Bin(op, a, b) => node(f, op, &[a, b]),
+            Spec::Len(a) => node(f, &"len", &[a]),
+            Spec::Idx(a, i) => node(f, &"idx", &[a, i]),
+            Spec::Cmp(c, a, b) => node(f, c, &[a, b]),
+            Spec::Same(a, b) => node(f, &"same", &[a, b]),
+            Spec::Perm(a, b) => node(f, &"perm", &[a, b]),
+            Spec::Not(p) => node(f, &"not", &[p]),
+            Spec::And(p, q) => node(f, &"and", &[p, q]),
+            Spec::Or(p, q) => node(f, &"or", &[p, q]),
+            Spec::Imp(p, q) => node(f, &"imp", &[p, q]),
+            Spec::Ite(c, a, b) => node(f, &"ite", &[c, a, b]),
+            Spec::All(lo, hi, p) => node(f, &"all", &[lo, hi, p]),
+            Spec::App(g, a) => node(f, &"app", &[g, a]),
+        }
+    }
+}
+
+impl Display for Exp {
+    fn fmt(&self, f: &mut Formatter) -> fmt::Result {
+        match self {
+            Exp::Unit => f.write_str("unit"),
+            Exp::Lit(n) => write!(f, "{n}"),
+            Exp::Var(x) => node(f, &"var", &[x]),
+            Exp::Pair(a, b) => node(f, &"pair", &[a, b]),
+            Exp::Fst(a) => node(f, &"fst", &[a]),
+            Exp::Snd(a) => node(f, &"snd", &[a]),
+            Exp::Prim(p, a) => match p {
+                Prim::Bin(op, lo, hi) => node(f, op, &[lo, hi, a]),
+                Prim::Cast(lo, hi) => node(f, &"cast", &[lo, hi, a]),
+                Prim::Cmp(c) => node(f, c, &[a]),
+                Prim::Not => node(f, &"not", &[a]),
+                Prim::Len => node(f, &"len", &[a]),
+                Prim::Idx => node(f, &"idx", &[a]),
+                Prim::Fill(lo, hi) => node(f, &"fill", &[lo, hi, a]),
+                Prim::Collect(lo, hi) => node(f, &"collect", &[lo, hi, a]),
+                Prim::Pick(is) => node(f, &"pick", &[&format!("({})", words(is)), a]),
+            },
+            Exp::And(a, b) => node(f, &"and", &[a, b]),
+            Exp::Or(a, b) => node(f, &"or", &[a, b]),
+            Exp::Ite(t, c, a, b) => write!(f, "(ite {t} {c}\n{a}\n{b})"),
+            Exp::Seq(a, b) => write!(f, "(seq {a}\n{b})"),
+            Exp::Assign(p, a) => node(f, &"assign", &[p, a]),
+            Exp::Store(p, a) => node(f, &"store", &[p, a]),
+            Exp::Loop(c, inv, None, a) => write!(f, "(loop {c}\n{inv}\n{a})"),
+            Exp::Loop(c, inv, Some(d), a) => write!(f, "(loop {c}\n{inv}\n(dec {d})\n{a})"),
+            Exp::Ret(t, a) => node(f, &"ret", &[t, a]),
+            Exp::Assert(c) => node(f, &"assert", &[c]),
+            Exp::Prove(p) => node(f, &"prove", &[p]),
+            Exp::Call(g, a) => node(f, &"call", &[g, a]),
+            Exp::At(l, a) => node(f, &"at", &[l, a]),
+        }
+    }
+}
+
+impl Display for Fn {
+    fn fmt(&self, f: &mut Formatter) -> fmt::Result {
+        write!(f, "(fn {}\n(params", self.name)?;
+        self.params.iter().try_for_each(|t| write!(f, " {t}"))?;
+        write!(f, ")\n(locals")?;
+        self.locals.iter().try_for_each(|t| write!(f, " {t}"))?;
+        write!(f, ")\n(ret {})\n(req {})\n(ens {})\n", self.ret, self.req, self.ens)?;
+        if let Some((rank, d)) = &self.dec {
+            writeln!(f, "(dec {rank} {d})")?;
+        }
+        write!(f, "{})", self.body)
+    }
+}
+
+fn words(items: &[usize]) -> String {
+    items.iter().map(usize::to_string).collect::<Vec<_>>().join(" ")
+}
+
+pub fn program(p: &Prog) -> String {
+    let fns: String = p.iter().map(|f| format!("\n{f}")).collect();
+    format!("(program{fns})\n")
+}

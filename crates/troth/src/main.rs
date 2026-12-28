@@ -9,9 +9,9 @@ use troth::mutate::{self, Fate};
 use troth::report::{self, Proof};
 use troth::sample::sample;
 use troth::verify;
-use troth_core::Form;
 
 const USAGE: &str = "usage: troth check FILE [--json]
+       troth tree FILE
        troth core FILE
        troth run FILE [FUNCTION] [ARGUMENT..]
        troth prove FILE [--json] [--evidence DIRECTORY]
@@ -31,7 +31,8 @@ fn main() -> ExitCode {
     let result = match args[..] {
         ["check", file] => load(file).map(|_| println!("{file}: ok")),
         ["check", file, "--json"] | ["check", "--json", file] => check_json(file),
-        ["core", file] => load(file).map(|(_, c)| print!("{}", troth_core::sexpr::program(&c.core))),
+        ["tree", file] => load(file).map(|(_, c)| print!("{}", troth_core::source::program(&c.tree))),
+        ["core", file] => core(file),
         ["run", file, ref rest @ ..] => run_function(file, rest),
         ["prove", file] => prove(file, false, None),
         ["prove", file, "--json"] => prove(file, true, None),
@@ -76,6 +77,13 @@ fn check_json(file: &str) -> Result<(), ExitCode> {
     if ok { Ok(()) } else { Err(ExitCode::from(1)) }
 }
 
+/// Prints what `trothck` lowers a program to.
+fn core(file: &str) -> Result<(), ExitCode> {
+    let (_, compiled) = load(file)?;
+    let core = Checker::find().and_then(|checker| checker.core(&compiled.tree));
+    core.map(|text| print!("{text}")).map_err(|e| usage(&format!("{file}: {e}")))
+}
+
 /// Succeeds only if `trothck` accepts the whole program.
 fn prove(file: &str, as_json: bool, evidence: Option<&str>) -> Result<(), ExitCode> {
     if let Some(dir) = evidence {
@@ -96,9 +104,9 @@ fn prove(file: &str, as_json: bool, evidence: Option<&str>) -> Result<(), ExitCo
     let unchecked = |e: String| usage(&format!("{file}: not verified: {e}"));
     let checker = Checker::find().map_err(unchecked)?;
     let limits = Default::default();
-    let report = verify::prove(&compiled.core, &checker, &limits).map_err(unchecked)?;
-    let samples = sample(&compiled.core, &checker, SAMPLES, SAMPLE_FUEL).map_err(unchecked)?;
-    let vacuous = verify::vacuous(&compiled.core, &limits);
+    let report = verify::prove(&compiled.tree, &checker, &limits).map_err(unchecked)?;
+    let samples = sample(&compiled.tree, &checker, SAMPLES, SAMPLE_FUEL).map_err(unchecked)?;
+    let vacuous = verify::vacuous(&compiled.tree, &checker, &limits).map_err(unchecked)?;
     let proof = Proof { file, src: &src, compiled: &compiled, report, samples, vacuous };
     if let Some(f) = proof.contradiction() {
         return Err(unchecked(format!("`{f}` was accepted but fails on a sample. This is a bug in troth")));
@@ -119,10 +127,10 @@ fn mutate(file: &str) -> Result<(), ExitCode> {
     let (src, compiled) = load(file)?;
     let fail = |e: String| usage(&format!("{file}: {e}"));
     let mutants = mutate::mutate(&compiled, &Checker::find().map_err(fail)?).map_err(fail)?;
-    for (i, f) in compiled.core.iter().enumerate() {
+    for (i, f) in compiled.tree.iter().enumerate() {
         let own: Vec<_> = mutants.iter().filter(|m| m.func == i).collect();
         if own.is_empty() {
-            let why = if f.ens == Form::Lit(true) {
+            let why = if compiled.program.fns[i].ensures.is_empty() {
                 "no `ensures`"
             } else {
                 "no proof, a contract that says nothing, or nothing to change"

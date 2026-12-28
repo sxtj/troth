@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use troth_core::sexpr::{Sexpr, parse};
 use troth_core::*;
 use troth_prover::{Limits, Outcome, Reason, check, prove};
@@ -1285,67 +1284,6 @@ fn trothck(command: &str, files: &[&str]) -> Vec<Sexpr> {
     parse(&String::from_utf8(out.stdout).unwrap()).unwrap()
 }
 
-/// A program with a function for each obligation, which has to be well-typed. The checker adds the
-/// types of the variables to the hypotheses.
-fn program<'a>(obs: impl Iterator<Item = &'a Ob>) -> String {
-    fn visit(t: &Term, is_array: bool, vars: &mut BTreeMap<Var, bool>) {
-        match t {
-            Term::Lit(_) | Term::BVar(_) => {}
-            Term::Var(x) => drop(vars.insert(*x, is_array)),
-            Term::Bin(_, a, b) => [a, b].iter().for_each(|t| visit(t, false, vars)),
-            Term::Len(a) => visit(a, true, vars),
-            Term::Sel(a, i) => {
-                visit(a, true, vars);
-                visit(i, false, vars);
-            }
-            Term::Upd(a, i, v) => {
-                visit(a, true, vars);
-                [i, v].iter().for_each(|t| visit(t, false, vars));
-            }
-        }
-    }
-    fn visit_form(p: &Form, vars: &mut BTreeMap<Var, bool>) {
-        match p {
-            Form::Lit(_) => {}
-            Form::Cmp(_, a, b) => [a, b].iter().for_each(|t| visit(t, false, vars)),
-            Form::AEq(a, b) | Form::Perm(a, b) => [a, b].iter().for_each(|t| visit(t, true, vars)),
-            Form::HasTy(t, ty) => visit(t, matches!(ty, Ty::Arr(..)), vars),
-            Form::Not(p) => visit_form(p, vars),
-            Form::And(p, q) | Form::Or(p, q) | Form::Imp(p, q) => {
-                visit_form(p, vars);
-                visit_form(q, vars);
-            }
-            Form::All(lo, hi, p) => {
-                [lo, hi].iter().for_each(|t| visit(t, false, vars));
-                visit_form(p, vars);
-            }
-        }
-    }
-    let mut text = String::from("(program");
-    for ob in obs {
-        let mut vars = BTreeMap::new();
-        ob.hyps.iter().chain([&ob.goal]).for_each(|p| visit_form(p, &mut vars));
-        let params: String = vars
-            .iter()
-            .map(|(x, is_array)| {
-                format!("({x} ({} {} {}))", if *is_array { "arr" } else { "int" }, -BIG, BIG)
-            })
-            .collect();
-        let req = ob.hyps.iter().rev().fold("true".to_string(), |q, p| format!("(and {p} {q})"));
-        // Each part of a conjunction would be an obligation of its own.
-        let goal = match &ob.goal {
-            Form::And(..) => format!("(or false {})", ob.goal),
-            goal => goal.to_string(),
-        };
-        text += &format!(
-            "\n(fn f (params {params}) (locals) (rets) (req {req}) (ens true) (seq (prove 1 {goal}) (ret 2 ())))"
-        );
-    }
-    text + ")"
-}
-
-const BIG: Int = 1 << 100;
-
 /// The same value with the factors of products in another order, or multiplied out in part.
 fn rearrange(t: &Term, rng: &mut Rng) -> Term {
     let Term::Bin(op, a, b) = t else { return t.clone() };
@@ -1409,11 +1347,11 @@ fn equal_products(rng: &mut Rng) -> Vec<Ob> {
         .collect()
 }
 
-/// The search has other ways to prove this. Facts 0 to 2 are types, and 5 is the negated goal.
+/// The search has other ways to prove this. Fact 2 is the negated goal.
 fn proof_with_aeqtrans() -> (Ob, Cert) {
     let ob = ob("(aeq (var 0) (var 1)) (aeq (var 2) (var 1))", "(aeq (var 0) (var 2))");
-    let premises = Cert::Cases(7, Box::new(Cert::Contra(8, 3)), Box::new(Cert::Contra(8, 4)));
-    let use_it = Cert::Cases(6, Box::new(premises), Box::new(Cert::Contra(5, 7)));
+    let premises = Cert::Cases(4, Box::new(Cert::Contra(5, 0)), Box::new(Cert::Contra(5, 1)));
+    let use_it = Cert::Cases(3, Box::new(premises), Box::new(Cert::Contra(2, 4)));
     let [a, b, c] = [0, 1, 2].map(Term::Var);
     (ob, Cert::Lem(Lemma::AEqTrans(a, b, c), Box::new(use_it)))
 }
@@ -1431,12 +1369,8 @@ fn agrees_with_trothck() {
     // Each is followed by one that is slightly different.
     let obs: Vec<Ob> =
         obs.into_iter().flat_map(|ob| [perturb_ob(&ob, &mut rng), ob].into_iter().rev()).collect();
-    let read = |lines: Vec<Sexpr>| lines.iter().map(|line| Ob::read(line).unwrap()).collect::<Vec<_>>();
-    let seen = read(trothck("vcgen", &[&program(obs.iter())]));
-    assert_eq!(seen.len(), obs.len());
-
     let mut cases = vec![];
-    for (n, (pair, ours)) in seen.chunks(2).zip(obs.chunks(2)).enumerate() {
+    for (n, pair) in obs.chunks(2).enumerate() {
         let cert = if n < products.len() {
             Cert::Lin(vec![(pair[0].hyps.len() as u32, 1)])
         } else if n == products.len() {
@@ -1450,10 +1384,10 @@ fn agrees_with_trothck() {
         for k in 0..if n < products.len() { 1 } else { 6 } {
             let mut cert = cert.clone();
             (0..k / 2).for_each(|_| perturb(&mut cert, &mut rng));
-            cases.push((&ours[k % 2], &pair[k % 2], cert));
+            cases.push((&pair[k % 2], cert));
         }
     }
-    let certs: String = cases.iter().map(|(.., cert)| format!("\n{cert}")).collect();
+    let certs: String = cases.iter().map(|(_, cert)| format!("\n{cert}")).collect();
     for lemma in [
         "selupd",
         "div",
@@ -1472,10 +1406,15 @@ fn agrees_with_trothck() {
     ] {
         assert!(certs.contains(&format!("(lem ({lemma} ")), "no certificate uses {lemma}");
     }
-    let verdicts = trothck("check", &[&program(cases.iter().map(|c| c.0)), &format!("(certs {certs})")]);
+    let text = |ob: &Ob| {
+        let hyps: Vec<String> = ob.hyps.iter().map(Form::to_string).collect();
+        format!("(ob 0 0 test ({}) {} ())\n", hyps.join(" "), ob.goal)
+    };
+    let obs: String = cases.iter().map(|(ob, _)| text(ob)).collect();
+    let verdicts = trothck("refute", &[&obs, &format!("(certs {certs})")]);
     assert_eq!(verdicts.len(), cases.len());
     let mut accepted = 0;
-    for (verdict, (_, ob, cert)) in verdicts.iter().zip(&cases) {
+    for (verdict, (ob, cert)) in verdicts.iter().zip(&cases) {
         let lean = verdict.to_string().ends_with(" ok)");
         assert_eq!(check(ob, cert), lean, "{ob:?}\n{cert}\n{verdict}");
         accepted += usize::from(lean);

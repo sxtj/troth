@@ -1,11 +1,38 @@
 import Troth
 /-!
 What the headline theorems say, written out a second time. `audit.sh` compiles this file, so it fails if a
-theorem in `Troth/` starts to say something else. What the words mean (`runN`, `Form.holds`, ...) is still
-defined in `Troth/Semantics.lean` and `Troth/Typing.lean`.
+theorem in `Troth/` starts to say something else. What the words mean is still defined elsewhere: those about source
+programs (`Src.runFn`, `Src.Fn.pre`, ...) in `Troth/Source.lean`, and those about core programs (`runN`,
+`Form.holds`, ...) in `Troth/Semantics.lean` and `Troth/Typing.lean`.
 -/
 
 open Troth
+
+/-! ## Source programs -/
+
+example : ∀ {S : Src.Prog} {cs : List Cert}, S.check cs = true → ∀ {i : Nat} {f : Src.Fn}, S[i]? = some f →
+    ∀ {args : List Src.Val}, Src.argsFit args f.params = true → f.pre args → ∀ n : Nat,
+    match Src.runFn S n i args with
+    | .done v => v.hasTy f.ret = true ∧ f.post args v
+    | .fault _ => False
+    | .timeout => True :=
+  @Troth.Src.source_sound
+
+example : ∀ {S : Src.Prog} {cs : List Cert}, S.check cs = true → ∀ {i : Nat} {f : Src.Fn}, S[i]? = some f →
+    f.dec.isSome = true → ∀ {args : List Src.Val}, Src.argsFit args f.params = true → f.pre args →
+    ∃ n v, Src.runFn S n i args = .done v ∧ v.hasTy f.ret = true ∧ f.post args v :=
+  @Troth.Src.source_total
+
+example : ∀ {S : Src.Prog} {P : Prog}, S.lower = some P → P.ok = true → ∀ {i : Nat} {f : Src.Fn}, S[i]? = some f →
+    ∀ {args : List Src.Val}, Src.argsFit args f.params = true → ∀ n : Nat,
+    ∃ g, P[i]? = some g ∧
+      match Src.runFn S (n + 1) i args with
+      | .done v => ∃ m, runN P m (g.start (Src.tuple args).leaves) = .done v.leaves
+      | .fault e => ∃ m, runN P m (g.start (Src.tuple args).leaves) = .fault e
+      | .timeout => ∃ m s k σ, n ≤ m ∧ runN P m (g.start (Src.tuple args).leaves) = .run s k σ :=
+  @Troth.Src.source_run
+
+/-! ## Core programs -/
 
 example : ∀ {P : Prog} {cs : List Cert}, P.check cs = true → ∀ {f : Fn}, f ∈ P →
     ∀ {vs : List Val}, valsFit vs (tys f.params) = true → f.req.holds (f.entry vs) → ∀ n : Nat,

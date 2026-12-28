@@ -108,32 +108,6 @@ impl Display for Ty {
     }
 }
 
-impl Display for AExp {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        match self {
-            AExp::Lit(n) => write!(f, "{n}"),
-            AExp::Var(x) => write!(f, "(var {x})"),
-            AExp::Bin(op, lo, hi, a, b) => write!(f, "({op} {lo} {hi} {a} {b})"),
-            AExp::Cast(lo, hi, a) => write!(f, "(cast {lo} {hi} {a})"),
-            AExp::Len(a) => write!(f, "(len {a})"),
-            AExp::Idx(a, i) => write!(f, "(idx {a} {i})"),
-        }
-    }
-}
-
-impl Display for BExp {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        match self {
-            BExp::Lit(b) => write!(f, "{b}"),
-            BExp::Var(x) => write!(f, "(var {x})"),
-            BExp::Cmp(c, a, b) => write!(f, "({c} {a} {b})"),
-            BExp::Not(a) => write!(f, "(not {a})"),
-            BExp::And(a, b) => write!(f, "(and {a} {b})"),
-            BExp::Or(a, b) => write!(f, "(or {a} {b})"),
-        }
-    }
-}
-
 impl Display for Term {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
@@ -162,49 +136,6 @@ impl Display for Form {
             Form::Imp(p, q) => write!(f, "(imp {p} {q})"),
             Form::All(lo, hi, p) => write!(f, "(all {lo} {hi} {p})"),
         }
-    }
-}
-
-impl Display for Stmt {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        match self {
-            Stmt::Skip => write!(f, "(skip)"),
-            Stmt::Assign(l, x, e) => write!(f, "(assign {l} {x} {e})"),
-            Stmt::AssignB(l, x, b) => write!(f, "(assignb {l} {x} {b})"),
-            Stmt::Store(l, a, i, e) => write!(f, "(store {l} {a} {i} {e})"),
-            Stmt::Fill(l, a, e, n) => write!(f, "(fill {l} {a} {e} {n})"),
-            Stmt::Seq(s, t) => write!(f, "(seq {s}\n{t})"),
-            Stmt::Ite(l, b, s, t) => write!(f, "(ite {l} {b}\n{s}\n{t})"),
-            Stmt::While(l, b, inv, None, s) => write!(f, "(while {l} {b}\n{inv}\n{s})"),
-            Stmt::While(l, b, inv, Some(t), s) => {
-                write!(f, "(while {l} {b}\n{inv}\n(dec {t})\n{s})")
-            }
-            Stmt::Assert(l, b) => write!(f, "(assert {l} {b})"),
-            Stmt::Prove(l, p) => write!(f, "(prove {l} {p})"),
-            Stmt::Call(l, xs, func, args) => write!(f, "(call {l} ({}) {func} ({}))", join(xs), join(args)),
-            Stmt::Ret(l, es) => write!(f, "(ret {l} ({}))", join(es)),
-        }
-    }
-}
-
-fn typed(vars: &[(Var, Ty)]) -> String {
-    join(&vars.iter().map(|(x, ty)| format!("({x} {ty})")).collect::<Vec<_>>())
-}
-
-impl Display for Fn {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(
-            f,
-            "(fn {}\n(params {})\n(locals {})\n(rets {})\n(req {})\n(ens {})\n{}{})",
-            self.name,
-            typed(&self.params),
-            typed(&self.locals),
-            typed(&self.rets),
-            self.req,
-            self.ens,
-            self.dec.as_ref().map_or(String::new(), |(rank, t)| format!("(dec {rank} {t})\n")),
-            self.body
-        )
     }
 }
 
@@ -247,10 +178,6 @@ impl Display for Cert {
             Cert::Lem(l, c) => write!(f, "(lem {l} {c})"),
         }
     }
-}
-
-pub fn program(p: &Prog) -> String {
-    format!("(program {})\n", join(p))
 }
 
 impl Ty {

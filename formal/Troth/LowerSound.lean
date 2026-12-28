@@ -623,7 +623,7 @@ structure Fn.Lowered (S : Prog) (f : Fn) (g : Troth.Fn) : Prop where
     ∃ copy s es t m m', operand C f.body (f.body.lower C 0) m = some (s, es, t, m') ∧ m.next = C.limit ∧
       t.like f.ret = true ∧
       assigns 0 (List.range' C.base (widths f.params)) ((List.range' 0 (widths f.params)).map .var) = some copy ∧
-      g.body = copy.then (s.then (.ret 0 es))
+      g.body = copy.then (s.then (.ret (f.body.label 0) es))
 
 theorem Fn.lower_spec {S : Prog} {f : Fn} {g : Troth.Fn} (h : f.lower S = some g) : f.Lowered S g := by
   simp only [Fn.lower, bind, Option.bind_eq_some_iff, Option.ite_none_right_eq_some, Option.some.injEq] at h
@@ -695,7 +695,7 @@ theorem Fn.lower_run {S : Prog} {P : Troth.Prog} {n : Nat} (calls : CallOk S P (
     rw [← hΓ] at u2
     exact tuple_slots u2 hu hx
   have r2 := (operand_run (P := P) (n := n) (Exp.lower_run calls f.body 0) h1 (Nat.le_of_eq hm.symm)).2
-    (f := fun w _ => .ret w) (R := fun _ _ _ => False) (u := .ret 0 es) rel
+    (f := fun w _ => .ret w) (R := fun _ _ _ => False) (u := .ret (f.body.label 0) es) rel
     (fun w env' σ' w1 w2 _ _ k => ⟨by rw [hr]; exact Val.like_like w1 hl, .step (by simp only [Troth.step, w2]) .refl⟩)
     (fun σ' e _ he k => .step (by simp only [Troth.step, he]) .refl)
   have r1 : Sim P C.ret n (.ok .unit (f.entry v.comps))
@@ -703,7 +703,7 @@ theorem Fn.lower_run {S : Prog} {P : Troth.Prog} {n : Nat} (calls : CallOk S P (
         σ = (g.entry v.leaves).setMany (List.range' C.base (widths f.params)) v.leaves) copy (g.entry v.leaves) :=
     fun k => ⟨_, ⟨rfl, rfl⟩, (assigns_run h2).1 _ (by rw [evalArgs_vars, e1]) k⟩
   have r := r1.then (f := fun _ env => (f.body.run (runFn C.P n) n env).andThen fun w _ => .ret w)
-    (R := fun _ _ _ => False) (t := s.then (.ret 0 es)) (by rintro _ _ _ ⟨rfl, rfl⟩; exact r2) k
+    (R := fun _ _ _ => False) (t := s.then (.ret (f.body.label 0) es)) (by rintro _ _ _ ⟨rfl, rfl⟩; exact r2) k
   rw [hbody]
   simp only [Out.andThen] at r
   cases ho : f.body.run (runFn C.P n) n (f.entry v.comps) with
@@ -786,6 +786,26 @@ theorem Fn.post_core {S : Prog} {P : Troth.Prog} {f : Fn} {g : Troth.Fn} (L : f.
   subst hu
   rw [L.rets.1]
   exact ofVars_eval hw (reads_setMany (distinct_range' _ _) (by simp [Val.width hw])) ρ
+
+/-- **The lowering keeps every outcome**, also of programs that nobody has verified. A run that is still going when
+the fuel is used up is also still going in core, after at least as many steps. -/
+theorem source_run {S : Prog} {P : Troth.Prog} (h : S.lower = some P) (ok : P.ok = true) {i : Nat} {f : Fn}
+    (hf : S[i]? = some f) {args : List Val} (ha : argsFit args f.params = true) (n : Nat) :
+    ∃ g, P[i]? = some g ∧
+      match runFn S (n + 1) i args with
+      | .done v => ∃ m, runN P m (g.start (tuple args).leaves) = .done v.leaves
+      | .fault e => ∃ m, runN P m (g.start (tuple args).leaves) = .fault e
+      | .timeout => ∃ m s k σ, n ≤ m ∧ runN P m (g.start (tuple args).leaves) = .run s k σ := by
+  obtain ⟨g, hg, _, L, hok⟩ := Prog.lower_get h ok hf
+  refine ⟨g, hg, ?_⟩
+  have r := Fn.lower_run (calls_ok h ok n) L hok (argsFit_tuple ha).1 .stop
+  rw [comps_tuple] at r
+  simp only [runFn, hf]
+  cases ho : f.body.run (runFn S n) n (f.entry args) <;> rw [ho] at r
+  · exact r.2
+  · exact r.2
+  · exact r
+  · exact r
 
 /-- **Soundness for source programs** (partial correctness). If the checker accepts the certificates for `S`, then no
 call of a function with arguments of the right types that satisfy `requires` faults, whatever the fuel, and if it
