@@ -14,7 +14,7 @@ expressions don't interfere, it checks that and gives up if they do, instead of 
 is a simulation that covers results, early returns, faults and runs that go on, so it also carries termination over.
 
 **Costs.** The language has a second definition in Lean, and every new construct needs a case in the lowering and in
-its proof. That is on purpose: what can't be proved isn't added. Array literals and calls are limited to 1,000 items,
+its proof. That is on purpose: what can't be proved isn't added. Array literals and parameter lists are limited to 1,000 items,
 because the tree nests them.
 
 **Still trusted.** Lexer, parser, type checker, the printer of the tree, the reader in `Main.lean`, and the

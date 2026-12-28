@@ -175,7 +175,7 @@ The compiler rejects a program, with an error, if
 
 - its syntax tree is more than 200 levels high. Every operator of a chain such as `a + b + c` is a level;
 - a type has more than 256 parts, counting every struct, tuple, array and scalar inside it;
-- an array literal has more than 1,000 elements, or a call more than 1,000 arguments;
+- an array literal has more than 1,000 elements, or a `fn` or `spec fn` more than 1,000 parameters;
 - its specifications have more than 1,000,000 nodes together, or one is more than 1,000 levels high, after
   expanding the `spec fn`s.
 

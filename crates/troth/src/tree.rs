@@ -11,10 +11,6 @@ use troth_core::{Cmp, Op};
 const MAX_FORM_NODES: usize = 1_000_000;
 const MAX_FORM_DEPTH: usize = 1000;
 
-/// Limit on the elements of an array literal and on the arguments of a call. They are a nested tuple in the tree, so
-/// everything that walks it recurses once for each of them.
-const MAX_ITEMS: usize = 1000;
-
 const BOOL: Ty = Ty::Int(0, 1);
 const UNIT: types::Ty = types::Ty::Tuple(vec![]);
 
@@ -109,13 +105,6 @@ fn balanced<T>(mut items: Vec<T>, join: fn(Box<T>, Box<T>) -> T) -> Option<T> {
         }
     }
     items.pop()
-}
-
-fn few(items: usize, span: Span) -> Res<()> {
-    if items > MAX_ITEMS {
-        return err("list-too-long", span, format!("more than {MAX_ITEMS} elements or arguments"));
-    }
-    Ok(())
 }
 
 fn arith(op: BinOp) -> Option<Op> {
@@ -369,7 +358,7 @@ impl Maker<'_> {
             }
             Kind::Index(a, i) => prim(Prim::Idx, pair(self.value(a)?, self.value(i)?)),
             Kind::Array(es) => {
-                few(es.len(), e.span)?;
+                types::few(es.len(), e.span)?;
                 let (lo, hi) = range(&e.ty);
                 prim(Prim::Collect(lo, hi), self.values(es)?)
             }
@@ -377,10 +366,7 @@ impl Maker<'_> {
                 let (lo, hi) = range(&e.ty);
                 prim(Prim::Fill(lo, hi), pair(self.value(x)?, self.value(n)?))
             }
-            Kind::Call(f, args) => {
-                few(args.len(), e.span)?;
-                Exp::Call(*f, self.values(args)?.into())
-            }
+            Kind::Call(f, args) => Exp::Call(*f, self.values(args)?.into()),
             Kind::If(c, a, b) => {
                 let test = self.value(c)?;
                 let test = self.at(c.span, test);

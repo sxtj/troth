@@ -1,38 +1,38 @@
 # Progress
 
-State after the first milestone, 2026-12-28. What is next: [ROADMAP.md](ROADMAP.md). Times: [BENCHMARKS.md](BENCHMARKS.md).
+State after the proof of the lowering, 2026-12-28. What is next: [ROADMAP.md](ROADMAP.md). Times: [BENCHMARKS.md](BENCHMARKS.md).
 
 ## What runs
 
-`troth` parses and type checks a program, runs it, lowers it to the core language, searches for proofs of its
-contracts, and has `trothck` check them. `trothck` is compiled from the Lean code that the soundness theorem is
-about. All seven programs in [examples/](examples) verify, with termination: 363 obligations.
+`troth` parses and type checks a program, runs it, prints its typed source tree, searches for proofs of its
+contracts, and has `trothck` check them. `trothck` lowers the tree to core and checks it there. It is compiled from the
+Lean code that the soundness theorems are about. All seven programs in [examples/](examples) verify, with termination: 363 obligations.
 
 - **Language**: integers of 8 to 64 bits, `bool`, structs, tuples, arrays with creation and update, functions,
   loops, recursion, early return, `assert`.
 - **Contracts**: `requires`, `ensures`, `invariant`, `decreases`, `prove`, `spec fn`, `old`, bounded `forall` and
   `exists`, `permutation`.
-- **Commands**: `check`, `core`, `run`, `prove` (with JSON and exported evidence), `mutate`.
+- **Commands**: `check`, `tree`, `core`, `run`, `prove` (with JSON and exported evidence), `mutate`.
 
 ## What is proved
 
-See [SOUNDNESS.md](SOUNDNESS.md) for the statements and what they leave out. In short: if `trothck` accepts a core
-program, no run that satisfies `requires` faults, results satisfy `ensures`, and functions with a measure
-return. Type safety and the erasure of ghost code are proved too. `formal/audit.sh`: ok, with only `propext`,
+See [SOUNDNESS.md](SOUNDNESS.md) for the statements and what they leave out. In short: if `trothck` accepts a source
+tree, no run that satisfies `requires` faults, results satisfy `ensures`, and functions with a measure
+return. This includes the lowering to core, which was trusted Rust in the first milestone. Type safety of core and the
+erasure of ghost code are proved too. `formal/audit.sh`: ok, with only `propext`,
 `Classical.choice` and `Quot.sound`.
 
-The step from source to core isn't proved. The next section is all there is for it.
+The step from the text of a program to its tree isn't proved. The next section is all there is for it.
 
 ## What is tested
 
 | Test | Result |
 |---|---|
-| `cargo test` | 57 tests pass, 1 is skipped because it only prints times |
-| Programs that must be rejected, with their error codes | 143 of 143 |
+| `cargo test` | 58 tests pass, 1 is skipped because it only prints times |
+| Programs that must be rejected, with their error codes | 144 of 144 |
 | Runs with a known result (`// run:` lines) | 165 of 165 |
 | Examples with a wrong contract or a broken implementation | 24 of 24 rejected |
-| Source interpreter against the Lean semantics of the lowered program, 60,000 random programs | no difference |
-| Seeded bugs in the lowering and the interpreter | 25 of 26 found by the random programs. The other, in `old(p)`, now has tests of its own |
+| Source interpreter against the Lean semantics of the source tree, 60,000 random programs | no difference |
 | Search against brute force on small values | proved nothing invalid |
 | Rust certificate check against the one in Lean, about 105,000 certificates | they agree, except for one harmless case below |
 | Broken, missing or lying `trothck`, 10 kinds | never reported as verified |
@@ -43,9 +43,11 @@ The random programs run with 1,500 seeds in `cargo test`. The larger numbers are
 
 | Mutants | Killed by a run | Still meet the contract | Unknown |
 |---|---|---|---|
-| 306 | 233 | 39 | 34 |
+| 254 | 195 | 27 | 32 |
 
-Of the 39, 21 change the test data in the `main` of `sort`, whose contract is weak on purpose. The rest are mostly
+The first milestone had 306. Mutants are now made from the source tree, so statements that the lowering adds, such as
+one store for each element of an array literal, are no longer changed. Of the 27, 10 change the test data in the `main`
+of `sort`, whose contract is weak on purpose. The rest are mostly
 equivalent to the original, such as `<` for `<=` between equal values. "Unknown" is mostly loops that never end.
 An example of what this is for: the first contract of `sort` asked only for a sorted result. A sort that
 overwrites an element instead of swapping met it. `permutation(result, old(a))` rules that out.

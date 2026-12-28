@@ -471,7 +471,8 @@ def main (args : List String) : IO UInt32 := do
         out.putStrLn s!"(verdict {o.kind} {if c.any o.check then "ok" else "rejected"})"
       return 0
     | ["run", file] =>
-      -- Runs the core program. By `Src.source_run` the source program has the same outcomes.
+      -- Runs the core program. By `Src.source_run` the source program has the same outcomes, and by
+      -- `Fn.pre_core` and `Fn.post_core` the same contract values.
       let P ← lowered (← load file)
       let stdin ← IO.getStdin
       repeat

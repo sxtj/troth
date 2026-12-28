@@ -101,7 +101,8 @@ functions are in program order, and each one's obligations are in a fixed order.
 or the atom `none`. It prints `(verdict FN LABEL KIND ok|missing|rejected)` for each.
 
 A run is `(run FN FUEL (VALUE*))`, where `VALUE` is `I` or `(arr I*)`, one for each core parameter, and `FUEL` is the
-number of steps in core. By `source_run`, the source program has the same outcome. The result is one of
+number of steps in core. By `source_run`, the source program has the same outcome, and by `Fn.pre_core` and `Fn.post_core` its contract has
+the same values. The result is one of
 
 ```
 (done (VALUE*) (req BOOL) (ens BOOL))

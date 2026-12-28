@@ -19,7 +19,8 @@ All are in `formal/Troth/`. The first three are about the **source tree** that `
   with a result that has the right type and satisfies `ensures`.
 - **`Src.source_run`** (`LowerSound.lean`). If the lowered program type checks, every run of a source function has the
   same outcome in core: the same result, the same fault, or no end so far. This holds for programs that nobody has
-  verified, and it is why `trothck run` may run the core program.
+  verified, and it is why `trothck run` may run the core program. The values of `requires` and `ensures` that it prints
+  are those of the source by `Fn.pre_core` and `Fn.post_core`, which `source_sound` uses.
 
 The others are about **core**, and the first three rest on them.
 
