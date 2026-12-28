@@ -1,0 +1,1153 @@
+//! A refutation tableau that is guided by models of the linear facts.
+//!
+//! Facts are only appended, as in the checker. When the linear facts have a model, the search looks
+//! for something that the model gets wrong: a disjunction, a lemma, an instance of a quantifier or
+//! integrality. What the model satisfies is left alone. Case splits come last, after every
+//! disjunction that has a side which is refuted at once.
+//!
+//! Every closed branch knows the facts it used. If it didn't use the fact that the split added, it
+//! closes the branch above too, and the other side is never searched. Unused steps are dropped, so
+//! `emit` numbers the remaining facts and skolem variables again.
+
+use crate::checker::*;
+use crate::simplex::{Farkas, Rat, Simplex, Snapshot, Sum};
+use crate::{Limits, Reason};
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::rc::Rc;
+use troth_core::*;
+
+type Res<T> = Result<T, Reason>;
+type Model = Vec<(Term, Int)>;
+
+/// How deep the search looks into nested disjunctions for a side that is refuted at once.
+const LOOKAHEAD: u32 = 20;
+/// Instances of instances, and instances for the terms in them, up to this many times.
+const MAX_GENERATION: u32 = 5;
+/// The generation of indices that are only tried after everything else.
+const LATE: u32 = 2;
+const SMALL_RANGE: Int = 16;
+const MAX_BRANCH_DEPTH: u32 = 200;
+/// Bounds the recursion when a certificate is built and dropped.
+const MAX_FACTS: usize = 5000;
+
+#[derive(Clone)]
+enum Rule {
+    Expand(u32),
+    /// The variable is the one that this step introduces.
+    Skolem(u32, Var),
+    Inst(u32, Term),
+    Elem(u32, Term),
+    Lem(Lemma),
+    Cases(u32),
+    Split(Form),
+}
+
+/// A certificate, with fact and variable numbers as they were during the search.
+enum Node {
+    Lin(Farkas),
+    Contra(u32, u32),
+    /// `rule` appended `n` facts from `at`.
+    Step {
+        rule: Rule,
+        at: u32,
+        n: u32,
+        next: Box<Node>,
+    },
+    /// Each side has one more fact, `at`.
+    Branch {
+        rule: Rule,
+        at: u32,
+        sides: Box<[Node; 2]>,
+    },
+}
+
+struct Proof {
+    node: Node,
+    used: BTreeSet<u32>,
+}
+
+struct Step {
+    rule: Rule,
+    at: u32,
+    n: u32,
+    /// The facts that `rule` depends on.
+    deps: Vec<u32>,
+    /// For a split: the side that is closed already, and whether that is the second one.
+    closed: Option<(usize, Proof)>,
+}
+
+struct Fact {
+    form: Rc<Form>,
+    generation: u32,
+    /// Already in the context.
+    duplicate: bool,
+}
+
+struct Mark {
+    facts: usize,
+    steps: usize,
+    ground: usize,
+    skolems: usize,
+    resolved: usize,
+    lp: Snapshot,
+}
+
+enum Unit {
+    Closed(Proof),
+    Added,
+    Open,
+}
+
+pub struct Search {
+    facts: Vec<Fact>,
+    /// How many facts have been processed.
+    done: usize,
+    steps: Vec<Step>,
+    /// Position of each fact, negated ones (without the `not`) in the second map.
+    known: [HashMap<Form, u32>; 2],
+    /// Terms without `bvar` that lemmas and instances may be about, and their generation.
+    ground: Vec<(Term, u32)>,
+    /// The atoms of `ground`.
+    present: HashSet<usize>,
+    /// Variables from `first_skolem` on, as the fact that introduced them.
+    skolems: Vec<u32>,
+    first_skolem: u64,
+    /// Disjunctions that have been split on this path.
+    resolved: Vec<u32>,
+    lp: Simplex,
+    atoms: HashMap<Term, usize>,
+    lens: HashMap<Term, usize>,
+    names: BTreeMap<usize, Term>,
+    /// A fact was ignored because its numbers are too large.
+    overflow: bool,
+    model: Option<Model>,
+}
+
+/// Finds a certificate for a context, or says why not, with a candidate model if a branch is open.
+pub fn refute(context: Vec<Form>, limits: &Limits) -> Result<Cert, (Reason, Option<Model>)> {
+    let mut search = Search {
+        facts: vec![],
+        done: 0,
+        steps: vec![],
+        known: Default::default(),
+        ground: vec![],
+        present: HashSet::new(),
+        skolems: vec![],
+        first_skolem: 0,
+        resolved: vec![],
+        lp: Simplex::new(limits.steps),
+        atoms: HashMap::new(),
+        lens: HashMap::new(),
+        names: BTreeMap::new(),
+        overflow: false,
+        model: None,
+    };
+    let n = context.len() as u32;
+    for p in &context {
+        terms(p, &mut |t| {
+            search.first_skolem = search.first_skolem.max(above_vars(t))
+        });
+    }
+    let proof = context
+        .into_iter()
+        .try_for_each(|p| search.push(p, 0))
+        .and_then(|()| search.solve(1, 0));
+    match proof {
+        Ok(p) => {
+            let mut emit = Emit {
+                facts: (0..n).collect(),
+                vars: BTreeMap::new(),
+            };
+            Ok(emit.cert(p.node, n, search.first_skolem as Var))
+        }
+        Err(reason) => Err((reason, search.model)),
+    }
+}
+
+fn is_disjunction(p: &Form) -> bool {
+    match p {
+        Form::Or(..) | Form::Imp(..) => true,
+        Form::Not(p) => matches!(**p, Form::And(..) | Form::Cmp(Cmp::Eq, ..)),
+        _ => false,
+    }
+}
+
+/// The number of literals.
+fn weight(p: &Form) -> usize {
+    match p {
+        Form::Not(p) | Form::All(_, _, p) => weight(p),
+        Form::And(p, q) | Form::Or(p, q) | Form::Imp(p, q) => weight(p) + weight(q),
+        _ => 1,
+    }
+}
+
+fn leaf(node: Node) -> Proof {
+    let used = match &node {
+        Node::Lin(sum) => sum.iter().map(|s| s.0).collect(),
+        Node::Contra(n, m) => [*n, *m].into(),
+        _ => BTreeSet::new(),
+    };
+    Proof { node, used }
+}
+
+impl Search {
+    // ---- The context ----
+
+    fn push(&mut self, form: Form, generation: u32) -> Res<()> {
+        if self.facts.len() >= MAX_FACTS || !fits(&form, MAX_DEPTH) {
+            return Err(Reason::Timeout);
+        }
+        self.facts.push(Fact {
+            form: Rc::new(form),
+            generation,
+            duplicate: false,
+        });
+        Ok(())
+    }
+
+    fn step(&mut self, rule: Rule, new: Vec<Form>, generation: u32) -> Res<()> {
+        self.record(rule, new.len() as u32, None);
+        new.into_iter().try_for_each(|p| self.push(p, generation))
+    }
+
+    fn record(&mut self, rule: Rule, n: u32, closed: Option<(usize, Proof)>) {
+        let mut deps = vec![];
+        let mut vars = |t: &Term| self.skolem_facts(t, &mut deps);
+        match &rule {
+            Rule::Expand(i) | Rule::Skolem(i, _) | Rule::Cases(i) => deps.push(*i),
+            Rule::Inst(i, t) | Rule::Elem(i, t) => {
+                vars(t);
+                deps.push(*i);
+            }
+            Rule::Lem(l) => lemma_args(l).into_iter().for_each(vars),
+            Rule::Split(p) => terms(p, &mut vars),
+        }
+        self.steps.push(Step {
+            rule,
+            at: self.facts.len() as u32,
+            n,
+            deps,
+            closed,
+        });
+    }
+
+    fn skolem_facts(&self, t: &Term, out: &mut Vec<u32>) {
+        if let Term::Var(x) = t
+            && let Some(i) = u64::from(*x).checked_sub(self.first_skolem)
+        {
+            out.extend(self.skolems.get(i as usize));
+        }
+        subterms(t, &mut |s| self.skolem_facts(s, out));
+    }
+
+    fn mark(&self) -> Mark {
+        Mark {
+            facts: self.facts.len(),
+            steps: self.steps.len(),
+            ground: self.ground.len(),
+            skolems: self.skolems.len(),
+            resolved: self.resolved.len(),
+            lp: self.lp.snapshot(),
+        }
+    }
+
+    fn undo(&mut self, mark: &Mark) -> Res<()> {
+        for (i, fact) in self.facts.iter().enumerate().skip(mark.facts) {
+            let (side, key) = signed(&fact.form);
+            if self.known[side].get(key) == Some(&(i as u32)) {
+                self.known[side].remove(key);
+            }
+        }
+        for (t, _) in self.ground.drain(mark.ground..) {
+            self.present.remove(&self.atoms[&t]);
+        }
+        self.facts.truncate(mark.facts);
+        self.done = mark.facts;
+        self.steps.truncate(mark.steps);
+        self.skolems.truncate(mark.skolems);
+        self.resolved.truncate(mark.resolved);
+        self.lp.tick(self.names.len())?;
+        self.lp.restore(&mark.lp)
+    }
+
+    /// Wraps the steps since `base` around a proof, except those it doesn't use.
+    fn finish(&mut self, mut p: Proof, base: usize) -> Proof {
+        for Step {
+            rule,
+            at,
+            n,
+            deps,
+            closed,
+        } in self.steps.drain(base..).rev()
+        {
+            if (at..at + n).filter(|i| p.used.remove(i)).count() == 0 {
+                continue;
+            }
+            p.used.extend(deps);
+            p.node = match closed {
+                None => Node::Step {
+                    rule,
+                    at,
+                    n,
+                    next: Box::new(p.node),
+                },
+                Some((side, other)) => {
+                    p.used.extend(other.used.into_iter().filter(|i| *i != at));
+                    let sides = if side == 0 {
+                        [other.node, p.node]
+                    } else {
+                        [p.node, other.node]
+                    };
+                    Node::Branch {
+                        rule,
+                        at,
+                        sides: Box::new(sides),
+                    }
+                }
+            };
+        }
+        p
+    }
+
+    // ---- Facts ----
+
+    /// Takes in one fact: its ground terms, its linear constraint or its parts.
+    fn process(&mut self, id: usize) -> Res<Option<Proof>> {
+        let Fact {
+            form, generation, ..
+        } = &self.facts[id];
+        let (form, generation, i) = (Rc::clone(form), *generation, id as u32);
+        let (side, key) = signed(&form);
+        if self.known[side].contains_key(key) {
+            self.facts[id].duplicate = true;
+            return Ok(None);
+        }
+        if let Some(&j) = self.known[1 - side].get(key) {
+            return Ok(Some(leaf(if side == 1 {
+                Node::Contra(i, j)
+            } else {
+                Node::Contra(j, i)
+            })));
+        }
+        self.known[side].insert(key.clone(), i);
+        let mut nodes = 1;
+        terms(&form, &mut |t| {
+            self.collect(t, generation, &mut nodes);
+        });
+        self.lp.tick(nodes)?;
+        match (constraint(&form), &*form) {
+            (Constraint::Linear(e, is_eq), _) => {
+                let sum = self.sum(&e);
+                let conflict = self.lp.assert(i, &sum, e.c, is_eq)?;
+                return Ok(conflict.map(|f| leaf(Node::Lin(f))));
+            }
+            (Constraint::Overflow, _) => self.overflow = true,
+            (Constraint::Other, Form::Not(p)) if matches!(&**p, Form::AEq(a, b) if a == b) => {
+                self.step(Rule::Lem(aeq_refl(p)), vec![(**p).clone()], generation)?;
+            }
+            (Constraint::Other, Form::Not(p)) if matches!(**p, Form::All(..)) => {
+                let fresh = self.first_skolem + self.skolems.len() as u64;
+                let Ok(y) = Var::try_from(fresh) else {
+                    self.overflow = true;
+                    return Ok(None);
+                };
+                if let Some(new) = skolemize(&form, &Term::Var(y)) {
+                    self.skolems.push(self.facts.len() as u32);
+                    self.step(Rule::Skolem(i, y), new, generation)?;
+                }
+            }
+            (Constraint::Other, _) => {
+                let new = parts(&form);
+                if !new.is_empty() {
+                    self.step(Rule::Expand(i), new, generation)?;
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// Records the interesting terms without `bvar`. Returns whether `t` is without one.
+    fn collect(&mut self, t: &Term, generation: u32, nodes: &mut usize) -> bool {
+        *nodes += 1;
+        let mut ground = !matches!(t, Term::BVar(_));
+        subterms(t, &mut |s| ground &= self.collect(s, generation, nodes));
+        let interesting = matches!(
+            t,
+            Term::Sel(..) | Term::Upd(..) | Term::Bin(Op::Mul | Op::Div | Op::Mod, ..)
+        );
+        if ground && interesting {
+            let x = self.atom(Atom::Term(t));
+            if self.present.insert(x) {
+                self.ground.push((t.clone(), generation));
+            }
+        }
+        ground
+    }
+
+    fn sum(&mut self, e: &Lin) -> Sum {
+        let mut sum: Sum = e
+            .atoms
+            .iter()
+            .map(|(atom, k)| (self.atom(*atom), *k))
+            .collect();
+        sum.sort_unstable();
+        sum
+    }
+
+    fn atom(&mut self, atom: Atom) -> usize {
+        let (map, t) = match atom {
+            Atom::Len(a) => (&mut self.lens, a),
+            Atom::Term(t) => (&mut self.atoms, t),
+        };
+        if let Some(&x) = map.get(t) {
+            return x;
+        }
+        let x = self.lp.new_atom();
+        map.insert(t.clone(), x);
+        self.names.insert(
+            x,
+            if let Atom::Len(a) = atom {
+                len(a)
+            } else {
+                t.clone()
+            },
+        );
+        x
+    }
+
+    // ---- The model ----
+
+    /// The value of a term in the model. A variable without constraints is 0, but a new `sel` or
+    /// product is unknown, because there may be lemmas about it.
+    fn value(&mut self, t: &Term) -> Res<Option<Rat>> {
+        let mut e = Lin::default();
+        if e.add(t, 1).is_none() {
+            return Ok(None);
+        }
+        self.lp.tick(1 + e.atoms.len())?;
+        let mut total = Rat::int(e.c);
+        for (atom, k) in &e.atoms {
+            let x = match atom {
+                Atom::Len(a) => self.lens.get(a),
+                Atom::Term(t) => {
+                    let x = self.atoms.get(t);
+                    if !matches!(t, Term::Var(_)) && x.is_none_or(|x| !self.present.contains(x)) {
+                        return Ok(None);
+                    }
+                    x
+                }
+            };
+            if let Some(&x) = x {
+                total = total.add_mul(Rat::int(*k), self.lp.value(x))?;
+            }
+        }
+        Ok(Some(total))
+    }
+
+    fn compare(&mut self, a: &Term, b: &Term) -> Res<Option<Ordering>> {
+        match (self.value(a)?, self.value(b)?) {
+            (Some(x), Some(y)) => x.cmp(y).map(Some),
+            _ => Ok(None),
+        }
+    }
+
+    /// Whether the model satisfies the formula, if that is known.
+    fn eval(&mut self, p: &Form) -> Res<Option<bool>> {
+        Ok(match p {
+            Form::Lit(b) => Some(*b),
+            Form::Cmp(c, a, b) => self.compare(a, b)?.map(|o| match c {
+                Cmp::Le => o != Ordering::Greater,
+                Cmp::Lt => o == Ordering::Less,
+                Cmp::Eq => o == Ordering::Equal,
+            }),
+            Form::HasTy(t, Ty::Int(lo, hi)) => {
+                let above = self
+                    .compare(t, &Term::Lit(*lo))?
+                    .map(|o| o != Ordering::Less);
+                let below = self
+                    .compare(t, &Term::Lit(*hi))?
+                    .map(|o| o != Ordering::Greater);
+                above.zip(below).map(|(a, b)| a && b)
+            }
+            Form::AEq(a, b) if a == b => Some(true),
+            Form::AEq(..) | Form::HasTy(..) => self.literally(p),
+            Form::All(lo, hi, _) => match self.literally(p) {
+                None if matches!(
+                    self.compare(lo, hi)?,
+                    Some(Ordering::Equal | Ordering::Greater)
+                ) =>
+                {
+                    Some(true)
+                }
+                known => known,
+            },
+            Form::Not(p) => self.eval(p)?.map(|b| !b),
+            Form::And(p, q) => match self.eval(p)? {
+                Some(false) => Some(false),
+                Some(true) => self.eval(q)?,
+                None => self.eval(q)?.filter(|b| !b),
+            },
+            Form::Or(p, q) => self.either(p, true, q)?,
+            Form::Imp(p, q) => self.either(p, false, q)?,
+        })
+    }
+
+    /// `p == sign || q`
+    fn either(&mut self, p: &Form, sign: bool, q: &Form) -> Res<Option<bool>> {
+        Ok(match self.eval(p)? {
+            Some(b) if b == sign => Some(true),
+            Some(_) => self.eval(q)?,
+            None => self.eval(q)?.filter(|b| *b),
+        })
+    }
+
+    fn literally(&self, p: &Form) -> Option<bool> {
+        if self.known[0].contains_key(p) {
+            return Some(true);
+        }
+        self.known[1].contains_key(p).then_some(false)
+    }
+
+    fn is_open(&mut self, id: usize) -> Res<bool> {
+        let fact = &self.facts[id];
+        if fact.duplicate || !is_disjunction(&fact.form) || self.resolved.contains(&(id as u32)) {
+            return Ok(false);
+        }
+        let form = Rc::clone(&fact.form);
+        Ok(self.eval(&form)? != Some(true))
+    }
+
+    // ---- Propagation ----
+
+    /// Processes new facts, and splits every disjunction from `from` on that has a side which is
+    /// refuted at once. Returns a proof if the context is contradictory.
+    fn settle(&mut self, from: usize, depth: u32) -> Res<Option<Proof>> {
+        let (mut next, mut idle) = (from, 0);
+        loop {
+            while self.done < self.facts.len() {
+                self.done += 1;
+                if let Some(p) = self.process(self.done - 1)? {
+                    return Ok(Some(p));
+                }
+            }
+            if let Some(f) = self.lp.check_rounded()? {
+                return Ok(Some(leaf(Node::Lin(f))));
+            }
+            loop {
+                if depth == 0 || idle >= self.facts.len() - from {
+                    return Ok(None);
+                }
+                let id = next;
+                next = if id + 1 < self.facts.len() {
+                    id + 1
+                } else {
+                    from
+                };
+                idle += 1;
+                if self.is_open(id)? {
+                    match self.unit(id, depth)? {
+                        Unit::Closed(p) => return Ok(Some(p)),
+                        Unit::Added => break,
+                        Unit::Open => {}
+                    }
+                }
+            }
+            idle = 0;
+        }
+    }
+
+    /// Splits fact `id` if one of its sides is refuted at once.
+    fn unit(&mut self, id: usize, depth: u32) -> Res<Unit> {
+        let Some((p, q)) = disjuncts(&self.facts[id].form) else {
+            return Ok(Unit::Open);
+        };
+        // The smaller side first, so that a large one isn't searched twice.
+        let order = if weight(&p) <= weight(&q) {
+            [0, 1]
+        } else {
+            [1, 0]
+        };
+        let generation = self.facts[id].generation;
+        let unit = self.one_sided(Rule::Cases(id as u32), [p, q], order, generation, depth)?;
+        if matches!(unit, Unit::Added) {
+            self.resolved.push(id as u32);
+        }
+        Ok(unit)
+    }
+
+    fn one_sided(
+        &mut self,
+        rule: Rule,
+        sides: [Form; 2],
+        order: [usize; 2],
+        generation: u32,
+        depth: u32,
+    ) -> Res<Unit> {
+        for side in order {
+            let mark = self.mark();
+            self.push(sides[side].clone(), generation)?;
+            let proof = self
+                .settle(mark.facts, depth - 1)?
+                .map(|p| self.finish(p, mark.steps));
+            self.undo(&mark)?;
+            if let Some(proof) = proof {
+                if !proof.used.contains(&(mark.facts as u32)) {
+                    return Ok(Unit::Closed(proof));
+                }
+                self.record(rule, 1, Some((side, proof)));
+                let [p, q] = sides;
+                self.push(if side == 0 { q } else { p }, generation)?;
+                return Ok(Unit::Added);
+            }
+        }
+        Ok(Unit::Open)
+    }
+
+    // ---- The search ----
+
+    /// Refutes the context, with instances up to generation `level` before any case split.
+    fn solve(&mut self, mut level: u32, depth: u32) -> Res<Proof> {
+        if depth > MAX_BRANCH_DEPTH {
+            return Err(Reason::Timeout);
+        }
+        let base = self.steps.len();
+        let proof = loop {
+            if let Some(p) = self.settle(0, LOOKAHEAD)? {
+                break p;
+            }
+            let mut cut = None;
+            match self.cut(&mut cut)? {
+                Unit::Closed(p) => break p,
+                Unit::Added => continue,
+                Unit::Open => {}
+            }
+            if self.add_lemmas()? || self.instantiate(level)? {
+                continue;
+            }
+            let (rule, [p, q], generation) = if let Some(id) = self.choose()? {
+                let Some((p, q)) = disjuncts(&self.facts[id].form) else {
+                    continue;
+                };
+                self.resolved.push(id as u32);
+                (Rule::Cases(id as u32), [p, q], self.facts[id].generation)
+            } else if let Some(p) = cut {
+                (Rule::Split(p.clone()), [p.clone(), not(p)], MAX_GENERATION)
+            } else if level < MAX_GENERATION {
+                level += 1;
+                continue;
+            } else {
+                self.model = Some(self.candidate());
+                return Err(if self.overflow {
+                    Reason::Overflow
+                } else {
+                    Reason::Saturated
+                });
+            };
+            let mark = self.mark();
+            self.push(p, generation)?;
+            let first = self.solve(level, depth + 1)?;
+            self.undo(&mark)?;
+            if !first.used.contains(&(mark.facts as u32)) {
+                break first;
+            }
+            self.record(rule, 1, Some((0, first)));
+            self.push(q, generation)?;
+        };
+        Ok(self.finish(proof, base))
+    }
+
+    /// The disjunction to split.
+    fn choose(&mut self) -> Res<Option<usize>> {
+        let mut best = None;
+        for id in 0..self.facts.len() {
+            if self.is_open(id)? {
+                let cost = (self.facts[id].generation, weight(&self.facts[id].form), id);
+                best = best.min(Some(cost)).or(Some(cost));
+            }
+        }
+        Ok(best.map(|b| b.2))
+    }
+
+    /// Splits on a sum that has a fractional value, if one side is refuted at once. Otherwise leaves
+    /// a formula to split on in `branch`.
+    fn cut(&mut self, branch: &mut Option<Form>) -> Res<Unit> {
+        for (sum, floor) in self.lp.fractional(|x| self.relevant(x))? {
+            let p = le(&self.term(&sum), &Term::Lit(floor));
+            let sides = [p.clone(), not(p.clone())];
+            let unit = self.one_sided(Rule::Split(p.clone()), sides, [0, 1], MAX_GENERATION, 1)?;
+            if !matches!(unit, Unit::Open) {
+                return Ok(unit);
+            }
+            branch.get_or_insert(p);
+        }
+        Ok(Unit::Open)
+    }
+
+    /// Whether an atom occurs in the context, not only in a branch that is closed.
+    fn relevant(&self, x: usize) -> bool {
+        let t = &self.names[&x];
+        above_vars(t) <= self.first_skolem + self.skolems.len() as u64
+            && (matches!(t, Term::Var(_) | Term::Len(_)) || self.present.contains(&x))
+    }
+
+    fn term(&self, sum: &Sum) -> Term {
+        linear_term(sum.iter().map(|(x, k)| (self.names[x].clone(), *k)), 0)
+    }
+
+    /// The model, for the variables of the obligation.
+    fn candidate(&self) -> Model {
+        let ours = self.names.iter().filter(|(x, t)| {
+            matches!(t, Term::Var(_) | Term::Len(_) | Term::Sel(..))
+                && self.relevant(**x)
+                && above_vars(t) <= self.first_skolem
+        });
+        ours.map(|(x, t)| (t.clone(), self.lp.value(*x).floor()))
+            .collect()
+    }
+
+    // ---- Lemmas and instances ----
+
+    /// Appends the formula unless the model satisfies it.
+    fn propose(&mut self, rule: Rule, form: Option<Form>, generation: u32) -> Res<bool> {
+        let Some(form) = form else { return Ok(false) };
+        if self.eval(&form)? == Some(true) || self.known[0].contains_key(&form) {
+            return Ok(false);
+        }
+        self.step(rule, vec![form], generation)?;
+        Ok(true)
+    }
+
+    fn lemma(&mut self, lemma: Lemma, generation: u32) -> Res<bool> {
+        let form = statement(&lemma);
+        self.propose(Rule::Lem(lemma), form, generation)
+    }
+
+    /// Appends the lemmas about terms in the context that the model violates.
+    fn add_lemmas(&mut self) -> Res<bool> {
+        let mut added = false;
+        let ground = self.ground.clone();
+        let facts: Vec<_> = self.facts.iter().map(|f| Rc::clone(&f.form)).collect();
+        for (n, (t, generation)) in ground.iter().enumerate() {
+            let g = *generation;
+            match t {
+                Term::Sel(a, i) => {
+                    if let Term::Upd(b, j, v) = &**a {
+                        let args = [b, j, v, i].map(|t| (**t).clone());
+                        let [b, j, v, i] = args;
+                        added |= self.lemma(Lemma::SelUpd(b, j, v, i), g)?;
+                    }
+                    for (id, fact) in facts.iter().enumerate() {
+                        match &**fact {
+                            Form::HasTy(b, Ty::Arr(..)) if *b == **a => {
+                                let rule = Rule::Elem(id as u32, (**i).clone());
+                                added |= self.propose(rule, element(fact, i), g)?;
+                            }
+                            Form::AEq(b, c) if *b == **a || *c == **a => {
+                                added |= self.lemma(
+                                    Lemma::CongArr(b.clone(), c.clone(), (**i).clone()),
+                                    g,
+                                )?;
+                            }
+                            _ => {}
+                        }
+                    }
+                    for (u, h) in &ground[..n] {
+                        if let Term::Sel(b, j) = u
+                            && a == b
+                            && self.compare(i, j)? == Some(Ordering::Equal)
+                        {
+                            let lemma = Lemma::CongSel((**a).clone(), (**i).clone(), (**j).clone());
+                            added |= self.lemma(lemma, g.max(*h))?;
+                        }
+                    }
+                }
+                Term::Bin(Op::Div | Op::Mod, a, d) => {
+                    if let Term::Lit(d) = **d {
+                        added |= self.lemma(Lemma::Div((**a).clone(), d), g)?;
+                    }
+                }
+                Term::Bin(Op::Mul, a, c) => added |= self.products(t, a, c, &ground[..n], g)?,
+                _ => {}
+            }
+        }
+        for fact in &facts {
+            if let Form::AEq(a, b) = &**fact {
+                added |= self.lemma(Lemma::CongArr(a.clone(), b.clone(), Term::Lit(0)), 0)?;
+            }
+        }
+        Ok(added)
+    }
+
+    /// Compares the product `t = a * c` with the bounds of `a` times `c`, and with other products by `c`.
+    fn products(
+        &mut self,
+        t: &Term,
+        a: &Term,
+        c: &Term,
+        before: &[(Term, u32)],
+        g: u32,
+    ) -> Res<bool> {
+        let mut e = Lin::default();
+        if e.add(t, 1).is_none() || !e.atoms.contains_key(&Atom::Term(t)) {
+            return Ok(false);
+        }
+        let mut others = vec![Term::Lit(0)];
+        if let Some(&x) = self.atoms.get(a) {
+            for (b, fact) in self.lp.bounds(x).into_iter().flatten() {
+                // Not the bounds that come from splitting such a lemma, which would never end.
+                // Large ones are useless, and could overflow when they are multiplied.
+                if self.facts[fact as usize].generation <= g && b.unsigned_abs() <= 1 << 62 {
+                    others.push(Term::Lit(b));
+                }
+            }
+        }
+        others.extend(before.iter().filter_map(|(u, _)| match u {
+            Term::Bin(Op::Mul, b, d) if **d == *c => Some((**b).clone()),
+            _ => None,
+        }));
+        let mut added = false;
+        for b in others {
+            added |= self.lemma(Lemma::MulMono(a.clone(), b.clone(), c.clone()), g + 1)?;
+            added |= self.lemma(Lemma::MulMono(b, a.clone(), c.clone()), g + 1)?;
+        }
+        Ok(added)
+    }
+
+    /// Appends instances up to generation `level` that the model doesn't satisfy.
+    fn instantiate(&mut self, level: u32) -> Res<bool> {
+        let facts: Vec<_> = self
+            .facts
+            .iter()
+            .map(|f| (Rc::clone(&f.form), f.generation, f.duplicate))
+            .collect();
+        let classes = Classes::new(facts.iter().map(|f| &*f.0));
+        let indices: Vec<(Term, Term, u32)> = self
+            .ground
+            .iter()
+            .filter_map(|(t, g)| match t {
+                Term::Sel(a, i) | Term::Upd(a, i, _) => {
+                    Some((classes.of(a).clone(), (**i).clone(), *g))
+                }
+                _ => None,
+            })
+            .collect();
+        let mut added = false;
+        for (id, (form, generation, duplicate)) in facts.iter().enumerate() {
+            let Form::All(lo, hi, body) = &**form else {
+                continue;
+            };
+            if *duplicate || *generation >= level {
+                continue;
+            }
+            let mut found = vec![];
+            triggers(body, 0, &mut found);
+            // Reads of the array are a better guide than the ends of the range.
+            let reads = found.iter().any(|t| matches!(t, Trigger::Index(..)));
+            let end = u32::from(reads);
+            let last = bin(Op::Sub, hi.clone(), Term::Lit(1));
+            let mut candidates = vec![(lo.clone(), end), (last, end)];
+            for trigger in &found {
+                match trigger {
+                    Trigger::Value(t) => candidates.push((t.clone(), end)),
+                    Trigger::Index(a, offset) => {
+                        let a = classes.of(a);
+                        let same = indices.iter().filter(|(b, _, g)| a == b && *g < level);
+                        candidates.extend(same.map(|(_, i, g)| (offset.solve(i), *g)));
+                    }
+                }
+            }
+            // Without reads, finally try every index, if the model says that there are few.
+            if !reads
+                && let (Some(from), Some(to)) = (self.value(lo)?, self.value(hi)?)
+                && let Some(width) = to.floor().checked_sub(from.floor())
+                && width <= SMALL_RANGE
+            {
+                candidates.extend((0..width).map(|k| (Term::Lit(from.floor() + k), LATE)));
+            }
+            let mut seen = BTreeSet::new();
+            for (t, g) in candidates {
+                let mut e = Lin::default();
+                if g < level && e.add(&t, 1).is_some() && seen.insert((self.sum(&e), e.c)) {
+                    let form = instance(form, &t);
+                    added |=
+                        self.propose(Rule::Inst(id as u32, t), form, g.max(*generation) + 1)?;
+                }
+            }
+        }
+        Ok(added)
+    }
+}
+
+/// Splits off one `not`: 1 and the formula under it, or 0 and the formula.
+fn signed(p: &Form) -> (usize, &Form) {
+    match p {
+        Form::Not(p) => (1, p),
+        p => (0, p),
+    }
+}
+
+fn aeq_refl(p: &Form) -> Lemma {
+    match p {
+        Form::AEq(a, _) => Lemma::AEqRefl(a.clone()),
+        _ => Lemma::AEqRefl(Term::Lit(0)),
+    }
+}
+
+/// The sum of the terms times their coefficients, plus `c`.
+fn linear_term(sum: impl Iterator<Item = (Term, Int)>, c: Int) -> Term {
+    let scaled = |(t, k)| {
+        if k == 1 {
+            t
+        } else {
+            bin(Op::Mul, Term::Lit(k), t)
+        }
+    };
+    let constant = (c != 0).then_some(Term::Lit(c));
+    sum.map(scaled)
+        .chain(constant)
+        .reduce(|a, b| bin(Op::Add, a, b))
+        .unwrap_or(Term::Lit(0))
+}
+
+// ---- Instances ----
+
+/// The index `k + rest`, or `rest - k` if `minus`, where `k` is the bound variable.
+#[derive(PartialEq)]
+struct Offset {
+    minus: bool,
+    rest: Option<Term>,
+}
+
+impl Offset {
+    /// The `k` for which the index is `i`.
+    fn solve(&self, i: &Term) -> Term {
+        match (&self.rest, self.minus) {
+            (None, false) => i.clone(),
+            (Some(r), false) => bin(Op::Sub, i.clone(), r.clone()),
+            (r, true) => bin(Op::Sub, r.clone().unwrap_or(Term::Lit(0)), i.clone()),
+        }
+    }
+
+    /// Reads a linear expression in `(bvar d)` without other bound variables.
+    fn read(e: &Lin, d: u32) -> Option<Offset> {
+        let bound = Term::BVar(d);
+        let minus = match e.atoms.get(&Atom::Term(&bound))? {
+            1 => false,
+            -1 => true,
+            _ => return None,
+        };
+        let mut rest = vec![];
+        for (atom, k) in &e.atoms {
+            match atom {
+                Atom::Term(t) if **t == bound => {}
+                Atom::Term(t) | Atom::Len(t) if has_bvar(t) => return None,
+                Atom::Term(t) => rest.push(((*t).clone(), *k)),
+                Atom::Len(a) => rest.push((len(a), *k)),
+            }
+        }
+        let rest = (!rest.is_empty() || e.c != 0).then(|| linear_term(rest.into_iter(), e.c));
+        Some(Offset { minus, rest })
+    }
+}
+
+enum Trigger {
+    /// Interesting for any index at which the array is read.
+    Index(Term, Offset),
+    /// Where a comparison in the body changes.
+    Value(Term),
+}
+
+fn triggers(p: &Form, d: u32, out: &mut Vec<Trigger>) {
+    match p {
+        Form::Not(p) => triggers(p, d, out),
+        Form::And(p, q) | Form::Or(p, q) | Form::Imp(p, q) => {
+            triggers(p, d, out);
+            triggers(q, d, out);
+        }
+        Form::All(lo, hi, p) => {
+            index_triggers(lo, d, out);
+            index_triggers(hi, d, out);
+            triggers(p, d + 1, out);
+        }
+        Form::Lit(_) => {}
+        Form::HasTy(t, _) => index_triggers(t, d, out),
+        Form::Cmp(_, a, b) | Form::AEq(a, b) => {
+            index_triggers(a, d, out);
+            index_triggers(b, d, out);
+            let mut e = Lin::default();
+            if e.add(a, 1).and_then(|()| e.add(b, -1)).is_some()
+                && let Some(offset) = Offset::read(&e, d)
+            {
+                let zero = offset.solve(&Term::Lit(0));
+                out.push(Trigger::Value(bin(Op::Add, zero.clone(), Term::Lit(1))));
+                out.push(Trigger::Value(bin(Op::Sub, zero.clone(), Term::Lit(1))));
+                out.push(Trigger::Value(zero));
+            }
+        }
+    }
+}
+
+fn index_triggers(t: &Term, d: u32, out: &mut Vec<Trigger>) {
+    if let Term::Sel(a, i) = t
+        && !has_bvar(a)
+    {
+        let mut e = Lin::default();
+        if e.add(i, 1).is_some()
+            && let Some(offset) = Offset::read(&e, d)
+            && !out
+                .iter()
+                .any(|t| matches!(t, Trigger::Index(b, o) if *b == **a && *o == offset))
+        {
+            out.push(Trigger::Index((**a).clone(), offset));
+        }
+    }
+    subterms(t, &mut |s| index_triggers(s, d, out));
+}
+
+/// Arrays that may have elements in common: `upd` keeps the class, and `aeq` joins two.
+struct Classes<'a>(Vec<Vec<&'a Term>>);
+
+fn root(mut a: &Term) -> &Term {
+    while let Term::Upd(b, ..) = a {
+        a = b;
+    }
+    a
+}
+
+impl<'a> Classes<'a> {
+    fn new(facts: impl Iterator<Item = &'a Form>) -> Self {
+        let mut classes: Vec<Vec<&Term>> = vec![];
+        for fact in facts {
+            if let Form::AEq(a, b) = fact {
+                let pair = [root(a), root(b)];
+                let (joined, mut rest): (Vec<_>, Vec<_>) = classes
+                    .into_iter()
+                    .partition(|c| c.iter().any(|t| pair.contains(t)));
+                rest.push(joined.into_iter().flatten().chain(pair).collect());
+                classes = rest;
+            }
+        }
+        Classes(classes)
+    }
+
+    fn of<'b>(&'b self, a: &'b Term) -> &'b Term {
+        let a = root(a);
+        self.0.iter().find(|c| c.contains(&a)).map_or(a, |c| c[0])
+    }
+}
+
+// ---- Certificates ----
+
+/// Numbers facts and skolem variables as the checker will, now that unused steps are gone.
+struct Emit {
+    /// New position of each fact on the current path.
+    facts: Vec<u32>,
+    vars: BTreeMap<Var, Var>,
+}
+
+impl Emit {
+    fn cert(&mut self, mut node: Node, mut n: u32, mut fresh: Var) -> Cert {
+        let mut path = vec![];
+        let mut cert = loop {
+            match node {
+                Node::Lin(sum) => {
+                    break Cert::Lin(
+                        sum.iter()
+                            .map(|(i, k)| (self.facts[*i as usize], *k))
+                            .collect(),
+                    );
+                }
+                Node::Contra(i, j) => {
+                    break Cert::Contra(self.facts[i as usize], self.facts[j as usize]);
+                }
+                Node::Step {
+                    rule,
+                    at,
+                    n: new,
+                    next,
+                } => {
+                    let rule = self.rename(rule, fresh);
+                    if let Rule::Skolem(..) = rule {
+                        fresh += 1;
+                    }
+                    for i in 0..new {
+                        self.place(at + i, n + i);
+                    }
+                    n += new;
+                    path.push((rule, None));
+                    node = *next;
+                }
+                Node::Branch { rule, at, sides } => {
+                    let rule = self.rename(rule, fresh);
+                    self.place(at, n);
+                    n += 1;
+                    let [first, second] = *sides;
+                    path.push((rule, Some(self.cert(first, n, fresh))));
+                    node = second;
+                }
+            }
+        };
+        for (rule, first) in path.into_iter().rev() {
+            let next = Box::new(cert);
+            cert = match (rule, first) {
+                (Rule::Cases(i), Some(first)) => Cert::Cases(i, Box::new(first), next),
+                (Rule::Split(p), Some(first)) => Cert::Split(p, Box::new(first), next),
+                (Rule::Expand(i) | Rule::Cases(i), _) => Cert::Expand(i, next),
+                (Rule::Skolem(i, _), _) => Cert::Skolem(i, next),
+                (Rule::Inst(i, t), _) => Cert::Inst(i, t, next),
+                (Rule::Elem(i, t), _) => Cert::Elem(i, t, next),
+                (Rule::Lem(l), _) => Cert::Lem(l, next),
+                (Rule::Split(_), None) => *next,
+            };
+        }
+        cert
+    }
+
+    fn place(&mut self, old: u32, new: u32) {
+        let old = old as usize;
+        if self.facts.len() <= old {
+            self.facts.resize(old + 1, 0);
+        }
+        self.facts[old] = new;
+    }
+
+    fn rename(&mut self, rule: Rule, fresh: Var) -> Rule {
+        let fact = |i: u32| self.facts[i as usize];
+        let term = |t: &Term| rename_term(t, &self.vars);
+        match rule {
+            Rule::Expand(i) => Rule::Expand(fact(i)),
+            Rule::Cases(i) => Rule::Cases(fact(i)),
+            Rule::Skolem(i, y) => {
+                let i = fact(i);
+                self.vars.insert(y, fresh);
+                Rule::Skolem(i, fresh)
+            }
+            Rule::Inst(i, t) => Rule::Inst(fact(i), term(&t)),
+            Rule::Elem(i, t) => Rule::Elem(fact(i), term(&t)),
+            // A split is always a comparison.
+            Rule::Split(Form::Cmp(c, a, b)) => Rule::Split(Form::Cmp(c, term(&a), term(&b))),
+            Rule::Split(p) => Rule::Split(p),
+            Rule::Lem(l) => Rule::Lem(match l {
+                Lemma::SelUpd(a, i, v, j) => Lemma::SelUpd(term(&a), term(&i), term(&v), term(&j)),
+                Lemma::Div(a, d) => Lemma::Div(term(&a), d),
+                Lemma::CongSel(a, i, j) => Lemma::CongSel(term(&a), term(&i), term(&j)),
+                Lemma::CongArr(a, b, i) => Lemma::CongArr(term(&a), term(&b), term(&i)),
+                Lemma::MulMono(a, b, c) => Lemma::MulMono(term(&a), term(&b), term(&c)),
+                Lemma::AEqRefl(a) => Lemma::AEqRefl(term(&a)),
+            }),
+        }
+    }
+}
+
+fn rename_term(t: &Term, vars: &BTreeMap<Var, Var>) -> Term {
+    let sub = |s: &Term| Box::new(rename_term(s, vars));
+    match t {
+        Term::Var(x) => Term::Var(*vars.get(x).unwrap_or(x)),
+        Term::Lit(_) | Term::BVar(_) => t.clone(),
+        Term::Bin(op, a, b) => Term::Bin(*op, sub(a), sub(b)),
+        Term::Len(a) => Term::Len(sub(a)),
+        Term::Sel(a, i) => Term::Sel(sub(a), sub(i)),
+        Term::Upd(a, i, v) => Term::Upd(sub(a), sub(i), sub(v)),
+    }
+}

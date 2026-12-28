@@ -1,0 +1,61 @@
+// run: main 7 -3 => (3, 7, 5, 10)
+// run: main 200 100 => (100, 200, 10, 255)
+// run: abs -5 => 5
+// run: abs -9223372036854775808 => overflow
+// run: clamp 7 0 5 => 5
+// run: saturating_add 250 10 => 255
+// run: average 18446744073709551615 18446744073709551613 => 18446744073709551614
+
+fn abs(x: i64) -> i64
+    requires { x > -9223372036854775808 }
+    ensures { result == if x < 0 { -x } else { x } }
+{
+    if x < 0 { -x } else { x }
+}
+
+fn max(a: i64, b: i64) -> i64
+    ensures { result >= a, result >= b, result == a || result == b }
+{
+    if a > b { a } else { b }
+}
+
+fn clamp(x: i64, lo: i64, hi: i64) -> i64
+    requires { lo <= hi }
+    ensures {
+        lo <= result, result <= hi,
+        lo <= x && x <= hi ==> result == x,
+        x < lo ==> result == lo,
+        x > hi ==> result == hi,
+    }
+{
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+/// The sum, or 255 if it doesn't fit.
+fn saturating_add(a: u8, b: u8) -> u8
+    ensures { result == if a + b <= 255 { a + b } else { 255 } }
+{
+    if a <= 255 - b { a + b } else { 255 }
+}
+
+/// The obvious `(a + b) / 2` can overflow.
+fn average(a: u64, b: u64) -> u64
+    ensures { result == (a + b) / 2 }
+{
+    if a <= b { a + (b - a) / 2 } else { b + (a - b) / 2 }
+}
+
+fn main(x: i64, y: i64) -> (i64, i64, u64, u8)
+    requires { x > -9223372036854775808, y > -9223372036854775808 }
+{
+    let (a, b) = (abs(x), abs(y));
+    let small = clamp(a, 0, 255) as u8;
+    let other = clamp(b, 0, 255) as u8;
+    (min(a, b), max(a, b), average(clamp(a, 0, 10) as u64, clamp(b, 3, 10) as u64), saturating_add(small, other))
+}
+
+fn min(a: i64, b: i64) -> i64
+    ensures { result <= a, result <= b, result == a || result == b }
+{
+    if a < b { a } else { b }
+}

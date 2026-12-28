@@ -1,0 +1,76 @@
+// run: main [0,0,0] 7 8 => (7, 8)
+// run: main [0,0] 7 8 => (7, 8)
+// run: advance 4 5 => 0
+// run: advance 3 5 => 4
+
+/// A queue of `len` numbers in `items`, starting at `head` and wrapping around at the end.
+struct Ring { items: [i64], head: u64, len: u64 }
+
+spec fn valid(r: Ring) -> bool {
+    r.head < r.items.len() && r.len <= r.items.len()
+}
+
+/// Where element `i` of the queue is stored.
+spec fn slot(r: Ring, i: u64) -> u64 {
+    if r.head + i < r.items.len() { r.head + i } else { r.head + i - r.items.len() }
+}
+
+spec fn at(r: Ring, i: u64) -> i64 { r.items[slot(r, i)] }
+
+/// The index after `i` in a buffer with `capacity` places.
+fn advance(i: u64, capacity: u64) -> u64
+    requires { i < capacity }
+    ensures { result == if i + 1 < capacity { i + 1 } else { 0 } }
+{
+    if i + 1 < capacity { i + 1 } else { 0 }
+}
+
+/// Appends `x` to a queue that isn't full.
+fn push(mut r: Ring, x: i64) -> Ring
+    requires { valid(r), r.len < r.items.len() }
+    ensures {
+        valid(result),
+        result.items.len() == old(r).items.len(),
+        result.head == old(r).head,
+        result.len == old(r).len + 1,
+        at(result, old(r).len) == x,
+        forall i in 0..old(r).len: at(result, i) == at(old(r), i),
+    }
+{
+    let room = r.items.len() - r.head;
+    let end = if r.len < room { r.head + r.len } else { r.len - room };
+    r.items[end] = x;
+    r.len = r.len + 1;
+    r
+}
+
+/// Removes the first element of a queue that isn't empty.
+fn pop(mut r: Ring) -> (Ring, i64)
+    requires { valid(r), r.len > 0 }
+    ensures {
+        valid(result.0),
+        result.0.items == old(r).items,
+        result.0.len == old(r).len - 1,
+        result.1 == at(old(r), 0),
+        forall i in 0..result.0.len: at(result.0, i) == at(old(r), i + 1),
+    }
+{
+    let first = r.items[r.head];
+    r.head = advance(r.head, r.items.len());
+    r.len = r.len - 1;
+    (r, first)
+}
+
+fn main(storage: [i64], a: i64, b: i64) -> (i64, i64)
+    requires { storage.len() >= 2 }
+{
+    // Starts at the last place, so that the second element wraps around.
+    let empty = Ring { items: storage, head: storage.len() - 1, len: 0 };
+    let full = push(push(empty, a), b);
+    let (rest, x) = pop(full);
+    let (empty, y) = pop(rest);
+    assert x == a;
+    assert y == b;
+    assert empty.len == 0;
+    (x, y)
+}

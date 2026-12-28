@@ -1,0 +1,42 @@
+// run: main [1,3,5,7] 5 => 2
+// run: main [1,3,5,7] 4 => 4
+// run: main [] 4 => 0
+// run: find [7] 7 => 0
+
+spec fn sorted(a: [i64]) -> bool {
+    forall i in 0..a.len(): forall j in i..a.len(): a[i] <= a[j]
+}
+
+/// Index of `target`, or `a.len()` if it isn't there.
+fn find(a: [i64], target: i64) -> u64
+    requires { sorted(a) }
+    ensures {
+        result <= a.len(),
+        result < a.len() ==> a[result] == target,
+        result == a.len() ==> forall k in 0..a.len(): a[k] != target,
+    }
+{
+    let mut lo: u64 = 0;
+    let mut hi: u64 = a.len();
+    while lo < hi
+        invariant {
+            lo <= hi, hi <= a.len(),
+            forall k in 0..lo: a[k] < target,
+            forall k in hi..a.len(): a[k] > target,
+        }
+        decreases hi - lo
+    {
+        let mid = lo + (hi - lo) / 2;
+        if a[mid] == target { return mid; }
+        if a[mid] < target { lo = mid + 1; } else { hi = mid; }
+    }
+    a.len()
+}
+
+fn main(a: [i64], target: i64) -> u64
+    requires { sorted(a) }
+{
+    let i = find(a, target);
+    if i < a.len() { assert a[i] == target; }
+    i
+}

@@ -1,0 +1,122 @@
+// run: main [3,9,4] 9 => (9, true, [4, 9, 3])
+// run: fill [1,2,3] 8 => [8, 8, 8]
+// run: index_of [5,6,6] 6 => 1
+// run: index_of [5,6,6] 7 => 3
+// run: max_element [2,8,8,1] => 8
+// run: max_element [] => bounds
+// run: reverse [1,2,3,4] => [4, 3, 2, 1]
+// run: swap [1,2,3] 0 2 => [3, 2, 1]
+
+fn fill(mut a: [i64], value: i64) -> [i64]
+    ensures {
+        result.len() == old(a).len(),
+        forall k in 0..result.len(): result[k] == value,
+    }
+{
+    let mut i: u64 = 0;
+    while i < a.len()
+        invariant {
+            a.len() == old(a).len(), i <= a.len(),
+            forall k in 0..i: a[k] == value,
+        }
+        decreases a.len() - i
+    {
+        a[i] = value;
+        i = i + 1;
+    }
+    a
+}
+
+/// Index of the first `value`, or `a.len()` if there is none.
+fn index_of(a: [i64], value: i64) -> u64
+    ensures {
+        result <= a.len(),
+        result < a.len() ==> a[result] == value,
+        forall k in 0..result: a[k] != value,
+    }
+{
+    let mut i: u64 = 0;
+    while i < a.len() && a[i] != value
+        invariant { i <= a.len(), forall k in 0..i: a[k] != value }
+        decreases a.len() - i
+    {
+        i = i + 1;
+    }
+    i
+}
+
+fn contains(a: [i64], value: i64) -> bool
+    ensures { result == (exists k in 0..a.len(): a[k] == value) }
+{
+    index_of(a, value) < a.len()
+}
+
+fn max_element(a: [i64]) -> i64
+    requires { a.len() > 0 }
+    ensures {
+        forall k in 0..a.len(): a[k] <= result,
+        exists k in 0..a.len(): a[k] == result,
+    }
+{
+    let mut best: u64 = 0;
+    let mut i: u64 = 1;
+    while i < a.len()
+        invariant {
+            best < a.len(), i <= a.len(),
+            forall k in 0..i: a[k] <= a[best],
+        }
+        decreases a.len() - i
+    {
+        if a[i] > a[best] { best = i; }
+        i = i + 1;
+    }
+    a[best]
+}
+
+fn swap(mut a: [i64], i: u64, j: u64) -> [i64]
+    requires { i < a.len(), j < a.len() }
+    ensures {
+        result.len() == old(a).len(),
+        result[i] == old(a)[j], result[j] == old(a)[i],
+        forall k in 0..result.len(): k != i && k != j ==> result[k] == old(a)[k],
+    }
+{
+    let t = a[i];
+    a[i] = a[j];
+    a[j] = t;
+    a
+}
+
+fn reverse(mut a: [i64]) -> [i64]
+    ensures {
+        result.len() == old(a).len(),
+        forall k in 0..result.len(): result[k] == old(a)[old(a).len() - 1 - k],
+    }
+{
+    let mut lo: u64 = 0;
+    let mut hi: u64 = a.len();
+    while lo < hi
+        invariant {
+            a.len() == old(a).len(), lo + hi == a.len(), lo <= hi + 1,
+            forall k in 0..lo: a[k] == old(a)[old(a).len() - 1 - k],
+            forall k in hi..a.len(): a[k] == old(a)[old(a).len() - 1 - k],
+            forall k in lo..hi: a[k] == old(a)[k],
+        }
+        decreases hi
+    {
+        hi = hi - 1;
+        a = swap(a, lo, hi);
+        lo = lo + 1;
+    }
+    a
+}
+
+fn main(a: [i64], value: i64) -> (i64, bool, [i64])
+    requires { a.len() > 0 }
+{
+    let top = max_element(a);
+    let found = contains(a, value);
+    let back = reverse(a);
+    assert back[0] == a[a.len() - 1];
+    (top, found, back)
+}

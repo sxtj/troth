@@ -1,0 +1,54 @@
+// run: main [50,20,30] 0 2 15 => (35, 45)
+// run: transfer_between [50,20,30] 0 2 15 => [35, 20, 45]
+// run: transfer_between [50,20] 0 2 10 => bounds
+
+struct Pair { from: i64, to: i64 }
+
+spec fn max_balance() -> i64 { 9223372036854775807 }
+
+/// Moves `amount` from one account to the other. No money is made or lost.
+fn transfer(p: Pair, amount: i64) -> Pair
+    requires { 0 <= amount, amount <= p.from, 0 <= p.to, p.to + amount <= max_balance() }
+    ensures {
+        result.from + result.to == p.from + p.to,
+        result == Pair { from: p.from - amount, to: p.to + amount },
+        result.from >= 0, result.to >= 0,
+    }
+{
+    Pair { from: p.from - amount, to: p.to + amount }
+}
+
+/// The same between two accounts of an array. Every other account keeps its balance.
+fn transfer_between(mut balances: [i64], from: u64, to: u64, amount: i64) -> [i64]
+    requires {
+        from < balances.len(), to < balances.len(), from != to,
+        0 <= amount, amount <= balances[from], balances[to] + amount <= max_balance(),
+        forall k in 0..balances.len(): balances[k] >= 0,
+    }
+    ensures {
+        result.len() == old(balances).len(),
+        result[from] == old(balances)[from] - amount,
+        result[to] == old(balances)[to] + amount,
+        result[from] + result[to] == old(balances)[from] + old(balances)[to],
+        forall k in 0..result.len(): k != from && k != to ==> result[k] == old(balances)[k],
+        forall k in 0..result.len(): result[k] >= 0,
+    }
+{
+    let moved = transfer(Pair { from: balances[from], to: balances[to] }, amount);
+    balances[from] = moved.from;
+    balances[to] = moved.to;
+    balances
+}
+
+fn main(balances: [i64], from: u64, to: u64, amount: i64) -> (i64, i64)
+    requires {
+        from < balances.len(), to < balances.len(), from != to,
+        0 <= amount, amount <= balances[from], balances[to] + amount <= max_balance(),
+        forall k in 0..balances.len(): balances[k] >= 0,
+    }
+    ensures { result.0 + result.1 == balances[from] + balances[to] }
+{
+    let after = transfer_between(balances, from, to, amount);
+    assert after[from] <= balances[from];
+    (after[from], after[to])
+}

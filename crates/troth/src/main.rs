@@ -1,1 +1,167 @@
-fn main() {}
+use std::path::Path;
+use std::process::ExitCode;
+use troth::Compiled;
+use troth::checker::Checker;
+use troth::diag::{json, line_col, render};
+use troth::interp::{Outcome, parse_value, run};
+use troth::mutate::{self, Fate};
+use troth::report::Proof;
+use troth::sample::sample;
+use troth::verify;
+
+const USAGE: &str = "usage: troth check FILE [--json]
+       troth core FILE
+       troth run FILE [FUNCTION] [ARGUMENT..]
+       troth prove FILE [--json] [--evidence DIRECTORY]
+       troth mutate FILE";
+
+/// Steps before `troth run` gives up.
+const FUEL: u64 = 100_000_000;
+
+/// Sample runs per function in `troth prove`.
+const SAMPLES: usize = 300;
+const SAMPLE_FUEL: u64 = 10_000;
+
+/// Exit codes: 0 is success, 1 a program that was rejected or that failed, 2 a usage error.
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let result = match args[..] {
+        ["check", file] => load(file).map(|_| println!("{file}: ok")),
+        ["check", file, "--json"] | ["check", "--json", file] => check_json(file),
+        ["core", file] => load(file).map(|(_, c)| print!("{}", troth_core::sexpr::program(&c.core))),
+        ["run", file, ref rest @ ..] => run_function(file, rest),
+        ["prove", file] => prove(file, false, None),
+        ["prove", file, "--json"] => prove(file, true, None),
+        ["prove", file, "--evidence", dir] => prove(file, false, Some(dir)),
+        ["prove", file, "--json", "--evidence", dir] => prove(file, true, Some(dir)),
+        ["mutate", file] => mutate(file),
+        _ => Err(usage(USAGE)),
+    };
+    result.map_or_else(|code| code, |()| ExitCode::SUCCESS)
+}
+
+fn usage(message: &str) -> ExitCode {
+    eprintln!("{message}");
+    ExitCode::from(2)
+}
+
+fn read(file: &str) -> Result<String, ExitCode> {
+    std::fs::read_to_string(file).map_err(|e| usage(&format!("can't read {file}: {e}")))
+}
+
+/// Compiles a file, or prints why it can't be.
+fn load(file: &str) -> Result<(String, Compiled), ExitCode> {
+    let src = read(file)?;
+    match troth::compile(&src) {
+        Ok(compiled) => Ok((src, compiled)),
+        Err(diags) => {
+            diags.iter().for_each(|d| eprint!("{}", render(file, &src, d)));
+            Err(ExitCode::from(1))
+        }
+    }
+}
+
+fn check_json(file: &str) -> Result<(), ExitCode> {
+    let src = read(file)?;
+    let diags = troth::compile(&src).err().unwrap_or_default();
+    let ok = diags.is_empty();
+    println!("{}", json(if ok { "ok" } else { "rejected" }, &src, &diags));
+    if ok { Ok(()) } else { Err(ExitCode::from(1)) }
+}
+
+/// Succeeds only if `trothck` accepts the whole program.
+fn prove(file: &str, as_json: bool, evidence: Option<&str>) -> Result<(), ExitCode> {
+    if as_json {
+        // Prints compile errors as JSON too.
+        let src = read(file)?;
+        if let Err(diags) = troth::compile(&src) {
+            println!("{}", json("rejected", &src, &diags));
+            return Err(ExitCode::from(1));
+        }
+    }
+    let (src, compiled) = load(file)?;
+    // Without an answer from the checker, nothing counts as proved.
+    let unchecked = |e: String| usage(&format!("{file}: not verified: {e}"));
+    let checker = Checker::find().map_err(unchecked)?;
+    let limits = Default::default();
+    let report = verify::prove(&compiled.core, &checker, &limits).map_err(unchecked)?;
+    let samples = sample(&compiled.core, &checker, SAMPLES, SAMPLE_FUEL).map_err(unchecked)?;
+    let vacuous = verify::vacuous(&compiled.core, &limits);
+    let proof = Proof { file, src: &src, compiled: &compiled, report, samples, vacuous };
+    if let Some(f) = proof.contradiction() {
+        return Err(unchecked(format!("`{f}` was accepted but fails on a sample. This is a bug in troth")));
+    }
+    if let Some(dir) = evidence {
+        proof.write_evidence(Path::new(dir), &checker).map_err(|e| usage(&e))?;
+    }
+    if as_json { println!("{}", proof.json()) } else { print!("{}", proof.text()) }
+    if proof.report.accepted { Ok(()) } else { Err(ExitCode::from(1)) }
+}
+
+/// Lists the defects that the contracts of a program don't notice.
+fn mutate(file: &str) -> Result<(), ExitCode> {
+    let (src, compiled) = load(file)?;
+    let fail = |e: String| usage(&format!("{file}: {e}"));
+    let mutants = mutate::mutate(&compiled, &Checker::find().map_err(fail)?).map_err(fail)?;
+    for (i, f) in compiled.core.iter().enumerate() {
+        let own: Vec<_> = mutants.iter().filter(|m| m.func == i).collect();
+        if own.is_empty() {
+            println!("{}: skipped, it has no `ensures`", f.name);
+            continue;
+        }
+        let count = |is: fn(&Fate) -> bool| own.iter().filter(|m| is(&m.fate)).count();
+        println!(
+            "{}: {} mutants, {} killed by a run, {} still meet the contract, {} unknown",
+            f.name,
+            own.len(),
+            count(|f| matches!(f, Fate::Killed(..))),
+            count(|f| matches!(f, Fate::Survived)),
+            count(|f| matches!(f, Fate::Unknown))
+        );
+        for m in own.iter().filter(|m| !matches!(m.fate, Fate::Killed(..))) {
+            let (line, col) = line_col(&src, compiled.spans[m.label as usize].start);
+            let fate = if matches!(m.fate, Fate::Survived) { "survives" } else { "unknown" };
+            println!("  {fate}: {file}:{line}:{col}: {}", m.change);
+        }
+    }
+    Ok(())
+}
+
+fn run_function(file: &str, args: &[&str]) -> Result<(), ExitCode> {
+    let (src, compiled) = load(file)?;
+    let program = &compiled.program;
+    let is_name = |a: &str| a.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_');
+    let (name, args) = match args {
+        [first, rest @ ..] if is_name(first) && !["true", "false"].contains(first) => (*first, rest),
+        args => ("main", args),
+    };
+    let Some(f) = program.fns.iter().position(|f| f.name == name) else {
+        return Err(usage(&format!("{file} has no function `{name}`")));
+    };
+    let params = &program.fns[f].vars[..program.fns[f].params];
+    if args.len() != params.len() {
+        let (want, found) = (params.len(), args.len());
+        return Err(usage(&format!("`{name}` takes {want} arguments, not {found}")));
+    }
+    let values: Result<Vec<_>, _> =
+        args.iter().zip(params).map(|(a, p)| parse_value(a, &p.ty)).collect();
+    let result = run(program, f, values.map_err(|e| usage(&e))?, FUEL, false);
+    if result.requires == Ok(false) {
+        eprintln!("note: these arguments don't satisfy `requires`");
+    } else if result.ensures == Some(Ok(false)) {
+        eprintln!("note: `ensures` doesn't hold for this result");
+    }
+    match result.outcome {
+        Outcome::Done(value) => {
+            println!("{value}");
+            return Ok(());
+        }
+        Outcome::Fault(fault, span) => {
+            let (line, col) = line_col(&src, span.start);
+            eprintln!("{file}:{line}:{col}: fault: {fault}");
+        }
+        Outcome::Fuel => eprintln!("`{name}` didn't finish within the limits of the interpreter"),
+    }
+    Err(ExitCode::from(1))
+}

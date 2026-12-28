@@ -1,0 +1,90 @@
+//! The interpreter against the Lean semantics of the lowered program, on random programs.
+
+use troth::checker::{self, Checker};
+use troth::interp::{self, Outcome, Value, core_text};
+
+const PROGRAMS: u64 = 1500;
+const FUEL: u64 = 20_000;
+
+#[derive(Default, Debug)]
+struct Counts {
+    done: usize,
+    faults: usize,
+    /// At least one side ran out of fuel.
+    inconclusive: usize,
+    contracts: usize,
+}
+
+/// Compares one run. `Err` describes a difference.
+fn compare(ours: &interp::Run, lean: &checker::Run, n: &mut Counts) -> Result<(), String> {
+    let same = |spec: Result<bool, _>, lean: bool, n: &mut Counts| match spec {
+        Ok(ours) if ours != lean => Err(format!("contract: {ours} here, {lean} in Lean")),
+        Ok(_) => {
+            n.contracts += 1;
+            Ok(())
+        }
+        Err(_) => Ok(()),
+    };
+    same(ours.requires, lean.req, n)?;
+    match (&ours.outcome, &lean.outcome) {
+        (Outcome::Done(v), checker::Outcome::Done(text, ens)) => {
+            let ours_text = core_text(std::slice::from_ref(v));
+            if ours_text != *text {
+                return Err(format!("result: {ours_text} here, {text} in Lean"));
+            }
+            n.done += 1;
+            same(ours.ensures.expect("it returned"), *ens, n)
+        }
+        (Outcome::Fault(fault, _), checker::Outcome::Fault(name)) if fault.to_string() == *name => {
+            n.faults += 1;
+            Ok(())
+        }
+        (Outcome::Fuel, _) | (_, checker::Outcome::Fuel) => {
+            n.inconclusive += 1;
+            Ok(())
+        }
+        (a, b) => Err(format!("{a:?} here, {b:?} in Lean")),
+    }
+}
+
+fn check_seed(lean: &Checker, seed: u64, n: &mut Counts) {
+    let (src, calls) = troth::r#gen::generate(seed);
+    let compiled = troth::compile(&src).unwrap_or_else(|d| panic!("seed {seed}: {d:?}\n{src}"));
+    assert_eq!(lean.well_typed(&compiled.core), Ok(true), "seed {seed}\n{src}");
+    let index = |name: &str| compiled.program.fns.iter().position(|f| f.name == name).unwrap();
+    let calls: Vec<(usize, Vec<Value>)> =
+        calls.into_iter().map(|(f, args)| (index(&f), args)).collect();
+    let texts: Vec<_> = calls.iter().map(|(f, args)| (*f, core_text(args))).collect();
+    let runs = lean.run(&compiled.core, &texts, FUEL).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
+    for ((f, args), run) in calls.into_iter().zip(runs) {
+        let run = run.expect("the arguments have the right types");
+        let ours = interp::run(&compiled.program, f, args.clone(), FUEL, false);
+        if let Err(difference) = compare(&ours, &run, n) {
+            panic!("seed {seed}, f{f}({args:?})\n{difference}\n{src}");
+        }
+    }
+}
+
+#[test]
+fn interpreter_agrees_with_lean() {
+    let lean = Checker::find().unwrap();
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()) as u64;
+    let counts: Vec<Counts> = std::thread::scope(|s| {
+        let lean = &lean;
+        let work = |t: u64| {
+            move || {
+                let mut n = Counts::default();
+                (t..PROGRAMS).step_by(threads as usize).for_each(|seed| check_seed(lean, seed, &mut n));
+                n
+            }
+        };
+        let running: Vec<_> = (0..threads).map(|t| s.spawn(work(t))).collect();
+        running.into_iter().map(|r| r.join().unwrap()).collect()
+    });
+    let sum = |field: fn(&Counts) -> usize| counts.iter().map(field).sum::<usize>();
+    let (done, faults) = (sum(|n| n.done), sum(|n| n.faults));
+    let (inconclusive, contracts) = (sum(|n| n.inconclusive), sum(|n| n.contracts));
+    println!("{done} returned, {faults} faulted, {inconclusive} inconclusive, {contracts} contracts");
+    // Otherwise the generator has stopped testing anything.
+    assert!(done > 1000 && faults > 1000 && inconclusive < (done + faults) / 10);
+}

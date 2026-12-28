@@ -1,0 +1,322 @@
+//! What `troth prove` reports: text for people, JSON for tools, and evidence that can be checked again.
+
+use crate::Compiled;
+use crate::checker::{Checker, Outcome, Verdict, certs_text};
+use crate::diag::{Diag, line_col, quote, render};
+use crate::sample::{Samples, Value};
+use crate::sha256;
+use crate::verify::{Checked, Report, Status};
+use std::path::Path;
+use troth_core::{Cmp, Form, Ob, Op, Term, Ty, sexpr};
+use troth_prover::Reason;
+
+pub struct Proof<'a> {
+    pub file: &'a str,
+    pub src: &'a str,
+    pub compiled: &'a Compiled,
+    pub report: Report,
+    pub samples: Vec<Samples>,
+    pub vacuous: Vec<bool>,
+}
+
+/// Unproved obligations show this many hypotheses in the text report. JSON has all.
+const SHOWN: usize = 12;
+
+impl Proof<'_> {
+    /// A function that was accepted but fails on a sample. That would be a bug in troth itself.
+    pub fn contradiction(&self) -> Option<&str> {
+        let bad = |i: &usize| self.report.status[*i] == Status::Proved && self.samples[*i].counterexample.is_some();
+        (0..self.samples.len()).find(bad).map(|i| self.compiled.core[i].name.as_str())
+    }
+
+    pub fn text(&self) -> String {
+        let mut out = String::new();
+        for c in self.report.obs.iter().filter(|c| c.verdict != Verdict::Ok) {
+            out += &self.unproved(c);
+        }
+        let width = self.compiled.core.iter().map(|f| f.name.len()).max().unwrap_or(0);
+        for (i, f) in self.compiled.core.iter().enumerate() {
+            let s = &self.samples[i];
+            let (own, ok) = self.count(i);
+            let total = if self.compiled.is_total(i) { "total  " } else { "partial" };
+            out += &format!("{:width$}  {:11}  {total}  {ok}/{own} obligations", f.name, status_name(self.report.status[i]));
+            out += &format!("  {}/{} samples satisfy `requires`\n", s.admitted, s.ran);
+            if self.vacuous[i] {
+                out += "    warning: nothing satisfies `requires`, so this contract says nothing\n";
+            }
+            if let Some((args, outcome)) = &s.counterexample {
+                out += &format!("    counterexample: {}: {}\n", self.args(i, args), outcome_text(outcome));
+            }
+        }
+        let ok = self.report.obs.iter().filter(|c| c.verdict == Verdict::Ok).count();
+        let verdict = if self.report.accepted { "verified" } else { "NOT verified" };
+        out + &format!("{}: {verdict}, trothck accepted {ok} of {} obligations\n", self.file, self.report.obs.len())
+    }
+
+    /// Obligations of a function, and how many of them hold.
+    fn count(&self, i: usize) -> (usize, usize) {
+        let own = self.report.obs.iter().filter(|c| c.ob.func as usize == i);
+        (own.clone().count(), own.filter(|c| c.verdict == Verdict::Ok).count())
+    }
+
+    fn unproved(&self, c: &Checked) -> String {
+        let (code, message) = kind(&c.ob.kind);
+        let message = format!("{message} ({})", reason(c));
+        let span = self.compiled.spans[c.ob.label as usize];
+        let mut out = render(self.file, self.src, &Diag { code, message, span });
+        let show = Show { names: &self.compiled.names[c.ob.func as usize] };
+        out += &format!("    to prove: {}\n", show.form(&c.ob.goal, 0));
+        let hidden = c.ob.hyps.len().saturating_sub(SHOWN);
+        if hidden > 0 {
+            out += &format!("    known: ({hidden} more with --json)\n");
+        }
+        for h in &c.ob.hyps[hidden..] {
+            out += &format!("    known: {}\n", show.form(h, 0));
+        }
+        out
+    }
+
+    /// Sample arguments with their names, in source notation.
+    fn args(&self, i: usize, args: &[Value]) -> String {
+        let names = &self.compiled.names[i];
+        let params = self.compiled.core[i].params.iter().zip(args);
+        params.map(|((x, ty), v)| format!("{} = {}", names[*x as usize], value(v, ty))).collect::<Vec<_>>().join(", ")
+    }
+
+    pub fn json(&self) -> String {
+        let functions = (0..self.compiled.core.len()).map(|i| {
+            let s = &self.samples[i];
+            let counterexample = s.counterexample.as_ref().map_or("null".into(), |(args, outcome)| {
+                format!("{{\"arguments\":{},\"outcome\":{}}}", quote(&self.args(i, args)), quote(&outcome_text(outcome)))
+            });
+            let obligations = self.report.obs.iter().filter(|c| c.ob.func as usize == i).map(|c| self.obligation(c));
+            format!(
+                "{{\"name\":{},\"status\":{},\"termination\":{},\"vacuous\":{},\"samples\":{{\"ran\":{},\"admitted\":{},\"unfinished\":{}}},\"counterexample\":{counterexample},\"obligations\":{}}}",
+                quote(&self.compiled.core[i].name),
+                quote(status_name(self.report.status[i])),
+                quote(if self.compiled.is_total(i) { "total" } else { "partial" }),
+                self.vacuous[i],
+                s.ran,
+                s.admitted,
+                s.unfinished,
+                array(obligations),
+            )
+        });
+        let status = if self.report.accepted { "verified" } else { "unproved" };
+        format!("{{\"schema\":1,\"status\":{},\"file\":{},\"functions\":{}}}", quote(status), quote(self.file), array(functions))
+    }
+
+    fn obligation(&self, c: &Checked) -> String {
+        let span = self.compiled.spans[c.ob.label as usize];
+        let ((line, col), (end_line, end_col)) = (line_col(self.src, span.start), line_col(self.src, span.end));
+        let mut out = format!(
+            "{{\"id\":{},\"kind\":{},\"line\":{line},\"col\":{col},\"end_line\":{end_line},\"end_col\":{end_col},\"proved\":{}",
+            quote(&id(&c.ob)),
+            quote(&c.ob.kind),
+            c.verdict == Verdict::Ok
+        );
+        if c.verdict != Verdict::Ok {
+            let show = Show { names: &self.compiled.names[c.ob.func as usize] };
+            let hyps = array(c.ob.hyps.iter().map(|h| quote(&show.form(h, 0))));
+            out += &format!(
+                ",\"reason\":{},\"goal\":{},\"hypotheses\":{hyps}",
+                quote(reason(c)),
+                quote(&show.form(&c.ob.goal, 0))
+            );
+        }
+        out + "}"
+    }
+
+    /// Writes what `trothck check program.core program.certs` needs to repeat the verdict, and a manifest.
+    pub fn write_evidence(&self, dir: &Path, checker: &Checker) -> Result<(), String> {
+        let core = sexpr::program(&self.compiled.core);
+        let certs = certs_text(&self.report.certs);
+        let binary = std::fs::read(&checker.path).map_err(|e| format!("can't read {}: {e}", checker.path.display()))?;
+        let manifest = self.manifest(&core, &certs, &sha256::hex(&binary));
+        std::fs::create_dir_all(dir).map_err(|e| format!("can't create {}: {e}", dir.display()))?;
+        for (name, text) in [("program.core", &core), ("program.certs", &certs), ("manifest.json", &manifest)] {
+            let path = dir.join(name);
+            std::fs::write(&path, text).map_err(|e| format!("can't write {}: {e}", path.display()))?;
+        }
+        Ok(())
+    }
+
+    fn manifest(&self, core: &str, certs: &str, checker: &str) -> String {
+        let property = |i: usize, property: &str, evidence: &str| {
+            format!(
+                "{{\"function\":{},\"property\":{},\"evidence\":{}}}",
+                quote(&self.compiled.core[i].name),
+                quote(property),
+                quote(evidence)
+            )
+        };
+        let properties = (0..self.compiled.core.len()).flat_map(|i| {
+            // The theorem is about a program that is accepted as a whole.
+            let contract = match (self.report.accepted, &self.samples[i].counterexample) {
+                (_, Some(_)) => "Refuted",
+                (true, None) => "ProvenByCheckedCertificate",
+                (false, None) => "Unknown",
+            };
+            let returns = if self.report.accepted && self.compiled.is_total(i) { contract } else { "Unknown" };
+            [
+                property(i, "if `requires` holds, no run faults", contract),
+                property(i, "if `requires` holds and the function returns, `ensures` holds", contract),
+                property(i, "if `requires` holds, the function returns", returns),
+            ]
+        });
+        let strings = |items: &[&str]| array(items.iter().map(|s| quote(s)));
+        format!(
+            "{{\"schema\":1,\n\"tool\":{},\n\"accepted\":{},\n\"source\":{{\"file\":{},\"sha256\":{}}},\n\"core_sha256\":{},\n\"certificates_sha256\":{},\n\"checker_sha256\":{},\n\"subject\":\"the core program, as defined by formal/Troth/Semantics.lean\",\n\"properties\":{},\n\"source_to_core\":\"Tested\",\n\"native_code\":\"none\",\n\"runtime_checks\":\"all kept\",\n\"solvers\":[],\n\"axioms\":{},\n\"trusted\":{},\n\"not_covered\":{}}}\n",
+            quote(concat!("troth ", env!("CARGO_PKG_VERSION"))),
+            self.report.accepted,
+            quote(self.file),
+            quote(&sha256::hex(self.src.as_bytes())),
+            quote(&sha256::hex(core.as_bytes())),
+            quote(&sha256::hex(certs.as_bytes())),
+            quote(checker),
+            array(properties),
+            strings(&["propext", "Classical.choice", "Quot.sound"]),
+            strings(&["Lean kernel, compiler and runtime", "trothck's reader and exit code", "troth's front end and lowering", "operating system and hardware"]),
+            strings(&["running out of memory or stack", "running time", "whether the contracts say what was meant"]),
+        )
+    }
+}
+
+fn array(items: impl Iterator<Item = String>) -> String {
+    format!("[{}]", items.collect::<Vec<_>>().join(","))
+}
+
+/// Depends only on the formulas, so edits elsewhere don't change it.
+fn id(ob: &Ob) -> String {
+    let text: String = ob.hyps.iter().chain([&ob.goal]).map(|p| format!("{p}\n")).collect();
+    format!("{}-{}", ob.kind, &sha256::hex(text.as_bytes())[..12])
+}
+
+fn status_name(s: Status) -> &'static str {
+    match s {
+        Status::Proved => "proved",
+        Status::Conditional => "conditional",
+        Status::Failed => "unproved",
+    }
+}
+
+fn reason(c: &Checked) -> &'static str {
+    match c.reason {
+        Some(Reason::Saturated) => "no proof found",
+        Some(Reason::Timeout) => "gave up after too much work",
+        Some(Reason::Overflow) => "a number was too large for the search",
+        None => "the checker rejected the certificate",
+    }
+}
+
+fn kind(kind: &str) -> (&'static str, &'static str) {
+    match kind {
+        "overflow" => ("overflow", "the result might not fit its type"),
+        "div-zero" => ("div-zero", "the divisor might be zero"),
+        "bounds" => ("bounds", "the index might be out of bounds"),
+        "assert" => ("assert", "the assertion might fail"),
+        "prove" => ("prove", "can't prove this"),
+        "inv-entry" => ("inv-entry", "the invariant might not hold when the loop starts"),
+        "inv-step" => ("inv-step", "the body might not keep the invariant"),
+        "precondition" => ("precondition", "the called function's `requires` might not hold"),
+        "postcondition" => ("postcondition", "`ensures` might not hold here"),
+        "no-return" => ("no-return", "the end might be reached without a result"),
+        "decreases" => ("decreases", "the measure might be negative or not decrease"),
+        _ => ("obligation", "can't prove an obligation"),
+    }
+}
+
+pub fn outcome_text(o: &Outcome) -> String {
+    match o {
+        Outcome::Done(results, true) => format!("returns {results}"),
+        Outcome::Done(results, false) => format!("returns {results}, which breaks `ensures`"),
+        Outcome::Fault(name) => format!("fault: {name}"),
+        Outcome::Fuel => "doesn't finish within the limit".into(),
+    }
+}
+
+pub fn value(v: &Value, ty: &Ty) -> String {
+    let one = |n: i128, lo: i128, hi: i128| if (lo, hi) == (0, 1) { (n == 1).to_string() } else { n.to_string() };
+    match (v, *ty) {
+        (Value::Int(n), Ty::Int(lo, hi) | Ty::Arr(lo, hi)) => one(*n, lo, hi),
+        (Value::Arr(xs), Ty::Int(lo, hi) | Ty::Arr(lo, hi)) => {
+            format!("[{}]", xs.iter().map(|x| one(*x, lo, hi)).collect::<Vec<_>>().join(", "))
+        }
+    }
+}
+
+/// Prints logic in source notation. `?7` is an unknown value, such as a variable after some iterations.
+struct Show<'a> {
+    names: &'a [String],
+}
+
+impl Show<'_> {
+    fn bound(&self, level: u32) -> String {
+        let free = |c: &char| !self.names.iter().any(|n| n.len() == 1 && n.starts_with(*c));
+        ('i'..='z').filter(free).nth(level as usize).map_or(format!("bound{level}"), String::from)
+    }
+
+    fn term(&self, t: &Term, depth: u32) -> String {
+        let go = |t: &Term| self.term(t, depth);
+        let operand = |t: &Term| if matches!(t, Term::Bin(..)) { format!("({})", go(t)) } else { go(t) };
+        match t {
+            Term::Lit(n) => n.to_string(),
+            Term::Var(x) => self.names.get(*x as usize).cloned().unwrap_or(format!("?{x}")),
+            Term::BVar(n) => depth.checked_sub(n + 1).map_or("?".into(), |level| self.bound(level)),
+            Term::Bin(op, a, b) => {
+                let op = match op {
+                    Op::Add => "+",
+                    Op::Sub => "-",
+                    Op::Mul => "*",
+                    Op::Div => "/",
+                    Op::Mod => "%",
+                };
+                format!("{} {op} {}", operand(a), operand(b))
+            }
+            Term::Len(a) => format!("{}.len()", go(a)),
+            Term::Sel(a, i) => format!("{}[{}]", go(a), go(i)),
+            Term::Upd(a, i, v) => format!("{}{{[{}] = {}}}", go(a), go(i), go(v)),
+        }
+    }
+
+    fn form(&self, p: &Form, depth: u32) -> String {
+        let term = |t: &Term| self.term(t, depth);
+        let part = |p: &Form| match p {
+            Form::And(..) | Form::Or(..) | Form::Imp(..) | Form::All(..) | Form::Not(..) => format!("({})", self.form(p, depth)),
+            _ => self.form(p, depth),
+        };
+        match p {
+            Form::Lit(b) => b.to_string(),
+            Form::Cmp(c, a, b) => {
+                let c = match c {
+                    Cmp::Le => "<=",
+                    Cmp::Lt => "<",
+                    Cmp::Eq => "==",
+                };
+                format!("{} {c} {}", term(a), term(b))
+            }
+            Form::AEq(a, b) => format!("{} == {}", term(a), term(b)),
+            Form::HasTy(t, Ty::Int(lo, hi)) => format!("{}: {}", term(t), range(*lo, *hi)),
+            Form::HasTy(t, Ty::Arr(lo, hi)) => format!("{}: [{}]", term(t), range(*lo, *hi)),
+            Form::Not(p) => match &**p {
+                Form::Cmp(Cmp::Le, a, b) => format!("{} < {}", term(b), term(a)),
+                Form::Cmp(Cmp::Lt, a, b) => format!("{} <= {}", term(b), term(a)),
+                Form::Cmp(Cmp::Eq, a, b) | Form::AEq(a, b) => format!("{} != {}", term(a), term(b)),
+                p => format!("!{}", part(p)),
+            },
+            Form::And(p, q) => format!("{} && {}", part(p), part(q)),
+            Form::Or(p, q) => format!("{} || {}", part(p), part(q)),
+            Form::Imp(p, q) => format!("{} ==> {}", part(p), part(q)),
+            Form::All(lo, hi, p) => {
+                format!("forall {} in {}..{}: {}", self.bound(depth), term(lo), term(hi), self.form(p, depth + 1))
+            }
+        }
+    }
+}
+
+fn range(lo: i128, hi: i128) -> String {
+    let signed = [8, 16, 32, 64].map(|w| (format!("i{w}"), -(1i128 << (w - 1)), (1i128 << (w - 1)) - 1));
+    let unsigned = [8, 16, 32, 64].map(|w| (format!("u{w}"), 0, (1i128 << w) - 1));
+    let known = signed.into_iter().chain(unsigned).chain([("bool".into(), 0, 1)]);
+    known.into_iter().find(|k| (k.1, k.2) == (lo, hi)).map_or(format!("{lo}..={hi}"), |k| k.0)
+}

@@ -81,8 +81,9 @@ quantifiers `forall k in lo..hi: P` and `exists k in lo..hi: P`, whose body exte
 - Integers have a fixed width. There is no implicit conversion, and a literal takes the type its context
   gives it. Without one, it is `i64`. A literal that doesn't fit is a compile-time error.
 - `e as T` converts between integer types and **faults if the value doesn't fit**. It never truncates.
-- `[T]` is an array of integers or booleans with a length that is fixed when it is created. Arrays, structs
-  and tuples are values: assigning or passing one copies it. There are no references in 0.1.
+- `[T]` is an array of integers or booleans with a length that is fixed when it is created and is at most
+  2^63 - 1, so `(lo + hi) / 2` can't overflow for two `u64` indices. Arrays, structs and tuples
+  are values: assigning or passing one copies it. There are no references in 0.1.
 - Struct fields may have any type except `()`. A struct can't contain itself.
 
 ## Evaluation

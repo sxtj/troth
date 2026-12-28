@@ -1,0 +1,529 @@
+//! The certificate rules of CORE.md, and a checker that replays a certificate with them.
+//!
+//! The search imports the rules from here, so that the formulas it expects are the ones the checker
+//! appends. Nothing here depends on the search. This checker is a self-check: only the Lean checker's
+//! verdict is trusted.
+
+use std::collections::BTreeMap;
+use troth_core::*;
+
+/// Terms and formulas nested deeper than this are refused, because most operations on them recurse.
+pub const MAX_DEPTH: u32 = 1000;
+const MAX_BRANCH_DEPTH: u32 = 1000;
+
+pub fn not(p: Form) -> Form {
+    Form::Not(Box::new(p))
+}
+fn and(p: Form, q: Form) -> Form {
+    Form::And(Box::new(p), Box::new(q))
+}
+fn imp(p: Form, q: Form) -> Form {
+    Form::Imp(Box::new(p), Box::new(q))
+}
+fn cmp(c: Cmp, a: &Term, b: &Term) -> Form {
+    Form::Cmp(c, a.clone(), b.clone())
+}
+pub fn le(a: &Term, b: &Term) -> Form {
+    cmp(Cmp::Le, a, b)
+}
+fn lt(a: &Term, b: &Term) -> Form {
+    cmp(Cmp::Lt, a, b)
+}
+fn eq(a: &Term, b: &Term) -> Form {
+    cmp(Cmp::Eq, a, b)
+}
+pub fn bin(op: Op, a: Term, b: Term) -> Term {
+    Term::Bin(op, Box::new(a), Box::new(b))
+}
+pub fn len(a: &Term) -> Term {
+    Term::Len(Box::new(a.clone()))
+}
+pub fn sel(a: &Term, i: &Term) -> Term {
+    Term::Sel(Box::new(a.clone()), Box::new(i.clone()))
+}
+
+/// Calls `f` on every direct subterm.
+pub fn subterms<'a>(t: &'a Term, f: &mut dyn FnMut(&'a Term)) {
+    match t {
+        Term::Lit(_) | Term::Var(_) | Term::BVar(_) => {}
+        Term::Len(a) => f(a),
+        Term::Bin(_, a, b) | Term::Sel(a, b) => {
+            f(a);
+            f(b);
+        }
+        Term::Upd(a, i, v) => {
+            f(a);
+            f(i);
+            f(v);
+        }
+    }
+}
+
+fn term_fits(t: &Term, budget: u32) -> bool {
+    let mut ok = budget > 0;
+    if ok {
+        subterms(t, &mut |s| ok = ok && term_fits(s, budget - 1));
+    }
+    ok
+}
+
+/// Whether the formula is nested at most `budget` deep.
+pub fn fits(p: &Form, budget: u32) -> bool {
+    let Some(rest) = budget.checked_sub(1) else {
+        return false;
+    };
+    match p {
+        Form::Lit(_) => true,
+        Form::HasTy(t, _) => term_fits(t, rest),
+        Form::Cmp(_, a, b) | Form::AEq(a, b) => term_fits(a, rest) && term_fits(b, rest),
+        Form::Not(p) => fits(p, rest),
+        Form::And(p, q) | Form::Or(p, q) | Form::Imp(p, q) => fits(p, rest) && fits(q, rest),
+        Form::All(lo, hi, p) => term_fits(lo, rest) && term_fits(hi, rest) && fits(p, rest),
+    }
+}
+
+/// Calls `f` on every outermost term of the formula.
+pub fn terms<'a>(p: &'a Form, f: &mut dyn FnMut(&'a Term)) {
+    match p {
+        Form::Lit(_) => {}
+        Form::HasTy(t, _) => f(t),
+        Form::Cmp(_, a, b) | Form::AEq(a, b) => {
+            f(a);
+            f(b);
+        }
+        Form::Not(p) => terms(p, f),
+        Form::And(p, q) | Form::Or(p, q) | Form::Imp(p, q) => {
+            terms(p, f);
+            terms(q, f);
+        }
+        Form::All(lo, hi, p) => {
+            f(lo);
+            f(hi);
+            terms(p, f);
+        }
+    }
+}
+
+pub fn has_bvar(t: &Term) -> bool {
+    let mut found = matches!(t, Term::BVar(_));
+    subterms(t, &mut |s| found = found || has_bvar(s));
+    found
+}
+
+/// The least number above every variable of the term.
+pub fn above_vars(t: &Term) -> u64 {
+    let mut n = if let Term::Var(x) = t {
+        u64::from(*x) + 1
+    } else {
+        0
+    };
+    subterms(t, &mut |s| n = n.max(above_vars(s)));
+    n
+}
+
+/// Replaces `(bvar d)`, the outermost bound variable, by `by`, which has no `bvar`.
+fn subst_term(t: &Term, d: u32, by: &Term) -> Term {
+    let sub = |s: &Term| Box::new(subst_term(s, d, by));
+    match t {
+        Term::BVar(i) if *i == d => by.clone(),
+        Term::Lit(_) | Term::Var(_) | Term::BVar(_) => t.clone(),
+        Term::Bin(op, a, b) => Term::Bin(*op, sub(a), sub(b)),
+        Term::Len(a) => Term::Len(sub(a)),
+        Term::Sel(a, i) => Term::Sel(sub(a), sub(i)),
+        Term::Upd(a, i, v) => Term::Upd(sub(a), sub(i), sub(v)),
+    }
+}
+
+fn subst(p: &Form, d: u32, by: &Term) -> Form {
+    let term = |t: &Term| subst_term(t, d, by);
+    let sub = |p: &Form| Box::new(subst(p, d, by));
+    match p {
+        Form::Lit(b) => Form::Lit(*b),
+        Form::Cmp(c, a, b) => Form::Cmp(*c, term(a), term(b)),
+        Form::AEq(a, b) => Form::AEq(term(a), term(b)),
+        Form::HasTy(t, ty) => Form::HasTy(term(t), *ty),
+        Form::Not(p) => Form::Not(sub(p)),
+        Form::And(p, q) => Form::And(sub(p), sub(q)),
+        Form::Or(p, q) => Form::Or(sub(p), sub(q)),
+        Form::Imp(p, q) => Form::Imp(sub(p), sub(q)),
+        Form::All(lo, hi, p) => Form::All(term(lo), term(hi), Box::new(subst(p, d + 1, by))),
+    }
+}
+
+/// What `expand` appends.
+pub fn parts(p: &Form) -> Vec<Form> {
+    match p {
+        Form::And(p, q) => vec![(**p).clone(), (**q).clone()],
+        Form::HasTy(t, Ty::Int(lo, hi)) => vec![le(&Term::Lit(*lo), t), le(t, &Term::Lit(*hi))],
+        Form::HasTy(a, Ty::Arr(..)) => {
+            vec![le(&Term::Lit(0), &len(a)), le(&len(a), &Term::Lit(MAX_LEN))]
+        }
+        Form::Not(p) => match &**p {
+            Form::Or(p, q) => vec![not((**p).clone()), not((**q).clone())],
+            Form::Imp(p, q) => vec![(**p).clone(), not((**q).clone())],
+            Form::Not(p) => vec![(**p).clone()],
+            _ => vec![],
+        },
+        _ => vec![],
+    }
+}
+
+/// The two cases of a formula that `cases` accepts.
+pub fn disjuncts(p: &Form) -> Option<(Form, Form)> {
+    Some(match p {
+        Form::Or(p, q) => ((**p).clone(), (**q).clone()),
+        Form::Imp(p, q) => (not((**p).clone()), (**q).clone()),
+        Form::Not(p) => match &**p {
+            Form::And(p, q) => (not((**p).clone()), not((**q).clone())),
+            Form::Cmp(Cmp::Eq, a, b) => (lt(a, b), lt(b, a)),
+            _ => return None,
+        },
+        _ => return None,
+    })
+}
+
+/// Whether the term has no `bvar` from `d` on, and none that is used as an array.
+fn term_scoped(t: &Term, d: u32) -> bool {
+    let mut ok = match t {
+        Term::BVar(i) => *i < d,
+        Term::Len(a) | Term::Sel(a, _) | Term::Upd(a, ..) => !matches!(**a, Term::BVar(_)),
+        _ => true,
+    };
+    subterms(t, &mut |s| ok = ok && term_scoped(s, d));
+    ok
+}
+
+fn scoped(p: &Form, d: u32) -> bool {
+    let array = |a: &Term| !matches!(a, Term::BVar(_)) && term_scoped(a, d);
+    match p {
+        Form::Lit(_) => true,
+        Form::HasTy(t, _) => array(t),
+        Form::Cmp(_, a, b) => term_scoped(a, d) && term_scoped(b, d),
+        Form::AEq(a, b) => array(a) && array(b),
+        Form::Not(p) => scoped(p, d),
+        Form::And(p, q) | Form::Or(p, q) | Form::Imp(p, q) => scoped(p, d) && scoped(q, d),
+        Form::All(lo, hi, p) => term_scoped(lo, d) && term_scoped(hi, d) && scoped(p, d + 1),
+    }
+}
+
+/// What `inst` appends. Fails if the body has a `bvar` from outside, or one that is used as an array.
+pub fn instance(p: &Form, t: &Term) -> Option<Form> {
+    let Form::All(lo, hi, p) = p else { return None };
+    scoped(p, 1).then(|| imp(and(le(lo, t), lt(t, hi)), subst(p, 0, t)))
+}
+
+/// What `skolem` appends. Fails like `instance`.
+pub fn skolemize(p: &Form, y: &Term) -> Option<Vec<Form>> {
+    let Form::Not(p) = p else { return None };
+    let Form::All(lo, hi, p) = &**p else {
+        return None;
+    };
+    scoped(p, 1).then(|| vec![le(lo, y), lt(y, hi), not(subst(p, 0, y))])
+}
+
+/// What `elem` appends.
+pub fn element(p: &Form, i: &Term) -> Option<Form> {
+    let Form::HasTy(a, Ty::Arr(lo, hi)) = p else {
+        return None;
+    };
+    let x = sel(a, i);
+    let inside = and(le(&Term::Lit(0), i), lt(i, &len(a)));
+    Some(imp(
+        inside,
+        and(le(&Term::Lit(*lo), &x), le(&x, &Term::Lit(*hi))),
+    ))
+}
+
+/// What `lem` appends.
+pub fn statement(l: &Lemma) -> Option<Form> {
+    let zero = Term::Lit(0);
+    Some(match l {
+        Lemma::SelUpd(a, i, v, j) => {
+            let x = sel(
+                &Term::Upd(
+                    Box::new(a.clone()),
+                    Box::new(i.clone()),
+                    Box::new(v.clone()),
+                ),
+                j,
+            );
+            let hit = and(eq(i, j), and(le(&zero, i), lt(i, &len(a))));
+            and(imp(hit, eq(&x, v)), imp(not(eq(i, j)), eq(&x, &sel(a, j))))
+        }
+        Lemma::Div(a, d) if *d > 0 => {
+            let d = Term::Lit(*d);
+            let (q, r) = (
+                bin(Op::Div, a.clone(), d.clone()),
+                bin(Op::Mod, a.clone(), d.clone()),
+            );
+            let sum = bin(Op::Add, bin(Op::Mul, d.clone(), q), r.clone());
+            let pos = imp(le(&zero, a), and(le(&zero, &r), lt(&r, &d)));
+            let neg = imp(
+                lt(a, &zero),
+                and(lt(&bin(Op::Sub, zero.clone(), d), &r), le(&r, &zero)),
+            );
+            and(eq(a, &sum), and(pos, neg))
+        }
+        Lemma::Div(..) => return None,
+        Lemma::CongSel(a, i, j) => imp(eq(i, j), eq(&sel(a, i), &sel(a, j))),
+        Lemma::CongArr(a, b, i) => imp(
+            Form::AEq(a.clone(), b.clone()),
+            and(eq(&sel(a, i), &sel(b, i)), eq(&len(a), &len(b))),
+        ),
+        Lemma::MulMono(a, b, c) => {
+            let times_c = |t: &Term| bin(Op::Mul, t.clone(), c.clone());
+            imp(and(le(a, b), le(&zero, c)), le(&times_c(a), &times_c(b)))
+        }
+        Lemma::AEqRefl(a) => Form::AEq(a.clone(), a.clone()),
+    })
+}
+
+/// An atom of a linear expression. `Len(a)` stands for the term `(len a)`, where `a` is not an `upd`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Atom<'a> {
+    Len(&'a Term),
+    Term(&'a Term),
+}
+
+/// `c` plus the atoms times their coefficients, none of which is 0.
+#[derive(Default)]
+pub struct Lin<'a> {
+    pub c: Int,
+    pub atoms: BTreeMap<Atom<'a>, Int>,
+}
+
+impl<'a> Lin<'a> {
+    /// Adds `k * t`. `None` means that a number doesn't fit in `Int`.
+    pub fn add(&mut self, t: &'a Term, k: Int) -> Option<()> {
+        match t {
+            Term::Lit(n) => self.c = self.c.checked_add(n.checked_mul(k)?)?,
+            Term::Bin(Op::Add, a, b) => {
+                self.add(a, k)?;
+                self.add(b, k)?;
+            }
+            Term::Bin(Op::Sub, a, b) => {
+                self.add(a, k)?;
+                self.add(b, k.checked_neg()?)?;
+            }
+            Term::Bin(Op::Mul, a, b) => {
+                let (mut x, mut y) = (Lin::default(), Lin::default());
+                x.add(a, 1)?;
+                y.add(b, 1)?;
+                if x.atoms.is_empty() {
+                    self.add_lin(&y, k.checked_mul(x.c)?)?;
+                } else if y.atoms.is_empty() {
+                    self.add_lin(&x, k.checked_mul(y.c)?)?;
+                } else {
+                    self.add_atom(Atom::Term(t), k)?;
+                }
+            }
+            Term::Len(a) => {
+                let mut a = &**a;
+                while let Term::Upd(b, ..) = a {
+                    a = b;
+                }
+                self.add_atom(Atom::Len(a), k)?;
+            }
+            _ => self.add_atom(Atom::Term(t), k)?,
+        }
+        Some(())
+    }
+
+    fn add_atom(&mut self, atom: Atom<'a>, k: Int) -> Option<()> {
+        let sum = self.atoms.get(&atom).unwrap_or(&0).checked_add(k)?;
+        if sum == 0 {
+            self.atoms.remove(&atom);
+        } else {
+            self.atoms.insert(atom, sum);
+        }
+        Some(())
+    }
+
+    pub fn add_lin(&mut self, other: &Lin<'a>, k: Int) -> Option<()> {
+        self.c = self.c.checked_add(other.c.checked_mul(k)?)?;
+        other
+            .atoms
+            .iter()
+            .try_for_each(|(&atom, n)| self.add_atom(atom, n.checked_mul(k)?))
+    }
+}
+
+pub enum Constraint<'a> {
+    /// The expression is at least 0, or exactly 0 if the flag is set.
+    Linear(Lin<'a>, bool),
+    Overflow,
+    /// Not a formula that `lin` accepts.
+    Other,
+}
+
+/// The constraint that `lin` reads from a formula.
+pub fn constraint(p: &Form) -> Constraint<'_> {
+    let (p, positive) = match p {
+        Form::Not(p) => (&**p, false),
+        p => (p, true),
+    };
+    // `big - small - gap >= 0`
+    let (big, small, gap) = match (p, positive) {
+        (Form::Lit(b), _) if *b != positive => {
+            return Constraint::Linear(
+                Lin {
+                    c: -1,
+                    atoms: BTreeMap::new(),
+                },
+                false,
+            );
+        }
+        (Form::Cmp(Cmp::Le, a, b), true) => (b, a, 0),
+        (Form::Cmp(Cmp::Lt, a, b), true) => (b, a, 1),
+        (Form::Cmp(Cmp::Eq, a, b), true) => (b, a, 0),
+        (Form::Cmp(Cmp::Le, a, b), false) => (a, b, 1),
+        (Form::Cmp(Cmp::Lt, a, b), false) => (a, b, 0),
+        _ => return Constraint::Other,
+    };
+    let mut e = Lin {
+        c: -gap,
+        atoms: BTreeMap::new(),
+    };
+    match e.add(big, 1).and_then(|()| e.add(small, -1)) {
+        Some(()) => Constraint::Linear(e, matches!(p, Form::Cmp(Cmp::Eq, ..))),
+        None => Constraint::Overflow,
+    }
+}
+
+struct Context {
+    facts: Vec<Form>,
+    /// The number `skolem` uses next.
+    fresh: u64,
+}
+
+impl Context {
+    fn push(&mut self, p: Form) -> Option<()> {
+        if !fits(&p, MAX_DEPTH) {
+            return None;
+        }
+        terms(&p, &mut |t| self.fresh = self.fresh.max(above_vars(t)));
+        self.facts.push(p);
+        Some(())
+    }
+
+    fn get(&self, i: u32) -> Option<&Form> {
+        self.facts.get(i as usize)
+    }
+
+    fn contradictory(&self, sum: &[(u32, Int)]) -> Option<bool> {
+        let mut total = Lin::default();
+        for &(i, k) in sum {
+            let Constraint::Linear(e, is_eq) = constraint(self.get(i)?) else {
+                return None;
+            };
+            if k < 0 && !is_eq {
+                return None;
+            }
+            total.add_lin(&e, k)?;
+        }
+        Some(total.atoms.is_empty() && total.c < 0)
+    }
+
+    /// `None` and `Some(false)` both mean that the certificate is rejected.
+    fn refuted(&mut self, mut cert: &Cert, branches: u32) -> Option<bool> {
+        loop {
+            cert = match cert {
+                Cert::Lin(sum) => return self.contradictory(sum),
+                Cert::Contra(n, m) => {
+                    let Form::Not(p) = self.get(*n)? else {
+                        return None;
+                    };
+                    return Some(**p == *self.get(*m)?);
+                }
+                Cert::Expand(n, c) => {
+                    parts(self.get(*n)?)
+                        .into_iter()
+                        .try_for_each(|p| self.push(p))?;
+                    c
+                }
+                Cert::Cases(n, c, d) => {
+                    let (p, q) = disjuncts(self.get(*n)?)?;
+                    self.branch(p, c, branches)?;
+                    self.push(q)?;
+                    d
+                }
+                Cert::Split(p, c, d) => {
+                    if !fits(p, MAX_DEPTH) {
+                        return None;
+                    }
+                    self.branch(p.clone(), c, branches)?;
+                    self.push(not(p.clone()))?;
+                    d
+                }
+                Cert::Inst(n, t, c) => {
+                    if !term_fits(t, MAX_DEPTH) || has_bvar(t) {
+                        return None;
+                    }
+                    let p = instance(self.get(*n)?, t)?;
+                    self.push(p)?;
+                    c
+                }
+                Cert::Skolem(n, c) => {
+                    let y = Term::Var(self.fresh.try_into().ok()?);
+                    skolemize(self.get(*n)?, &y)?
+                        .into_iter()
+                        .try_for_each(|p| self.push(p))?;
+                    c
+                }
+                Cert::Elem(n, t, c) => {
+                    if !term_fits(t, MAX_DEPTH) {
+                        return None;
+                    }
+                    let p = element(self.get(*n)?, t)?;
+                    self.push(p)?;
+                    c
+                }
+                Cert::Lem(l, c) => {
+                    if !lemma_args(l).iter().all(|t| term_fits(t, MAX_DEPTH)) {
+                        return None;
+                    }
+                    self.push(statement(l)?)?;
+                    c
+                }
+            }
+        }
+    }
+
+    /// Checks the first branch, and undoes it.
+    fn branch(&mut self, p: Form, cert: &Cert, branches: u32) -> Option<()> {
+        let (n, fresh) = (self.facts.len(), self.fresh);
+        self.push(p)?;
+        let ok = self.refuted(cert, branches.checked_sub(1)?)?;
+        self.facts.truncate(n);
+        self.fresh = fresh;
+        ok.then_some(())
+    }
+}
+
+pub fn lemma_args(l: &Lemma) -> Vec<&Term> {
+    match l {
+        Lemma::SelUpd(a, i, v, j) => vec![a, i, v, j],
+        Lemma::CongSel(a, b, c) | Lemma::CongArr(a, b, c) | Lemma::MulMono(a, b, c) => {
+            vec![a, b, c]
+        }
+        Lemma::Div(a, _) | Lemma::AEqRefl(a) => vec![a],
+    }
+}
+
+/// Whether `cert` refutes the hypotheses and the negated goal.
+pub fn check(ob: &Ob, cert: &Cert) -> bool {
+    let mut cx = Context {
+        facts: vec![],
+        fresh: 0,
+    };
+    if !fits(&ob.goal, MAX_DEPTH) || !ob.hyps.iter().all(|p| fits(p, MAX_DEPTH)) {
+        return false;
+    }
+    let start = ob
+        .hyps
+        .iter()
+        .cloned()
+        .chain([not(ob.goal.clone())])
+        .try_for_each(|p| cx.push(p));
+    start.is_some() && cx.refuted(cert, MAX_BRANCH_DEPTH) == Some(true)
+}

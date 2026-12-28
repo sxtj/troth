@@ -103,9 +103,22 @@ impl Checker {
         Ok((sexpr::parse(&text)?, out.status.success()))
     }
 
-    pub fn well_typed(&self, core: &Prog) -> Result<bool, String> {
+    /// The functions that don't type check.
+    pub fn ill_typed(&self, core: &Prog) -> Result<Vec<usize>, String> {
         let dir = Scratch::new()?;
-        Ok(self.lines("types", &[&dir.file("core", &sexpr::program(core))?], "")?.1)
+        let (lines, ok) = self.lines("types", &[&dir.file("core", &sexpr::program(core))?], "")?;
+        let bad = lines
+            .iter()
+            .map(|line| match line.node()? {
+                ("ill-typed", [i, _]) => i.num(),
+                _ => Err(format!("bad result {line}")),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        if ok == bad.is_empty() { Ok(bad) } else { Err("trothck types: the exit code doesn't match".into()) }
+    }
+
+    pub fn well_typed(&self, core: &Prog) -> Result<bool, String> {
+        Ok(self.ill_typed(core)?.is_empty())
     }
 
     pub fn obligations(&self, core: &Prog) -> Result<Vec<Ob>, String> {

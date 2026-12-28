@@ -1,0 +1,476 @@
+//! Tokens to syntax tree. Stops at the first error.
+
+use crate::ast::{BinOp, Block, Expr, ExprKind as E, File, Fn, Ident, Param, SpecFn, Stmt, StmtKind};
+use crate::ast::{Struct, Type, TypeKind};
+use crate::diag::{Res, Span, err};
+use crate::lexer::{Tok, lex};
+
+/// Limit on the height of the syntax tree, so that every later pass can recurse over it.
+pub const MAX_NESTING: usize = 200;
+
+struct Parser<'a> {
+    src: &'a str,
+    toks: Vec<(Tok, Span)>,
+    pos: usize,
+    /// Enclosing `nested` calls.
+    depth: usize,
+    /// Height of the highest tree finished so far inside the current `nested` call.
+    height: usize,
+    /// In a condition or a measure, where the `{` after a name starts the next block.
+    no_struct: bool,
+}
+
+pub fn parse(src: &str) -> Res<File> {
+    let mut p =
+        Parser { src, toks: lex(src)?, pos: 0, depth: 0, height: 0, no_struct: false };
+    let mut file = File::default();
+    while *p.peek() != Tok::Eof {
+        if p.eat("struct") {
+            let name = p.ident()?;
+            p.expect("{")?;
+            let fields = p.list("}", |p| Ok((p.ident()?, p.annotation()?)))?;
+            file.structs.push(Struct { name, fields });
+        } else if p.eat("spec") {
+            p.expect("fn")?;
+            let name = p.ident()?;
+            p.expect("(")?;
+            let params = p.list(")", |p| {
+                Ok(Param { mutable: false, name: p.ident()?, ty: p.annotation()? })
+            })?;
+            p.expect("->")?;
+            let ret = p.ty()?;
+            p.expect("{")?;
+            let body = p.expr()?;
+            p.expect("}")?;
+            file.specs.push(SpecFn { name, params, ret, body });
+        } else if p.eat("fn") {
+            file.fns.push(p.function()?);
+        } else {
+            return p.expected("`fn`, `spec fn` or `struct`");
+        }
+    }
+    Ok(file)
+}
+
+impl Parser<'_> {
+    fn peek(&self) -> &Tok {
+        &self.toks[self.pos].0
+    }
+
+    fn span(&self) -> Span {
+        self.toks[self.pos].1
+    }
+
+    /// From `start` to the last token that was read.
+    fn since(&self, start: Span) -> Span {
+        start.to(self.toks[self.pos.saturating_sub(1)].1)
+    }
+
+    fn advance(&mut self) {
+        // `Eof` is never consumed.
+        self.pos = (self.pos + 1).min(self.toks.len() - 1);
+    }
+
+    fn is(&self, sym: &str) -> bool {
+        matches!(self.peek(), Tok::Sym(s) if *s == sym)
+    }
+
+    fn eat(&mut self, sym: &str) -> bool {
+        let found = self.is(sym);
+        if found {
+            self.advance();
+        }
+        found
+    }
+
+    fn expected<T>(&self, what: &str) -> Res<T> {
+        let found = match self.peek() {
+            Tok::Int(n) => format!("`{n}`"),
+            Tok::Name(s) => format!("`{s}`"),
+            Tok::Sym(s) => format!("`{s}`"),
+            Tok::Eof => "the end of the file".into(),
+        };
+        err("syntax", self.span(), format!("expected {what}, found {found}"))
+    }
+
+    fn expect(&mut self, sym: &str) -> Res<()> {
+        if self.eat(sym) { Ok(()) } else { self.expected(&format!("`{sym}`")) }
+    }
+
+    fn ident(&mut self) -> Res<Ident> {
+        let span = self.span();
+        let Tok::Name(name) = self.peek().clone() else {
+            return self.expected("a name");
+        };
+        self.advance();
+        Ok(Ident { name, span })
+    }
+
+    /// Items separated by commas, up to and including `close`.
+    fn list<T>(&mut self, close: &str, mut item: impl FnMut(&mut Self) -> Res<T>) -> Res<Vec<T>> {
+        let mut items = vec![];
+        while !self.eat(close) {
+            items.push(item(self)?);
+            if !self.eat(",") {
+                self.expect(close)?;
+                break;
+            }
+        }
+        Ok(items)
+    }
+
+    fn check_nesting(&self, levels: usize) -> Res<()> {
+        if levels > MAX_NESTING {
+            let message = format!("nested more than {MAX_NESTING} levels deep");
+            return err("nesting-too-deep", self.span(), message);
+        }
+        Ok(())
+    }
+
+    /// Accounts for one more level on top of the trees finished so far.
+    fn grow(&mut self) -> Res<()> {
+        self.height += 1;
+        self.check_nesting(self.height)
+    }
+
+    fn nested<T>(&mut self, parse: impl FnOnce(&mut Self) -> Res<T>) -> Res<T> {
+        let siblings = std::mem::take(&mut self.height);
+        self.depth += 1;
+        self.check_nesting(self.depth)?;
+        let tree = parse(self)?;
+        self.depth -= 1;
+        self.grow()?;
+        self.height = self.height.max(siblings);
+        Ok(tree)
+    }
+
+    fn with_no_struct<T>(&mut self, on: bool, parse: impl FnOnce(&mut Self) -> Res<T>) -> Res<T> {
+        let outer = std::mem::replace(&mut self.no_struct, on);
+        let tree = parse(self)?;
+        self.no_struct = outer;
+        Ok(tree)
+    }
+
+    fn annotation(&mut self) -> Res<Type> {
+        self.expect(":")?;
+        self.ty()
+    }
+
+    fn ty(&mut self) -> Res<Type> {
+        self.nested(|p| {
+            let start = p.span();
+            let kind = if p.eat("[") {
+                let elem = p.ty()?;
+                p.expect("]")?;
+                TypeKind::Array(Box::new(elem))
+            } else if p.eat("(") {
+                TypeKind::Tuple(p.list(")", Self::ty)?)
+            } else if matches!(p.peek(), Tok::Name(_)) {
+                TypeKind::Name(p.ident()?.name)
+            } else {
+                return p.expected("a type");
+            };
+            Ok(Type { kind, span: p.since(start) })
+        })
+    }
+
+    fn function(&mut self) -> Res<Fn> {
+        let name = self.ident()?;
+        self.expect("(")?;
+        let params = self.list(")", |p| {
+            Ok(Param { mutable: p.eat("mut"), name: p.ident()?, ty: p.annotation()? })
+        })?;
+        let ret = if self.eat("->") { Some(self.ty()?) } else { None };
+        let requires = self.clauses("requires")?;
+        let ensures = self.clauses("ensures")?;
+        let decreases = self.measure()?;
+        let body = self.block()?;
+        Ok(Fn { name, params, ret, requires, ensures, decreases, body })
+    }
+
+    fn measure(&mut self) -> Res<Option<Expr>> {
+        if !self.eat("decreases") {
+            return Ok(None);
+        }
+        self.with_no_struct(true, Self::expr).map(Some)
+    }
+
+    fn clauses(&mut self, keyword: &str) -> Res<Vec<Expr>> {
+        if !self.eat(keyword) {
+            return Ok(vec![]);
+        }
+        self.expect("{")?;
+        self.with_no_struct(false, |p| p.list("}", Self::expr))
+    }
+
+    fn block(&mut self) -> Res<Block> {
+        let start = self.span();
+        self.expect("{")?;
+        self.nested(|p| {
+            p.with_no_struct(false, |p| {
+                let (mut stmts, mut tail) = (vec![], None);
+                while tail.is_none() && !p.eat("}") {
+                    tail = p.stmt(&mut stmts)?.map(Box::new);
+                }
+                if tail.is_some() {
+                    p.expect("}")?;
+                }
+                Ok(Block { stmts, tail, span: p.since(start) })
+            })
+        })
+    }
+
+    /// Reads one statement into `stmts`, or returns the expression that ends the block.
+    fn stmt(&mut self, stmts: &mut Vec<Stmt>) -> Res<Option<Expr>> {
+        let start = self.span();
+        let kind = if self.eat("let") {
+            let names = if self.eat("(") {
+                let names = self.list(")", |p| Ok((p.eat("mut"), p.ident()?)))?;
+                if names.len() < 2 {
+                    let message = "a tuple pattern needs at least two names";
+                    return err("syntax", self.since(start), message);
+                }
+                names
+            } else {
+                vec![(self.eat("mut"), self.ident()?)]
+            };
+            let ty = if names.len() == 1 && self.is(":") { Some(self.annotation()?) } else { None };
+            self.expect("=")?;
+            StmtKind::Let(names, ty, self.expr()?)
+        } else if self.eat("while") {
+            let cond = self.with_no_struct(true, Self::expr)?;
+            let invariants = self.clauses("invariant")?;
+            let decreases = self.measure()?;
+            // The span is the head of the loop.
+            let span = self.since(start);
+            let body = self.block()?;
+            stmts.push(Stmt { kind: StmtKind::While { cond, invariants, decreases, body }, span });
+            return Ok(None);
+        } else if self.eat("return") {
+            StmtKind::Return(if self.is(";") { None } else { Some(self.expr()?) })
+        } else if self.eat("assert") {
+            StmtKind::Assert(self.expr()?)
+        } else if self.eat("prove") {
+            StmtKind::Prove(self.expr()?)
+        } else if self.is("if") {
+            let e = self.if_expr()?;
+            if self.is("}") {
+                return Ok(Some(e));
+            } else if self.is(";") {
+                StmtKind::Expr(e)
+            } else {
+                stmts.push(Stmt { span: e.span, kind: StmtKind::If(e) });
+                return Ok(None);
+            }
+        } else {
+            let e = self.expr()?;
+            if self.eat("=") {
+                StmtKind::Assign(e, self.expr()?)
+            } else if self.is("}") {
+                return Ok(Some(e));
+            } else {
+                StmtKind::Expr(e)
+            }
+        };
+        self.expect(";")?;
+        stmts.push(Stmt { kind, span: self.since(start) });
+        Ok(None)
+    }
+
+    fn expr(&mut self) -> Res<Expr> {
+        self.nested(|p| {
+            let start = p.span();
+            let forall = p.is("forall");
+            if p.eat("forall") || p.eat("exists") {
+                let var = p.ident()?;
+                p.expect("in")?;
+                let lo = Box::new(p.binary(0)?);
+                p.expect("..")?;
+                let hi = Box::new(p.binary(0)?);
+                p.expect(":")?;
+                let body = Box::new(p.expr()?);
+                let kind = E::Quant { forall, var, lo, hi, body };
+                return Ok(Expr { kind, span: p.since(start) });
+            }
+            let lhs = p.binary(0)?;
+            if !p.eat("==>") {
+                return Ok(lhs);
+            }
+            let rhs = p.expr()?;
+            Ok(Expr { span: p.since(start), kind: E::Bin(BinOp::Imp, lhs.into(), rhs.into()) })
+        })
+    }
+
+    fn binop(&self) -> Option<(BinOp, u8)> {
+        let Tok::Sym(sym) = self.peek() else { return None };
+        Some(match *sym {
+            "||" => (BinOp::Or, 0),
+            "&&" => (BinOp::And, 1),
+            "==" => (BinOp::Eq, 2),
+            "!=" => (BinOp::Ne, 2),
+            "<" => (BinOp::Lt, 2),
+            "<=" => (BinOp::Le, 2),
+            ">" => (BinOp::Gt, 2),
+            ">=" => (BinOp::Ge, 2),
+            "+" => (BinOp::Add, 3),
+            "-" => (BinOp::Sub, 3),
+            "*" => (BinOp::Mul, 4),
+            "/" => (BinOp::Div, 4),
+            "%" => (BinOp::Rem, 4),
+            _ => return None,
+        })
+    }
+
+    /// Operators that bind at least as tightly as `min`.
+    fn binary(&mut self, min: u8) -> Res<Expr> {
+        let start = self.span();
+        let mut lhs = self.unary()?;
+        while self.eat("as") {
+            let ty = self.ty()?;
+            self.grow()?;
+            lhs = Expr { kind: E::As(lhs.into(), ty), span: self.since(start) };
+        }
+        while let Some((op, prec)) = self.binop()
+            && prec >= min
+        {
+            self.advance();
+            let rhs = self.binary(prec + 1)?;
+            self.grow()?;
+            lhs = Expr { kind: E::Bin(op, lhs.into(), rhs.into()), span: self.since(start) };
+            if prec == 2 && matches!(self.binop(), Some((_, 2))) {
+                let message = "comparisons can't be chained; use `&&`";
+                return err("chained-comparison", self.span(), message);
+            }
+        }
+        Ok(lhs)
+    }
+
+    fn unary(&mut self) -> Res<Expr> {
+        let start = self.span();
+        let neg = self.is("-");
+        if !(self.eat("-") || self.eat("!")) {
+            return self.postfix();
+        }
+        let operand = self.nested(Self::unary)?;
+        let kind = match operand.kind {
+            // So that the smallest value of a type can be written.
+            E::Int(n) if neg && n > 0 => E::Int(-n),
+            _ if neg => E::Neg(operand.into()),
+            _ => E::Not(operand.into()),
+        };
+        Ok(Expr { kind, span: self.since(start) })
+    }
+
+    fn postfix(&mut self) -> Res<Expr> {
+        let start = self.span();
+        let mut e = self.primary()?;
+        loop {
+            let kind = if self.eat("[") {
+                let index = self.with_no_struct(false, Self::expr)?;
+                self.expect("]")?;
+                E::Index(e.into(), index.into())
+            } else if self.eat(".") {
+                let span = self.span();
+                if let Tok::Int(n) = *self.peek() {
+                    let text = &self.src[span.start..span.end];
+                    if text != n.to_string() {
+                        return self.expected("a field");
+                    }
+                    self.advance();
+                    E::TupleField(e.into(), usize::try_from(n).unwrap_or(usize::MAX))
+                } else {
+                    let name = self.ident()?;
+                    if !self.eat("(") {
+                        E::Field(e.into(), name)
+                    } else if name.name == "len" {
+                        self.expect(")")?;
+                        E::Len(e.into())
+                    } else {
+                        let message = format!("there is no method `{}`, only `len`", name.name);
+                        return err("unknown-method", span, message);
+                    }
+                }
+            } else {
+                return Ok(e);
+            };
+            self.grow()?;
+            e = Expr { kind, span: self.since(start) };
+        }
+    }
+
+    fn primary(&mut self) -> Res<Expr> {
+        let start = self.span();
+        let kind = match self.peek().clone() {
+            Tok::Int(n) => {
+                self.advance();
+                E::Int(n)
+            }
+            Tok::Name(_) => {
+                let name = self.ident()?;
+                if self.eat("(") {
+                    E::Call(name, self.with_no_struct(false, |p| p.list(")", Self::expr))?)
+                } else if !self.no_struct && self.eat("{") {
+                    let field = |p: &mut Self| {
+                        let name = p.ident()?;
+                        p.expect(":")?;
+                        Ok((name, p.expr()?))
+                    };
+                    E::Struct(name, self.with_no_struct(false, |p| p.list("}", field))?)
+                } else {
+                    E::Name(name.name)
+                }
+            }
+            Tok::Sym("if") => return self.if_expr(),
+            Tok::Sym("(") => {
+                self.advance();
+                let first = self.with_no_struct(false, Self::expr)?;
+                if self.eat(")") {
+                    return Ok(Expr { span: self.since(start), ..first });
+                }
+                self.expect(",")?;
+                let mut items = vec![first];
+                items.extend(self.with_no_struct(false, |p| p.list(")", Self::expr))?);
+                if items.len() < 2 {
+                    let message = "a tuple needs at least two values";
+                    return err("syntax", self.since(start), message);
+                }
+                E::Tuple(items)
+            }
+            Tok::Sym(word @ ("true" | "false")) => {
+                self.advance();
+                E::Bool(word == "true")
+            }
+            Tok::Sym("result") => {
+                self.advance();
+                E::Result
+            }
+            Tok::Sym("old") => {
+                self.advance();
+                self.expect("(")?;
+                let name = self.ident()?;
+                self.expect(")")?;
+                E::Old(name)
+            }
+            _ => return self.expected("an expression"),
+        };
+        Ok(Expr { kind, span: self.since(start) })
+    }
+
+    fn if_expr(&mut self) -> Res<Expr> {
+        self.nested(|p| {
+            let start = p.span();
+            p.expect("if")?;
+            let cond = p.with_no_struct(true, Self::expr)?;
+            let then = p.block()?;
+            let other = if !p.eat("else") {
+                None
+            } else if p.is("if") {
+                let e = p.if_expr()?;
+                Some(Block { stmts: vec![], span: e.span, tail: Some(e.into()) })
+            } else {
+                Some(p.block()?)
+            };
+            Ok(Expr { kind: E::If(cond.into(), then, other), span: p.since(start) })
+        })
+    }
+}

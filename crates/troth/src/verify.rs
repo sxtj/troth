@@ -29,8 +29,6 @@ pub struct Report {
     /// The checker's decision about the whole program, which is what its theorem is about.
     pub accepted: bool,
     pub certs: Vec<Option<Cert>>,
-    /// One per function: `requires` can't be satisfied, so its contract says nothing.
-    pub vacuous: Vec<bool>,
 }
 
 pub fn prove(core: &Prog, checker: &Checker, limits: &Limits) -> Result<Report, String> {
@@ -56,14 +54,16 @@ pub fn prove(core: &Prog, checker: &Checker, limits: &Limits) -> Result<Report, 
         .zip(reasons)
         .map(|((ob, verdict), reason)| Checked { ob, verdict, reason })
         .collect();
-    let vacuous = search(&core.iter().map(contradiction).collect::<Vec<_>>(), limits)
-        .iter()
-        .map(|o| matches!(o, Outcome::Proved(_)))
-        .collect();
-    Ok(Report { obs, status, accepted, certs, vacuous })
+    Ok(Report { obs, status, accepted, certs })
 }
 
-/// Holds if no arguments satisfy `requires`. Only for a warning, so the checker doesn't see it.
+/// For every function, whether `requires` can't be satisfied, so that its contract says nothing. Only for a
+/// warning, so the checker doesn't see it.
+pub fn vacuous(core: &Prog, limits: &Limits) -> Vec<bool> {
+    let obs: Vec<Ob> = core.iter().map(contradiction).collect();
+    search(&obs, limits).iter().map(|o| matches!(o, Outcome::Proved(_))).collect()
+}
+
 fn contradiction(f: &troth_core::Fn) -> Ob {
     let types = f.params.iter().map(|(x, t)| Form::HasTy(Term::Var(*x), t.clone()));
     let hyps = types.chain([f.req.clone()]).collect();
