@@ -6,15 +6,20 @@ spec fn sorted(a: [i64], lo: u64, hi: u64) -> bool {
     forall i in lo..hi: forall j in i..hi: a[i] <= a[j]
 }
 
-/// Selection sort. The contract doesn't say yet that the result is a permutation.
+/// Selection sort.
 fn sort(mut a: [i64]) -> [i64]
-    ensures { result.len() == old(a).len(), sorted(result, 0, result.len()) }
+    ensures {
+        permutation(result, old(a)),
+        result.len() == old(a).len(),
+        sorted(result, 0, result.len()),
+    }
 {
     let n = a.len();
     let mut i: u64 = 0;
     while i < n
         invariant {
             i <= n, n == a.len(), n == old(a).len(),
+            permutation(a, old(a)),
             sorted(a, 0, i),
             forall p in 0..i: forall q in i..n: a[p] <= a[q],
         }

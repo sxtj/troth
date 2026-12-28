@@ -14,9 +14,11 @@
   the semantics, which has unlimited memory and stack.
 - For a function reported as `partial`, "verified" doesn't mean that it returns.
 - In a specification, `a[i]` out of bounds is 0. A clause without a guard can be true for the wrong reason.
-- Arithmetic proofs are mostly linear. Products are multiplied out, but a proof that needs a new product may need a
-  `prove` step. Specifications can divide only by a literal above zero.
-- Specifications have no sequences, sets, multisets or recursive definitions. `permutation(a, b)` is built in.
+- Arithmetic proofs are linear after products are multiplied out. Something like `2*a*b <= a*a + b*b` isn't found.
+  Specifications can divide only by a literal above zero.
+- Specifications have no sequences, sets, multisets or recursive definitions. `permutation(a, b)` is built in,
+  and proved for swaps. A sort that shifts elements, or a rotation, isn't proved to be one.
+- A goal that can't be proved may take a second or more before the search gives up.
 - The code after an `if` is walked once per branch, so obligations double with each `if` in a row
   ([BENCHMARKS.md](BENCHMARKS.md)).
 - Loop invariants and measures must be written by hand.

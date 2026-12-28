@@ -72,7 +72,39 @@ fn sort() {
     let sorts_downwards = ("if a[j] < a[m]", "if a[j] > a[m]");
     let swaps_too_little = ("        a[i] = a[m];\n", "");
     let stops_early = ("while j < n\n", "while j + 1 < n\n");
-    example("sort", &[strictly, sorts_downwards, swaps_too_little, stops_early]);
+    // The result is still sorted.
+    let loses_an_element = ("        a[m] = t;\n", "");
+    example("sort", &[strictly, sorts_downwards, swaps_too_little, stops_early, loses_an_element]);
+}
+
+#[test]
+fn products() {
+    let squares = "fn squares(n: u16) -> [i64]
+        ensures { result.len() == n, forall j in 0..n: result[j] == j * j }
+    {
+        let mut a = [0; n];
+        let mut i: u16 = 0;
+        while i < n
+            invariant { i <= n, a.len() == n, forall j in 0..i: a[j] == j * j }
+            decreases n - i
+        {
+            a[i] = i as i64 * i as i64;
+            i = i + 1;
+        }
+        a
+    }";
+    let cell = "fn cell(a: [i64], rows: u16, cols: u16, r: u16, c: u16) -> i64
+        requires { r < rows, c < cols, a.len() == rows * cols }
+    { a[r as u32 * cols as u32 + c as u32] }";
+    for (src, from, to) in [
+        (squares, "a[i] = i as i64 * i as i64;", "a[i] = i as i64 + i as i64;"),
+        (cell, "c < cols", "c <= cols"),
+        (cell, "r as u32 * cols as u32", "r as u32 * rows as u32"),
+    ] {
+        assert!(verify(src).0.accepted, "{src}");
+        assert_eq!(src.matches(from).count(), 1, "{from}");
+        assert!(!verify(&src.replace(from, to)).0.accepted, "{to}");
+    }
 }
 
 #[test]
