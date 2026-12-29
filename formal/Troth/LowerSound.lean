@@ -803,16 +803,6 @@ theorem leaves_hasTy {v : Val} : ∀ {t : Ty}, v.like t = true → valsFit (v.le
     exact ih h h'.2.2
   | _ => intro t h; cases t <;> simp_all [Val.hasTy, Val.like, Val.leaves, Ty.leaves, valsFit, Troth.Val.hasTy]
 
-theorem leaves_argsFit : ∀ {vs : List Val} {ts : List Ty}, (tuple vs).like (tupleTy ts) = true →
-    valsFit ((tuple vs).leaves (tupleTy ts)) (ts.flatMap Ty.leaves) = true → argsFit vs ts = true
-  | [], [], _, _ => rfl
-  | v :: vs, t :: ts, h, h' => by
-    simp only [tuple, tupleTy, Val.like, Bool.and_eq_true] at h
-    rw [List.flatMap_cons, tuple, tupleTy, Val.leaves, valsFit_append (by rw [Val.width h.1, Ty.leaves_length]),
-      Bool.and_eq_true] at h'
-    simp only [argsFit, leaves_hasTy h.1 h'.1, leaves_argsFit h.2 h'.2, Bool.and_self]
-  | [], _ :: _, h, _ | _ :: _, [], h, _ => by simp [tuple, tupleTy, Val.like] at h
-
 theorem hasTy_leaves {v : Val} : ∀ {t : Ty}, Fine t.leaves → v.hasTy t = true → valsFit (v.leaves t) t.leaves = true := by
   induction v with
   | pair a b iha ihb =>
@@ -853,6 +843,15 @@ theorem argsFit_leaves : ∀ {vs : List Val} {ts : List Ty}, Fine (ts.flatMap Ty
       hasTy_leaves hf.append.1 h.1, argsFit_leaves hf.append.2 h.2]
     rfl
   | [], _ :: _, _, h | _ :: _, [], _, h => by simp [argsFit] at h
+
+theorem leaves_argsFit : ∀ {ts : List Ty} {v : Val}, v.like (tupleTy ts) = true →
+    valsFit (v.leaves (tupleTy ts)) (ts.flatMap Ty.leaves) = true → argsFit v.comps ts = true
+  | [], v, h, _ => by obtain rfl := Val.like_unit h; rfl
+  | t :: ts, v, h, h' => by
+    obtain ⟨a, b, rfl, ha, hb⟩ := Val.like_pair h
+    rw [List.flatMap_cons, tupleTy, Val.leaves, valsFit_append (by rw [Val.width ha, Ty.leaves_length]),
+      Bool.and_eq_true] at h'
+    simp only [Val.comps, argsFit, leaves_hasTy ha h'.1, leaves_argsFit hb h'.2, Bool.and_self]
 
 /-! ## Functions -/
 
@@ -1085,13 +1084,37 @@ theorem Prog.lower_get {S : Prog} {P : Troth.Prog} (h : S.lower = some P) (ok : 
   have hg := List.mem_of_getElem? h1
   exact ⟨g, h1, hg, Fn.lower_spec h2, Troth.Fn.ok_iff (List.all_eq_true.mp ok g hg)⟩
 
-theorem calls_ok {S : Prog} {P : Troth.Prog} (h : S.lower = some P) (ok : P.ok = true) :
-    ∀ n, CallOk audit S P (runWith audit S n) n
+theorem admits_iff {f : Fn} {args : List Val} : f.admits true args = true ↔ argsFit args f.params = true ∧ f.pre args := by
+  simp [Fn.admits, Fn.pre, Spec.holds]
+
+theorem approves_iff {f : Fn} {args : List Val} {v : Val} {outs : List Val} :
+    f.approves true args v outs = true ↔ v.hasTy f.ret = true ∧ argsFit outs f.refs = true ∧ f.post args v outs := by
+  simp [Fn.approves, Fn.post, Spec.holds, and_assoc]
+
+/-- What the body of a verified function returns. -/
+theorem Fn.result_ok {S : Prog} {P : Troth.Prog} (hP : P.ok = true) (hV : ∀ g ∈ P, g.verified P) {f : Fn} {g : Troth.Fn}
+    (hg : g ∈ P) (L : f.Lowered S g) (ok : g.Ok P) {args : List Val} (ha : argsFit args f.params = true)
+    (hreq : f.pre args) {w : Val} (hw : w.like f.ret = true) {outs : List Val} (ho : (tuple outs).like (tupleTy f.refs) = true)
+    (hr : Reaches P (.run g.body .stop (g.entry ((tuple args).leaves (tupleTy f.params)))) (unwind (f.leaves w outs) .stop)) :
+    w.hasTy f.ret = true ∧ argsFit outs f.refs = true ∧ f.post args w outs := by
+  obtain ⟨m, hm⟩ := hr
+  have a1 := argsFit_like ha
+  have := wp_safe hP hV hg (by rw [L.params.2]; exact argsFit_leaves (Fn.params_fine L ok) ha)
+    ((Fn.pre_core L ok a1).mpr hreq) m
+  rw [Troth.Fn.start, hm] at this
+  simp only [unwind] at this
+  obtain ⟨h1, h2⟩ := this
+  rw [L.rets.2, Fn.leaves, Fn.rets, valsFit_append (by rw [Val.width hw, Ty.leaves_length]), Bool.and_eq_true] at h1
+  exact ⟨leaves_hasTy hw h1.1, comps_tuple outs ▸ leaves_argsFit ho h1.2, (Fn.post_core L ok a1 hw ho).mp h2⟩
+
+theorem calls_ok {S : Prog} {P : Troth.Prog} (h : S.lower = some P) (ok : P.ok = true)
+    (hV : audit = true → ∀ g ∈ P, g.verified P) : ∀ n, CallOk audit S P (runWith audit S n) n
   | 0 => fun _ _ _ _ _ _ _ _ _ _ _ => Runs.zero
   | n + 1 => by
     intro i f v hf hv
-    obtain ⟨g, h1, _, L, hg⟩ := Prog.lower_get h ok hf
-    have r := Fn.lower_run (calls_ok h ok n) L hg hv
+    obtain ⟨g, h1, hmem, L, hg⟩ := Prog.lower_get h ok hf
+    have r := Fn.lower_run (calls_ok h ok hV n) L hg hv
+    have hc := tuple_comps hv
     have hl : (v.leaves (tupleTy f.params)).length = g.params.length := by
       have := congrArg List.length L.params.1
       simp only [names, List.length_map, List.length_range'] at this
@@ -1101,15 +1124,25 @@ theorem calls_ok {S : Prog} {P : Troth.Prog} (h : S.lower = some P) (ok : P.ok =
       intro l xs es σ k he
       simp only [Troth.step, he, h1, hl, ite_true]
     simp only [runWith, hf]
-    cases hj : judge audit v.comps f.req v.comps
-    · obtain ⟨h2, h3⟩ := judge_false hj
-      refine ⟨h2, fun l xs es σ k he => ⟨_, .refl, _, g, he, h1, fun hq => h3 ?_⟩⟩
-      rw [← tuple_comps hv] at hq hv
-      exact (Fn.pre_core L hg hv).mp hq
+    cases hj : f.admits audit v.comps
+    · cases audit
+      · simp [Fn.admits] at hj
+      refine ⟨rfl, fun l xs es σ k he => ⟨_, .refl, _, g, he, h1, fun ⟨h2, h3⟩ => ?_⟩⟩
+      rw [L.params.2] at h2
+      rw [← hc] at h3
+      rw [admits_iff.mpr ⟨leaves_argsFit hv h2, (Fn.pre_core L hg (by rw [hc]; exact hv)).mp h3⟩] at hj
+      simp at hj
     simp only [ite_true]
     cases ho : f.body.run (runWith audit S n) (judge audit v.comps) n (f.entry v.comps) with
-    | ok w _ | ret w _ =>
+    | ok w env | ret w env =>
       rw [ho] at r
+      have ha : f.approves audit v.comps w (f.finals env) = true := by
+        cases audit
+        · rfl
+        have := admits_iff.mp hj
+        exact approves_iff.mpr (Fn.result_ok ok (hV rfl) hmem L hg this.1 this.2 (r .stop).1.1 (r .stop).1.2
+          (by rw [hc]; exact (r .stop).2))
+      simp only [Out.toEnd, End.only, ha, ite_true]
       refine ⟨(r .stop).1, fun l xs es σ k he hx => .step (enter l xs es σ k he) ?_⟩
       have := (r (.frame xs σ k)).2
       simpa only [unwind, hx, ite_true] using this
@@ -1127,7 +1160,8 @@ def Prog.check (S : Prog) (cs : List Cert) : Bool :=
 
 theorem runFn_succ {S : Prog} {i : Nat} {f : Fn} (hf : S[i]? = some f) {n : Nat} {args : List Val} :
     runFn S (n + 1) i args = (f.body.run (runFn S n) (judge false args) n (f.entry args)).toEnd f := by
-  simp only [runFn, runWith, hf, show judge false args f.req args = true from rfl, ite_true]
+  simp only [runFn, runWith, hf, show f.admits false args = true from rfl, ite_true]
+  cases (f.body.run (runWith false S n) (judge false args) n (f.entry args)).toEnd f <;> rfl
 
 /-- **The lowering keeps every outcome**, also of programs that nobody has verified. A run that is still going when
 the fuel is used up is also still going in core, after at least as many steps. -/
@@ -1141,7 +1175,7 @@ theorem source_run {S : Prog} {P : Troth.Prog} (h : S.lower = some P) (ok : P.ok
       | .timeout => ∃ m s k σ, n ≤ m ∧ runN P m (g.start ((tuple args).leaves (tupleTy f.params))) = .run s k σ := by
   obtain ⟨g, hg, _, L, hok⟩ := Prog.lower_get h ok hf
   refine ⟨g, hg, ?_⟩
-  have r := Fn.lower_run (calls_ok (audit := false) h ok n) L hok (argsFit_like ha) .stop
+  have r := Fn.lower_run (calls_ok (audit := false) h ok (by simp) n) L hok (argsFit_like ha) .stop
   rw [comps_tuple] at r
   rw [runFn_succ hf]
   cases ho : f.body.run (runWith false S n) (judge false args) n (f.entry args) <;> rw [ho] at r
@@ -1162,7 +1196,7 @@ theorem audited_sound {S : Prog} {cs : List Cert} (h : S.check cs = true) {i : N
   simp only [Prog.check] at h
   split at h <;> try simp only [Bool.false_eq_true] at h
   next P hP =>
-  have ok := (Troth.Prog.check_sound h).1
+  obtain ⟨ok, hV⟩ := Troth.Prog.check_sound h
   obtain ⟨g, _, hg, L, hok⟩ := Prog.lower_get hP ok hf
   have a1 := argsFit_like ha
   have a2 := argsFit_leaves (Fn.params_fine L hok) ha
@@ -1173,24 +1207,24 @@ theorem audited_sound {S : Prog} {cs : List Cert} (h : S.check cs = true) {i : N
   cases n with
   | zero => trivial
   | succ n =>
-    have r := Fn.lower_run (calls_ok (audit := audit) hP ok n) L hok a1 .stop
+    have r := Fn.lower_run (calls_ok (audit := audit) hP ok (fun _ => hV) n) L hok a1 .stop
     rw [comps_tuple] at r
-    have fin : ∀ {w : Val} {outs : List Val}, w.like f.ret = true ∧ (tuple outs).like (tupleTy f.refs) = true →
-        Reaches P (.run g.body .stop (g.entry ((tuple args).leaves (tupleTy f.params)))) (unwind (f.leaves w outs) .stop) →
-        w.hasTy f.ret = true ∧ argsFit outs f.refs = true ∧ f.post args w outs := by
-      rintro w outs ⟨hw, ho⟩ ⟨m, hm⟩
-      have := core m
-      rw [Troth.Fn.start, hm] at this
-      simp only [unwind] at this
-      obtain ⟨h1, h2⟩ := this
-      rw [L.rets.2, Fn.leaves, Fn.rets, valsFit_append (by rw [Val.width hw, Ty.leaves_length]), Bool.and_eq_true] at h1
-      exact ⟨leaves_hasTy hw h1.1, leaves_argsFit ho h1.2, (Fn.post_core L hok a1 hw ho).mp h2⟩
     simp only [runWith, hf]
-    cases hj : judge audit args f.req args
-    · exact absurd hreq (judge_false hj).2
-    simp only [ite_true]
+    have hj : f.admits audit args = true := by
+      cases audit
+      · rfl
+      · exact admits_iff.mpr ⟨ha, hreq⟩
+    simp only [hj, ite_true]
     cases ho : f.body.run (runWith audit S n) (judge audit args) n (f.entry args) with
-    | ok w _ | ret w _ => rw [ho] at r; exact fin r.1 r.2
+    | ok w env | ret w env =>
+      rw [ho] at r
+      have fin := Fn.result_ok ok hV hg L hok ha hreq r.1.1 r.1.2 r.2
+      have ha : f.approves audit args w (f.finals env) = true := by
+        cases audit
+        · rfl
+        · exact approves_iff.mpr fin
+      simp only [Out.toEnd, End.only, ha, ite_true]
+      exact fin
     | fault e =>
       rw [ho] at r
       obtain ⟨m, hm⟩ := r
@@ -1216,8 +1250,9 @@ theorem source_sound {S : Prog} {cs : List Cert} (h : S.check cs = true) {i : Na
   audited_sound h hf ha hreq n
 
 /-- **Contracts inside of source functions.** If the checker accepts, then an audit of such a call finds nothing: it is
-never `broken`, and it does what the program does. So whatever the program comes to is true: what a function requires
-when it is called, every `prove`, and the invariant of a loop whenever its condition is evaluated. -/
+never `broken`, and it does what the program does. So every contract that the program comes to is true: what a function
+requires when it is called, what it ensures when it returns, every `prove`, and the invariant of a loop whenever its
+condition is evaluated. -/
 theorem source_claims {S : Prog} {cs : List Cert} (h : S.check cs = true) {i : Nat} {f : Fn} (hf : S[i]? = some f)
     {args : List Val} (ha : argsFit args f.params = true) (hreq : f.pre args) (n : Nat) :
     runWith true S n i args ≠ .broken ∧ runWith true S n i args = runFn S n i args := by
@@ -1250,7 +1285,7 @@ theorem source_total {S : Prog} {cs : List Cert} (h : S.check cs = true) {i : Na
   | done v outs => rw [ho] at part; exact ⟨v, outs, rfl, part⟩
   | fault e | broken => rw [ho] at part; exact part.elim
   | timeout =>
-    have r := Fn.lower_run (calls_ok (audit := false) hP ok n) L hok a1 .stop
+    have r := Fn.lower_run (calls_ok (audit := false) hP ok (by simp) n) L hok a1 .stop
     rw [comps_tuple] at r
     rw [runFn_succ hf] at ho
     cases hb : f.body.run (runWith false S n) (judge false args) n (f.entry args) <;> rw [hb] at ho r <;>

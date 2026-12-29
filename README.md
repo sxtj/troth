@@ -101,6 +101,7 @@ If `trothck` accepts a program, then for all inputs that satisfy `requires`:
 
 - **no run faults**: no overflow, no division by zero, no index out of bounds and no failed `assert`;
 - if a function returns, **`ensures` holds** for its result;
+- every **`prove`, loop invariant and `requires`** that the run comes to is true;
 - a function reported as `total` **does return**.
 
 This is a theorem in Lean, about the program's typed syntax tree. The step from the text to that tree isn't proved.

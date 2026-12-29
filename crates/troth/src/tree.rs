@@ -396,7 +396,7 @@ impl Maker<'_> {
         let mut out = vec![];
         for s in &b.stmts {
             if s.returns() {
-                // Nothing after it runs.
+                // It is the last one, see `unreachable-code`.
                 out.push(self.stmt(s, want)?);
                 return Ok(balanced(out, Exp::Seq).expect("not empty"));
             }

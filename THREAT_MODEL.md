@@ -32,8 +32,10 @@ We don't defend against someone who can replace the `trothck` binary, the Lean t
 
 A proof is only as good as the contract. The tools point out some common traps, and none of this is a proof:
 
-- a `requires` that nothing satisfies is reported as vacuous;
-- `prove` runs functions on sample inputs and reports how many satisfied `requires`;
+- `prove` runs functions on sample inputs and reports how many satisfied `requires`, with a warning if none did, or if no
+  run of a `partial` function finished;
+- it also warns if the search finds a contradiction in `requires`, but it doesn't find all of them;
+- code after a `return` is an error, since a claim there would never be looked at;
 - a bare `mut` parameter in `ensures` is an error, because it could mean two things;
 - `a[i]` out of bounds in a specification is 0, not an error, so a missing guard can hide a mistake.
 

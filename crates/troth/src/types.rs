@@ -682,15 +682,23 @@ impl Checker<'_> {
         {
             return err("statement-in-spec", s.span, "a specification can't contain statements");
         }
-        let mut stmts = vec![];
+        let mut stmts: Vec<Stmt> = vec![];
+        let runs = |stmts: &[Stmt], span| match stmts.last() {
+            Some(s) if s.returns() => {
+                err("unreachable-code", span, "this never runs, because the code before it returns")
+            }
+            _ => Ok(()),
+        };
         for s in &b.stmts {
+            runs(&stmts, s.span)?;
             stmts.push(self.stmt(s)?);
         }
+        b.tail.as_ref().map_or(Ok(()), |e| runs(&stmts, e.span))?;
         let tail = b.tail.as_ref().map(|e| self.expr(e, want)).transpose()?.map(Box::new);
         self.scope.truncate(visible);
         let ty = match &tail {
             Some(e) => (!e.returns()).then(|| e.ty.clone()),
-            None => (!stmts.iter().any(Stmt::returns)).then_some(UNIT),
+            None => (!stmts.last().is_some_and(Stmt::returns)).then_some(UNIT),
         };
         Ok(Block { stmts, tail, ty })
     }

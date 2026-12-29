@@ -491,6 +491,28 @@ fn messages_have_no_control_characters() {
     }
 }
 
+/// `verified` can mean less than it seems. The output says when.
+#[test]
+fn contracts_that_say_nothing_are_noticed() {
+    let dir = scratch("warnings");
+    let spin = "fn spin() ensures { false } { while true { } }";
+    let programs = [
+        ("fn f(x: i64) requires { x > 1, x < 1 } { }".into(), "warning: nothing satisfies `requires`"),
+        ("fn f(x: i64) requires { x * x == 2 } { }".into(), "warning: no sample satisfies `requires`"),
+        (
+            format!("{spin} fn f() {{ spin(); prove 1 == 2; }}"),
+            "300 didn't finish\n    warning: no sample finished",
+        ),
+        ("fn f(x: i64) { while x > 0 { } }".into(), "didn't finish\nf.troth: verified"),
+        ("fn f(x: i64) requires { x > 0 } { }".into(), "samples satisfy `requires`\nf.troth: verified"),
+    ];
+    for (src, expected) in programs {
+        std::fs::write(dir.join("f.troth"), &src).unwrap();
+        let (code, text) = troth(&dir, &["prove", "f.troth"]);
+        assert!(code == 0 && text.contains(expected), "{src}\n{text}");
+    }
+}
+
 /// What a failing proof shows is in the words of the source.
 #[test]
 fn messages_name_the_values_of_the_source() {

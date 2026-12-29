@@ -172,6 +172,7 @@ has its new value. In the function, `balance` is a variable like any other, with
   a `mut` or `&mut` parameter on entry.
 - For a `&mut` parameter, `ensures` has two values: `old(p)` on entry, and `final(p)` when the function returns. A bare `p`
   is an error (`bare-final`). `final` is allowed only in `ensures` and takes only `&mut` parameters.
+- Code after a statement that always returns is an error (`unreachable-code`), because nothing in it would be checked.
 - `assert e` is executable and is checked at run time. `prove P` is ghost: it never runs.
 - A `spec fn` is a non-recursive definition that is expanded where it is used. It exists only in
   specifications. Executable functions can't be called in specifications, and the other way around.
@@ -185,8 +186,9 @@ has its new value. In the function, `balance` is a variable like any other, with
 
 `troth prove` succeeds if the Lean checker accepts a certificate for every obligation. Then, for every
 input that satisfies `requires` and has the right types, the program doesn't fault, and if it returns, `ensures`
-holds. This is **partial correctness**: the program may also
-run forever.
+holds. Every contract that a run comes to on the way is true too: each `prove`, each invariant whenever the loop's
+condition is evaluated, and `requires` and `ensures` of the functions that it calls. This is **partial correctness**: the
+program may also run forever, and then what comes after says nothing.
 
 A function is **total** if every loop in it has a `decreases` clause and it only calls total functions, where
 functions that call each other in a cycle (or themselves) each need a `decreases` clause too. The compiler works
@@ -233,5 +235,5 @@ depend on them.
 
 ## Not in 0.1
 
-Ownership, references that can be stored or returned, `&mut` to an element of an array, recursive types, nested patterns, generics, modules, closures, effects, error handling,
-wrapping and saturating operators, strings, floating point, native code.
+Ownership, references that can be stored or returned, `&mut` to an element of an array, recursive types, nested patterns,
+generics, modules, closures, effects, error handling, wrapping and saturating operators, strings, floating point, native code.

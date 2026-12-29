@@ -18,17 +18,19 @@ All are in `formal/Troth/`. The first five are about the **source tree** that `t
   returns, the result and the final values of the `&mut` parameters have the right types and satisfy `ensures`. This is
   partial correctness.
 - **`Src.source_claims`** (`LowerSound.lean`). The contracts inside of functions are true. An *audited* run
-  (`runWith true` in `Source.lean`) also evaluates what a function requires when it is called, every `prove`, and the
-  invariant of a loop whenever the loop is about to evaluate its condition, and it ends as `broken` at the first one
-  that is false. Under the assumptions of `source_sound`, no audited run is `broken`, and it does what the program does.
-  Since `source_sound` is about every function of `S`, every call inside of a run also returns what its function ensures.
-  `Statements.lean` has small programs whose audited runs are `broken`, so the theorem isn't empty.
+  (`runWith true` in `Source.lean`) also evaluates every contract that it comes to, and ends as `broken` at the first one
+  that is false: the types of the arguments and `requires` when a function is called, the types of the result and the final
+  values and `ensures` when it returns, every `prove`, and the invariant of a loop whenever the loop is about to evaluate
+  its condition. Under the assumptions of `source_sound`, no audited run is `broken`, and it does what the program does.
+  This includes programs that never end, for as far as they run. `Statements.lean` has small programs whose audited runs
+  are `broken`, so the theorem isn't empty.
 - **`Src.source_total`** (`LowerSound.lean`). If also `f` has a measure (`dec`), then with enough fuel the run returns,
   with a result and final values that have the right types and satisfy `ensures`.
 - **`Src.runFn_mono`** (`Fuel.lean`). A run that returned or faulted does the same with more fuel. So fuel only decides
   whether a run finishes, and can't hide a fault.
 - **`Src.source_run`** (`LowerSound.lean`). If the lowered program type checks, every run of a source function has the
-  same outcome in core: the same result and final values, the same fault, or no end so far. This holds for programs that nobody has
+  same outcome in core: the same result and final values, the same fault, or no end so far. This holds for
+  programs that nobody has
   verified, and it is why `trothck run` may run the core program. The values of `requires` and `ensures` that it prints
   are those of the source by `Fn.pre_core` and `Fn.post_core`, which `source_sound` uses.
 
@@ -51,7 +53,8 @@ the core program, computes the obligations and checks the certificates.
 
 - Nothing about the numbers that **`decreases`** names. That the function returns is proved. That this measure goes down
   each time is what the checker demands on the way, and it says so about core, not about the source.
-- A contract that no run comes to can say anything: a `prove` after a `return`, or in a branch that is never taken.
+- A contract that no run comes to can say anything: a `prove` in a branch that is never taken, or after a call or a loop
+  that never ends. So `verified` for a function that is reported as `partial` may mean only that it never returns.
 - Nothing about **passing by reference**. In `Source.lean`, a call copies its `&mut` arguments in and copies them out when it
   returns. That a pointer to the variable of the caller would do the same, because the places of a call don't overlap, is
   tested: `interp.rs` passes references, and the differential test compares it with `trothck`. Native code
@@ -72,7 +75,8 @@ the core program, computes the obligations and checks the certificates.
 3. `formal/Troth/Source.lean`: that it defines what a Troth program is meant to do.
 4. `crates/troth`: lexer, parser, type checker, the step to the source tree (`tree.rs`), and the way results are
    reported.
-5. `crates/core/src/source.rs`: printing source trees.
+5. `crates/core/src/source.rs` and `sexpr.rs`: printing source trees, and reading what `trothck` answers. A mistake in the
+   reading can't turn a refusal into a yes, because the exit code must agree.
 6. The operating system and the hardware.
 
 `crates/prover` isn't trusted.

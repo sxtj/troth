@@ -50,9 +50,17 @@ impl Proof<'_> {
                 status_name(self.report.status[i]),
                 self.termination(i)
             );
-            out += &format!("  {}/{} samples satisfy `requires`\n", s.admitted, s.ran);
+            out += &format!("  {}/{} samples satisfy `requires`", s.admitted, s.ran);
+            if s.unfinished > 0 {
+                out += &format!(", {} didn't finish", s.unfinished);
+            }
+            out += "\n";
             if self.vacuous[i] {
                 out += "    warning: nothing satisfies `requires`, so this contract says nothing\n";
+            } else if s.admitted == 0 && s.ran > 0 {
+                out += "    warning: no sample satisfies `requires`. If nothing does, this contract says nothing\n";
+            } else if s.unfinished == s.admitted && self.termination(i) == "partial" && s.ran > 0 {
+                out += "    warning: no sample finished. If the function never returns, its contract says nothing\n";
             }
             if let Some((args, outcome)) = &s.counterexample {
                 out += &format!("    counterexample: {}: {}\n", self.args(i, args), self.outcome(i, outcome));
@@ -251,6 +259,9 @@ impl Proof<'_> {
             strings(&[
                 "running out of memory or stack",
                 "running time",
+                "that a `partial` function returns",
+                "contracts that no run comes to, for example after a loop that never ends",
+                "that a measure goes down as `decreases` says, apart from termination itself",
                 "whether the contracts say what was meant"
             ]),
         ))

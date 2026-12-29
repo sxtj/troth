@@ -1,8 +1,8 @@
 # 11. Contracts inside of functions mean something in the source
 
-**Decision.** `Source.lean` defines two kinds of runs. A normal one ignores contracts. An audited one evaluates what a
-function requires when it is called, every `prove`, and the invariant of a loop whenever the loop is about to evaluate
-its condition, and ends as `broken` at the first that is false. `source_claims` says that no audited run of an accepted
+**Decision.** `Source.lean` defines two kinds of runs. A normal one ignores contracts. An audited one evaluates the types
+and `requires` when a function is called, the type and `ensures` when it returns, every `prove`, and the invariant of a
+loop whenever the loop is about to evaluate its condition. It ends as `broken` at the first that is false. `source_claims` says that no audited run of an accepted
 program is `broken`, and that it does what the program does.
 
 **Why.** Until now the theorems about source programs mentioned only `requires` and `ensures` of the function that is
@@ -13,6 +13,9 @@ review found this gap.
 satisfied a weakest precondition that includes them (`Config.safe`), so `verified_claims` was a short proof. The
 simulation of the lowering has one more case: where the source is `broken`, core comes to the same contract and it is
 false there. For `old(x)` it had to know that the entry values of parameters survive in core, which nothing said before.
+
+The first version didn't look at the types of arguments or at `ensures` of inner calls. A reviewer showed that these
+didn't follow from what was stated, although the checker demands them.
 
 **Alternatives.** A second evaluator only for audited runs would have been simpler to add, but the language would have
 had two definitions that somebody must compare. A `prove` that faults in every run would need no second kind of run, but
