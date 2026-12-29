@@ -53,6 +53,21 @@ fn a_broken_checker_proves_nothing() {
     }
 }
 
+/// The limit is one byte here, so that the test doesn't need much memory itself.
+#[test]
+fn a_checker_that_needs_too_much_memory_is_stopped() {
+    let dir = scratch("memory");
+    let path = dir.join("trothck");
+    std::fs::write(&path, "#!/bin/sh\nexec sleep 60\n").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let checker = Checker { path, max_memory: 1 };
+    let start = std::time::Instant::now();
+    let error = checker.obligations(&troth::compile(GOOD).ok().unwrap().tree).unwrap_err();
+    std::fs::remove_dir_all(dir).unwrap();
+    assert!(error.contains("used more than"), "{error}");
+    assert!(start.elapsed().as_secs() < 30);
+}
+
 #[test]
 fn a_missing_checker_proves_nothing() {
     let dir = scratch("missing");
@@ -273,6 +288,16 @@ fn evidence_is_never_stale_or_mixed() {
     assert_eq!(troth(&dir, &["prove", "bad.troth", "--evidence", "ev"]).0, 2);
     assert_eq!(files(), 3);
     std::fs::write(dir.join("ev/program.certs"), certs).unwrap();
+    // Nor is a manifest deleted that somebody wrote something into.
+    let manifest = std::fs::read_to_string(dir.join("ev/manifest.json")).unwrap();
+    std::fs::write(
+        dir.join("ev/manifest.json"),
+        manifest.replace("\"solvers\":[]", "\"solvers\":[\"mine\"]"),
+    )
+    .unwrap();
+    assert_eq!(troth(&dir, &["prove", "bad.troth", "--evidence", "ev"]).0, 2);
+    assert_eq!(files(), 3);
+    std::fs::write(dir.join("ev/manifest.json"), manifest).unwrap();
     // A mistyped name or a missing checker doesn't cost the evidence.
     assert_eq!(troth(&dir, &["prove", "goood.troth", "--evidence", "ev"]).0, 2);
     assert_eq!(files(), 3);
@@ -331,8 +356,10 @@ fn messages_have_no_control_characters() {
     assert_eq!(code, 1);
     assert!(!text.contains(['\x1b', '\u{202e}']), "{text:?}");
     let name = "x\ngood.troth: verified, trothck accepted 9 of 9 obligations";
-    let (code, text) = troth(&std::env::temp_dir(), &["prove", name]);
-    assert!(code == 2 && !text.contains("\ngood"), "{text}");
+    for args in [&["prove", name][..], &["prove", "a", "--evidence", name]] {
+        let (code, text) = troth(&std::env::temp_dir(), args);
+        assert!(code == 2 && !text.contains("\ngood"), "{text}");
+    }
 }
 
 /// Mutants of a function that breaks its contract say nothing about the contract.

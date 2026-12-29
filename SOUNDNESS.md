@@ -3,13 +3,14 @@
 What is proved, what is only tested, and what is assumed. `formal/audit.sh` builds everything from scratch, gives all
 declarations to Lean's kernel a second time, and fails if a proof is unfinished, uses an axiom other than
 `propext`, `Classical.choice` and `Quot.sound`, or if a headline theorem doesn't say what `formal/Statements.lean`
-says. It also refuses metaprogramming in `formal/`, and compares `trothck` with what the sources give.
-`formal/audit_test.sh` plants seven such faults and checks that the audit finds them. The audit is a guard against
+says. It also refuses imports from outside `formal/`, commands such as `#eval`, and a list of words that
+metaprogramming needs, and compares `trothck` with what the sources give.
+`formal/audit_test.sh` plants nine such faults and checks that the audit finds them. The audit is a guard against
 mistakes. A change to `formal/` still needs a reader, above all one to the definitions that the theorems use.
 
 ## The theorems
 
-All are in `formal/Troth/`. The first three are about the **source tree** that `trothck` read
+All are in `formal/Troth/`. The first four are about the **source tree** that `trothck` read
 ([SOURCE.md](docs/specification/SOURCE.md)), and about the meaning that `Source.lean` gives it.
 
 - **`Src.source_sound`** (`LowerSound.lean`). If `S.check certs = true`, `f` is a function of `S`, and the arguments have
@@ -17,9 +18,12 @@ All are in `formal/Troth/`. The first three are about the **source tree** that `
   returns, the result has the right type and satisfies `ensures`. This is partial correctness.
 - **`Src.source_total`** (`LowerSound.lean`). If also `f` has a measure (`dec`), then with enough fuel the run returns,
   with a result that has the right type and satisfies `ensures`.
+- **`Src.runFn_mono`** (`Fuel.lean`). A run that returned or faulted does the same with more fuel. So fuel only decides
+  whether a run finishes, and can't hide a fault.
 - **`Src.source_run`** (`LowerSound.lean`). If the lowered program type checks, every run of a source function has the
   same outcome in core: the same result, the same fault, or no end so far. This holds for programs that nobody has
-  verified, and it is why `trothck run` may run the core program.
+  verified, and it is why `trothck run` may run the core program. The values of `requires` and `ensures` that it prints
+  are those of the source by `Fn.pre_core` and `Fn.post_core`, which `source_sound` uses.
 
 The others are about **core**, and the first three rest on them.
 
@@ -37,6 +41,13 @@ The others are about **core**, and the first three rest on them.
 the core program, computes the obligations and checks the certificates.
 
 ## What the theorems don't say
+
+- Nothing about what **`prove`, `invariant` and `decreases`** say in the source. Running a program ignores them, and
+  the theorems compare only `requires` and `ensures` with the source. If the lowering made every `prove` true, all
+  theorems would still hold, and `prove x == 7` would be accepted. A wrong invariant can't make a contract or
+  termination count as proved when it isn't, but "the invariant holds" and "this `prove` is true" are only tested.
+- Nothing directly about a call meeting the `requires` of the function that it calls. The checker demands it, and
+  what follows from it, no faults and a true `ensures`, is proved.
 
 - Nothing about the **text** of a program directly. They are about the source tree that the compiler printed for it.
 - Nothing about running out of memory or stack, time, or information leaks.

@@ -25,6 +25,9 @@
   change one isn't found. A `prove` after each `if` that says what holds so far makes both easy again
   ([BENCHMARKS.md](BENCHMARKS.md)). The search also gives up after very large `if`s: 400 calls in one
   branch work and 500 don't, a chain of 100 `else if`s works and one of 190 doesn't.
+- Time and memory grow with about the fourth power of the length of an array literal: 100 elements take a second, 200
+  take 12 seconds and 500 MB. `[x; n]` doesn't have this problem.
+- What `prove` and invariants say isn't covered by a theorem about the source ([SOUNDNESS.md](SOUNDNESS.md)).
 - Loop invariants and measures must be written by hand.
 - Nothing is cached. Every `prove` starts again.
 
@@ -37,5 +40,8 @@
 - A mutant that still meets its contract may be equivalent to the original. Someone has to look.
 - Messages show a value that no variable holds any more, such as one from before an assignment, as `?7`.
 - The evidence manifest isn't signed.
-- Killing `troth` can leave a running `trothck` and a folder in the temporary directory behind.
-- Only macOS on Apple Silicon has been tried.
+- If `prove --evidence` is interrupted while it writes, the next run asks to move the files away.
+- With exit code 2, `--json` prints nothing on standard output, only a message on standard error.
+- `troth` stops `trothck` when it uses more than 4 GB. That limit is fixed, and is measured five times a second.
+- Killing `troth` can leave a running `trothck`, which nothing limits then, and a folder in the temporary directory behind.
+- Developed on macOS on Apple Silicon. On Linux, only the tests have been run. Windows hasn't been tried.

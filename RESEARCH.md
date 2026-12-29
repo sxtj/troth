@@ -29,4 +29,6 @@ Nothing from the literature or the reference projects has been reproduced. We di
 
 ## Hypotheses
 
-The charter's H1 to H7 are open. We have no experiment for any of them yet.
+All open, and we have no experiment for any of them yet: that verification effort can adapt to risk, that proofs can be reused
+incrementally, that weak specifications can be found automatically, that counterexamples help an agent to repair a program, that
+effects and verification support each other, that contracts can bound resources, and that compilation can be proved.

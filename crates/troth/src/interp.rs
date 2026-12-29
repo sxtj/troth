@@ -1,5 +1,5 @@
-//! Reference interpreter for the typed surface tree. It shares nothing with `lower`, on purpose:
-//! comparing this with a run of the lowered program is how the lowering is tested.
+//! Reference interpreter for the typed surface tree. It shares nothing with `tree.rs`, on purpose:
+//! comparing this with what `trothck` makes of the source tree is how the front end and the definitions are tested.
 
 use crate::ast::BinOp;
 use crate::diag::Span;

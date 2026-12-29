@@ -6,6 +6,9 @@ use std::collections::HashMap;
 
 /// Limit on the number of parts of a type, counting nested structs and tuples.
 const MAX_PARTS: usize = 256;
+/// Limit on the elements of an array literal and the parameters of a function. They are a nested tuple in the tree, so
+/// everything that walks it recurses once for each of them.
+const MAX_ITEMS: usize = 200;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ty {
@@ -247,6 +250,13 @@ fn order(uses: &[Vec<usize>]) -> Result<Vec<usize>, usize> {
     Err(at)
 }
 
+pub(crate) fn few(items: usize, span: Span) -> Res<()> {
+    if items > MAX_ITEMS {
+        return err("list-too-long", span, format!("more than {MAX_ITEMS} elements or parameters"));
+    }
+    Ok(())
+}
+
 fn unique<'a>(names: impl Iterator<Item = &'a Ident>) -> Res<()> {
     let mut seen = std::collections::HashSet::new();
     for n in names {
@@ -324,6 +334,7 @@ impl Env {
             self.sized(&Ty::Struct(i), file.structs[i].name.span)?;
         }
         for f in &file.fns {
+            few(f.params.len(), f.name.span)?;
             let params: Vec<Ty> = f.params.iter().map(|p| self.ty(&p.ty)).collect::<Res<_>>()?;
             if f.name.name == "main"
                 && let Some(i) = params.iter().position(|t| matches!(t, Ty::Struct(_) | Ty::Tuple(_)))
@@ -335,6 +346,7 @@ impl Env {
             self.fns.push(Sig { params, ret });
         }
         for f in &file.specs {
+            few(f.params.len(), f.name.span)?;
             let params = f.params.iter().map(|p| self.ty(&p.ty)).collect::<Res<_>>()?;
             self.specs.push(Sig { params, ret: self.ty(&f.ret)? });
         }

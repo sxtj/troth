@@ -1,6 +1,10 @@
 # Roadmap
 
-Phases are the charter's (section 24). "Done" means that it runs, is tested, and is documented.
+The long-term goal is a practical systems language, for software where correctness matters and that AI agents may write:
+native code without a garbage collector, contracts, effects in signatures, fast incremental checking, and evidence that anyone can
+check again. One rule stays the same throughout: anything may propose, and only a proved checker decides.
+
+"Done" means that it runs, is tested, and is documented.
 
 | Phase | State |
 |---|---|
@@ -29,6 +33,9 @@ Phases are the charter's (section 24). "Done" means that it runs, is tested, and
 7. **The matching engine** as the first larger program. It should decide the order of what follows.
 
 ## Later
+
+A meaning for `prove` and invariants in `Source.lean`, for example a run mode in which a false one is a fault, with a
+theorem that a verified program never has one.
 
 Bit vectors and wrapping operators, multisets in specifications, abstract interpretation to infer simple
 invariants, solver proofs rebuilt as certificates, resource bounds, structured concurrency.

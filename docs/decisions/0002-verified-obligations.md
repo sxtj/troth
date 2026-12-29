@@ -5,7 +5,7 @@ obligations itself, from the program, and checks the certificates. `verified_sou
 checker together, so an accepted program meets its contracts, not only the formulas that someone printed.
 
 **Why.** "A valid proof of the wrong formula" is the failure that a small proof checker alone doesn't
-prevent (charter, section 18). Verus, Dafny and Why3 trust their generators. Verified generators exist
+prevent. Verus, Dafny and Why3 trust their generators. Verified generators exist
 in the literature; see `research/NOVELTY_ASSESSMENT.md` before claiming anything new here.
 
 **How.** Three layers, each with its own soundness proof: a semantic weakest precondition (`Hoare.lean`),

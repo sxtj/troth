@@ -1,0 +1,23 @@
+name: Bug
+description: Anything else that is wrong, also in the documents
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: program
+    attributes:
+      label: Program and command
+      description: The smallest program that shows it, and the command that you ran, with its output.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Commit and operating system
+      placeholder: 1a2b3c4, Ubuntu 24.04
+    validations:
+      required: true

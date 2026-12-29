@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Question, idea, or a program that doesn't verify
+    url: https://github.com/sxtj/troth/discussions
+    about: Ask and suggest in Discussions
+  - name: Security problem in the tool itself
+    url: https://github.com/sxtj/troth/security/advisories/new
+    about: Report it privately

@@ -1,41 +1,41 @@
 # Progress
 
-State after the first milestone, 2026-12-28. What is next: [ROADMAP.md](ROADMAP.md). Times: [BENCHMARKS.md](BENCHMARKS.md).
+State after the proof of the lowering, 2026-12-28. What is next: [ROADMAP.md](ROADMAP.md). Times: [BENCHMARKS.md](BENCHMARKS.md).
 
 ## What runs
 
-`troth` parses and type checks a program, runs it, lowers it to the core language, searches for proofs of its
-contracts, and has `trothck` check them. `trothck` is compiled from the Lean code that the soundness theorem is
-about. All seven programs in [examples/](examples) verify, with termination: 312 obligations.
+`troth` parses and type checks a program, runs it, prints its typed source tree, searches for proofs of its
+contracts, and has `trothck` check them. `trothck` lowers the tree to core and checks it there. It is compiled from the
+Lean code that the soundness theorems are about. All seven programs in [examples/](examples) verify, with termination: 312 obligations.
 
 - **Language**: integers of 8 to 64 bits, `bool`, structs, tuples, arrays with creation and update, functions,
   loops, recursion, early return, `assert`.
 - **Contracts**: `requires`, `ensures`, `invariant`, `decreases`, `prove`, `spec fn`, `old`, bounded `forall` and
   `exists`, `permutation`.
-- **Commands**: `check`, `core`, `run`, `prove` (with JSON and exported evidence), `mutate`.
+- **Commands**: `check`, `tree`, `core`, `run`, `prove` (with JSON and exported evidence), `mutate`.
 
 ## What is proved
 
-See [SOUNDNESS.md](SOUNDNESS.md) for the statements and what they leave out. In short: if `trothck` accepts a core
-program, no run that satisfies `requires` faults, results satisfy `ensures`, and functions with a measure
-return. Type safety and the erasure of ghost code are proved too. `formal/audit.sh`: ok, with only `propext`,
+See [SOUNDNESS.md](SOUNDNESS.md) for the statements and what they leave out. In short: if `trothck` accepts a source
+tree, no run that satisfies `requires` faults, results satisfy `ensures`, and functions with a measure
+return. This includes the lowering to core, which was trusted Rust in the first milestone. Type safety of core and the
+erasure of ghost code are proved too. `formal/audit.sh`: ok, with only `propext`,
 `Classical.choice` and `Quot.sound`.
 
-The step from source to core isn't proved. The next section is all there is for it.
+The step from the text of a program to its tree isn't proved. The next section is all there is for it.
 
 ## What is tested
 
 | Test | Result |
 |---|---|
-| `cargo test` | 61 tests pass, 1 is skipped because it only prints times |
-| Programs that must be rejected, with their error codes | 143 of 143 |
+| `cargo test` | 63 tests pass, 1 is skipped because it only prints times |
+| Programs that must be rejected, with their error codes | 144 of 144 |
 | Runs with a known result (`// run:` lines) | 165 of 165 |
 | Examples with a wrong contract or a broken implementation | 24 of 24 rejected |
-| Source interpreter against the Lean semantics of the lowered program, 60,000 random programs | no difference |
-| Seeded bugs in the lowering and the interpreter | 25 of 26 found by the random programs. The other, in `old(p)`, now has tests of its own |
+| Source interpreter against the Lean semantics of the source tree, 60,000 random programs | no difference |
 | Search against brute force on small values | proved nothing invalid |
 | Rust certificate check against the one in Lean, about 105,000 certificates | they agree, except for one harmless case below |
-| Broken, missing or lying `trothck`, 10 kinds | never reported as verified |
+| Broken, missing, lying or too hungry `trothck`, 11 kinds | never reported as verified |
 
 The random programs run with 1,500 seeds in `cargo test`. The larger numbers are from single longer runs.
 
@@ -43,9 +43,11 @@ The random programs run with 1,500 seeds in `cargo test`. The larger numbers are
 
 | Mutants | Killed by a run | Still meet the contract | Unknown |
 |---|---|---|---|
-| 306 | 233 | 39 | 34 |
+| 254 | 195 | 27 | 32 |
 
-Of the 39, 21 change the test data in the `main` of `sort`, whose contract is weak on purpose. The rest are mostly
+The first milestone had 306. Mutants are now made from the source tree, so statements that the lowering adds, such as
+one store for each element of an array literal, are no longer changed. Of the 27, 10 change the test data in the `main`
+of `sort`, whose contract is weak on purpose. The rest are mostly
 equivalent to the original, such as `<` for `<=` between equal values. "Unknown" is mostly loops that never end.
 An example of what this is for: the first contract of `sort` asked only for a sorted result. A sort that
 overwrites an element instead of swapping met it. `permutation(result, old(a))` rules that out.
@@ -54,7 +56,7 @@ overwrites an element instead of swapping met it. `permutation(result, old(a))` 
 
 The reviewer was an AI agent that wrote none of the code. No person has reviewed Troth yet.
 
-**The Lean core and `trothck`** (all attacks before commit `4ef6bdb`, and most of them again at `9462c42`). No
+**The Lean core and `trothck`** (all attacks before commit `57a073e`, and most of them again at `a4c4e78`). No
 soundness bug: 540,000 random programs, of which 87,000 were accepted, with 1.65 million runs and no contradiction; 21 programs written to misbehave, with thousands of
 hostile certificates each; and the proofs passed `leanchecker` and the independent checker `nanoda`. To see whether
 these tests would notice a bug, the reviewer planted 14 in copies of the checker. Random programs found 8, cases written
@@ -66,11 +68,12 @@ the proof counts. What the review did find:
 - Core formulas could use an array as an integer, which counts as 0, so a contract could say nothing. `trothck` now
   rejects them. No example or test was affected.
 - Three wrong statements in CORE.md, and numbers such as `1_000` in core text. Both are corrected.
-- Left as they are: a parameter type without values is accepted, so such a contract says nothing; `trothck` accepts a
+- Left as they were: a parameter type without values was accepted, so such a contract said nothing (refused since
+  `trothck` reads source trees); `trothck` accepts a
   program without functions; function names may repeat in core text; and `audit.sh` doesn't notice a `Main.lean`
   that always exits with 0, but `cargo test` does (`certificates_belong_to_one_program`).
 
-**The front end and the lowering** (at commit `c65706d`). The reviewer wrote its own generator and evaluators in
+**The front end and the lowering** (at commit `266af8c`). The reviewer wrote its own generator and evaluators in
 Python from LANGUAGE_SPEC.md, so that errors of the parser and the type checker, which our two interpreters share, would
 show. On 27,073 random programs with 1.3 million runs, results, faults and the value of every contract clause agreed.
 Of 348 hand-written claims, in true and false pairs, no false one was accepted, and 9 true ones weren't proved. Of 17 bugs planted in a copy, 14 were found
@@ -85,7 +88,7 @@ no bug in the lowering or the type checker. It did find these, all fixed and wit
   and didn't say when a contract is empty.
 - An empty program counted as verified, and `mutate` tested contracts against functions that broke them.
 
-**What changed after these two** (up to commit `5c59d6b`): permutations, the sort check, the number reader, and the fixes
+**What changed after these two** (up to commit `5025997`): permutations, the sort check, the number reader, and the fixes
 above. No soundness bug: 956,000 random programs, of which 173,000 were accepted, with 2.9 million runs and no
 contradiction; 16 false claims about permutations and 40 termination cases, none accepted wrongly. Random certificates
 turned out to be a weak test of the permutation lemmas: they didn't notice a broken one either. What counts for those
@@ -93,11 +96,27 @@ is the proof in Lean. The review found these, all fixed and with regression test
 
 - `audit.sh` could still be passed by a hostile change: a false theorem in a subfolder or the root module, compiled
   code swapped for other code, a redefined `example`, or a replaced binary. It now builds from scratch, covers every
-  module, refuses metaprogramming and compares the binary. `formal/audit_test.sh` plants seven faults.
+  module, refuses words that metaprogramming needs and compares the binary. `formal/audit_test.sh` plants seven faults.
 - `--evidence` could delete a file that `troth` didn't write, and deleted good evidence after a mistyped file name.
 - File names could imitate a verdict in messages, and nested quantifiers made sample runs take minutes.
 
-These last fixes, commit `20d0d4e`, have been tested, but nobody except their author has reviewed them.
+**The proof of the lowering** (at commit `b739789`), and the fixes above. No soundness bug: 14,682 random programs with
+705,000 runs and 13 million values of contracts, invariants, `prove`s and measures agreed with an evaluator written
+from LANGUAGE_SPEC.md, and no odd or hostile tree got a false contract accepted. The proof scripts themselves weren't read, only
+the definitions and statements. It found these:
+
+- **The theorems about source programs say nothing about `prove` and `invariant`.** With a lowering that makes both
+  true, every proof still went through. Nothing is wrong today, but SOUNDNESS.md hid the gap. It names it now.
+- `cargo test` missed 4 of 21 planted bugs, each of which made a false claim count as proved: fields of a struct
+  literal in a rotated order, `let` with three names, three nested quantifiers, and a measure that isn't printed. All
+  four are caught now.
+- `audit.sh` accepted a `trothck` that accepts everything, through `import  Lean` with two spaces and an `#eval`. It
+  now allows only our own imports and no commands with `#`.
+- `--evidence` deleted a manifest that somebody had edited, and put the folder's name into messages unfiltered.
+- An array literal with 1,000 elements took more than 10 GB. The limit is 200 now.
+
+The reviewer also proved that more fuel never changes an outcome, and that proof is now `Troth/Fuel.lean`. Its author
+wasn't the author of the rest. The fixes themselves have been tested, but nobody except their author has reviewed them.
 
 **Joined branches** ([decision 8](docs/decisions/0008-branches-join.md)). Proved and tested, but nobody except the author
 has reviewed the new rule and its proof.

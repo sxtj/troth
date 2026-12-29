@@ -87,6 +87,9 @@ fn core(file: &str) -> Result<(), ExitCode> {
 /// Succeeds only if `trothck` accepts the whole program.
 fn prove(file: &str, as_json: bool, evidence: Option<&str>) -> Result<(), ExitCode> {
     if let Some(dir) = evidence {
+        if dir.contains(misleads) {
+            return Err(usage(&format!("the folder name {dir:?} has control characters")));
+        }
         read(file)?;
         Checker::find().map_err(|e| usage(&format!("{file}: not verified: {e}")))?;
         report::clear_evidence(Path::new(dir)).map_err(|e| usage(&e))?;

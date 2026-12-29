@@ -1,0 +1,33 @@
+name: Soundness bug
+description: troth prove accepts a contract that is false
+labels: [soundness]
+body:
+  - type: textarea
+    id: program
+    attributes:
+      label: Program
+      description: The smallest program that shows it.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: wrong
+    attributes:
+      label: Why the contract is false
+      description: For example the arguments of a `troth run` that breaks it.
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output of `troth prove`
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Commit and operating system
+      placeholder: 1a2b3c4, macOS 26 on Apple Silicon
+    validations:
+      required: true

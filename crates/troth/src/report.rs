@@ -190,8 +190,8 @@ impl Proof<'_> {
         // Their contracts say nothing, because nothing satisfies `requires`.
         let fns = self.compiled.tree.iter().zip(&self.vacuous);
         let vacuous: Vec<&str> = fns.filter(|(_, v)| **v).map(|(f, _)| f.name.as_str()).collect();
-        format!(
-            "{MANIFEST_START}{}\",\n\"source\":{{\"file\":{},\"sha256\":{}}},\n\"tree_sha256\":{},\n\"certificates_sha256\":{},\n\"checker_sha256\":{},\n\"subject\":\"the source tree, as defined by formal/Troth/Source.lean\",\n\"properties\":{},\n\"text_to_tree\":\"Tested\",\n\"native_code\":\"none\",\n\"runtime_checks\":\"all kept\",\n\"solvers\":[],\n\"vacuous\":{},\n\"axioms\":{},\n\"trusted\":{},\n\"not_covered\":{}}}\n",
+        seal(format!(
+            "{MANIFEST_START}{}\",\n\"source\":{{\"file\":{},\"sha256\":{}}},\n\"tree_sha256\":{},\n\"certificates_sha256\":{},\n\"checker_sha256\":{},\n\"subject\":\"the source tree, as defined by formal/Troth/Source.lean\",\n\"properties\":{},\n\"text_to_tree\":\"Tested\",\n\"native_code\":\"none\",\n\"runtime_checks\":\"all kept\",\n\"solvers\":[],\n\"vacuous\":{},\n\"axioms\":{},\n\"trusted\":{},\n\"not_covered\":{}",
             env!("CARGO_PKG_VERSION"),
             quote(self.file),
             quote(&sha256::hex(self.src.as_bytes())),
@@ -212,12 +212,20 @@ impl Proof<'_> {
                 "running time",
                 "whether the contracts say what was meant"
             ]),
-        )
+        ))
     }
 }
 
 const EVIDENCE: [&str; 3] = ["program.tree", "program.certs", "manifest.json"];
 const MANIFEST_START: &str = "{\"schema\":2,\n\"tool\":\"troth ";
+
+/// Ends a manifest with a hash of everything before it, so that `clear_evidence` knows it again.
+fn seal(body: String) -> String {
+    let hash = sha256::hex(body.as_bytes());
+    body + &format!("{SEAL}{hash}\"}}\n")
+}
+
+const SEAL: &str = ",\n\"sha256_of_the_above\":\"";
 
 /// Deletes earlier evidence, so that it can't be mistaken for that of a program that isn't accepted now.
 /// Fails if a file is in the way that isn't exactly what `write_evidence` wrote.
@@ -232,16 +240,18 @@ pub fn clear_evidence(dir: &Path) -> Result<(), String> {
         }
     }
     let manifest = std::fs::read_to_string(dir.join(EVIDENCE[2])).unwrap_or_default();
+    let sealed = manifest.starts_with(MANIFEST_START)
+        && manifest.rsplit_once(SEAL).is_some_and(|(body, _)| seal(body.into()) == manifest);
     for (name, path) in &found {
         let key = if *name == EVIDENCE[0] { "tree" } else { "certificates" };
-        let ours = manifest.starts_with(MANIFEST_START)
+        let ours = sealed
             && (*name == EVIDENCE[2]
                 || std::fs::read(path).is_ok_and(|text| {
                     manifest.contains(&format!("\"{key}_sha256\":\"{}\"", sha256::hex(&text)))
                 }));
         if !ours {
             return Err(format!(
-                "{} isn't evidence from troth, or was changed. Move it away",
+                "{} isn't evidence from troth, was changed, or is left from an interrupted run. Move it away",
                 path.display()
             ));
         }
