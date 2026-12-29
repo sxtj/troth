@@ -134,6 +134,12 @@ impl Gen {
         (!items.is_empty()).then(|| items[self.below(items.len())].clone())
     }
 
+    fn shuffle<T>(&mut self, items: &mut [T]) {
+        for i in 1..items.len() {
+            items.swap(i, self.below(i + 1));
+        }
+    }
+
     fn list<T>(&mut self, items: &[T], mut show: impl FnMut(&mut Self, &T) -> String) -> String {
         items.iter().map(|i| show(self, i)).collect::<Vec<_>>().join(", ")
     }
@@ -447,9 +453,7 @@ impl Gen {
             Ty::Bool => self.chance(50).to_string(),
             Ty::Struct(s) => {
                 let mut fields = self.components(ty);
-                if self.chance(50) {
-                    fields.reverse();
-                }
+                self.shuffle(&mut fields);
                 let faults = self.chance(15);
                 let fields = self.list(&fields, |g, (f, t)| {
                     format!("{f}: {}", if faults { g.fault(t) } else { g.expr(t) })
@@ -555,16 +559,16 @@ impl Gen {
                 format!("{};\n", self.rigid(&ty))
             }
             6 => {
-                let (a, b) = (self.scalar_ty(), self.ty(2));
-                let ty = Ty::Tuple(vec![a, b]);
-                let init = self.rigid(&ty);
-                let (x, y) = (self.fresh(), self.fresh());
-                for ((_, ty), (name, mutable)) in
-                    self.components(&ty).into_iter().zip([(x.clone(), true), (y.clone(), false)])
-                {
-                    self.vars.push(Var { name, ty, mutable });
-                }
-                format!("let (mut {x}, {y}) = {init};\n")
+                let mut tys = vec![self.scalar_ty(), self.ty(2)];
+                // Names of the same type can be mixed up.
+                tys.resize(2 + self.below(3), tys[0].clone());
+                let init = self.rigid(&Ty::Tuple(tys.clone()));
+                let names = self.list(&tys, |g, ty| {
+                    let (name, mutable) = (g.fresh(), g.chance(50));
+                    g.vars.push(Var { name: name.clone(), ty: ty.clone(), mutable });
+                    format!("{}{name}", if mutable { "mut " } else { "" })
+                });
+                format!("let ({names}) = {init};\n")
             }
             7 | 8 => {
                 let cond = self.expr(&Ty::Bool);
@@ -624,9 +628,7 @@ impl Gen {
                     return String::new();
                 };
                 let own = fields.clone();
-                if self.chance(50) {
-                    fields.reverse();
-                }
+                self.shuffle(&mut fields);
                 let fields = self.list(&fields, |g, (f, ty)| {
                     let same: Vec<_> = own.iter().filter(|o| o.1 == *ty).collect();
                     let from = g.pick(&same).expect("contains the field itself");

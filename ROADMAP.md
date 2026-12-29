@@ -30,5 +30,8 @@ Phases are the charter's (section 24). "Done" means that it runs, is tested, and
 
 ## Later
 
+A meaning for `prove` and invariants in `Source.lean`, for example a run mode in which a false one is a fault, with a
+theorem that a verified program never has one.
+
 Bit vectors and wrapping operators, multisets in specifications, abstract interpretation to infer simple
 invariants, solver proofs rebuilt as certificates, resource bounds, structured concurrency.

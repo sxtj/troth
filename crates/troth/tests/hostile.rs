@@ -118,9 +118,9 @@ fn large_programs() {
         format!("fn f0() {{ }} {}", numbered(|i| format!("fn f{i}() {{ f{}(); }} ", i - 1))),
         format!("{} fn f{n}() {{ }}", numbered(|i| format!("fn f{i}() {{ f{}(); }} ", i + 1))),
         format!("fn f(x: i64) requires {{ {} }} {{ }}", "x > 1, ".repeat(n)),
-        format!("fn f({}) {{ }}", (0..1000).map(|i| format!("x{i}: i64, ")).collect::<String>()),
-        format!("fn f() -> u64 {{ [{}].len() }}", "1, ".repeat(1000)),
-        format!("fn g() -> i64 {{ 1 }} fn f() -> u64 {{ [{}].len() }}", "g(), ".repeat(1000)),
+        format!("fn f({}) {{ }}", (0..200).map(|i| format!("x{i}: i64, ")).collect::<String>()),
+        format!("fn f() -> u64 {{ [{}].len() }}", "1, ".repeat(200)),
+        format!("fn g() -> i64 {{ 1 }} fn f() -> u64 {{ [{}].len() }}", "g(), ".repeat(200)),
         String::new(),
         "// nothing".into(),
         "\u{feff}".replace('\u{feff}', "\n\t\r\n"),
@@ -156,6 +156,18 @@ fn large_programs() {
     );
     let c = troth::compile(&all).unwrap_or_else(|d| panic!("{d:?}"));
     assert_eq!(Checker::find().unwrap().well_typed(&c.tree), Ok(true));
+    // Every `_` is there for each of about seven groups of variants, and each group needs a variable of its own.
+    let wild = |n: usize, depth: usize| {
+        let arms = (0..depth).fold("let x = E::V9;".to_string(), |b, i| {
+            format!("match e {{ E::V{i} => {{ }}, _ => {{ {b} }} }}")
+        });
+        format!("{} fn f(e: E) {{ {arms} }}", variants(n))
+    };
+    let c = troth::compile(&wild(32, 3)).unwrap_or_else(|d| panic!("{d:?}"));
+    assert_eq!(Checker::find().unwrap().well_typed(&c.tree), Ok(true));
+    for depth in [3, 4, 8, 60] {
+        assert_eq!(codes(&wild(255, depth)), ["program-too-large"]);
+    }
     assert_eq!(codes(&variants(256)), ["type-too-large"]);
     let enums = numbered(|i| format!("enum E{} {{ A, B(E{i}) }} ", i - 1));
     assert_eq!(codes(&format!("{enums} enum E{} {{ A }}", n - 1)), ["type-too-large"]);

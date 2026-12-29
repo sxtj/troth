@@ -189,9 +189,11 @@ The compiler rejects a program, with an error, if
 
 - its syntax tree is more than 200 levels high. Every operator of a chain such as `a + b + c` is a level;
 - a type has more than 256 parts, counting every struct, enum, variant, tuple, array and scalar inside it;
-- an array literal has more than 1,000 elements, or a `fn` or `spec fn` more than 1,000 parameters;
-- its code has more than 1,000,000 expressions. The body of a `_` arm counts once for each group of variants that it
-  takes, since the tree has a copy for each;
+- an array literal has more than 200 elements, or a `fn` or `spec fn` more than 200 parameters;
+- its code has more than 1,000,000 expressions and parts of the types that they carry. The body of a `_` arm counts once
+  for each group of variants that it takes, since the tree has a copy for each;
+- the variables of a function have more than 10,000 parts, with the parameters counted twice, and with those that a
+  `match` needs for a group of variants;
 - its specifications have more than 1,000,000 nodes together, or one is more than 1,000 levels high, after
   expanding the `spec fn`s.
 

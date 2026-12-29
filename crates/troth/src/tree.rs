@@ -11,8 +11,11 @@ use troth_core::{Cmp, Op};
 /// Limits on the formulas of a program after `trothck` has expanded spec functions and moved `if` out of terms.
 const MAX_FORM_NODES: usize = 1_000_000;
 const MAX_FORM_DEPTH: usize = 1000;
-/// Limit on the expressions of a program, where the body of a `_` arm counts as often as it is in the tree.
+/// Limit on the expressions of a program and the types that they carry, where the body of a `_` arm counts as often as
+/// it is in the tree.
 const MAX_EXPS: usize = 1_000_000;
+/// Limit on the core variables of a function. `trothck` looks them up in a list.
+const MAX_VARS: usize = 10_000;
 
 const BOOL: Ty = Ty::Int(0, 1);
 const UNIT: types::Ty = types::Ty::Tuple(vec![]);
@@ -56,7 +59,7 @@ struct Maker<'a> {
     /// says what is in them.
     vars: Vec<Ty>,
     hidden: Vec<String>,
-    /// How many expressions of code were looked at.
+    /// How many expressions of code were looked at, and how many parts their types have.
     exps: usize,
     /// How many expressions of specifications were looked at, and how many nodes their formulas have.
     visited: usize,
@@ -331,6 +334,13 @@ impl Maker<'_> {
         names(p, &f.ret, "result".into(), &mut all);
         f.vars.iter().for_each(|v| names(p, &v.ty, v.name.clone(), &mut all));
         all.append(&mut self.hidden);
+        if all.len() > MAX_VARS {
+            let message = format!(
+                "the variables of `{}` have more than {MAX_VARS} parts, with those that a `match` needs for what is left",
+                f.name
+            );
+            return err("program-too-large", f.span, message);
+        }
         self.names.push(all);
         let locals = self.vars.split_off(f.params);
         Ok(Fn {
@@ -344,6 +354,23 @@ impl Maker<'_> {
             dec: f.decreases.as_ref().map(|e| self.measure(e)).transpose()?.map(|d| (0, d)),
             body: self.at(f.span, body),
         })
+    }
+
+    fn spend(&mut self, n: usize, span: Span) -> Res<()> {
+        self.exps += n;
+        if self.exps > MAX_EXPS {
+            let message = format!(
+                "more than {MAX_EXPS} expressions and parts of their types, with a copy of the body of `_` for each part of the enum that it takes"
+            );
+            return err("program-too-large", span, message);
+        }
+        Ok(())
+    }
+
+    /// The type that an expression carries in the tree.
+    fn carried(&mut self, t: Ty, span: Span) -> Res<Ty> {
+        self.spend(1 + t.leaves().len(), span)?;
+        Ok(t)
     }
 
     /// Unless it has a position already.
@@ -414,7 +441,7 @@ impl Maker<'_> {
             }
             Do::Return(e) => {
                 let e = e.as_ref().map_or(Ok(Exp::Unit), |e| self.value(e))?;
-                (s.span, Exp::Ret(ty(self.p, want), e.into()))
+                (s.span, Exp::Ret(self.carried(ty(self.p, want), s.span)?, e.into()))
             }
             Do::Assert(e) => (s.span, Exp::Assert(self.value(e)?.into())),
             Do::Prove(e) => (s.span, Exp::Prove(self.clauses(std::slice::from_ref(e))?)),
@@ -435,13 +462,7 @@ impl Maker<'_> {
     fn exp(&mut self, e: &Expr, want: &types::Ty) -> Res<Exp> {
         let prim = |p: Prim, a: Exp| Exp::Prim(p, a.into());
         let pair = |a: Exp, b: Exp| Exp::Pair(a.into(), b.into());
-        self.exps += 1;
-        if self.exps > MAX_EXPS {
-            let message = format!(
-                "more than {MAX_EXPS} expressions, with a copy of the body of `_` for each part of the enum that it takes"
-            );
-            return err("program-too-large", e.span, message);
-        }
+        self.spend(1, e.span)?;
         let raw = match &e.kind {
             Kind::Int(n) => return Ok(Exp::Lit(*n)),
             Kind::Bool(b) => return Ok(Exp::Lit(*b as i128)),
@@ -460,6 +481,7 @@ impl Maker<'_> {
             }
             Kind::Variant(i, fields) => {
                 let fields = self.values(fields)?;
+                self.carried(ty(self.p, &e.ty), e.span)?;
                 let side = |left, t, a| if left { Exp::Inl(t, a) } else { Exp::Inr(t, a) };
                 return Ok(self.variant(&e.ty, *i, fields, &side));
             }
@@ -508,7 +530,7 @@ impl Maker<'_> {
                 let test = self.at(c.span, test);
                 let a = self.block(a, want)?;
                 let b = b.as_ref().map_or(Ok(Exp::Unit), |b| self.block(b, want))?;
-                Exp::Ite(ty(self.p, want), test.into(), a.into(), b.into())
+                Exp::Ite(self.carried(ty(self.p, want), e.span)?, test.into(), a.into(), b.into())
             }
             Kind::Match(value, arms) => {
                 let x = self.value(value)?;
@@ -559,7 +581,7 @@ impl Maker<'_> {
         let [a, b] = halves(variants);
         let (p, a) = self.side(of, e, arms, a, want)?;
         let (q, b) = self.side(of, e, arms, b, want)?;
-        Ok(Exp::Case(ty(self.p, want), x.into(), p, q, a.into(), b.into()))
+        Ok(Exp::Case(self.carried(ty(self.p, want), of.span)?, x.into(), p, q, a.into(), b.into()))
     }
 
     /// The part for these variants, and where it wants the value.
@@ -576,7 +598,7 @@ impl Maker<'_> {
             let place = tuple(vars.iter().map(|x| Place::Var(*x)).collect(), Place::Unit, Place::Pair);
             return Ok((place, self.block(body, want)?));
         }
-        let t = sum(self.p, e, variants.clone());
+        let t = self.carried(sum(self.p, e, variants.clone()), of.span)?;
         let x = self.vars.len();
         let place = if t == Ty::Unit {
             Place::Unit

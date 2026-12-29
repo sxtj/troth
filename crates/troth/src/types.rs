@@ -8,7 +8,7 @@ use std::collections::HashMap;
 const MAX_PARTS: usize = 256;
 /// Limit on the elements of an array literal and the parameters of a function. They are a nested tuple in the tree, so
 /// everything that walks it recurses once for each of them.
-const MAX_ITEMS: usize = 1000;
+const MAX_ITEMS: usize = 200;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ty {

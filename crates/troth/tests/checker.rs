@@ -310,6 +310,16 @@ fn evidence_is_never_stale_or_mixed() {
     assert_eq!(troth(&dir, &["prove", "bad.troth", "--evidence", "ev"]).0, 2);
     assert_eq!(files(), 3);
     std::fs::write(dir.join("ev/program.certs"), certs).unwrap();
+    // Nor is a manifest deleted that somebody wrote something into.
+    let manifest = std::fs::read_to_string(dir.join("ev/manifest.json")).unwrap();
+    std::fs::write(
+        dir.join("ev/manifest.json"),
+        manifest.replace("\"solvers\":[]", "\"solvers\":[\"mine\"]"),
+    )
+    .unwrap();
+    assert_eq!(troth(&dir, &["prove", "bad.troth", "--evidence", "ev"]).0, 2);
+    assert_eq!(files(), 3);
+    std::fs::write(dir.join("ev/manifest.json"), manifest).unwrap();
     // A mistyped name or a missing checker doesn't cost the evidence.
     assert_eq!(troth(&dir, &["prove", "goood.troth", "--evidence", "ev"]).0, 2);
     assert_eq!(files(), 3);
@@ -368,8 +378,63 @@ fn messages_have_no_control_characters() {
     assert_eq!(code, 1);
     assert!(!text.contains(['\x1b', '\u{202e}']), "{text:?}");
     let name = "x\ngood.troth: verified, trothck accepted 9 of 9 obligations";
-    let (code, text) = troth(&std::env::temp_dir(), &["prove", name]);
-    assert!(code == 2 && !text.contains("\ngood"), "{text}");
+    for args in [&["prove", name][..], &["prove", "a", "--evidence", name]] {
+        let (code, text) = troth(&std::env::temp_dir(), args);
+        assert!(code == 2 && !text.contains("\ngood"), "{text}");
+    }
+}
+
+/// What a failing proof shows is in the words of the source.
+#[test]
+fn messages_name_the_values_of_the_source() {
+    let dir = scratch("messages");
+    let types = "struct P { x: i64, on: bool } enum Step { Stop, Go(i64, bool), At(P) }";
+    // Each with what the message has to contain, and what it must not contain.
+    let programs = [
+        (
+            "fn f(s: Step) -> Step ensures { result == s } {
+                match s { Step::Stop => Step::At(P { x: 1, on: true }), _ => s } }",
+            &[
+                "known: s is Stop\n",
+                "counterexample: s = Step::Stop: returns Step::At(P { x: 1, on: true }), which breaks",
+            ][..],
+            &["isn't"][..],
+        ),
+        (
+            "fn f(s: Step) requires { match s { Step::Stop => false, _ => true } } { match s {
+                Step::Go(n, _) => { prove n > 0; }, _ => { } } }",
+            &["to prove: 0 < n\n", "known: s isn't Stop\n", "known: match is Go\n"],
+            &["?"],
+        ),
+        // The value on entry has a name after every assignment, also when a loop forgets the value.
+        (
+            "fn f(mut n: i64) requires { 0 <= n, n < 10 } ensures { old(n) == 4 } { if n > 3 { n = 3; } }",
+            &[
+                "to prove: old(n) == 4\n",
+                "known: 3 < old(n)\n",
+                "counterexample: n = ",
+                ": returns (), which breaks",
+            ],
+            &["?"],
+        ),
+        (
+            "fn f(mut n: u64) -> u64 requires { n < 9 } ensures { result == 1 } {
+                while n > 0 invariant { n <= old(n) } decreases n { n = n - 1; } n }",
+            &["to prove: n == 1\n", "known: old(n) < 9\n", "known: n <= old(n)\n", "returns 0, which breaks"],
+            &["?"],
+        ),
+    ];
+    for (src, has, has_not) in programs {
+        std::fs::write(dir.join("a"), format!("{types} {src}")).unwrap();
+        let (code, text) = troth(&dir, &["prove", "a"]);
+        assert_eq!(code, 1, "{text}");
+        has.iter().for_each(|part| assert!(text.contains(part), "no {part:?} in {text}"));
+        // Not in the source lines that the message quotes.
+        let facts = text.lines().filter(|l| l.contains("known: ") || l.contains("to prove: "));
+        let facts = facts.collect::<Vec<_>>().join("\n");
+        has_not.iter().for_each(|part| assert!(!facts.contains(part), "{part:?} in {text}"));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 /// Mutants of a function that breaks its contract say nothing about the contract.

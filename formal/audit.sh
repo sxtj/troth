@@ -17,6 +17,13 @@ fi
 if grep -nwE 'import Lean|import all|set_option|run_[a-z]+|elab|elab_rules|macro|macro_rules|syntax|declare_syntax_cat|notation|infix|infixl|infixr|prefix|postfix|initialize|builtin_initialize|setImplementedBy' $sources; then
   fail "metaprogramming above"
 fi
+# Lists of words miss things, so only our own modules may be imported, and no command may start with `#`.
+if grep -nw 'import' $sources | grep -vE '^[^:]*:[0-9]+:import Troth(\.[A-Za-z]+)?$'; then
+  fail "metaprogramming: an import above"
+fi
+if grep -nE '#[[:alpha:]]' $sources; then
+  fail "metaprogramming: a command above"
+fi
 
 # A build from scratch, because `lake` trusts what it finds in .lake.
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
@@ -29,7 +36,7 @@ cmp .lake/build/bin/trothck "$tmp/formal/.lake/build/bin/trothck" || fail "troth
 cd "$tmp/formal"
 echo $sources | tr ' ' '\n' | grep -vx './Statements.lean' | sed 's|^\./||; s|\.lean$||; s|/|.|g' |
   xargs -P 4 -n 1 lake env leanchecker
-theorems="Src.source_sound Src.source_total Src.source_run verified_sound verified_total type_safety erasure Cert.check_sound Fn.obs_sound wp_safe"
+theorems="Src.runFn_mono Src.source_sound Src.source_total Src.source_run verified_sound verified_total type_safety erasure Cert.check_sound Fn.obs_sound wp_safe"
 { cat Statements.lean; for t in $theorems; do echo "#print axioms Troth.$t"; done; } > "$tmp/Audit.lean"
 lake env lean "$tmp/Audit.lean" > "$tmp/out" || { cat "$tmp/out"; fail "a statement has changed"; }
 cat "$tmp/out"

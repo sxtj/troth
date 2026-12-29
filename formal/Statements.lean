@@ -10,6 +10,10 @@ open Troth
 
 /-! ## Source programs -/
 
+example : ∀ {S : Src.Prog} {n m : Nat}, n ≤ m → ∀ (i : Nat) (args : List Src.Val),
+    Src.runFn S n i args = .timeout ∨ Src.runFn S m i args = Src.runFn S n i args :=
+  @Troth.Src.runFn_mono
+
 example : ∀ {S : Src.Prog} {cs : List Cert}, S.check cs = true → ∀ {i : Nat} {f : Src.Fn}, S[i]? = some f →
     ∀ {args : List Src.Val}, Src.argsFit args f.params = true → f.pre args → ∀ n : Nat,
     match Src.runFn S n i args with
