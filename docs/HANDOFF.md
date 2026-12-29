@@ -28,10 +28,13 @@ If this file and the code disagree, the code is right. Fix the file in the same 
    export PATH="$HOME/.elan/bin:$PATH"
    (cd formal && python3 ../tools/limit.py --seconds 900 3 lake build)
    python3 tools/limit.py --seconds 600 3 python3 tools/test.py
-   LEAN_NUM_THREADS=2 python3 tools/limit.py --seconds 900 3 formal/audit.sh    # if you will change formal/
+   # Only if you will change formal/. The second one tests the first, and depends on the text of some files there.
+   LEAN_NUM_THREADS=2 python3 tools/limit.py --seconds 900 3 formal/audit.sh
+   LEAN_NUM_THREADS=2 python3 tools/limit.py --seconds 900 3 formal/audit_test.sh
    ```
 
-   On a Mac with an M1 and 8 GB, these took 16, 74 and 27 seconds and less than 2 GB each.
+   On a Mac with an M1 and 8 GB, the first three took 16, 74 and 27 seconds and less than 2 GB each. The last was measured only on an
+   M3 Pro: 41 seconds and 2.6 GB.
 
 ### Memory
 
@@ -41,8 +44,9 @@ The checker has taken down the owner's computer by filling its memory. So every 
 - **8 GB of memory: use 3.** With 16 GB or more, 4 to 6 is fine. It refuses to start unless the limit and 2 GB more are free.
 - It runs one job at a time on the whole computer, also across worktrees and agents. A second one waits and says for what.
   So let agents think and write side by side, and expect builds and tests to queue.
-- Let inputs grow in steps. `--log FILE` records peak memory, time and why the run ended. Exit code 124 means that a limit was hit.
-- Don't repeat a run that hit its limit before something about it has changed.
+- Let inputs grow in steps. `--log FILE` records peak memory, time and why the run ended. Exit code 124 means that
+  `limit.py` stopped the job, and its last line says why: memory, time, a computer short of memory, or a signal.
+- Don't repeat a run that was stopped before something about it has changed.
 
 ## How to work
 
@@ -65,7 +69,7 @@ The checker has taken down the owner's computer by filling its memory. So every 
 
 **Done** means all of this:
 
-- `tools/test.py` passes, and so does `formal/audit.sh` if `formal/` changed.
+- `tools/test.py` passes, and so do `formal/audit.sh` and `formal/audit_test.sh` if `formal/` changed.
 - New behaviour has a true case and a similar false one. What isn't supported gives an error with a stable code.
 - The documents that the change makes wrong are right again: usually LANGUAGE_SPEC.md, KNOWN_LIMITATIONS.md, PROGRESS.md, ROADMAP.md,
   [GUIDE.md](GUIDE.md), and SOUNDNESS.md for theorems.
@@ -80,7 +84,8 @@ The checker has taken down the owner's computer by filling its memory. So every 
 - To add a dependency, or to trust something that isn't trusted today.
 - To use the name Troth for a release. It is provisional.
 
-Everything else is yours to decide. Write down what you chose.
+Everything else is yours to decide. Write down what you chose. CONTRIBUTING.md asks for a discussion before a new feature or a change to
+`formal/`. For packages A to G, the roadmap is that agreement.
 
 ### Git
 
@@ -113,10 +118,17 @@ F needs nobody and is a good way to get to know the code. Two packages that both
 - **Files, in one commit, as CLAUDE.md demands:** `formal/Troth/Source.lean`, `Lower*.lean`, the reader in `formal/Main.lean`, SOURCE.md,
   `crates/core/src/source.rs`, `crates/troth/src/tree.rs`. Then `types.rs`, `interp.rs`, and `gen.rs` for random programs.
   Core shouldn't change. If it seems to have to, stop and write down why.
+- **Settle first, in the design document:**
+  - *Where does `i != j` fail?* `source_run` says that source and core end with the same fault. So the check has to be part of what a call means,
+    in `Exp.run`, and the lowering prints the `assert` that does the same. The lowering alone can't add it. If the front end adds it to
+    the tree instead, `trothck` can't tell when it is missing.
+  - *Who refuses overlaps?* Today core does, because the same variable would get two results (see the comment in `Exp.lower`, case `.call`).
+    Elements that are copied to temporaries are different variables, so **`f(&mut a, &mut a[0])` would get past `trothck`**. It needs a check of its own
+    in Lean. The check in `types.rs` isn't enough: it is outside of what is proved, and `trothck` doesn't rely on it today.
 - **Done when:** the theorems in `formal/Statements.lean` hold for the larger language, with the same axioms. R3 and R4 are errors, R15
   runs and is only verified with `i != j`. The differential test makes such calls, and counts them. `sort.troth` or `array_ops.troth` uses one.
 - **Traps:** `interp.rs` and `tree.rs` get this separately, from the text of the design and not from each other. Two indices that are
-  equal at run time have to stop an unverified program before the call. An `assert` in the lowered program does that without a new kind of fault. A
+  equal at run time have to stop an unverified program before the call. The fault of `assert` will do, so no new kind is needed. A
   place without any integer inside has no core variables, and `trothck` can't see its overlaps. `tests/negative/mut_place_element.troth` expects
   today's error `mut-place`.
 - **After it:** moves, so that arrays aren't copied. That has no design yet.
@@ -126,16 +138,22 @@ F needs nobody and is a good way to get to know the code. Two packages that both
 **Goal.** `troth build FILE` turns a verified program into a program that runs fast. Tested, not proved, and it says so.
 
 - **Read first:** [NATIVE_CODE.md](design/NATIVE_CODE.md), above all "What native code has to preserve" and "The first step in detail".
-- **Do:** run `trothck check`, and stop if it fails. Take core from `trothck core`, so that there is no second lowering. Print one safe Rust
-  function for each core function and let `rustc` compile it. Keep every range, bounds and division check and every `assert`.
+- **Do:** prove the program with `verify::prove`, which ends in `trothck check`, and stop if that fails. Take core from `trothck core`
+  (`Checker::core`), so that there is no second lowering. Print one safe Rust function for each core function and let `rustc` compile it.
+  Keep every range, bounds and division check and every `assert`.
 - **Files:** a new `crates/troth/src/native.rs`, `main.rs`, a new test beside `crates/troth/tests/differential.rs`.
   In `report.rs`, the manifest says `"native_code":"none"`. Nothing in `formal/`.
 - **Done when:** all examples and at least 1,500 generated programs give the same results and the same kinds of fault in three ways:
   `interp.rs`, `trothck run` and native. Planted bugs in the emitter are found. Running out of memory or stack ends as `resource`,
-  with an exit code of its own. BENCHMARKS.md has first times.
+  with an exit code of its own. BENCHMARKS.md has first times. Most random programs don't verify, so this test calls the emitter
+  directly and not through `troth build`.
 - **Traps:** `MIN % -1` is an overflow, where plain `%` on `i128` gives 0. Division by zero is tested before overflow. Two `u64` can
   have a product above 2^127. Both interpreters stop at arrays of 10,000 elements, so larger ones need tests of their own.
   Names from the source never go into the Rust text. One run of `rustc` for each generated program is slow: put many programs into one file.
+  Nothing in Rust reads the statements of core yet, so a small reader comes first.
+- **Settle first:** CORE.md says that the text of core is printed for people. If `troth build` reads it, that sentence and the tests of the format
+  have to change. The design wants `requires` of `main` evaluated before the start, but nothing evaluates formulas natively. A first version
+  can refuse such a `main` with an error code. Two examples have one, `bounded` and `ledger`.
 - **Open:** is needing `rustc` fine for users, or is this an experiment behind its own command? The proposal is the second.
 
 ### C. Input and output

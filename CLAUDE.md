@@ -6,12 +6,14 @@ with [README.md](README.md), [ARCHITECTURE.md](ARCHITECTURE.md) and [PROGRESS.md
 
 ## Commands
 
+Run the slow ones through `tools/limit.py`, see Rules.
+
 ```sh
 export PATH="$HOME/.elan/bin:$PATH"     # lake and lean aren't on the default PATH
 (cd formal && lake build)               # builds the proofs and trothck; the Rust tests need it
 cargo test                              # everything in Rust, including differential tests against Lean
 python3 tools/limit.py --seconds 600 3 python3 tools/test.py    # the same with clippy and rustfmt, faster
-formal/audit.sh                         # rebuilds the proofs, checks axioms and forbidden words
+formal/audit.sh                         # rebuilds the proofs, checks axioms and forbidden words. audit_test.sh tests it
 cargo run -q -p troth -- prove FILE     # also: check, run, tree, core, mutate
 ```
 
