@@ -219,6 +219,46 @@ fn totality() {
     let loops = "fn a() { while true { } } fn b() { while false decreases 0 { a(); } }
          fn c() { while false decreases 0 { } } fn d() { c(); c(); }";
     assert_eq!(totals(loops), [false, false, true, true]);
+    // A measure that stays the same or that can be negative proves nothing.
+    for src in [
+        "fn f(n: u64) -> u64 ensures { result == 7 } decreases n { f(n) }",
+        "fn f(n: i64) -> u64 ensures { result == 7 } decreases n { if n == -9 { 7 } else { f(n / 2 - 1) } }",
+        "fn f(n: u64) -> u64 ensures { result == 7 } { while n > 0 decreases n { } 7 }",
+        "fn f(n: u64) decreases n { g(n); } fn g(n: u64) decreases n { f(n); }",
+    ] {
+        assert!(!verify(src).0.accepted, "{src}");
+    }
+}
+
+/// Quantifiers inside each other and names that are bound together keep their order.
+#[test]
+fn order_of_names() {
+    let holds = |src: &str| verify(src).0.accepted;
+    let nested = |claim: &str| {
+        format!(
+            "fn f() {{ prove forall i in 0..1: forall j in 1..2: forall k in 2..5: exists l in 9..10: {claim}; }}"
+        )
+    };
+    assert!(holds(&nested("i == 0 && j == 1 && 2 <= k && k < 5 && l == 9")));
+    for claim in ["k <= 2", "k == 0", "i == 1", "j == 0", "l < 9"] {
+        assert!(!holds(&nested(claim)), "{claim}");
+    }
+    let types = "struct T { x: i64, y: i64, z: i64 }";
+    let literal = |claim: &str| {
+        format!(
+            "{types} fn f(a: i64, b: i64, c: i64) -> T ensures {{ {claim} }} {{ T {{ y: b, z: c, x: a }} }}"
+        )
+    };
+    assert!(holds(&literal("result.x == a, result.y == b, result.z == c")));
+    let names =
+        |claim: &str| format!("fn f(x: i64, y: i64, z: i64) {{ let (a, b, c) = (x, y, z); prove {claim}; }}");
+    assert!(holds(&names("a == x && b == y && c == z")));
+    for (a, b) in [("x", "b"), ("x", "c"), ("y", "a"), ("y", "c"), ("z", "a"), ("z", "b")] {
+        assert!(!holds(&literal(&format!("result.{a} == {b}"))), "{a} {b}");
+    }
+    for claim in ["a == y", "a == z", "b == x", "b == z", "c == x", "c == y"] {
+        assert!(!holds(&names(claim)), "{claim}");
+    }
 }
 
 /// Each of these has the opposite truth value if it is grouped the other way.

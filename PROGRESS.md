@@ -28,7 +28,7 @@ The step from the text of a program to its tree isn't proved. The next section i
 
 | Test | Result |
 |---|---|
-| `cargo test` | 58 tests pass, 1 is skipped because it only prints times |
+| `cargo test` | 59 tests pass, 1 is skipped because it only prints times |
 | Programs that must be rejected, with their error codes | 144 of 144 |
 | Runs with a known result (`// run:` lines) | 165 of 165 |
 | Examples with a wrong contract or a broken implementation | 24 of 24 rejected |
@@ -68,7 +68,8 @@ the proof counts. What the review did find:
 - Core formulas could use an array as an integer, which counts as 0, so a contract could say nothing. `trothck` now
   rejects them. No example or test was affected.
 - Three wrong statements in CORE.md, and numbers such as `1_000` in core text. Both are corrected.
-- Left as they are: a parameter type without values is accepted, so such a contract says nothing; `trothck` accepts a
+- Left as they were: a parameter type without values was accepted, so such a contract said nothing (refused since
+  `trothck` reads source trees); `trothck` accepts a
   program without functions; function names may repeat in core text; and `audit.sh` doesn't notice a `Main.lean`
   that always exits with 0, but `cargo test` does (`certificates_belong_to_one_program`).
 
@@ -95,11 +96,27 @@ is the proof in Lean. The review found these, all fixed and with regression test
 
 - `audit.sh` could still be passed by a hostile change: a false theorem in a subfolder or the root module, compiled
   code swapped for other code, a redefined `example`, or a replaced binary. It now builds from scratch, covers every
-  module, refuses metaprogramming and compares the binary. `formal/audit_test.sh` plants seven faults.
+  module, refuses words that metaprogramming needs and compares the binary. `formal/audit_test.sh` plants seven faults.
 - `--evidence` could delete a file that `troth` didn't write, and deleted good evidence after a mistyped file name.
 - File names could imitate a verdict in messages, and nested quantifiers made sample runs take minutes.
 
-These last fixes, commit `20d0d4e`, have been tested, but nobody except their author has reviewed them.
+**The proof of the lowering** (at commit `c0fb670`), and the fixes above. No soundness bug: 14,682 random programs with
+705,000 runs and 13 million values of contracts, invariants, `prove`s and measures agreed with an evaluator written
+from LANGUAGE_SPEC.md, and no odd or hostile tree got a false contract accepted. The proof scripts themselves weren't read, only
+the definitions and statements. It found these:
+
+- **The theorems about source programs say nothing about `prove` and `invariant`.** With a lowering that makes both
+  true, every proof still went through. Nothing is wrong today, but SOUNDNESS.md hid the gap. It names it now.
+- `cargo test` missed 4 of 21 planted bugs, each of which made a false claim count as proved: fields of a struct
+  literal in a rotated order, `let` with three names, three nested quantifiers, and a measure that isn't printed. All
+  four are caught now.
+- `audit.sh` accepted a `trothck` that accepts everything, through `import  Lean` with two spaces and an `#eval`. It
+  now allows only our own imports and no commands with `#`.
+- `--evidence` deleted a manifest that somebody had edited, and put the folder's name into messages unfiltered.
+- An array literal with 1,000 elements took more than 10 GB. The limit is 200 now.
+
+The reviewer also proved that more fuel never changes an outcome, and that proof is now `Troth/Fuel.lean`. Its author
+wasn't the author of the rest. The fixes themselves have been tested, but nobody except their author has reviewed them.
 
 ## Known bugs and gaps
 

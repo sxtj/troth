@@ -21,6 +21,9 @@
 - A goal that can't be proved may take a second or more before the search gives up.
 - The code after an `if` is walked once per branch, so obligations double with each `if` in a row
   ([BENCHMARKS.md](BENCHMARKS.md)).
+- Time and memory grow with about the fourth power of the length of an array literal: 100 elements take a second, 200
+  take 12 seconds and 500 MB. `[x; n]` doesn't have this problem.
+- What `prove` and invariants say isn't covered by a theorem about the source ([SOUNDNESS.md](SOUNDNESS.md)).
 - Loop invariants and measures must be written by hand.
 - Nothing is cached. Every `prove` starts again.
 
@@ -33,5 +36,7 @@
 - A mutant that still meets its contract may be equivalent to the original. Someone has to look.
 - Messages show a value that no variable holds any more, such as one from before an assignment, as `?7`.
 - The evidence manifest isn't signed.
+- If `prove --evidence` is interrupted while it writes, the next run asks to move the files away.
+- With exit code 2, `--json` prints nothing on standard output, only a message on standard error.
 - Killing `troth` can leave a running `trothck` and a folder in the temporary directory behind.
 - Only macOS on Apple Silicon has been tried.

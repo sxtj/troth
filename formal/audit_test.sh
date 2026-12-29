@@ -53,6 +53,14 @@ copy redefined-example
 echo 'macro_rules | `(example $_ $_) => `(example : True := trivial)' >> "$tmp/redefined-example/Statements.lean"
 expect redefined-example metaprogramming
 
+copy odd-import
+{ echo 'import  Lean'; cat Troth/Check.lean; } > "$tmp/odd-import/Troth/Check.lean"
+expect odd-import 'an import above'
+
+copy command
+echo 'def one := 1 #eval one' >> "$tmp/command/Troth/Check.lean"
+expect command 'a command above'
+
 copy weaker-theorem
 sed -i.bak "s/^      | \.fault e => ∃ m, runN .*/      | .fault _ => True/; s/^  · exact r$/  · first | exact r | trivial/" "$tmp/weaker-theorem/Troth/LowerSound.lean"
 expect weaker-theorem 'a statement has changed'

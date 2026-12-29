@@ -8,6 +8,7 @@ import Troth.Total
 import Troth.Check
 import Troth.Erasure
 import Troth.Source
+import Troth.Fuel
 import Troth.Lower
 import Troth.LowerSpec
 import Troth.LowerExp
