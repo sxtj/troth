@@ -27,9 +27,9 @@ example : ∀ {S : Src.Prog} {P : Prog}, S.lower = some P → P.ok = true → �
     ∀ {args : List Src.Val}, Src.argsFit args f.params = true → ∀ n : Nat,
     ∃ g, P[i]? = some g ∧
       match Src.runFn S (n + 1) i args with
-      | .done v => ∃ m, runN P m (g.start (Src.tuple args).leaves) = .done v.leaves
-      | .fault e => ∃ m, runN P m (g.start (Src.tuple args).leaves) = .fault e
-      | .timeout => ∃ m s k σ, n ≤ m ∧ runN P m (g.start (Src.tuple args).leaves) = .run s k σ :=
+      | .done v => ∃ m, runN P m (g.start ((Src.tuple args).leaves (Src.tupleTy f.params))) = .done (v.leaves f.ret)
+      | .fault e => ∃ m, runN P m (g.start ((Src.tuple args).leaves (Src.tupleTy f.params))) = .fault e
+      | .timeout => ∃ m s k σ, n ≤ m ∧ runN P m (g.start ((Src.tuple args).leaves (Src.tupleTy f.params))) = .run s k σ :=
   @Troth.Src.source_run
 
 /-! ## Core programs -/

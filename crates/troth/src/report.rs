@@ -5,8 +5,12 @@ use crate::checker::{Checker, Outcome, Verdict, certs_text};
 use crate::diag::{Diag, line_col, quote, render};
 use crate::sample::{Samples, Value};
 use crate::sha256;
+use crate::tree::halves;
+use crate::types::{self, Program};
 use crate::verify::{Checked, Report, Status};
+use std::ops::Range;
 use std::path::Path;
+use troth_core::sexpr::{self, Sexpr};
 use troth_core::{Cmp, Form, Ob, Op, Term, Ty, Var, source};
 use troth_prover::Reason;
 
@@ -50,7 +54,7 @@ impl Proof<'_> {
                 out += "    warning: nothing satisfies `requires`, so this contract says nothing\n";
             }
             if let Some((args, outcome)) = &s.counterexample {
-                out += &format!("    counterexample: {}: {}\n", self.args(i, args), outcome_text(outcome));
+                out += &format!("    counterexample: {}: {}\n", self.args(i, args), self.outcome(i, outcome));
             }
         }
         let ok = self.report.obs.iter().filter(|c| c.verdict == Verdict::Ok).count();
@@ -82,7 +86,7 @@ impl Proof<'_> {
         let message = format!("{message} ({})", reason(c));
         let span = self.compiled.spans[c.ob.label as usize];
         let mut out = render(self.file, self.src, &Diag { code, message, span });
-        let show = Show { names: &self.compiled.names[c.ob.func as usize], now: &c.ob.vars };
+        let show = self.show(c);
         out += &format!("    to prove: {}\n", show.form(&c.ob.goal, 0));
         let hidden = c.ob.hyps.len().saturating_sub(SHOWN);
         if hidden > 0 {
@@ -94,18 +98,48 @@ impl Proof<'_> {
         out
     }
 
+    fn show<'a>(&'a self, c: &'a Checked) -> Show<'a> {
+        let f = c.ob.func as usize;
+        let params = self.compiled.tree[f].params.iter().map(|t| t.leaves().len()).sum();
+        Show { names: &self.compiled.names[f], params, now: &c.ob.vars }
+    }
+
     /// Sample arguments with their names, in source notation.
     fn args(&self, i: usize, args: &[Value]) -> String {
-        let types = self.compiled.tree[i].params.iter().flat_map(|t| t.leaves());
-        let params = self.compiled.names[i].iter().zip(types).zip(args);
-        params.map(|((name, ty), v)| format!("{name} = {}", value(v, &ty))).collect::<Vec<_>>().join(", ")
+        let p = &self.compiled.program;
+        let mut parts = args.iter();
+        let params = p.fns[i].vars[..p.fns[i].params].iter();
+        let show = |v: &types::Var| format!("{} = {}", v.name, value(p, &v.ty, &mut parts));
+        params.map(show).collect::<Vec<_>>().join(", ")
+    }
+
+    fn outcome(&self, i: usize, o: &Outcome) -> String {
+        match o {
+            Outcome::Done(results, ok) => {
+                let p = &self.compiled.program;
+                let number = |s: &Sexpr| s.num().expect("a number");
+                let results: Vec<Value> = sexpr::parse(results)
+                    .expect("values")
+                    .iter()
+                    .map(|s| match s.list() {
+                        Ok(items) => Value::Arr(items[1..].iter().map(number).collect()),
+                        Err(_) => Value::Int(number(s)),
+                    })
+                    .collect();
+                let result = value(p, &p.fns[i].ret, &mut results.iter());
+                format!("returns {result}{}", if *ok { "" } else { ", which breaks `ensures`" })
+            }
+            Outcome::Fault(name) => format!("fault: {name}"),
+            Outcome::Fuel => "doesn't finish within the limit".into(),
+            Outcome::Limit => "is too large to run".into(),
+        }
     }
 
     pub fn json(&self) -> String {
         let functions = (0..self.compiled.tree.len()).map(|i| {
             let s = &self.samples[i];
             let counterexample = s.counterexample.as_ref().map_or("null".into(), |(args, outcome)| {
-                format!("{{\"arguments\":{},\"outcome\":{}}}", quote(&self.args(i, args)), quote(&outcome_text(outcome)))
+                format!("{{\"arguments\":{},\"outcome\":{}}}", quote(&self.args(i, args)), quote(&self.outcome(i, outcome)))
             });
             let obligations = self.report.obs.iter().filter(|c| c.ob.func as usize == i).map(|c| self.obligation(c));
             format!(
@@ -140,7 +174,7 @@ impl Proof<'_> {
             c.verdict == Verdict::Ok
         );
         if c.verdict != Verdict::Ok {
-            let show = Show { names: &self.compiled.names[c.ob.func as usize], now: &c.ob.vars };
+            let show = self.show(c);
             let hyps = array(c.ob.hyps.iter().map(|h| quote(&show.form(h, 0))));
             out += &format!(
                 ",\"reason\":{},\"goal\":{},\"hypotheses\":{hyps}",
@@ -296,31 +330,52 @@ fn kind(kind: &str) -> (&'static str, &'static str) {
     }
 }
 
-pub fn outcome_text(o: &Outcome) -> String {
-    match o {
-        Outcome::Done(results, true) => format!("returns {results}"),
-        Outcome::Done(results, false) => format!("returns {results}, which breaks `ensures`"),
-        Outcome::Fault(name) => format!("fault: {name}"),
-        Outcome::Fuel => "doesn't finish within the limit".into(),
-        Outcome::Limit => "is too large to run".into(),
+/// A value in source notation. Takes what core has for it from `parts`.
+fn value(p: &Program, ty: &types::Ty, parts: &mut dyn Iterator<Item = &Value>) -> String {
+    let is_bool = |ty: &types::Ty| *ty == types::Ty::Bool;
+    let one = |n: &i128, is_bool: bool| if is_bool { (*n == 1).to_string() } else { n.to_string() };
+    match ty {
+        types::Ty::Struct(s) => {
+            let s = &p.structs[*s];
+            let fields: Vec<_> =
+                s.fields.iter().map(|(f, t)| format!("{f}: {}", value(p, t, parts))).collect();
+            format!("{} {{ {} }}", s.name, fields.join(", "))
+        }
+        types::Ty::Tuple(tys) => values(p, tys, parts),
+        types::Ty::Enum(e) => variant(p, *e, 0..p.enums[*e].variants.len(), parts),
+        ty => match (parts.next().expect("one for each part"), ty) {
+            (Value::Arr(xs), types::Ty::Arr(elem)) => {
+                format!("[{}]", xs.iter().map(|x| one(x, is_bool(elem))).collect::<Vec<_>>().join(", "))
+            }
+            (Value::Int(n), ty) => one(n, is_bool(ty)),
+            _ => unreachable!("type checked"),
+        },
     }
 }
 
-pub fn value(v: &Value, ty: &Ty) -> String {
-    let one =
-        |n: i128, lo: i128, hi: i128| if (lo, hi) == (0, 1) { (n == 1).to_string() } else { n.to_string() };
-    match (v, *ty) {
-        (Value::Int(n), Ty::Int(lo, hi) | Ty::Arr(lo, hi)) => one(*n, lo, hi),
-        (Value::Arr(xs), Ty::Int(lo, hi) | Ty::Arr(lo, hi)) => {
-            format!("[{}]", xs.iter().map(|x| one(*x, lo, hi)).collect::<Vec<_>>().join(", "))
-        }
+fn values(p: &Program, tys: &[types::Ty], parts: &mut dyn Iterator<Item = &Value>) -> String {
+    format!("({})", tys.iter().map(|t| value(p, t, parts)).collect::<Vec<_>>().join(", "))
+}
+
+/// Of a value that is one of these variants of enum `e`.
+fn variant(p: &Program, e: usize, variants: Range<usize>, parts: &mut dyn Iterator<Item = &Value>) -> String {
+    if variants.len() == 1 {
+        let (name, tys) = &p.enums[e].variants[variants.start];
+        let fields = if tys.is_empty() { String::new() } else { values(p, tys, parts) };
+        return format!("{}::{name}{fields}", p.enums[e].name);
     }
+    let is_left = parts.next() == Some(&Value::Int(0));
+    // Both sides are there.
+    let [a, b] = halves(variants).map(|half| variant(p, e, half, parts));
+    if is_left { a } else { b }
 }
 
 /// Prints logic in source notation. `?7` is a value that no variable has any more, such as a variable's value
 /// before the last assignment.
 struct Show<'a> {
     names: &'a [String],
+    /// How many core variables have the parameters on entry. They come first and never change.
+    params: usize,
     /// Program variables, and the logical variables with their current values.
     now: &'a [(Var, Var)],
 }
@@ -340,7 +395,8 @@ impl Show<'_> {
                 // Temporaries have no name.
                 let mut names =
                     self.now.iter().filter(|(_, n)| n == x).filter_map(|(y, _)| self.names.get(*y as usize));
-                names.next().cloned().unwrap_or(format!("?{x}"))
+                let param = self.names[..self.params].get(*x as usize);
+                names.next().or(param).cloned().unwrap_or(format!("?{x}"))
             }
             Term::BVar(n) => depth.checked_sub(n + 1).map_or("?".into(), |level| self.bound(level)),
             Term::Bin(op, a, b) => {
@@ -367,7 +423,13 @@ impl Show<'_> {
             }
             _ => self.form(p, depth),
         };
+        // The name of a tag says what 0 stands for, such as `s is Circle`.
+        let tag = |p: &Form| match p {
+            Form::Cmp(Cmp::Eq, a, Term::Lit(0)) => Some(term(a)).filter(|name| name.contains(" is ")),
+            _ => None,
+        };
         match p {
+            p if tag(p).is_some() => tag(p).expect("just checked"),
             Form::Lit(b) => b.to_string(),
             Form::Cmp(c, a, b) => {
                 let c = match c {
@@ -382,11 +444,14 @@ impl Show<'_> {
             Form::HasTy(t, Ty::Int(lo, hi)) => format!("{}: {}", term(t), range(*lo, *hi)),
             Form::HasTy(t, Ty::Arr(lo, hi)) => format!("{}: [{}]", term(t), range(*lo, *hi)),
             Form::Not(p) => match &**p {
+                p if tag(p).is_some() => tag(p).expect("just checked").replace(" is ", " isn't "),
                 Form::Cmp(Cmp::Le, a, b) => format!("{} < {}", term(b), term(a)),
                 Form::Cmp(Cmp::Lt, a, b) => format!("{} <= {}", term(b), term(a)),
                 Form::Cmp(Cmp::Eq, a, b) | Form::AEq(a, b) => format!("{} != {}", term(a), term(b)),
                 p => format!("!{}", part(p)),
             },
+            // Every struct and tuple ends like this.
+            Form::And(p, q) if **q == Form::Lit(true) => self.form(p, depth),
             Form::And(p, q) => format!("{} && {}", part(p), part(q)),
             Form::Or(p, q) => format!("{} || {}", part(p), part(q)),
             Form::Imp(p, q) => format!("{} ==> {}", part(p), part(q)),

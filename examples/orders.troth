@@ -1,0 +1,88 @@
+// run: main 30 50 => (Order::Sent(30), 20)
+// run: main 30 20 => (Order::Open(30), 20)
+// run: smallest [4,2,9,2] => Found::At(1)
+// run: smallest [] => Found::Nothing
+
+/// `Paid` has the price and what was paid.
+enum Order { Open(u64), Paid(u64, u64), Sent(u64), Cancelled }
+
+enum Event { Pay(u64), Send, Cancel }
+
+spec fn valid(o: Order) -> bool { match o { Order::Paid(price, paid) => price <= paid, _ => true } }
+
+/// The money that the shop has for an order.
+spec fn held(o: Order) -> u64 {
+    match o { Order::Paid(_, paid) => paid, Order::Sent(price) => price, _ => 0 }
+}
+
+/// The order after an event, and the money that goes back to the customer.
+fn next(o: Order, e: Event) -> (Order, u64)
+    requires { valid(o) }
+    ensures {
+        valid(result.0),
+        // No money gets lost.
+        held(result.0) + result.1 == held(o) + match e { Event::Pay(amount) => amount, _ => 0 },
+        // Only what was paid for is sent, for its price.
+        match result.0 {
+            Order::Sent(price) => result.0 == o || match o { Order::Paid(p, _) => p == price, _ => false },
+            _ => true,
+        },
+        o == Order::Cancelled ==> result.0 == o,
+    }
+{
+    match o {
+        Order::Open(price) => match e {
+            Event::Pay(amount) => if amount >= price { (Order::Paid(price, amount), 0) } else { (o, amount) },
+            Event::Send => (o, 0),
+            Event::Cancel => (Order::Cancelled, 0),
+        },
+        Order::Paid(price, paid) => match e {
+            Event::Pay(amount) => (o, amount),
+            Event::Send => (Order::Sent(price), paid - price),
+            Event::Cancel => (Order::Cancelled, paid),
+        },
+        _ => match e { Event::Pay(amount) => (o, amount), _ => (o, 0) },
+    }
+}
+
+fn main(price: u64, amount: u64) -> (Order, u64)
+    ensures { held(result.0) + result.1 == amount }
+{
+    let (paid, change) = next(Order::Open(price), Event::Pay(amount));
+    let (sent, rest) = next(paid, Event::Send);
+    // Change means that the order isn't sent yet.
+    if change > 0 { (paid, change) } else { (sent, rest) }
+}
+
+enum Found { Nothing, At(u64) }
+
+/// The first position of the smallest element.
+fn smallest(a: [i64]) -> Found
+    ensures {
+        match result {
+            Found::Nothing => a.len() == 0,
+            Found::At(k) =>
+                k < a.len() && (forall i in 0..a.len(): a[k] <= a[i]) && (forall i in 0..k: a[k] < a[i]),
+        }
+    }
+{
+    let mut best = Found::Nothing;
+    let mut i: u64 = 0;
+    while i < a.len()
+        invariant {
+            i <= a.len(),
+            match best {
+                Found::Nothing => i == 0,
+                Found::At(k) => k < i && (forall j in 0..i: a[k] <= a[j]) && (forall j in 0..k: a[k] < a[j]),
+            },
+        }
+        decreases a.len() - i
+    {
+        match best {
+            Found::Nothing => { best = Found::At(i); }
+            Found::At(k) => { if a[i] < a[k] { best = Found::At(i); } }
+        }
+        i = i + 1;
+    }
+    best
+}

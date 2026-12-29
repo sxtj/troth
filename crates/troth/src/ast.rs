@@ -69,7 +69,10 @@ pub enum ExprKind {
     /// `[element; length]`
     Fill(Box<Expr>, Box<Expr>),
     Struct(Ident, Vec<(Ident, Expr)>),
+    /// `Enum::Variant(a, b)`
+    Variant(Ident, Ident, Vec<Expr>),
     If(Box<Expr>, Block, Option<Block>),
+    Match(Box<Expr>, Vec<Arm>),
     Quant {
         forall: bool,
         var: Ident,
@@ -77,6 +80,24 @@ pub enum ExprKind {
         hi: Box<Expr>,
         body: Box<Expr>,
     },
+}
+
+#[derive(Clone, Debug)]
+pub struct Arm {
+    /// `None` is `_`, which takes every variant that is left.
+    pub pattern: Option<Pattern>,
+    /// Of the pattern.
+    pub span: Span,
+    pub body: Block,
+}
+
+/// `Enum::Variant(a, mut b, _)`
+#[derive(Clone, Debug)]
+pub struct Pattern {
+    pub of: Ident,
+    pub variant: Ident,
+    /// The flag is `mut`, and the name can be `_`.
+    pub names: Vec<(bool, Ident)>,
 }
 
 #[derive(Clone, Debug)]
@@ -99,8 +120,8 @@ pub enum StmtKind {
     Assign(Expr, Expr),
     /// The value is discarded.
     Expr(Expr),
-    /// An `if` in statement position, whose blocks have no value.
-    If(Expr),
+    /// An `if` or `match` in statement position, whose blocks have no value.
+    Branch(Expr),
     While {
         cond: Expr,
         invariants: Vec<Expr>,
@@ -144,9 +165,16 @@ pub struct Struct {
     pub fields: Vec<(Ident, Type)>,
 }
 
+#[derive(Clone, Debug)]
+pub struct Enum {
+    pub name: Ident,
+    pub variants: Vec<(Ident, Vec<Type>)>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct File {
     pub structs: Vec<Struct>,
+    pub enums: Vec<Enum>,
     pub fns: Vec<Fn>,
     pub specs: Vec<SpecFn>,
 }

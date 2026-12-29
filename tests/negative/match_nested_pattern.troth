@@ -1,0 +1,4 @@
+// error: syntax
+enum E { A, B(i64), C(bool, i64) }
+enum F { G(E) }
+fn f(x: F) -> i64 { match x { F::G(E::B(n)) => n, _ => 2 } }

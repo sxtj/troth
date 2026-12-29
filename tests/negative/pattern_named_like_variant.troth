@@ -1,0 +1,4 @@
+// error: variant-as-name
+enum E { A(F) }
+enum F { None, Some(i64) }
+fn f(e: E) -> i64 { match e { E::A(None) => 1 } }

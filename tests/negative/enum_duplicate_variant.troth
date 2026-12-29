@@ -1,0 +1,2 @@
+// error: duplicate-name
+enum E { A, B, A(i64) }

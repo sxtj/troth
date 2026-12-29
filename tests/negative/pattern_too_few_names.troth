@@ -1,0 +1,3 @@
+// error: wrong-arg-count
+enum E { A, B(i64), C(bool, i64) }
+fn f(e: E) -> i64 { match e { E::C(x) => 1, _ => 2 } }

@@ -3,13 +3,16 @@
 
 use crate::ast::BinOp;
 use crate::diag::{Res, Span, err};
-use crate::types::{self, Block, Do, Expr, Kind, Program, VarId};
+use crate::types::{self, Arm, Block, Do, Expr, Kind, Program, VarId};
+use std::ops::Range;
 use troth_core::source::{Exp, Fn, Place, Prim, Prog, Spec, Ty};
 use troth_core::{Cmp, Op};
 
 /// Limits on the formulas of a program after `trothck` has expanded spec functions and moved `if` out of terms.
 const MAX_FORM_NODES: usize = 1_000_000;
 const MAX_FORM_DEPTH: usize = 1000;
+/// Limit on the expressions of a program, where the body of a `_` arm counts as often as it is in the tree.
+const MAX_EXPS: usize = 1_000_000;
 
 const BOOL: Ty = Ty::Int(0, 1);
 const UNIT: types::Ty = types::Ty::Tuple(vec![]);
@@ -23,7 +26,16 @@ pub struct Tree {
 }
 
 pub fn tree(p: &Program) -> Res<Tree> {
-    let mut m = Maker { p, spans: vec![], visited: 0, nodes: 0 };
+    let mut m = Maker {
+        p,
+        spans: vec![],
+        names: vec![],
+        vars: vec![],
+        hidden: vec![],
+        exps: 0,
+        visited: 0,
+        nodes: 0,
+    };
     let mut prog = p.fns.iter().map(|f| m.function(f)).collect::<Res<Prog>>()?;
     if let Some(f) = set_ranks(&mut prog) {
         let f = &p.fns[f];
@@ -33,12 +45,19 @@ pub fn tree(p: &Program) -> Res<Tree> {
         );
         return err("unchecked-measure", f.decreases.as_ref().map_or(f.span, |e| e.span), message);
     }
-    Ok(Tree { prog, spans: m.spans, names: p.fns.iter().map(|f| names(p, f)).collect() })
+    Ok(Tree { prog, spans: m.spans, names: m.names })
 }
 
 struct Maker<'a> {
     p: &'a Program,
     spans: Vec<Span>,
+    names: Vec<Vec<String>>,
+    /// The types of the variables of the current function. The ones that aren't in the source come last, and `hidden`
+    /// says what is in them.
+    vars: Vec<Ty>,
+    hidden: Vec<String>,
+    /// How many expressions of code were looked at.
+    exps: usize,
     /// How many expressions of specifications were looked at, and how many nodes their formulas have.
     visited: usize,
     nodes: usize,
@@ -49,8 +68,9 @@ struct Maker<'a> {
 struct Frame {
     /// The variables of the enclosing quantifiers, the innermost last.
     bound: Vec<VarId>,
-    /// Inside a spec function, the sizes of its arguments.
-    args: Option<Vec<Size>>,
+    /// The tuples that a call or the arms of `match` around this bind, the innermost last, with at least the size of
+    /// each component. None if they have no names.
+    args: Vec<Vec<(VarId, Size)>>,
 }
 
 /// At least the size of what `Spec.lower` makes of a specification.
@@ -58,6 +78,8 @@ struct Frame {
 struct Size {
     /// Of all cases together, without their conditions.
     nodes: usize,
+    /// Of the largest case.
+    largest: usize,
     depth: usize,
     /// How many values it has under different conditions. Terms have no `if`, so every formula around one is
     /// repeated for each of them.
@@ -72,14 +94,42 @@ impl Size {
         let cases = parts.iter().fold(1usize, |n, p| n.saturating_mul(p.cases));
         let nodes =
             parts.iter().fold(cases, |n, p| n.saturating_add(p.nodes.saturating_mul(cases / p.cases)));
+        let largest = parts.iter().fold(1usize, |n, p| n.saturating_add(p.largest));
         let guard = parts.iter().fold(0usize, |n, p| n.saturating_add(p.guard));
-        Size { nodes, depth: 1 + parts.iter().map(|p| p.depth).max().unwrap_or(0), cases, guard }
+        Size { nodes, largest, depth: 1 + parts.iter().map(|p| p.depth).max().unwrap_or(0), cases, guard }
+    }
+
+    /// One or the other, under the condition `k`.
+    fn either(k: Size, a: Size, b: Size) -> Size {
+        Size {
+            nodes: a.nodes.saturating_add(b.nodes),
+            largest: a.largest.max(b.largest),
+            depth: 1 + k.depth.max(a.depth).max(b.depth),
+            cases: a.cases.saturating_add(b.cases),
+            guard: k.form().nodes.saturating_add(a.guard.max(b.guard)),
+        }
+    }
+
+    /// With this value for what it binds. It is expanded once for every case of the value.
+    fn with(self, value: Size) -> Size {
+        Size {
+            nodes: self.nodes.saturating_mul(value.cases).saturating_add(value.nodes),
+            largest: self.largest.max(value.largest),
+            depth: self.depth.max(value.depth),
+            cases: self.cases.saturating_mul(value.cases),
+            guard: self.guard.saturating_add(value.guard),
+        }
     }
 
     /// As a formula, which has every case under its conditions.
     fn form(self) -> Size {
         let nodes = self.nodes.saturating_add(self.cases.saturating_mul(self.guard));
-        Size { nodes, cases: 1, guard: 0, ..self }
+        Size { nodes, largest: nodes, cases: 1, guard: 0, ..self }
+    }
+
+    /// Any one of its cases.
+    fn case(self) -> Size {
+        Size { nodes: self.largest, cases: 1, guard: 0, ..self }
     }
 }
 
@@ -107,6 +157,60 @@ fn balanced<T>(mut items: Vec<T>, join: fn(Box<T>, Box<T>) -> T) -> Option<T> {
     items.pop()
 }
 
+/// Splits the variants of an enum, or some of them, into the two sides of a sum.
+pub(crate) fn halves(variants: Range<usize>) -> [Range<usize>; 2] {
+    let half = variants.start + variants.len() / 2;
+    [variants.start..half, half..variants.end]
+}
+
+/// The type of a value that is one of these variants of enum `e`.
+fn sum(p: &Program, e: usize, variants: Range<usize>) -> Ty {
+    if variants.len() == 1 {
+        return tuple(
+            p.enums[e].variants[variants.start].1.iter().map(|t| ty(p, t)).collect(),
+            Ty::Unit,
+            Ty::Pair,
+        );
+    }
+    let [a, b] = halves(variants).map(|half| sum(p, e, half).into());
+    Ty::Sum(a, b)
+}
+
+/// The fields of variant `i` of enum `e` as a value that is one of `variants`.
+fn inject<T>(
+    p: &Program,
+    (e, i): (usize, usize),
+    variants: Range<usize>,
+    fields: T,
+    side: &dyn std::ops::Fn(bool, Ty, Box<T>) -> T,
+) -> T {
+    if variants.len() == 1 {
+        return fields;
+    }
+    let [a, b] = halves(variants);
+    let is_left = a.contains(&i);
+    let (own, other) = if is_left { (a, b) } else { (b, a) };
+    side(is_left, sum(p, e, other), inject(p, (e, i), own, fields, side).into())
+}
+
+/// The arm for all of these variants, or `None` if there are several.
+fn arm(arms: &[Arm], variants: Range<usize>) -> Option<&Arm> {
+    let find = |i| arms.iter().position(|a| a.variant.is_none_or(|v| v == i)).expect("type checked");
+    let first = find(variants.start);
+    variants.skip(1).all(|i| find(i) == first).then(|| &arms[first])
+}
+
+/// At least the size of what a value of this type becomes, also when it is compared.
+fn weight(t: &Ty) -> usize {
+    match t {
+        Ty::Unit => 0,
+        Ty::Int(..) | Ty::Arr(..) => 1,
+        Ty::Pair(a, b) => weight(a) + weight(b),
+        // The tag is in many places, see `LVal.same`.
+        Ty::Sum(a, b) => 7 + weight(a) + weight(b),
+    }
+}
+
 fn arith(op: BinOp) -> Option<Op> {
     Some(match op {
         BinOp::Add => Op::Add,
@@ -116,6 +220,11 @@ fn arith(op: BinOp) -> Option<Op> {
         BinOp::Rem => Op::Mod,
         _ => return None,
     })
+}
+
+/// A block in a specification has no statements.
+fn value_of(b: &Block) -> &Expr {
+    b.tail.as_deref().expect("type checked")
 }
 
 fn not(p: Spec) -> Spec {
@@ -143,36 +252,39 @@ fn ty(p: &Program, t: &types::Ty) -> Ty {
         types::Ty::Struct(s) => {
             tuple(p.structs[*s].fields.iter().map(|f| ty(p, &f.1)).collect(), Ty::Unit, Ty::Pair)
         }
+        types::Ty::Enum(e) => sum(p, *e, 0..p.enums[*e].variants.len()),
         types::Ty::Tuple(ts) => tuple(ts.iter().map(|t| ty(p, t)).collect(), Ty::Unit, Ty::Pair),
         // The variable of a quantifier has a number like any other, but no value.
         types::Ty::Math => Ty::Unit,
     }
 }
 
-/// `names(..)[x]` is what core variable `x` is in the source, such as `p.x`, `old(a)` for the parameter behind a
-/// `mut a`, or `result.0`. The order is that of `Fn.lower`: parameters on entry, results, then all variables. The
-/// ones after that are temporary. Only for messages.
-fn names(p: &Program, f: &types::Fn) -> Vec<String> {
-    fn add(p: &Program, t: &types::Ty, name: String, out: &mut Vec<String>) {
-        match t {
-            types::Ty::Struct(s) => {
-                p.structs[*s].fields.iter().for_each(|(field, t)| add(p, t, format!("{name}.{field}"), out));
-            }
-            types::Ty::Tuple(ts) => {
-                ts.iter().enumerate().for_each(|(i, t)| add(p, t, format!("{name}.{i}"), out));
-            }
-            types::Ty::Math => {}
-            _ => out.push(name),
+/// Adds what every core variable of a value is in the source, such as `p.x` or `result.0`. The first field of a `Circle`
+/// in the enum `s` is `s.Circle.0`, and its tag is `s is Circle`, which stands for 0.
+fn names(p: &Program, t: &types::Ty, name: String, out: &mut Vec<String>) {
+    match t {
+        types::Ty::Struct(s) => {
+            p.structs[*s].fields.iter().for_each(|(field, t)| names(p, t, format!("{name}.{field}"), out));
         }
+        types::Ty::Enum(e) => variant_names(p, *e, 0..p.enums[*e].variants.len(), &name, out),
+        types::Ty::Tuple(ts) => {
+            ts.iter().enumerate().for_each(|(i, t)| names(p, t, format!("{name}.{i}"), out));
+        }
+        types::Ty::Math => {}
+        _ => out.push(name),
     }
-    let mut out = vec![];
-    for v in &f.vars[..f.params] {
-        let name = if v.mutable { format!("old({})", v.name) } else { v.name.clone() };
-        add(p, &v.ty, name, &mut out);
+}
+
+fn variant_names(p: &Program, e: usize, variants: Range<usize>, name: &str, out: &mut Vec<String>) {
+    let all = &p.enums[e].variants;
+    if variants.len() == 1 {
+        let (variant, fields) = &all[variants.start];
+        return names(p, &types::Ty::Tuple(fields.clone()), format!("{name}.{variant}"), out);
     }
-    add(p, &f.ret, "result".into(), &mut out);
-    f.vars.iter().for_each(|v| add(p, &v.ty, v.name.clone(), &mut out));
-    out
+    let [a, b] = halves(variants);
+    let left: Vec<&str> = all[a.clone()].iter().map(|v| v.0.as_str()).collect();
+    out.push(format!("{name} is {}", left.join(" or ")));
+    [a, b].into_iter().for_each(|half| variant_names(p, e, half, name, out));
 }
 
 /// What an expression without statements is in core. Follows `Exp.code` in Lower.lean.
@@ -206,12 +318,24 @@ fn code(e: &Exp) -> Option<Code> {
 
 impl Maker<'_> {
     fn function(&mut self, f: &types::Fn) -> Res<Fn> {
-        let tys = |vars: &[types::Var]| vars.iter().map(|v| ty(self.p, &v.ty)).collect();
-        let (params, locals) = (tys(&f.vars[..f.params]), tys(&f.vars[f.params..]));
+        let p = self.p;
+        self.vars = f.vars.iter().map(|v| ty(p, &v.ty)).collect();
         let body = self.block(&f.body, &f.ret)?;
+        // In the order of `Fn.lower`: parameters on entry, results, then all variables.
+        let mut all = vec![];
+        for v in &f.vars[..f.params] {
+            // The parameter behind a `mut a`.
+            let name = if v.mutable { format!("old({})", v.name) } else { v.name.clone() };
+            names(p, &v.ty, name, &mut all);
+        }
+        names(p, &f.ret, "result".into(), &mut all);
+        f.vars.iter().for_each(|v| names(p, &v.ty, v.name.clone(), &mut all));
+        all.append(&mut self.hidden);
+        self.names.push(all);
+        let locals = self.vars.split_off(f.params);
         Ok(Fn {
             name: f.name.clone(),
-            params,
+            params: std::mem::take(&mut self.vars),
             locals,
             ret: ty(self.p, &f.ret),
             req: self.clauses(&f.requires)?,
@@ -311,6 +435,13 @@ impl Maker<'_> {
     fn exp(&mut self, e: &Expr, want: &types::Ty) -> Res<Exp> {
         let prim = |p: Prim, a: Exp| Exp::Prim(p, a.into());
         let pair = |a: Exp, b: Exp| Exp::Pair(a.into(), b.into());
+        self.exps += 1;
+        if self.exps > MAX_EXPS {
+            let message = format!(
+                "more than {MAX_EXPS} expressions, with a copy of the body of `_` for each part of the enum that it takes"
+            );
+            return err("program-too-large", e.span, message);
+        }
         let raw = match &e.kind {
             Kind::Int(n) => return Ok(Exp::Lit(*n)),
             Kind::Bool(b) => return Ok(Exp::Lit(*b as i128)),
@@ -326,6 +457,11 @@ impl Maker<'_> {
                 }
                 let position = |i| fields.iter().position(|f| f.0 == i).expect("every field has a value");
                 return Ok(prim(Prim::Pick((0..fields.len()).map(position).collect()), all));
+            }
+            Kind::Variant(i, fields) => {
+                let fields = self.values(fields)?;
+                let side = |left, t, a| if left { Exp::Inl(t, a) } else { Exp::Inr(t, a) };
+                return Ok(self.variant(&e.ty, *i, fields, &side));
             }
             Kind::Bin(op, a, b) => {
                 let (a, b) = (self.value(a)?, self.value(b)?);
@@ -374,11 +510,89 @@ impl Maker<'_> {
                 let b = b.as_ref().map_or(Ok(Exp::Unit), |b| self.block(b, want))?;
                 Exp::Ite(ty(self.p, want), test.into(), a.into(), b.into())
             }
+            Kind::Match(value, arms) => {
+                let x = self.value(value)?;
+                let x = self.at(value.span, x);
+                let (id, all) = self.variants(&value.ty);
+                if arm(arms, all.clone()).is_some() {
+                    let (place, body) = self.side(value, id, arms, all, want)?;
+                    let assign = self.at(value.span, Exp::Assign(place, x.into()));
+                    Exp::Seq(assign.into(), body.into())
+                } else {
+                    self.choose(value, x, id, arms, all, want)?
+                }
+            }
             Kind::Old(_) | Kind::Result | Kind::SpecCall(..) | Kind::Quant { .. } => {
                 unreachable!("only in specifications")
             }
         };
         Ok(self.at(e.span, raw))
+    }
+
+    /// The number of an enum, and those of its variants.
+    fn variants(&self, t: &types::Ty) -> (usize, Range<usize>) {
+        let types::Ty::Enum(e) = t else { unreachable!("type checked") };
+        (*e, 0..self.p.enums[*e].variants.len())
+    }
+
+    fn variant<T>(
+        &self,
+        t: &types::Ty,
+        i: usize,
+        fields: T,
+        side: &dyn std::ops::Fn(bool, Ty, Box<T>) -> T,
+    ) -> T {
+        let (e, all) = self.variants(t);
+        inject(self.p, (e, i), all, fields, side)
+    }
+
+    /// The part of a `match` on `of` for these variants, which have several arms. `x` is one of them.
+    fn choose(
+        &mut self,
+        of: &Expr,
+        x: Exp,
+        e: usize,
+        arms: &[Arm],
+        variants: Range<usize>,
+        want: &types::Ty,
+    ) -> Res<Exp> {
+        let [a, b] = halves(variants);
+        let (p, a) = self.side(of, e, arms, a, want)?;
+        let (q, b) = self.side(of, e, arms, b, want)?;
+        Ok(Exp::Case(ty(self.p, want), x.into(), p, q, a.into(), b.into()))
+    }
+
+    /// The part for these variants, and where it wants the value.
+    fn side(
+        &mut self,
+        of: &Expr,
+        e: usize,
+        arms: &[Arm],
+        variants: Range<usize>,
+        want: &types::Ty,
+    ) -> Res<(Place, Exp)> {
+        let whole = arm(arms, variants.clone());
+        if let Some(Arm { variant: Some(_), vars, body }) = whole {
+            let place = tuple(vars.iter().map(|x| Place::Var(*x)).collect(), Place::Unit, Place::Pair);
+            return Ok((place, self.block(body, want)?));
+        }
+        let t = sum(self.p, e, variants.clone());
+        let x = self.vars.len();
+        let place = if t == Ty::Unit {
+            Place::Unit
+        } else {
+            self.vars.push(t);
+            variant_names(self.p, e, variants.clone(), "match", &mut self.hidden);
+            Place::Var(x)
+        };
+        let body = if let Some(arm) = whole {
+            self.block(&arm.body, want)?
+        } else {
+            let x = self.at(of.span, Exp::Var(x));
+            let rest = self.choose(of, x, e, arms, variants, want)?;
+            self.at(of.span, rest)
+        };
+        Ok((place, body))
     }
 
     // Specifications
@@ -397,7 +611,7 @@ impl Maker<'_> {
     fn measure(&mut self, e: &Expr) -> Res<Spec> {
         let (d, size) = self.spec(e, &mut Frame::default())?;
         if size.cases > 1 {
-            return err("if-in-measure", e.span, "a measure can't contain `if`");
+            return err("if-in-measure", e.span, "a measure can't contain `if` or `match`");
         }
         Ok(d)
     }
@@ -413,8 +627,8 @@ impl Maker<'_> {
     fn spec(&mut self, e: &Expr, frame: &mut Frame) -> Res<(Spec, Size)> {
         self.visited += 1;
         let leaf = |p: Spec| {
-            let nodes = ty(self.p, &e.ty).leaves().len() + 1;
-            Ok((p, Size { nodes, depth: 1, cases: 1, guard: 0 }))
+            let nodes = weight(&ty(self.p, &e.ty)) + 1;
+            Ok((p, Size { nodes, largest: nodes, depth: 1, cases: 1, guard: 0 }))
         };
         let (p, size) = match &e.kind {
             Kind::Int(n) => return leaf(Spec::Lit(*n)),
@@ -425,9 +639,14 @@ impl Maker<'_> {
                 if let Some(level) = frame.bound.iter().position(|b| b == x) {
                     return leaf(Spec::Bound(frame.bound.len() - level - 1));
                 }
-                match &frame.args {
+                let mut binders = frame.args.iter().rev().enumerate();
+                let found = binders.find_map(|(k, vars)| {
+                    let i = vars.iter().position(|v| v.0 == *x)?;
+                    Some((component(Spec::Arg(k), i, Spec::Fst, Spec::Snd), vars[i].1))
+                });
+                match found {
                     None => return leaf(Spec::Var(*x)),
-                    Some(args) => (component(Spec::Arg, *x, Spec::Fst, Spec::Snd), args[*x]),
+                    Some(found) => found,
                 }
             }
             Kind::Neg(a) => {
@@ -455,7 +674,8 @@ impl Maker<'_> {
                 let (x, y) = (x.into(), y.into());
                 let (terms, forms) = (Size::join(&[n, m]), Size::join(&[n.form(), m.form()]));
                 // `p == q` becomes `(p ==> q) && (q ==> p)`.
-                let twice = Size { nodes: terms.nodes.saturating_mul(2), ..terms };
+                let [nodes, largest] = [terms.nodes, terms.largest].map(|n| n.saturating_mul(2));
+                let twice = Size { nodes, largest, ..terms };
                 match op {
                     BinOp::Eq => (Spec::Same(x, y), twice),
                     BinOp::Ne => (not(Spec::Same(x, y)), twice.form()),
@@ -476,18 +696,28 @@ impl Maker<'_> {
                 fields.sort_by_key(|f| f.0);
                 self.specs(fields.into_iter().map(|f| &f.1), frame)?
             }
+            Kind::Variant(i, fields) => {
+                let (fields, size) = self.specs(fields, frame)?;
+                let side = |left, _, a| if left { Spec::Inl(a) } else { Spec::Inr(a) };
+                (self.variant(&e.ty, *i, fields, &side), size)
+            }
             Kind::If(c, a, Some(b)) => {
-                // A block in a specification has no statements.
-                let [a, b] = [a, b].map(|b| b.tail.as_deref().expect("type checked"));
                 let (c, k) = self.spec(c, frame)?;
-                let ((a, n), (b, m)) = (self.spec(a, frame)?, self.spec(b, frame)?);
-                let size = Size {
-                    nodes: n.nodes.saturating_add(m.nodes),
-                    depth: 1 + k.depth.max(n.depth).max(m.depth),
-                    cases: n.cases.saturating_add(m.cases),
-                    guard: k.form().nodes.saturating_add(n.guard.max(m.guard)),
+                let ((a, n), (b, m)) = (self.spec(value_of(a), frame)?, self.spec(value_of(b), frame)?);
+                (Spec::Ite(c.into(), a.into(), b.into()), Size::either(k, n, m))
+            }
+            Kind::Match(value, arms) => {
+                let (x, n) = self.spec(value, frame)?;
+                let (_, all) = self.variants(&value.ty);
+                let inside = n.case();
+                let (p, m) = if arm(arms, all.clone()).is_some() {
+                    // Only binds the fields.
+                    let (p, m) = self.spec_side(inside, arms, all, frame)?;
+                    (Spec::Case(Spec::Inl(x.into()).into(), p.into(), Spec::Unit.into()), m)
+                } else {
+                    self.spec_choose(x, inside, arms, all, frame)?
                 };
-                (Spec::Ite(c.into(), a.into(), b.into()), size)
+                (p, m.with(n))
             }
             Kind::Quant { forall, var, lo, hi, body } => {
                 let ((lo, n), (hi, m)) = (self.spec(lo, frame)?, self.spec(hi, frame)?);
@@ -510,17 +740,11 @@ impl Maker<'_> {
                     items.push(a);
                     sizes.push(n);
                 }
-                // The body is expanded once for every combination of the cases of the arguments.
                 let all = Size::join(&sizes);
-                let args = Some(sizes.into_iter().map(|n| Size { cases: 1, guard: 0, ..n }).collect());
-                let (body, n) = self.spec(&self.p.specs[*f].body, &mut Frame { bound: vec![], args })?;
-                let size = Size {
-                    nodes: n.nodes.saturating_mul(all.cases).saturating_add(all.nodes),
-                    depth: n.depth.max(all.depth),
-                    cases: n.cases.saturating_mul(all.cases),
-                    guard: n.guard.saturating_add(all.guard),
-                };
-                (Spec::App(body.into(), tuple(items, Spec::Unit, Spec::Pair).into()), size)
+                let args = sizes.into_iter().map(Size::case).enumerate().collect();
+                let mut inner = Frame { bound: vec![], args: vec![args] };
+                let (body, n) = self.spec(&self.p.specs[*f].body, &mut inner)?;
+                (Spec::App(body.into(), tuple(items, Spec::Unit, Spec::Pair).into()), n.with(all))
             }
             Kind::If(_, _, None) | Kind::Cast(_) | Kind::Call(..) | Kind::Array(_) | Kind::Fill(..) => {
                 unreachable!("not in specifications")
@@ -528,6 +752,40 @@ impl Maker<'_> {
         };
         self.limit(e.span, size)?;
         Ok((p, size))
+    }
+
+    /// As `choose`. `inside` is the size of every field.
+    fn spec_choose(
+        &mut self,
+        x: Spec,
+        inside: Size,
+        arms: &[Arm],
+        variants: Range<usize>,
+        frame: &mut Frame,
+    ) -> Res<(Spec, Size)> {
+        let [a, b] = halves(variants);
+        let (p, n) = self.spec_side(inside, arms, a, frame)?;
+        let (q, m) = self.spec_side(inside, arms, b, frame)?;
+        // Compares the tag with 0.
+        let tag = Size { nodes: 3, largest: 3, depth: 2, cases: 1, guard: 0 };
+        Ok((Spec::Case(x.into(), p.into(), q.into()), Size::either(tag, n, m)))
+    }
+
+    fn spec_side(
+        &mut self,
+        inside: Size,
+        arms: &[Arm],
+        variants: Range<usize>,
+        frame: &mut Frame,
+    ) -> Res<(Spec, Size)> {
+        let whole = arm(arms, variants.clone());
+        frame.args.push(whole.map_or(vec![], |a| a.vars.iter().map(|x| (*x, inside)).collect()));
+        let out = match whole {
+            Some(arm) => self.spec(value_of(&arm.body), frame),
+            None => self.spec_choose(Spec::Arg(0), inside, arms, variants, frame),
+        };
+        frame.args.pop();
+        out
     }
 
     fn specs<'e>(&mut self, es: impl IntoIterator<Item = &'e Expr>, frame: &mut Frame) -> Res<(Spec, Size)> {

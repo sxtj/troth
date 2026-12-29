@@ -2,8 +2,9 @@
 
 ## Language
 
-- No references, borrowing, moves, enums, `match`, generics, modules, closures, effects, error handling, strings,
+- No references, borrowing, moves, recursive types, generics, modules, closures, effects, error handling, strings,
   floating point or concurrency. Arrays hold only integers and booleans, and assigning one copies it.
+- Patterns can't be nested, and enums can't be compared with `==` in code. Use `match`.
 - No native code. Both interpreters are for reference, not speed.
 - No wrapping or saturating operators, shifts or bitwise operators.
 
@@ -20,7 +21,8 @@
   and proved for swaps. A sort that shifts elements, or a rotation, isn't proved to be one.
 - A goal that can't be proved may take a second or more before the search gives up.
 - The code after an `if` is walked once per branch, so obligations double with each `if` in a row
-  ([BENCHMARKS.md](BENCHMARKS.md)).
+  ([BENCHMARKS.md](BENCHMARKS.md)). A `match` has the same problem with each of its arms: if a function and its
+  contract both `match` on an enum with 40 variants, there are 1,600 obligations.
 - Loop invariants and measures must be written by hand.
 - Nothing is cached. Every `prove` starts again.
 

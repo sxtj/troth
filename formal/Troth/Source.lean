@@ -7,8 +7,9 @@ What a Troth program means, before it is lowered to core. The front end reads th
 types, and prints the tree that is defined here. Everything that a program does or claims is defined by
 `Src.runFn` and `Src.Spec.eval`.
 
-Structs and tuples are nested pairs that end in `unit`: `(a, b)` is `pair a (pair b unit)`. A `bool` is an integer
-that is 0 or 1.
+Structs and tuples are nested pairs that end in `unit`: `(a, b)` is `pair a (pair b unit)`. An enum is a tree of
+sums, with the tuple of the fields of one variant at each leaf: `A`, `B`, `C` and `D` are `sum (sum A B) (sum C D)`. A
+`bool` is an integer that is 0 or 1.
 -/
 
 namespace Troth.Src
@@ -19,6 +20,8 @@ inductive Ty where
   | int (lo hi : Int)
   | arr (lo hi : Int)
   | pair (a b : Ty)
+  /-- Either an `a` or a `b`. -/
+  | sum (a b : Ty)
   deriving Repr, DecidableEq, Inhabited
 
 inductive Val where
@@ -26,6 +29,8 @@ inductive Val where
   | int (n : Int)
   | arr (xs : List Int)
   | pair (a b : Val)
+  | inl (a : Val)
+  | inr (b : Val)
   deriving Repr, DecidableEq, Inhabited
 
 def Val.hasTy : Val → Ty → Bool
@@ -33,6 +38,8 @@ def Val.hasTy : Val → Ty → Bool
   | .int n, .int lo hi => inRange lo hi n
   | .arr xs, .arr lo hi => decide (xs.length ≤ maxLen) && xs.all (inRange lo hi)
   | .pair v w, .pair a b => v.hasTy a && w.hasTy b
+  | .inl v, .sum a _ => v.hasTy a
+  | .inr v, .sum _ b => v.hasTy b
   | _, _ => false
 
 /-- What a variable holds before the program gives it a value. -/
@@ -41,6 +48,7 @@ def Ty.default : Ty → Val
   | .int _ _ => .int 0
   | .arr _ _ => .arr []
   | .pair a b => .pair a.default b.default
+  | .sum a _ => .inl a.default
 
 def ofBool (b : Bool) : Val := .int (if b then 1 else 0)
 
@@ -167,11 +175,15 @@ inductive Spec where
   | result
   /-- The variable of a quantifier. The innermost one is 0. -/
   | bound (i : Nat)
-  /-- Inside a specification function, the tuple of its arguments. -/
-  | arg
+  /-- What a `case` or a call of a specification function around this binds. The innermost one is 0. -/
+  | arg (i : Nat)
   | pair (a b : Spec)
   | fst (a : Spec)
   | snd (a : Spec)
+  | inl (a : Spec)
+  | inr (a : Spec)
+  /-- `p` if `a` is a left value and `q` if it is a right one. Either sees what is inside as argument 0. -/
+  | case (a p q : Spec)
   | bin (op : Op) (a b : Spec)
   | len (a : Spec)
   | idx (a i : Spec)
@@ -187,7 +199,7 @@ inductive Spec where
   | ite (c a b : Spec)
   /-- `p` holds for every integer from `lo` up to but not including `hi`. -/
   | all (lo hi p : Spec)
-  /-- A specification function with body `f`, which sees only its argument `a`. -/
+  /-- A specification function with body `f`, which sees only the tuple `a` of its arguments. -/
   | app (f a : Spec)
   deriving Repr, DecidableEq, Inhabited
 
@@ -197,7 +209,7 @@ structure View where
   old : Env
   result : Val := .unit
   bound : List Int := []
-  arg : Val := .unit
+  args : List Val := []
 
 def Val.toInt : Val → Int
   | .int n => n
@@ -216,10 +228,17 @@ def Spec.eval (V : View) : Spec → Val
   | .old x => V.old.get x
   | .result => V.result
   | .bound i => .int (V.bound.getD i 0)
-  | .arg => V.arg
+  | .arg i => V.args.getD i .unit
   | .pair a b => .pair (a.eval V) (b.eval V)
   | .fst a => (a.eval V).fst
   | .snd a => (a.eval V).snd
+  | .inl a => .inl (a.eval V)
+  | .inr a => .inr (a.eval V)
+  | .case a p q =>
+    match a.eval V with
+    | .inl v => p.eval { V with args := v :: V.args }
+    | .inr v => q.eval { V with args := v :: V.args }
+    | _ => .unit
   | .bin op a b => .int (op.eval (a.eval V).toInt (b.eval V).toInt)
   | .len a => .int (a.eval V).toArr.length
   | .idx a i => .int (getI (a.eval V).toArr (i.eval V).toInt)
@@ -233,7 +252,7 @@ def Spec.eval (V : View) : Spec → Val
   | .ite c a b => if (c.eval V).truth then a.eval V else b.eval V
   | .all lo hi p =>
     ofBool (allInRange (lo.eval V).toInt (hi.eval V).toInt fun k => (p.eval { V with bound := k :: V.bound }).truth)
-  | .app f a => f.eval { vars := [], old := [], arg := a.eval V }
+  | .app f a => f.eval { vars := [], old := [], args := [a.eval V] }
 
 def Spec.holds (p : Spec) (V : View) : Prop := (p.eval V).truth = true
 
@@ -247,6 +266,13 @@ inductive Exp where
   | pair (a b : Exp)
   | fst (a : Exp)
   | snd (a : Exp)
+  /-- A left value of the type `sum _ t`. -/
+  | inl (t : Ty) (a : Exp)
+  /-- A right value of the type `sum t _`. -/
+  | inr (t : Ty) (a : Exp)
+  /-- If the value of `e` is a left one, puts what is inside at `p` and goes on with `a`. If it is a right one, puts
+  that at `q` and goes on with `b`. `t` is the type of both. -/
+  | case (t : Ty) (e : Exp) (p q : Place) (a b : Exp)
   | prim (p : Prim) (a : Exp)
   /-- `b` is evaluated only if `a` is true. -/
   | and (a b : Exp)
@@ -336,6 +362,13 @@ def Exp.run (call : Nat → List Val → End) (n : Nat) : Exp → Env → Out
   | .pair a b, env => (a.run call n env).andThen fun v env => (b.run call n env).andThen fun w env => .ok (.pair v w) env
   | .fst a, env => (a.run call n env).andThen fun v env => .ok v.fst env
   | .snd a, env => (a.run call n env).andThen fun v env => .ok v.snd env
+  | .inl _ a, env => (a.run call n env).andThen fun v env => .ok (.inl v) env
+  | .inr _ a, env => (a.run call n env).andThen fun v env => .ok (.inr v) env
+  | .case _ e p q a b, env => (e.run call n env).andThen fun v env =>
+    match v with
+    | .inl v => a.run call n (p.write env v)
+    | .inr v => b.run call n (q.write env v)
+    | _ => .fault .stuck
   | .prim p a, env => (a.run call n env).andThen fun v env =>
     match p.eval v with
     | some (.ok w) => .ok w env

@@ -5,7 +5,8 @@ import Troth.Typing
 # From source to core
 
 `Prog.lower` turns a source program into a core program. Structs and tuples become one core variable for each
-integer or array in them, and an expression that core doesn't have becomes statements. `Troth/LowerSound.lean`
+integer or array in them. A sum becomes a tag, which is 0 for a left value, followed by both sides, of which the one
+that isn't there holds defaults. An expression that core doesn't have becomes statements. `Troth/LowerSound.lean`
 proves that this keeps the meaning. `none` means that the program is ill-typed or not supported.
 -/
 
@@ -66,16 +67,18 @@ def Ty.leaves : Ty → List Troth.Ty
   | .int lo hi => [.int lo hi]
   | .arr lo hi => [.arr lo hi]
   | .pair a b => a.leaves ++ b.leaves
+  | .sum a b => .int 0 1 :: (a.leaves ++ b.leaves)
 
 def Ty.width : Ty → Nat
   | .unit => 0
   | .int _ _ | .arr _ _ => 1
   | .pair a b => a.width + b.width
+  | .sum a b => a.width + b.width + 1
 
 /-- The same type, except for ranges. -/
 def Ty.like : Ty → Ty → Bool
   | .unit, .unit | .int _ _, .int _ _ | .arr _ _, .arr _ _ => true
-  | .pair a b, .pair c d => a.like c && b.like d
+  | .pair a b, .pair c d | .sum a b, .sum c d => a.like c && b.like d
   | _, _ => false
 
 /-- The type of a tuple. -/
@@ -112,6 +115,10 @@ inductive LVal where
   | arr (t : Term)
   | bool (p : Form)
   | pair (a b : LVal)
+  | inl (a : LVal)
+  | inr (b : LVal)
+  /-- `inl a` if `p`, and `inr b` otherwise. -/
+  | sum (p : Form) (a b : LVal)
   deriving Inhabited
 
 /-- Values under conditions. -/
@@ -143,6 +150,9 @@ def LVal.shift (k : Nat) : LVal → LVal
   | .arr t => .arr (t.shift 0 k)
   | .bool p => .bool (p.shift 0 k)
   | .pair a b => .pair (a.shift k) (b.shift k)
+  | .inl a => .inl (a.shift k)
+  | .inr b => .inr (b.shift k)
+  | .sum p a b => .sum (p.shift 0 k) (a.shift k) (b.shift k)
 
 def LVal.same : LVal → LVal → Option Form
   | .unit, .unit => some (.lit true)
@@ -152,6 +162,15 @@ def LVal.same : LVal → LVal → Option Form
   | .bool p, .int t | .int t, .bool p =>
     some (.and (.imp p (.cmp .eq t (.lit 1))) (.imp (.not p) (.cmp .eq t (.lit 0))))
   | .pair a b, .pair c d => return .and (← a.same c) (← b.same d)
+  | .inl a, .inl c => a.same c
+  | .inr b, .inr d => b.same d
+  | .inl _, .inr _ | .inr _, .inl _ => some (.lit false)
+  | .inl a, .sum q c _ => return .and q (← a.same c)
+  | .inr b, .sum q _ d => return .and (.not q) (← b.same d)
+  | .sum p a _, .inl c => return .and p (← a.same c)
+  | .sum p _ b, .inr d => return .and (.not p) (← b.same d)
+  | .sum p a b, .sum q c d =>
+    return .and (.and (.imp p q) (.imp q p)) (.and (.imp p (← a.same c)) (.imp (.not p) (← b.same d)))
   | _, _ => none
 
 /-- What stands for the names in a specification. -/
@@ -161,8 +180,8 @@ structure Scope where
   result : Option LVal := none
   /-- The number of quantifiers around, inside the current specification function. -/
   depth : Nat := 0
-  /-- As it is outside those quantifiers. -/
-  arg : Option LVal := none
+  /-- Each with the number of quantifiers around the place where it was bound. -/
+  args : List (Nat × LVal) := []
 
 /-- Applies `k` to every value that `a` and `b` can have. -/
 def both (a b : Option Cases) (k : LVal → LVal → Option Cases) : Option Cases := do
@@ -177,10 +196,20 @@ def Spec.lower : Spec → Scope → Option Cases
   | .old x, K => .one <$> K.old[x]?
   | .result, K => .one <$> K.result
   | .bound i, K => if i < K.depth then some (.one (.int (.bvar i))) else none
-  | .arg, K => K.arg.map fun v => .one (v.shift K.depth)
+  | .arg i, K => K.args[i]?.map fun (d, v) => .one (v.shift (K.depth - d))
   | .pair a b, K => both (a.lower K) (b.lower K) fun v w => some (.one (.pair v w))
   | .fst a, K => do (← a.lower K).bind fun | .pair v _ => some (.one v) | _ => none
   | .snd a, K => do (← a.lower K).bind fun | .pair _ v => some (.one v) | _ => none
+  | .inl a, K => do (← a.lower K).bind fun v => some (.one (.inl v))
+  | .inr a, K => do (← a.lower K).bind fun v => some (.one (.inr v))
+  | .case a p q, K => do (← a.lower K).bind fun
+    | .inl v => p.lower { K with args := (K.depth, v) :: K.args }
+    | .inr v => q.lower { K with args := (K.depth, v) :: K.args }
+    | .sum c v w => do
+      let left ← p.lower { K with args := (K.depth, v) :: K.args }
+      let right ← q.lower { K with args := (K.depth, w) :: K.args }
+      some (.ite c left right)
+    | _ => none
   | .bin op a b, K => both (a.lower K) (b.lower K) fun
     | .int s, .int t => some (.one (.int (.bin op s t)))
     | _, _ => none
@@ -205,7 +234,7 @@ def Spec.lower : Spec → Scope → Option Cases
     both (lo.lower K) (hi.lower K) fun
       | .int s, .int t => formula (some (.all s t body))
       | _, _ => none
-  | .app f a, K => do (← a.lower K).bind fun v => f.lower { vars := [], old := [], arg := some v }
+  | .app f a, K => do (← a.lower K).bind fun v => f.lower { vars := [], old := [], args := [(0, v)] }
 
 def Spec.form (p : Spec) (K : Scope) : Option Form := do (← p.lower K).form
 
@@ -225,6 +254,7 @@ def LVal.ofVars (b : Var) : Ty → LVal
   | .int _ _ => .int (.var b)
   | .arr _ _ => .arr (.var b)
   | .pair s t => .pair (ofVars b s) (ofVars (b + s.width) t)
+  | .sum s t => .sum (.cmp .eq (.var b) (.lit 0)) (ofVars (b + 1) s) (ofVars (b + 1 + s.width) t)
 
 def valsFrom (b : Var) : List Ty → List LVal
   | [] => []
@@ -254,9 +284,11 @@ def Exp.ty (C : Ctx) : Exp → Option Ty
   | .pair a b => return .pair (← a.ty C) (← b.ty C)
   | .fst a => match a.ty C with | some (.pair s _) => some s | _ => none
   | .snd a => match a.ty C with | some (.pair _ t) => some t | _ => none
+  | .inl t a => return .sum (← a.ty C) t
+  | .inr t a => return .sum t (← a.ty C)
   | .prim p a => do p.ty (← a.ty C)
   | .and a b | .or a b => match a.ty C, b.ty C with | some (.int _ _), some (.int _ _) => some (.int 0 1) | _, _ => none
-  | .ite t _ _ _ | .ret t _ => some t
+  | .ite t _ _ _ | .ret t _ | .case t _ _ _ _ _ => some t
   | .seq _ b => b.ty C
   | .call f _ => (·.ret) <$> C.P[f]?
   | .at _ a => a.ty C
@@ -360,6 +392,12 @@ def stores (l : Nat) (x : Var) (i : Nat) : List Var → Stmt
   | [] => .skip
   | y :: ys => (Stmt.store l x (.lit i) (.var y)).then (stores l x (i + 1) ys)
 
+/-- Sets the variables to the defaults of these types. -/
+def clear (l : Nat) : List Var → List Troth.Ty → Stmt
+  | x :: xs, .int _ _ :: ts => (Stmt.assign l x (.lit 0)).then (clear l xs ts)
+  | x :: xs, .arr _ _ :: ts => (Stmt.fill l x (.lit 0) (.lit 0)).then (clear l xs ts)
+  | _, _ => .skip
+
 /-- Applies `p` to the variables `ys`, which hold a value of type `t`, and puts the result in `xs`. -/
 def Prim.stmt (l : Nat) (ys : List Var) (t : Ty) (xs : List Var) (p : Prim) : Option Stmt :=
   match p with
@@ -451,6 +489,29 @@ def Exp.lower (C : Ctx) (e : Exp) (l : Nat) (t : Ty) (xs : List Var) (m : Temps)
       | (s, ys, .pair ta tb, m) =>
         if tb.like t then some (s.then (← assigns l xs ((ys.drop ta.width).map .var)), m) else none
       | _ => none
+    | .inl _ a =>
+      match t, xs with
+      | .sum ta tb, x :: xs => do
+        let (s, m) ← a.lower C l ta (xs.take ta.width) m
+        some (s.then ((Stmt.assign l x (.lit 0)).then (clear l (xs.drop ta.width) tb.leaves)), m)
+      | _, _ => none
+    | .inr _ a =>
+      match t, xs with
+      | .sum ta tb, x :: xs => do
+        let (s, m) ← a.lower C l tb (xs.drop ta.width) m
+        some (s.then ((Stmt.assign l x (.lit 1)).then (clear l (xs.take ta.width) ta.leaves)), m)
+      | _, _ => none
+    | .case _ e p q a b => do
+      match ← operand C e (e.lower C l) m, p.slots C, q.slots C with
+      | (s, y :: ys, .sum ta tb, m), some (ps, tp), some (qs, tq) =>
+        if (y :: ys).all AExp.simple && ta.like tp && tb.like tq then
+          let left ← assigns l ps (ys.take ta.width)
+          let right ← assigns l qs (ys.drop ta.width)
+          let (r, m) ← a.lower C l t xs m
+          let (r', m) ← b.lower C l t xs m
+          some (s.then (.ite (e.label l) (.cmp .eq y (.lit 0)) (left.then r) (right.then r')), m)
+        else none
+      | _, _, _ => none
     | .prim p a => do
       let (s, ys, ta, m) ← atoms C a (a.lower C l) m
       if (← p.ty ta).like t then some (s.then (← p.stmt l ys ta xs), m) else none

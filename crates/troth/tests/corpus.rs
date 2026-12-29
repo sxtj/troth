@@ -48,12 +48,12 @@ fn expected_results() {
             let args: Vec<_> = words.zip(params).map(|(word, p)| parse_value(word, &p.ty).unwrap()).collect();
             assert_eq!(args.len(), params.len(), "{path}: {line}");
 
-            let in_core = [(f, core_text(&args))];
+            let in_core = [(f, core_text(&c.program, args.iter().zip(params.iter().map(|p| &p.ty))))];
             let core = lean.run(&c.tree, &in_core, FUEL).unwrap().remove(0).expect("well-typed");
             let ours = run(&c.program, f, args, FUEL, false);
             let ours = match (ours.outcome, core.outcome) {
                 (Outcome::Done(v), checker::Outcome::Done(text, _)) => {
-                    assert_eq!(core_text(std::slice::from_ref(&v)), text, "{path}: {line}");
+                    assert_eq!(core_text(&c.program, [(&v, &c.program.fns[f].ret)]), text, "{path}: {line}");
                     v.to_string()
                 }
                 (Outcome::Fault(fault, _), checker::Outcome::Fault(text)) => {
@@ -103,7 +103,8 @@ fn permutations() {
         for (f, function) in c.program.fns.iter().enumerate() {
             for (a, b, want) in cases {
                 let args = [a, b].map(|text| parse_value(text, &function.vars[0].ty).unwrap()).to_vec();
-                let core = lean.run(&c.tree, &[(f, core_text(&args))], FUEL).unwrap().remove(0).unwrap();
+                let in_core = core_text(&c.program, args.iter().zip(function.vars.iter().map(|v| &v.ty)));
+                let core = lean.run(&c.tree, &[(f, in_core)], FUEL).unwrap().remove(0).unwrap();
                 let ours = run(&c.program, f, args, FUEL, false);
                 assert_eq!((ours.requires, core.req), (Ok(*want), *want), "{}: {a} {b}", function.name);
             }
@@ -129,4 +130,19 @@ fn core_variables_have_source_names() {
     };
     assert_eq!((numbers(0), numbers(2)), (vec![0, 1, 2], vec![3, 4, 5]));
     assert_eq!(numbers(1)[..6], [6, 7, 8, 9, 10, 11]);
+
+    // What is left of an enum in a `match` has variables too.
+    let src = "enum E { A, B(i64), C([i64], bool) } fn f(e: E) -> E { match e { E::B(x) => E::A, _ => e } }";
+    let c = troth::compile(src).unwrap();
+    let e = |name: &str| {
+        [" is A", " is B", ".B.0", ".C.0", ".C.1"].iter().map(|n| format!("{name}{n}")).collect::<Vec<_>>()
+    };
+    let rest =
+        ["match is B", "match.B.0", "match.C.0", "match.C.1", "match.C.0", "match.C.1"].map(String::from);
+    assert_eq!(c.names[0], [e("e"), e("result"), e("e"), vec!["x".into()], rest.to_vec()].concat());
+    let core = Checker::find().unwrap().core(&c.tree).unwrap();
+    let program = troth_core::sexpr::parse(&core).unwrap();
+    let locals = program[0].list().unwrap()[1].list().unwrap()[3].list().unwrap();
+    let last = locals.last().unwrap().list().unwrap()[0].num::<usize>().unwrap();
+    assert!(last + 1 >= c.names[0].len());
 }

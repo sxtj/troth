@@ -1,0 +1,4 @@
+// error: type-mismatch
+enum E { A, B(i64), C(bool, i64) }
+enum F { A, B(i64) }
+fn f(e: E) -> i64 { match e { F::A => 1, _ => 2 } }

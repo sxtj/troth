@@ -12,8 +12,9 @@ it. `trothck` reads it, lowers it to [core](CORE.md) and checks it there, and th
 S-expressions, with the atoms of [CORE.md](CORE.md): `N` is a natural number and `I` an integer.
 
 ```
-ty    ::= unit | (int I I) | (arr I I) | (pair ty ty)
+ty    ::= unit | (int I I) | (arr I I) | (pair ty ty) | (sum ty ty)
 exp   ::= unit | I | (var N) | (pair exp exp) | (fst exp) | (snd exp)
+        | (inl ty exp) | (inr ty exp) | (case ty exp place place exp exp)
         | (OP I I exp) | (cast I I exp) | (CMP exp) | (not exp) | (len exp) | (idx exp)
         | (fill I I exp) | (collect I I exp) | (pick (N*) exp)
         | (and exp exp) | (or exp exp) | (ite ty exp exp exp) | (seq exp exp)
@@ -22,8 +23,8 @@ exp   ::= unit | I | (var N) | (pair exp exp) | (fst exp) | (snd exp)
 OP    ::= add | sub | mul | div | mod
 CMP   ::= le | lt | eq
 place ::= unit | (var N) | (fst place) | (snd place) | (pair place place)
-spec  ::= unit | I | (var N) | (old N) | result | (bound N) | arg
-        | (pair spec spec) | (fst spec) | (snd spec) | (OP spec spec) | (len spec) | (idx spec spec)
+spec  ::= unit | I | (var N) | (old N) | result | (bound N) | (arg N)
+        | (pair spec spec) | (fst spec) | (snd spec) | (inl spec) | (inr spec) | (case spec spec spec) | (OP spec spec) | (len spec) | (idx spec spec)
         | (CMP spec spec) | (same spec spec) | (perm spec spec)
         | (not spec) | (and spec spec) | (or spec spec) | (imp spec spec) | (ite spec spec spec)
         | (all spec spec spec) | (app spec spec)
@@ -33,6 +34,13 @@ prog  ::= (program fn*)
 
 - **Values.** A struct or tuple is a nested pair that ends in `unit`: `(a, b)` is `(pair a (pair b unit))`. Component
   `i` is `fst` after `i` times `snd`. A `bool` is an integer from 0 to 1, and as a condition any integer but 0 is true.
+- **Sums.** A value of `(sum A B)` is a left value with an `A` inside, or a right value with a `B`. An enum is a tree of
+  sums with one variant at each leaf, as the tuple of its fields. The variants are split in half, and if their number is
+  odd, the right half is larger: `A`, `B` and `C` are `(sum A (sum B C))`. An enum with one variant is only the tuple.
+  `(inl B a)` is a left value and `(inr A b)` a right one, with the type of the other side.
+- **`(case t e p q a b)`** evaluates `e`. If it is a left value, it puts what is inside at `p` and goes on with `a`, and
+  otherwise at `q` and with `b`. `t` is the type of both, as in `ite`. A `match` with more than two variants is nested,
+  with extra variables for what is left. If a `_` takes variants from several halves, its body is there several times.
 - **Statements** are expressions with the value `unit`. A block is a `seq`, which has the value of its last part.
 - **Operations** take one value. Those with two operands take a plain pair: `a + b` is `(add LO HI (pair a b))`, where
   `LO` and `HI` are the range that the result must fit, `a[i]` is `(idx (pair a i))`, `[e; n]` is
@@ -48,8 +56,10 @@ prog  ::= (program fn*)
   value, and `(old N)` is the parameter's value on entry.
 - **`(all lo hi p)`** is true if `p` holds for every integer from `lo` up to but not including `hi`. In `p`, `(bound 0)`
   is that integer, and enclosing quantifiers are `(bound 1)`, and so on.
-- **`(app f a)`** is a call of a `spec fn` with body `f`. The body sees nothing but `arg`, the tuple of its arguments,
-  and its own quantifiers.
+- **`(case a p q)`** in a specification is `p` if `a` is a left value, and otherwise `q`. Either sees what is inside as
+  `(arg 0)`, and enclosing cases as `(arg 1)`, and so on.
+- **`(app f a)`** is a call of a `spec fn` with body `f`. The body sees `a`, the tuple of its arguments, as `(arg 0)`
+  outside of its own cases. It sees nothing else from outside, not even quantifiers.
 - `(dec N spec)` in a function is a rank and a measure, as in core.
 
 Faults and the order of evaluation are those of [LANGUAGE_SPEC.md](../../LANGUAGE_SPEC.md#evaluation).
@@ -57,13 +67,15 @@ Faults and the order of evaluation are those of [LANGUAGE_SPEC.md](../../LANGUAG
 ## Lowering
 
 `Prog.lower` in `formal/Troth/Lower.lean` gives a core program, or nothing if the tree is ill-typed or not supported.
-Every integer and array inside a value becomes a core variable. A function's core variables are, in order: its
+Every integer and array inside a value becomes a core variable. A sum becomes a tag, 0 for a left value and 1 for a right
+one, and then both sides, of which the one that isn't there holds zeros and empty arrays. A function's core variables are, in order: its
 parameters, which keep their values; its results; all source variables, of which the parameters start as copies; and
 temporaries.
 
 An expression that core has too is lowered as it is. Any other becomes statements that put its value in temporaries.
-A loop's condition can't need statements. An `if` inside a term of a specification is moved out of the formula around
-it, which is repeated for each case.
+A loop's condition can't need statements. An `if` or `case` inside a term of a specification is moved out of the formula
+around it, which is repeated for each case. Two sums are equal if their tags are, and what is inside the side that is
+there.
 
 `trothck` also type checks the core program, and that is the only check of ranges. A tree that the compiler printed
 always passes; if it doesn't, that is a bug, and `troth prove` fails with "not verified".

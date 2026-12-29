@@ -1,0 +1,3 @@
+// error: pattern-shadows
+enum E { A, B(i64), C(bool, i64) }
+fn f(e: E) requires { forall x in 0..3: match e { E::B(x) => x > 0, _ => true } } { }

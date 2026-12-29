@@ -3,6 +3,7 @@
 
 use troth::checker::{self, Checker};
 use troth::interp::{self, Outcome, Value, core_text};
+use troth::types::{Program, Ty};
 
 const FUEL: u64 = 20_000;
 
@@ -15,10 +16,18 @@ struct Counts {
     /// At least one side ran out of fuel.
     inconclusive: usize,
     contracts: usize,
+    /// Programs that don't compile because of a limit.
+    too_large: usize,
 }
 
 /// Compares one run. `Err` describes a difference.
-fn compare(ours: &interp::Run, lean: &checker::Run, n: &mut Counts) -> Result<(), String> {
+fn compare(
+    p: &Program,
+    ret: &Ty,
+    ours: &interp::Run,
+    lean: &checker::Run,
+    n: &mut Counts,
+) -> Result<(), String> {
     let same = |spec: Result<bool, _>, lean: bool, n: &mut Counts| match spec {
         Ok(ours) if ours != lean => Err(format!("contract: {ours} here, {lean} in Lean")),
         Ok(_) => {
@@ -39,7 +48,7 @@ fn compare(ours: &interp::Run, lean: &checker::Run, n: &mut Counts) -> Result<()
     same(ours.requires, lean.req, n)?;
     match (&ours.outcome, &lean.outcome) {
         (Outcome::Done(v), checker::Outcome::Done(text, ens)) => {
-            let ours_text = core_text(std::slice::from_ref(v));
+            let ours_text = core_text(p, [(v, ret)]);
             if ours_text != *text {
                 return Err(format!("result: {ours_text} here, {text} in Lean"));
             }
@@ -60,16 +69,22 @@ fn compare(ours: &interp::Run, lean: &checker::Run, n: &mut Counts) -> Result<()
 
 fn check_seed(lean: &Checker, seed: u64, n: &mut Counts) {
     let (src, calls) = troth::r#gen::generate(seed);
-    let compiled = troth::compile(&src).unwrap_or_else(|d| panic!("seed {seed}: {d:?}\n{src}"));
+    let compiled = match troth::compile(&src) {
+        // Several calls inside each other can be too much.
+        Err(d) if d[0].code == "spec-too-large" => return n.too_large += 1,
+        compiled => compiled.unwrap_or_else(|d| panic!("seed {seed}: {d:?}\n{src}")),
+    };
     assert_eq!(lean.well_typed(&compiled.tree), Ok(true), "seed {seed}\n{src}");
     let index = |name: &str| compiled.program.fns.iter().position(|f| f.name == name).unwrap();
     let calls: Vec<(usize, Vec<Value>)> = calls.into_iter().map(|(f, args)| (index(&f), args)).collect();
-    let texts: Vec<_> = calls.iter().map(|(f, args)| (*f, core_text(args))).collect();
+    let p = &compiled.program;
+    let text = |f: usize, args: &[Value]| core_text(p, args.iter().zip(p.fns[f].vars.iter().map(|v| &v.ty)));
+    let texts: Vec<_> = calls.iter().map(|(f, args)| (*f, text(*f, args))).collect();
     let runs = lean.run(&compiled.tree, &texts, FUEL).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
     for ((f, args), run) in calls.into_iter().zip(runs) {
         let run = run.expect("the arguments have the right types");
-        let ours = interp::run(&compiled.program, f, args.clone(), FUEL, false);
-        if let Err(difference) = compare(&ours, &run, n) {
+        let ours = interp::run(p, f, args.clone(), FUEL, false);
+        if let Err(difference) = compare(p, &p.fns[f].ret, &ours, &run, n) {
             panic!("seed {seed}, f{f}({args:?})\n{difference}\n{src}");
         }
     }
@@ -97,7 +112,9 @@ fn interpreter_agrees_with_lean() {
     let (inconclusive, contracts) = (sum(|n| n.inconclusive), sum(|n| n.contracts));
     let limits = sum(|n| n.limits);
     println!("{done} returned, {faults} faulted, {limits} too large, {inconclusive} inconclusive");
-    println!("{contracts} contracts");
+    let too_large = sum(|n| n.too_large);
+    println!("{contracts} contracts, {too_large} programs too large");
     // Otherwise the generator has stopped testing anything.
     assert!(done > 1000 && faults > 1000 && limits > 10 && inconclusive < (done + faults) / 10);
+    assert!((too_large as u64) < programs / 100);
 }
