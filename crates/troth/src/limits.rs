@@ -126,3 +126,19 @@ impl Drop for Watched {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `ps` too, or a process that another thread starts keeps its pipe open. Then the limits would wait for that one to end.
+    #[test]
+    fn one_process_is_started_at_a_time() {
+        let pipe = PIPE.lock().unwrap();
+        let (send, done) = std::sync::mpsc::channel();
+        std::thread::spawn(move || send.send(memory(std::process::id())));
+        assert!(done.recv_timeout(Duration::from_secs(1)).is_err());
+        drop(pipe);
+        assert!(done.recv().unwrap() > 0);
+    }
+}
