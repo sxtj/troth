@@ -100,6 +100,16 @@
   pages={151--166}
 }
 
+@inbook{bobot2014sessions,
+  title={Preserving User Proofs across Specification Changes},
+  doi={10.1007/978-3-642-54108-7_10},
+  booktitle={Verified Software: Theories, Tools, Experiments},
+  publisher={Springer Berlin Heidelberg},
+  author={Bobot, François and Filliâtre, Jean-Christophe and Marché, Claude and Melquiond, Guillaume and Paskevich, Andrei},
+  year={2014},
+  pages={191--201}
+}
+
 @inproceedings{bond2017vale,
   title={Vale: Verifying High-Performance Cryptographic Assembly Code},
   author={Bond, Barry and Hawblitzel, Chris and Kapritsos, Manos and Leino, K. Rustan M. and Lorch, Jacob R. and Parno, Bryan and Rane, Ashay and Setty, Srinath and Thompson, Laure},
@@ -129,6 +139,16 @@
   author={Burckhardt, Sebastian and Kothari, Pravesh and Musuvathi, Madanlal and Nagarakatte, Santosh},
   year={2010},
   pages={167--178}
+}
+
+@inproceedings{carbonneaux2014stack,
+  title={End-to-end verification of stack-space bounds for C programs},
+  doi={10.1145/2594291.2594301},
+  booktitle={Proceedings of the 35th ACM SIGPLAN Conference on Programming Language Design and Implementation},
+  publisher={ACM},
+  author={Carbonneaux, Quentin and Hoffmann, Jan and Ramananandro, Tahina and Shao, Zhong},
+  year={2014},
+  pages={270--281}
 }
 
 @inproceedings{carbonneaux2015cost,
@@ -473,6 +493,18 @@
   year={2024},
   pages={875--891},
   url={https://www.usenix.org/conference/osdi24/presentation/goldweber}
+}
+
+@article{gomezlondono2020space,
+  title={Do you have space for dessert? a verified space cost semantics for CakeML programs},
+  doi={10.1145/3428272},
+  journal={Proceedings of the ACM on Programming Languages},
+  publisher={Association for Computing Machinery (ACM)},
+  author={Gómez-Londoño, Alejandro and Åman Pohjola, Johannes and Syeda, Hira Taqdees and Myreen, Magnus O. and Tan, Yong Kiam},
+  volume={4},
+  number={OOPSLA},
+  year={2020},
+  pages={1--29}
 }
 
 @inbook{gregoire2008vcg,
@@ -1076,6 +1108,22 @@
   url={https://sammausberg.github.io/cairn/verification/}
 }
 
+@misc{repo_compcert,
+  title={CompCert, licence},
+  author={{INRIA and AbsInt}},
+  year={2026},
+  note={LICENSE on the default branch, read 2026-12-28},
+  url={https://github.com/AbsInt/CompCert/blob/master/LICENSE}
+}
+
+@misc{repo_cranelift,
+  title={Cranelift},
+  author={{Bytecode Alliance}},
+  year={2026},
+  note={README and docs/ir.md on the default branch, read 2026-12-28},
+  url={https://github.com/bytecodealliance/wasmtime/tree/main/cranelift}
+}
+
 @misc{repo_lambek,
   title={Lambek},
   author={{lambek-lang}},
@@ -1090,6 +1138,14 @@
   year={2026},
   note={Head on 2026-12-28: 85eb9df5a37a. Search excerpt of README only},
   url={https://github.com/leanprover/lp}
+}
+
+@misc{repo_lnsym,
+  title={LNSym, a symbolic simulator for Armv8 programs in Lean},
+  author={{leanprover}},
+  year={2026},
+  note={README on the default branch, read 2026-12-28},
+  url={https://github.com/leanprover/LNSym}
 }
 
 @misc{repo_madsim,
@@ -1237,6 +1293,16 @@
   pages={187--203}
 }
 
+@inproceedings{vanhattum2024crocus,
+  title={Lightweight, Modular Verification for WebAssembly-to-Native Instruction Selection},
+  doi={10.1145/3617232.3624862},
+  booktitle={Proceedings of the 29th ACM International Conference on Architectural Support for Programming Languages and Operating Systems, Volume 1},
+  publisher={ACM},
+  author={VanHattum, Alexa and Pardeshi, Monica and Fallin, Chris and Sampson, Adrian and Brown, Fraser},
+  year={2024},
+  pages={231--248}
+}
+
 @article{villani2025tree,
   title={Tree Borrows},
   volume={9},
@@ -1268,6 +1334,38 @@
   url={https://cleverlang.org/verification}
 }
 
+@misc{web_compcertman,
+  title={The CompCert C verified compiler: documentation and user's manual},
+  author={{CompCert}},
+  year={2026},
+  note={Section 1.3, read 2026-12-28},
+  url={https://compcert.org/man/manual.pdf}
+}
+
+@misc{web_dafnyeffects,
+  title={Dafny Reference Manual},
+  author={{Dafny}},
+  year={2026},
+  note={Paragraphs on print effects, extern, decreases * and Main, read 2026-12-28},
+  url={https://dafny.org/latest/DafnyRef/DafnyRef}
+}
+
+@misc{web_fstarbook,
+  title={Proof-Oriented Programming in F*, part 4},
+  author={{F*}},
+  year={2026},
+  note={Computational Effects and Divergence, read 2026-12-28},
+  url={https://fstar-lang.org/tutorial/book/part4/part4.html}
+}
+
+@misc{web_fstarhints,
+  title={Robust, replayable proofs using unsat cores},
+  author={{F*}},
+  year={2026},
+  note={Wiki page, read 2026-12-28},
+  url={https://github.com/FStarLang/FStar/wiki/Robust,-replayable-proofs-using-unsat-cores,-(aka,-hints,-or-how-to-replay-verification-in-milliseconds-instead-of-minutes)}
+}
+
 @misc{web_karamel,
   title={The {KaRaMeL} user manual and documentation},
   author={{FStarLang}},
@@ -1276,12 +1374,68 @@
   url={https://fstarlang.github.io/lowstar/html/}
 }
 
+@misc{web_kokabook,
+  title={The Koka Programming Language},
+  author={{Koka}},
+  year={2026},
+  note={Parts on effect types, read 2026-12-28},
+  url={https://koka-lang.github.io/koka/doc/book.html}
+}
+
+@misc{web_lakeref,
+  title={The Lean Language Reference, Lake},
+  author={{Lean}},
+  year={2026},
+  note={Parts on traces and caches, read 2026-12-28},
+  url={https://lean-lang.org/doc/reference/latest/Build-Tools-and-Distribution/Lake/}
+}
+
 @misc{web_leanvcgen,
   title={Verifying Imperative Programs Using vcgen},
   author={{Lean}},
   year={2026},
   note={Tutorial; search excerpt only},
   url={https://lean-lang.org/doc/tutorials/latest/vcgen/}
+}
+
+@misc{web_n1570,
+  title={N1570, Committee Draft of ISO/IEC 9899:201x (C11)},
+  author={{ISO/IEC JTC1/SC22/WG14}},
+  year={2026},
+  note={Draft of 2011-04-12, sections 3.4.3 and 6.8.5, read 2026-12-28},
+  url={https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf}
+}
+
+@misc{web_rustsafe,
+  title={The Rust Reference},
+  author={{Rust}},
+  year={2026},
+  note={Behavior considered undefined, behavior not considered unsafe, array index expressions, read 2026-12-28},
+  url={https://doc.rust-lang.org/reference/behavior-not-considered-unsafe.html}
+}
+
+@misc{web_verusexec,
+  title={Verus Tutorial and Reference},
+  author={{Verus}},
+  year={2026},
+  note={Termination of exec functions, assumptions and trusted components, read 2026-12-28},
+  url={https://verus-lang.github.io/verus/guide/exec_termination.html}
+}
+
+@misc{web_wasmlimits,
+  title={WebAssembly Specification, appendix on implementation limitations},
+  author={{WebAssembly}},
+  year={2026},
+  note={Read 2026-12-28},
+  url={https://webassembly.github.io/spec/core/appendix/implementation.html}
+}
+
+@misc{web_why3doc,
+  title={The Why3 platform, manual},
+  author={{Why3}},
+  year={2026},
+  note={Parts on sessions, obsolete goals and replay, read 2026-12-28},
+  url={https://www.why3.org/doc/manpages.html}
 }
 
 @misc{weiss2019oxide,
@@ -1325,6 +1479,20 @@
   pages={305--320}
 }
 
+@article{xia2019itrees,
+  title={Interaction trees: representing recursive and impure programs in Coq},
+  doi={10.1145/3371119},
+  journal={Proceedings of the ACM on Programming Languages},
+  publisher={Association for Computing Machinery (ACM)},
+  author={Xia, Li-yao and Zakowski, Yannick and He, Paul and Hur, Chung-Kil and Malecha, Gregory and Pierce, Benjamin C. and Zdancewic, Steve},
+  volume={4},
+  number={POPL},
+  year={2019},
+  pages={1--32},
+  eprint={1906.00046},
+  archivePrefix={arXiv}
+}
+
 @article{yang2011csmith,
   title={Finding and understanding bugs in C compilers},
   volume={46},
@@ -1362,6 +1530,14 @@
   eprint={2603.25810},
   archivePrefix={arXiv},
   url={https://proceedings.mlr.press/v306/yang26bt.html}
+}
+
+@misc{zhao2025pancake,
+  title={Verifying Device Drivers with Pancake},
+  author={Zhao, Junming and Tanaka, Miki and Åman Pohjola, Johannes and Legnani, Alessandro and Tsang Ung, Tiana and Truong, H. and Sau, Tsun Wang and Sewell, Thomas and Sison, Rob and Syeda, Hira and Myreen, Magnus and Norrish, Michael and Heiser, Gernot},
+  year={2025},
+  eprint={2501.08249},
+  archivePrefix={arXiv}
 }
 
 @inproceedings{zhou2021foundationdb,
