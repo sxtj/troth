@@ -195,11 +195,15 @@ fn certificates_belong_to_one_program() {
 }
 
 /// Exit code of `trothck check` on a function `f(a: [0..=9], n: 0..=9) -> [0..=9]`, without certificates. 2 means
-/// that it doesn't type check.
+/// that it doesn't type check. After it come functions with `&mut` parameters that it can call.
 fn check_fn(name: &str, req: &str, ens: &str, measure: &str, body: &str) -> i32 {
     let tree = format!(
-        "(program (fn f (params (arr 0 9) (int 0 9)) (locals (int 0 9) (pair (int 0 9) unit) (sum (int 0 9) (arr 0 9))) (ret (arr 0 9))
-            (req {req}) (ens {ens}) (dec 0 {measure}) {body}))"
+        "(program (fn f (params (arr 0 9) (int 0 9)) (muts) (locals (int 0 9) (pair (int 0 9) unit) (sum (int 0 9) (arr 0 9))) (ret (arr 0 9))
+            (req {req}) (ens {ens}) (dec 0 {measure}) {body})
+            {})",
+        ["(int 0 9) (int 0 9)", "(pair (int 0 9) unit) (int 0 9)", "(int 0 10)", "(int 0 8)"].map(|muts| format!(
+            "(fn g (params (int 0 9)) (muts {muts}) (locals) (ret unit) (req 1) (ens 1) unit)"
+        )).concat()
     );
     check(name, &tree, "(certs)")
 }
@@ -272,6 +276,9 @@ fn ill_typed_code_is_rejected() {
         "(assign (var 4) (inl (arr 0 9) 1))",
         "(assign (var 4) (inr (int 0 9) (var 0)))",
         "(case unit (var 4) (var 2) (var 0) unit (assign (var 2) 1))",
+        "(call 0 (pair (var 0) (pair 1 unit)) unit)",
+        "(call 1 (pair (var 1) unit) (pair (var 1) (pair (fst (var 3)) unit)))",
+        "(call 2 (pair 5 unit) (pair (var 3) (pair (var 2) unit)))",
     ]
     .iter()
     .enumerate()
@@ -316,11 +323,24 @@ fn ill_typed_code_is_rejected() {
         "(ite unit 1 2 unit)",
         "(ret unit unit)",
         "(ret (arr 0 9) (var 1))",
-        "(call 1 unit)",
-        "(call 0 (pair (var 0) unit))",
-        "(call 0 (pair (var 1) (pair (var 0) unit)))",
+        "(call 5 unit unit)",
+        "(call 0 (pair (var 0) unit) unit)",
+        "(call 0 (pair (var 1) (pair (var 0) unit)) unit)",
+        "(call 0 (pair (var 0) (pair 1 unit)) (pair (var 2) unit))",
+        "(call 1 (pair 5 unit) unit)",
+        "(call 1 (pair 5 unit) (pair (var 1) unit))",
+        "(call 1 (pair 5 unit) (pair (var 1) (pair (var 2) (pair (fst (var 3)) unit))))",
+        "(call 1 (pair 5 unit) (pair (var 1) (pair (var 9) unit)))",
+        "(call 1 (pair 5 unit) (pair (var 1) (pair (var 0) unit)))",
+        // Places that overlap.
+        "(call 1 (pair 5 unit) (pair (var 1) (pair (var 1) unit)))",
+        "(call 1 (pair 5 unit) (pair (fst (var 3)) (pair (fst (var 3)) unit)))",
+        "(call 2 (pair 5 unit) (pair (var 3) (pair (fst (var 3)) unit)))",
+        // The parameter is wider and narrower than the variable.
+        "(call 3 (pair 5 unit) (pair (var 1) unit))",
+        "(call 4 (pair 5 unit) (pair (var 1) unit))",
         "(loop (var 0) 1 unit)",
-        "(loop (call 0 (pair (var 0) (pair 1 unit))) 1 unit)",
+        "(loop (call 0 (pair (var 0) (pair 1 unit)) unit) 1 unit)",
         "(assert (var 0))",
         "(assert unit)",
         "(and 1 (var 0))",

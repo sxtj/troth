@@ -346,6 +346,7 @@ impl Maker<'_> {
         Ok(Fn {
             name: f.name.clone(),
             params: std::mem::take(&mut self.vars),
+            vals: f.params,
             locals,
             ret: ty(self.p, &f.ret),
             req: self.clauses(&f.requires)?,
@@ -524,7 +525,7 @@ impl Maker<'_> {
                 let (lo, hi) = range(&e.ty);
                 prim(Prim::Fill(lo, hi), pair(self.value(x)?, self.value(n)?))
             }
-            Kind::Call(f, args) => Exp::Call(*f, self.values(args)?.into()),
+            Kind::Call(f, args) => Exp::Call(*f, self.values(args)?.into(), Place::Unit),
             Kind::If(c, a, b) => {
                 let test = self.value(c)?;
                 let test = self.at(c.span, test);

@@ -269,6 +269,8 @@ structure Ctx where
   /-- The core variable where the source variables start. They stand one after the other. -/
   base : Nat
   ret : Ty
+  /-- The variables of the `&mut` parameters, as one place. -/
+  outs : Place
   scope : Scope
 
 def widths (Γ : List Ty) : Nat := (Γ.map Ty.width).sum
@@ -290,7 +292,7 @@ def Exp.ty (C : Ctx) : Exp → Option Ty
   | .and a b | .or a b => match a.ty C, b.ty C with | some (.int _ _), some (.int _ _) => some (.int 0 1) | _, _ => none
   | .ite t _ _ _ | .ret t _ | .case t _ _ _ _ _ => some t
   | .seq _ b => b.ty C
-  | .call f _ => (·.ret) <$> C.P[f]?
+  | .call f _ _ => (·.ret) <$> C.P[f]?
   | .at _ a => a.ty C
 
 /-- An expression in core: one for each part of the value, or a condition. -/
@@ -563,7 +565,8 @@ def Exp.lower (C : Ctx) (e : Exp) (l : Nat) (t : Ty) (xs : List Var) (m : Temps)
       | _ => none
     | .ret _ a => do
       let (s, es, ta, m) ← operand C a (a.lower C l) m
-      if ta.like C.ret then some (s.then (.ret l es), m) else none
+      let (ys, _) ← C.outs.slots C
+      if ta.like C.ret then some (s.then (.ret l (es ++ ys.map .var)), m) else none
     | .assert c =>
       match t with
       | .unit => do
@@ -574,38 +577,58 @@ def Exp.lower (C : Ctx) (e : Exp) (l : Nat) (t : Ty) (xs : List Var) (m : Temps)
       match t with
       | .unit => return (.prove l (← p.form C.scope), m)
       | _ => none
-    | .call f a => do
+    | .call f a p => do
       let fd ← C.P[f]?
       let (s, es, ta, m) ← operand C a (a.lower C l) m
-      if ta.like (tupleTy fd.params) && fd.ret.like t then some (s.then (.call l xs f es), m) else none
+      let (ys, tp) ← p.slots C
+      -- The type checker of core refuses the call if two of `ys` are the same.
+      if ta.like (tupleTy (fd.params.take fd.vals)) && tp == tupleTy fd.refs && fd.ret.like t then
+        some (s.then (.call l (xs ++ ys) f (es ++ ys.map .var)), m)
+      else none
     | .unit | .lit _ | .var _ => none
 
 /-! ## Functions
 
 The parameters come first, then the results, the source variables and at last what `Exp.lower` adds. The
-parameters keep their values. The body works on copies.
+parameters keep their values. The body works on copies. The final values of the `&mut` parameters are results too, after
+the parts of the value that the function returns.
 -/
+
+/-- The variables from `x` on as one place, for so many of them. -/
+def Place.vars (x : Nat) : Nat → Place
+  | 0 => .unit
+  | n + 1 => .pair (.var x) (vars (x + 1) n)
 
 /-- `requires` and the measure see the parameters. -/
 def Fn.scope (f : Fn) : Scope := { vars := valsFrom 0 f.params, old := valsFrom 0 f.params }
 
+/-- `ensures` sees the results too, which start at core variable `n`. -/
+def Fn.scopeAfter (f : Fn) (n : Nat) : Scope :=
+  { vars := (valsFrom 0 f.params).take f.vals ++ valsFrom (n + f.ret.width) f.refs, old := valsFrom 0 f.params,
+    result := some (.ofVars n f.ret) }
+
+/-- Types of the results. -/
+def Fn.rets (f : Fn) : List Troth.Ty := f.ret.leaves ++ f.refs.flatMap Ty.leaves
+
 def Fn.lower (P : Prog) (f : Fn) : Option Troth.Fn := do
   let n := widths f.params
-  let base := n + f.ret.width
+  let base := n + f.rets.length
   let Γ := f.params ++ f.locals
-  let C : Ctx := { P, Γ, base, ret := f.ret, scope := { vars := valsFrom base Γ, old := valsFrom 0 f.params } }
+  let C : Ctx := { P, Γ, base, ret := f.ret, outs := .vars f.vals f.refs.length,
+                   scope := { vars := valsFrom base Γ, old := valsFrom 0 f.params } }
   let (s, es, t, m) ← operand C f.body (f.body.lower C 0) { next := base + widths Γ, decls := [] }
-  if t.like f.ret then
+  let (ys, to) ← C.outs.slots C
+  if t.like f.ret && to == tupleTy f.refs then
     let copy ← assigns 0 (List.range' base n) ((List.range' 0 n).map .var)
     some {
       name := f.name
       params := (List.range' 0 n).zip (f.params.flatMap Ty.leaves)
       locals := (List.range' base (widths Γ)).zip (Γ.flatMap Ty.leaves) ++ m.decls.reverse
-      rets := (List.range' n f.ret.width).zip f.ret.leaves
+      rets := (List.range' n f.rets.length).zip f.rets
       req := ← f.req.form f.scope
-      ens := ← f.ens.form { f.scope with result := some (.ofVars n f.ret) }
+      ens := ← f.ens.form (f.scopeAfter n)
       dec := ← optional (fun (r, d) => (d.term f.scope).map (r, ·)) f.dec
-      body := copy.then (s.then (.ret (f.body.label 0) es)) }
+      body := copy.then (s.then (.ret (f.body.label 0) (es ++ ys.map .var))) }
   else none
 
 def Prog.lower (P : Prog) : Option Troth.Prog := P.mapM (Fn.lower P)

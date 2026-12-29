@@ -17,7 +17,7 @@ example : ∀ {S : Src.Prog} {n m : Nat}, n ≤ m → ∀ (i : Nat) (args : List
 example : ∀ {S : Src.Prog} {cs : List Cert}, S.check cs = true → ∀ {i : Nat} {f : Src.Fn}, S[i]? = some f →
     ∀ {args : List Src.Val}, Src.argsFit args f.params = true → f.pre args → ∀ n : Nat,
     match Src.runFn S n i args with
-    | .done v => v.hasTy f.ret = true ∧ f.post args v
+    | .done v outs => v.hasTy f.ret = true ∧ Src.argsFit outs f.refs = true ∧ f.post args v outs
     | .fault _ => False
     | .broken => False
     | .timeout => True :=
@@ -30,14 +30,16 @@ example : ∀ {S : Src.Prog} {cs : List Cert}, S.check cs = true → ∀ {i : Na
 
 example : ∀ {S : Src.Prog} {cs : List Cert}, S.check cs = true → ∀ {i : Nat} {f : Src.Fn}, S[i]? = some f →
     f.dec.isSome = true → ∀ {args : List Src.Val}, Src.argsFit args f.params = true → f.pre args →
-    ∃ n v, Src.runFn S n i args = .done v ∧ v.hasTy f.ret = true ∧ f.post args v :=
+    ∃ n v outs, Src.runFn S n i args = .done v outs ∧ v.hasTy f.ret = true ∧ Src.argsFit outs f.refs = true ∧
+      f.post args v outs :=
   @Troth.Src.source_total
 
 example : ∀ {S : Src.Prog} {P : Prog}, S.lower = some P → P.ok = true → ∀ {i : Nat} {f : Src.Fn}, S[i]? = some f →
     ∀ {args : List Src.Val}, Src.argsFit args f.params = true → ∀ n : Nat,
     ∃ g, P[i]? = some g ∧
       match Src.runFn S (n + 1) i args with
-      | .done v => ∃ m, runN P m (g.start ((Src.tuple args).leaves (Src.tupleTy f.params))) = .done (v.leaves f.ret)
+      | .done v outs => ∃ m, runN P m (g.start ((Src.tuple args).leaves (Src.tupleTy f.params))) =
+          .done (v.leaves f.ret ++ (Src.tuple outs).leaves (Src.tupleTy f.refs))
       | .fault e => ∃ m, runN P m (g.start ((Src.tuple args).leaves (Src.tupleTy f.params))) = .fault e
       | .broken => False
       | .timeout => ∃ m s k σ, n ≤ m ∧ runN P m (g.start ((Src.tuple args).leaves (Src.tupleTy f.params))) = .run s k σ :=
@@ -98,26 +100,26 @@ open Troth.Src
 
 private def byte : Src.Ty := .int 0 255
 private def fn (locals : List Src.Ty) (req : Spec) (body : Exp) : Src.Fn :=
-  { name := "f", params := [byte], locals, ret := byte, req, ens := .lit 1, dec := none, body }
+  { name := "f", params := [byte], vals := 1, locals, ret := byte, req, ens := .lit 1, dec := none, body }
 private def add (x : Nat) : Exp := .assign (.var x) (.prim (.bin .add 0 255) (.pair (.var x) (.lit 1)))
 private def audit (S : Src.Prog) : End := runWith true S 9 0 [.int 7]
 
 /-- `prove x == 8`, where `x` is 7. -/
 example : let S := [fn [] (.lit 1) (.seq (.prove (.cmp .eq (.var 0) (.lit 8))) (.var 0))]
-    audit S = .broken ∧ runFn S 9 0 [.int 7] = .done (.int 7) := by decide +kernel
+    audit S = .broken ∧ runFn S 9 0 [.int 7] = .done (.int 7) [] := by decide +kernel
 
 /-- `prove x == old(x)` after `x = x + 1`. With `old(x) + 1`, it is true. -/
 example : let S (p : Spec) := [fn [] (.lit 1) (.seq (add 0) (.seq (.prove (.cmp .eq (.var 0) p)) (.var 0)))]
-    audit (S (.old 0)) = .broken ∧ audit (S (.bin .add (.old 0) (.lit 1))) = .done (.int 8) := by decide +kernel
+    audit (S (.old 0)) = .broken ∧ audit (S (.bin .add (.old 0) (.lit 1))) = .done (.int 8) [] := by decide +kernel
 
 /-- `while y < 3 invariant y <= k { y = y + 1; }`. For `k = 2` it is false when the condition is evaluated for the last
 time, and for `k = 0` in the second round. -/
 example : let S (k : Int) := [fn [byte] (.lit 1) (.seq
       (.loop (.prim (.cmp .lt) (.pair (.var 1) (.lit 3))) (.cmp .le (.var 1) (.lit k)) none (add 1)) (.var 1))]
-    audit (S 0) = .broken ∧ audit (S 2) = .broken ∧ audit (S 3) = .done (.int 3) := by decide +kernel
+    audit (S 0) = .broken ∧ audit (S 2) = .broken ∧ audit (S 3) = .done (.int 3) [] := by decide +kernel
 
 /-- A call of a function that requires `x == 8`, with 7. -/
-example : let S := [fn [] (.lit 1) (.call 1 (.pair (.var 0) .unit)), fn [] (.cmp .eq (.var 0) (.lit 8)) (.var 0)]
-    audit S = .broken ∧ runFn S 9 0 [.int 7] = .done (.int 7) := by decide +kernel
+example : let S := [fn [] (.lit 1) (.call 1 (.pair (.var 0) .unit) .unit), fn [] (.cmp .eq (.var 0) (.lit 8)) (.var 0)]
+    audit S = .broken ∧ runFn S 9 0 [.int 7] = .done (.int 7) [] := by decide +kernel
 
 end Examples

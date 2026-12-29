@@ -51,16 +51,17 @@ theorem Breaks.step {P : Troth.Prog} {c c' : Config} (h : Troth.step P c = c') :
   Breaks.reach (.step h .refl)
 
 /-- Started with `σ`, the statement `s` has the outcome `o`. If that is a value, then `Q` holds of it, the source
-variables and the store. `T` is the type of what the function returns. Only an audited run is `broken`. -/
-def Sim (audit : Bool) (P : Troth.Prog) (T : Ty) (n : Nat) (o : Out) (Q : Val → Env → Store → Prop) (s : Stmt) (σ : Store) : Prop :=
+variables and the store. `T` says what the function returns in core, given its value and the source variables. Only an
+audited run is `broken`. -/
+def Sim (audit : Bool) (P : Troth.Prog) (T : Val → Env → List Troth.Val → Prop) (n : Nat) (o : Out) (Q : Val → Env → Store → Prop) (s : Stmt) (σ : Store) : Prop :=
   ∀ k, match o with
   | .ok v env => ∃ σ', Q v env σ' ∧ Reaches P (.run s k σ) (.run .skip k σ')
-  | .ret v => v.like T = true ∧ Reaches P (.run s k σ) (unwind (v.leaves T) k)
+  | .ret v env => ∃ rs, T v env rs ∧ Reaches P (.run s k σ) (unwind rs k)
   | .fault f => Reaches P (.run s k σ) (.fault f)
   | .broken => audit = true ∧ Breaks P (.run s k σ)
   | .timeout => Runs P n (.run s k σ)
 
-variable {P : Troth.Prog} {T : Ty} {n : Nat} {audit : Bool} {E : Store} {holds : Spec → Env → Bool}
+variable {P : Troth.Prog} {T : Val → Env → List Troth.Val → Prop} {n : Nat} {audit : Bool} {E : Store} {holds : Spec → Env → Bool}
 
 theorem Sim.imp {o : Out} {Q R : Val → Env → Store → Prop} {s : Stmt} {σ : Store}
     (hQ : ∀ v env σ', Q v env σ' → R v env σ') (h : Sim audit P T n o Q s σ) : Sim audit P T n o R s σ := by
@@ -77,7 +78,7 @@ theorem Sim.step {o : Out} {Q : Val → Env → Store → Prop} {s t : Stmt} {σ
   have h := h k
   cases o with
   | ok v env => obtain ⟨σ', h1, h2⟩ := h; exact ⟨σ', h1, .step (hs k) h2⟩
-  | ret v => exact ⟨h.1, .step (hs k) h.2⟩
+  | ret v env => obtain ⟨rs, h1, h2⟩ := h; exact ⟨rs, h1, .step (hs k) h2⟩
   | fault f => exact .step (hs k) h
   | broken => exact ⟨h.1, h.2.step (hs k)⟩
   | timeout => exact (Runs.step (hs k) h).mono (Nat.le_succ n)
@@ -106,8 +107,8 @@ theorem Sim.skip_inv {o : Out} {Q : Val → Env → Store → Prop} {σ : Store}
       subst h2
       exact .inl ⟨v, env, rfl, h1⟩
     · simp at h2
-  | ret v =>
-    obtain ⟨_, m, h2⟩ := h1
+  | ret v env =>
+    obtain ⟨_, _, m, h2⟩ := h1
     rcases skip_stop (P := P) σ m with h3 | ⟨h3, _⟩ <;> rw [h3] at h2 <;> simp [unwind] at h2
   | fault f =>
     obtain ⟨m, h2⟩ := h1
@@ -142,11 +143,11 @@ theorem Sim.seq {o : Out} {Q R : Val → Env → Store → Prop} {s t : Stmt} {�
     simp only [Out.andThen]
     cases hf : f v env with
     | ok w env' => rw [hf] at h3; obtain ⟨σ₂, h5, h6⟩ := h3; exact ⟨σ₂, h5, h4.trans h6⟩
-    | ret w => rw [hf] at h3; exact ⟨h3.1, h4.trans h3.2⟩
+    | ret w env' => rw [hf] at h3; obtain ⟨rs, h5, h6⟩ := h3; exact ⟨rs, h5, h4.trans h6⟩
     | fault e => rw [hf] at h3; exact h4.trans h3
     | broken => rw [hf] at h3; exact ⟨h3.1, h3.2.reach h4⟩
     | timeout => rw [hf] at h3; exact h3.reach h4
-  | ret v => exact ⟨h.1, .step h0 h.2⟩
+  | ret v env => obtain ⟨rs, h1, h2⟩ := h; exact ⟨rs, h1, .step h0 h2⟩
   | fault f => exact .step h0 h
   | broken => exact ⟨h.1, h.2.step h0⟩
   | timeout => exact (Runs.step h0 h).mono (Nat.le_succ n)
@@ -467,11 +468,31 @@ theorem Done.unit {C : Ctx} {xs : List Var} {m : Nat} {σ σ' : Store} {env : En
   rw [D.unit]
   exact ⟨rfl, rfl, R, K⟩
 
+/-- `rs` are the parts of `v` and of the final values of the `&mut` parameters. -/
+def Ctx.Returns (C : Ctx) (v : Val) (env : Env) (rs : List Troth.Val) : Prop :=
+  ∃ ys t, C.outs.slots C = some (ys, t) ∧ v.like C.ret = true ∧ (C.outs.read env).like t = true ∧
+    rs = v.leaves C.ret ++ (C.outs.read env).leaves t
+
+/-- The state is `σ`, and the variables hold what the function returns. -/
+theorem Ctx.returns {C : Ctx} {v : Val} {env : Env} {σ : Store} {es : List AExp} {ys : List Var} {t u : Ty}
+    (hp : C.outs.slots C = some (ys, t)) (hv : v.like u = true) (hl : u.like C.ret = true)
+    (he : evalArgs σ es = .ok (v.leaves u)) (R : C.Rel E env σ) :
+    ∃ rs, C.Returns v env rs ∧ evalArgs σ (es ++ ys.map .var) = .ok rs := by
+  obtain ⟨h1, h2, _⟩ := Place.slots_read R hp
+  refine ⟨_, ⟨ys, t, hp, Val.like_like hv hl, h1, rfl⟩, ?_⟩
+  rw [evalArgs_append, he, evalArgs_vars, h2, Val.leaves_like hv hl]
+  rfl
+
+theorem evalArgs_error {σ : Store} {es fs : List AExp} {e : Fault} (h : evalArgs σ es = .error e) :
+    evalArgs σ (es ++ fs) = .error e := by
+  rw [evalArgs_append, h]
+  rfl
+
 /-- What `low` has to do for an expression that runs as `run`. -/
 def Low.Ok (audit : Bool) (C : Ctx) (E : Store) (P : Troth.Prog) (n : Nat) (run : Env → Out) (low : Low) : Prop :=
   ∀ {t : Ty} {xs : List Var} {m m' : Temps} {s : Stmt}, low t xs m = some (s, m') → C.limit ≤ m.next →
     Dest C t xs m.next → m.next ≤ m'.next ∧
-      ∀ {env : Env} {σ : Store}, C.Rel E env σ → Sim audit P C.ret n (run env) (Done C E t xs m.next σ) s σ
+      ∀ {env : Env} {σ : Store}, C.Rel E env σ → Sim audit P C.Returns n (run env) (Done C E t xs m.next σ) s σ
 
 theorem alloc_dest {C : Ctx} {m : Temps} {t : Ty} (h : C.limit ≤ m.next) :
     Dest C t (m.alloc t).1 (m.alloc t).2.next := by
@@ -482,7 +503,7 @@ theorem alloc_dest {C : Ctx} {m : Temps} {t : Ty} (h : C.limit ≤ m.next) :
 
 theorem atoms_run {C : Ctx} {run : Env → Out} {a : Exp} {low : Low} {m m' : Temps} {s : Stmt} {xs : List Var} {t : Ty}
     (ok : low.Ok audit C E P n run) (h : atoms C a low m = some (s, xs, t, m')) (hm : C.limit ≤ m.next) :
-    m.next ≤ m'.next ∧ ∀ {env : Env} {σ : Store}, C.Rel E env σ → Sim audit P C.ret n (run env)
+    m.next ≤ m'.next ∧ ∀ {env : Env} {σ : Store}, C.Rel E env σ → Sim audit P C.Returns n (run env)
       (fun v env σ' => v.like t = true ∧ reads σ' xs = v.leaves t ∧ C.Rel E env σ' ∧ Keeps C m.next [] σ σ') s σ := by
   simp only [atoms, bind, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at h
   obtain ⟨t', _, ⟨s', m₁⟩, h, rfl, rfl, rfl, rfl⟩ := h
@@ -499,9 +520,9 @@ theorem operand_run {C : Ctx} {call : Nat → List Val → End} {a : Exp} {low :
     m.next ≤ m'.next ∧ ∀ {env : Env} {σ : Store} {f : Val → Env → Out} {R : Val → Env → Store → Prop} {u : Stmt},
       C.Rel E env σ →
       (∀ v env' σ', v.like t = true → evalArgs σ' es = .ok (v.leaves t) → C.Rel E env' σ' → Keeps C m.next [] σ σ' →
-        Sim audit P C.ret n (f v env') R u σ') →
+        Sim audit P C.Returns n (f v env') R u σ') →
       (∀ σ' e, Kinds σ' es t.leaves → evalArgs σ' es = .error e → ∀ k, Reaches P (.run u k σ') (.fault e)) →
-      Sim audit P C.ret n ((a.run call holds n env).andThen f) R (s.then u) σ := by
+      Sim audit P C.Returns n ((a.run call holds n env).andThen f) R (s.then u) σ := by
   simp only [operand] at h
   split at h
   · next es' t' hc ht =>
@@ -527,9 +548,9 @@ theorem condition_run {C : Ctx} {call : Nat → List Val → End} {a : Exp} {low
     (hm : C.limit ≤ m.next) :
     m.next ≤ m'.next ∧ ∀ {env : Env} {σ : Store} {f : Bool → Env → Out} {R : Val → Env → Store → Prop} {u : Stmt},
       C.Rel E env σ →
-      (∀ x env' σ', b.eval σ' = .ok x → C.Rel E env' σ' → Keeps C m.next [] σ σ' → Sim audit P C.ret n (f x env') R u σ') →
+      (∀ x env' σ', b.eval σ' = .ok x → C.Rel E env' σ' → Keeps C m.next [] σ σ' → Sim audit P C.Returns n (f x env') R u σ') →
       (∀ σ' e, b.eval σ' = .error e → ∀ k, Reaches P (.run u k σ') (.fault e)) →
-      Sim audit P C.ret n ((a.run call holds n env).test f) R (s.then u) σ := by
+      Sim audit P C.Returns n ((a.run call holds n env).test f) R (s.then u) σ := by
   simp only [condition] at h
   split at h <;> try simp only [reduceCtorEq] at h
   next lo hi ht =>
@@ -565,12 +586,17 @@ theorem condition_run {C : Ctx} {call : Nat → List Val → End} {a : Exp} {low
     simp only [reads, List.map_cons, List.map_nil, Val.leaves, List.cons.injEq, and_true] at h4
     exact ok' _ env' σ' (by simp [BExp.eval, h4, Res.int, bind, Except.bind]) h5 h6
 
+/-- What `f` returns in core. -/
+def Fn.leaves (f : Fn) (v : Val) (outs : List Val) : List Troth.Val :=
+  v.leaves f.ret ++ (tuple outs).leaves (tupleTy f.refs)
+
 /-- Calls in core do what `call` says, or take at least `n` steps. -/
 def CallOk (audit : Bool) (S : Prog) (P : Troth.Prog) (call : Nat → List Val → End) (n : Nat) : Prop :=
   ∀ (f : Nat) (fd : Fn) (v : Val), S[f]? = some fd → v.like (tupleTy fd.params) = true →
     match call f v.comps with
-    | .done w => w.like fd.ret = true ∧ ∀ l xs es σ k, evalArgs σ es = .ok (v.leaves (tupleTy fd.params)) → xs.length = (w.leaves fd.ret).length →
-        Reaches P (.run (.call l xs f es) k σ) (.run .skip k (σ.setMany xs (w.leaves fd.ret)))
+    | .done w outs => (w.like fd.ret = true ∧ (tuple outs).like (tupleTy fd.refs) = true) ∧
+        ∀ l xs es σ k, evalArgs σ es = .ok (v.leaves (tupleTy fd.params)) → xs.length = (fd.leaves w outs).length →
+          Reaches P (.run (.call l xs f es) k σ) (.run .skip k (σ.setMany xs (fd.leaves w outs)))
     | .fault e => ∀ l xs es σ k, evalArgs σ es = .ok (v.leaves (tupleTy fd.params)) → Reaches P (.run (.call l xs f es) k σ) (.fault e)
     | .broken => audit = true ∧ ∀ l xs es σ k, evalArgs σ es = .ok (v.leaves (tupleTy fd.params)) → Breaks P (.run (.call l xs f es) k σ)
     | .timeout => ∀ l xs es σ k, evalArgs σ es = .ok (v.leaves (tupleTy fd.params)) → Runs P n (.run (.call l xs f es) k σ)
@@ -581,7 +607,7 @@ theorem loop_run {C : Ctx} {call : Nat → List Val → End} {c body : Exp} {b :
     (h : atoms C body low m₁ = some (s, ys, t, m')) (hm : C.limit ≤ m.next) {inv : Env → Bool}
     (hinv : ∀ {env σ}, C.Rel E env σ → inv env = false → audit = true ∧ ¬ I.holds σ) :
     m.next ≤ m'.next ∧ ∀ j, j ≤ n → ∀ {env : Env} {σ : Store}, C.Rel E env σ →
-      Sim audit P C.ret j (rounds inv (c.run call holds n) (body.run call holds n) j env)
+      Sim audit P C.Returns j (rounds inv (c.run call holds n) (body.run call holds n) j env)
         (fun v env' σ' => v = .unit ∧ C.Rel E env' σ' ∧ Keeps C m.next [] σ σ') (.while l b I d s) σ := by
   simp only [condition] at hc
   split at hc <;> try simp only [reduceCtorEq] at hc
@@ -625,11 +651,11 @@ theorem loop_run {C : Ctx} {call : Nat → List Val → End} {c body : Exp} {b :
             rw [hr] at h8
             obtain ⟨σ₂, ⟨h9, h10, h11⟩, h12⟩ := h8
             exact ⟨σ₂, ⟨h9, h10, by simpa using keep.trans h11 (Nat.le_refl _)⟩, .step h0 (h7.trans h12)⟩
-          | ret w => rw [hr] at h8; exact ⟨h8.1, .step h0 (h7.trans h8.2)⟩
+          | ret w env₂ => rw [hr] at h8; obtain ⟨rs, h9, h10⟩ := h8; exact ⟨rs, h9, .step h0 (h7.trans h10)⟩
           | fault e => rw [hr] at h8; exact .step h0 (h7.trans h8)
           | broken => rw [hr] at h8; exact ⟨h8.1, (h8.2.reach h7).step h0⟩
           | timeout => rw [hr] at h8; exact Runs.step h0 (h8.reach h7)
-        | ret v => rw [ho] at h5; exact ⟨h5.1, .step h0 h5.2⟩
+        | ret v env₁ => rw [ho] at h5; obtain ⟨rs, h6, h7⟩ := h5; exact ⟨rs, h6, .step h0 h7⟩
         | fault e => rw [ho] at h5; exact .step h0 h5
         | broken => rw [ho] at h5; exact ⟨h5.1, h5.2.step h0⟩
         | timeout => rw [ho] at h5; exact (Runs.step h0 h5).mono (by omega)
