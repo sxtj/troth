@@ -44,6 +44,10 @@ entry says otherwise. "Commit" is where the change or the measurement can be rep
 - **Hypothesis.** Yes, without a change to core, because the safety argument already carries every contract.
 - **Result.** Confirmed: `source_claims`, [decision 11](../docs/decisions/0011-audited-runs.md). The missing piece was
   that the entry values of parameters survive in core.
-- **Check against an empty theorem.** `Statements.lean` has four programs whose audited runs find a false contract, and
+- **Check against an empty theorem.** `Statements.lean` has five programs whose audited runs find a false contract, and
   `audit_test.sh` plants two lowerings that drop contracts. Both used to pass every proof.
+- **Attack by a reviewer** who proposed a statement of their own before seeing this one
+  ([report](reviews/FOUNDATIONS_AUDIT.md), section 5): of ten wrong lowerings, the first version refuted those that lose
+  `prove`, invariants, `old` or `requires`. It didn't imply `ensures` of inner calls; the second version judges it. Still
+  invisible: loop measures, and code that no run reaches.
 - **Repeat.** `formal/audit.sh`, `formal/audit_test.sh`. Branch `claims`.

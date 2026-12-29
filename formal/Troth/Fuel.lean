@@ -101,14 +101,22 @@ theorem exp_mono {call call' : Nat → List Val → End} (h : ∀ f a, EndLe x (
     · exact .inr rfl
   | «at» l a ia => intro e; exact ia e
 
-theorem call_mono {b b' : Bool} {o o' : Out} (h : b' = b ∨ x = .broken ∧ b = false) (ho : OutLe x o o') :
-    EndLe x (if b then o.toEnd else .broken) (if b' then o'.toEnd else .broken) := by
+theorem call_mono {b b' : Bool} {p p' : Val → Bool} {o o' : Out} (h : b' = b ∨ x = .broken ∧ b = false)
+    (hp : ∀ v, p' v = p v ∨ x = .broken ∧ p v = false) (ho : OutLe x o o') :
+    EndLe x (if b then o.toEnd.only p else .broken) (if b' then o'.toEnd.only p' else .broken) := by
   rcases h with rfl | ⟨rfl, rfl⟩
   · cases b'
     · exact .inr rfl
-    · rcases ho with rfl | rfl
+    · simp only [ite_true]
+      rcases ho with rfl | rfl
       · cases x <;> exact .inl rfl
-      · exact .inr rfl
+      · cases o'.toEnd with
+        | done v =>
+          simp only [End.only]
+          rcases hp v with h | ⟨rfl, h⟩ <;> rw [h]
+          · exact .inr rfl
+          · exact .inl rfl
+        | _ => exact .inr rfl
   · exact .inl rfl
 
 /-- More fuel never changes an outcome. -/
@@ -121,7 +129,7 @@ theorem runWith_mono {audit : Bool} {S : Prog} : ∀ {n m : Nat}, n ≤ m → �
     | none => exact .inr rfl
     | some fd =>
       have h := Nat.le_of_succ_le_succ h
-      exact call_mono (.inl rfl) (exp_mono (runWith_mono h) ⟨.inr ⟨rfl, h⟩, fun _ _ => .inl rfl⟩ fd.body (fd.entry a))
+      exact call_mono (.inl rfl) (fun _ => .inl rfl) (exp_mono (runWith_mono h) ⟨.inr ⟨rfl, h⟩, fun _ _ => .inl rfl⟩ fd.body (fd.entry a))
 
 theorem runFn_mono {S : Prog} {n m : Nat} (h : n ≤ m) (f : Nat) (a : List Val) :
     runFn S n f a = .timeout ∨ runFn S m f a = runFn S n f a :=
@@ -131,14 +139,10 @@ theorem runFn_mono {S : Prog} {n m : Nat} (h : n ≤ m) (f : Nat) (a : List Val)
 theorem audit_run {S : Prog} : ∀ (n f : Nat) (a : List Val), EndLe .broken (runWith true S n f a) (runFn S n f a)
   | 0, _, _ => .inr rfl
   | n + 1, f, a => by
-    have hj : ∀ p e, judge false a p e = judge true a p e ∨ Early.broken = .broken ∧ judge true a p e = false := by
-      intro p e
-      cases h : judge true a p e
-      · exact .inr ⟨rfl, rfl⟩
-      · exact .inl rfl
+    have pass : ∀ b, true = b ∨ Early.broken = .broken ∧ b = false := by simp
     simp only [runWith]
     cases S[f]? with
     | none => exact .inr rfl
-    | some fd => exact call_mono (hj _ _) (exp_mono (audit_run n) ⟨.inl rfl, hj⟩ fd.body (fd.entry a))
+    | some fd => exact call_mono (pass _) (fun _ => pass _) (exp_mono (audit_run n) ⟨.inl rfl, fun _ _ => pass _⟩ fd.body (fd.entry a))
 
 end Troth.Src

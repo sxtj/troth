@@ -66,6 +66,9 @@ Faults and the order of evaluation are those of [LANGUAGE_SPEC.md](../../LANGUAG
 
 ## Lowering
 
+Every type must contain the default value of its kind, 0 or the empty array, also the types of parameters, because the body
+works on copies of them. `(int 5 10)` is refused.
+
 `Prog.lower` in `formal/Troth/Lower.lean` gives a core program, or nothing if the tree is ill-typed or not supported.
 Every integer and array inside a value becomes a core variable. A sum becomes a tag, 0 for a left value and 1 for a right
 one, and then both sides, of which the one that isn't there holds zeros and empty arrays. A function's core variables are, in order: its

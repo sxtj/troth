@@ -163,7 +163,8 @@ search stopped, not that the claim is false. It is linear once products are mult
 
 A proof is only as good as its contract. Two things help to find weak ones.
 
-`troth prove` warns if nothing satisfies `requires`, because then everything is true:
+`troth prove` warns if it can show that nothing satisfies `requires`, because then everything is true, and if none of its
+samples does. It also warns if a function isn't proved to return and no sample run finished:
 
 ```
 f  proved       total    1/1 obligations  0/300 samples satisfy `requires`

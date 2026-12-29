@@ -1,5 +1,6 @@
-//! `prove`, invariants and contracts of proved functions, against the interpreter, on random programs. No theorem says
-//! what `prove` and an invariant mean in the source, and `differential.rs` compares only results and contracts.
+//! `prove`, invariants and contracts of proved functions, against the interpreter, on random programs. `source_claims`
+//! starts at the source tree, so it can't see a `prove` that the front end lost, and `differential.rs` compares only
+//! results and contracts.
 
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 use troth::checker::Checker;
@@ -20,7 +21,7 @@ fn claims_of_proved_functions_hold() {
                 return;
             }
             let (src, calls) = troth::r#gen::generate(seed);
-            let Ok(c) = troth::compile(&src) else { continue };
+            let c = troth::compile(&src).unwrap_or_else(|e| panic!("seed {seed}: {e:?}\n{src}"));
             let report =
                 prove(&c.tree, &checker, &limits).unwrap_or_else(|e| panic!("seed {seed}: {e}\n{src}"));
             for (name, args) in calls {

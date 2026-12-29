@@ -17,11 +17,12 @@ All are in `formal/Troth/`. The first five are about the **source tree** that `t
   the parameters' types and satisfy `requires`, then no run of `f` ends in a fault, whatever its fuel, and if it
   returns, the result has the right type and satisfies `ensures`. This is partial correctness.
 - **`Src.source_claims`** (`LowerSound.lean`). The contracts inside of functions are true. An *audited* run
-  (`runWith true` in `Source.lean`) also evaluates what a function requires when it is called, every `prove`, and the
-  invariant of a loop whenever the loop is about to evaluate its condition, and it ends as `broken` at the first one
-  that is false. Under the assumptions of `source_sound`, no audited run is `broken`, and it does what the program does.
-  Since `source_sound` is about every function of `S`, every call inside of a run also returns what its function ensures.
-  `Statements.lean` has small programs whose audited runs are `broken`, so the theorem isn't empty.
+  (`runWith true` in `Source.lean`) also evaluates every contract that it comes to, and ends as `broken` at the first one
+  that is false: the types of the arguments and `requires` when a function is called, the type of the result and `ensures`
+  when it returns, every `prove`, and the invariant of a loop whenever the loop is about to evaluate its condition. Under
+  the assumptions of `source_sound`, no audited run is `broken`, and it does what the program does. This includes
+  programs that never end, for as far as they run. `Statements.lean` has small programs whose audited runs are `broken`,
+  so the theorem isn't empty.
 - **`Src.source_total`** (`LowerSound.lean`). If also `f` has a measure (`dec`), then with enough fuel the run returns,
   with a result that has the right type and satisfies `ensures`.
 - **`Src.runFn_mono`** (`Fuel.lean`). A run that returned or faulted does the same with more fuel. So fuel only decides
@@ -50,7 +51,8 @@ the core program, computes the obligations and checks the certificates.
 
 - Nothing about the numbers that **`decreases`** names. That the function returns is proved. That this measure goes down
   each time is what the checker demands on the way, and it says so about core, not about the source.
-- A contract that no run comes to can say anything: a `prove` after a `return`, or in a branch that is never taken.
+- A contract that no run comes to can say anything: a `prove` in a branch that is never taken, or after a call or a loop
+  that never ends. So `verified` for a function that is reported as `partial` may mean only that it never returns.
 - Nothing about the **text** of a program directly. They are about the source tree that the compiler printed for it.
 - Nothing about running out of memory or stack, time, or information leaks.
 - Nothing about whether a contract says what its author meant.
@@ -67,7 +69,8 @@ the core program, computes the obligations and checks the certificates.
 3. `formal/Troth/Source.lean`: that it defines what a Troth program is meant to do.
 4. `crates/troth`: lexer, parser, type checker, the step to the source tree (`tree.rs`), and the way results are
    reported.
-5. `crates/core/src/source.rs`: printing source trees.
+5. `crates/core/src/source.rs` and `sexpr.rs`: printing source trees, and reading what `trothck` answers. A mistake in the
+   reading can't turn a refusal into a yes, because the exit code must agree.
 6. The operating system and the hardware.
 
 `crates/prover` isn't trusted.

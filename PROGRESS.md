@@ -119,6 +119,21 @@ the definitions and statements. It found these:
 The reviewer also proved that more fuel never changes an outcome, and that proof is now `Troth/Fuel.lean`. Its author
 wasn't the author of the rest. The fixes themselves have been tested, but nobody except their author has reviewed them.
 
+**The foundations** ([report](research/reviews/FOUNDATIONS_AUDIT.md), at `558b6c4`, and of `source_claims` at `285153f`).
+Definitions and statements, not proof scripts. No soundness bug. What was between the theorems and the word "verified",
+all fixed here unless it says otherwise:
+
+- No theorem covered `prove` and invariants, and a front end that replaced every `prove` by `prove true` passed the
+  differential test. There is a theorem now, and a test for the front end (`tests/claims.rs`).
+- The first version of that theorem didn't imply `ensures` of inner calls, although SOUNDNESS.md said so. It does now.
+- A callee that never returns makes everything after it provable. That is what partial correctness means, but the output
+  didn't say that no sample had finished.
+- Code after a `return` was dropped silently, with its `prove`s. It is an error now.
+- The warning for a `requires` that nothing satisfies misses cases. It also looks at the samples now.
+- Open: an obligation that follows from a `prove` that failed counts as accepted in the numbers and in `--json`, though
+  the program is still not verified. The axioms in the evidence manifest are a constant in `troth`, not the result of an audit
+  of the checker in use. A wrong value for a loop measure in the source isn't covered by a theorem, only termination is.
+
 **Enums and `match`**, with their semantics, lowering and proof, have been tested, but nobody except their author has
 reviewed them yet.
 

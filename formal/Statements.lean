@@ -116,8 +116,15 @@ example : let S (k : Int) := [fn [byte] (.lit 1) (.seq
       (.loop (.prim (.cmp .lt) (.pair (.var 1) (.lit 3))) (.cmp .le (.var 1) (.lit k)) none (add 1)) (.var 1))]
     audit (S 0) = .broken ∧ audit (S 2) = .broken ∧ audit (S 3) = .done (.int 3) := by decide +kernel
 
-/-- A call of a function that requires `x == 8`, with 7. -/
-example : let S := [fn [] (.lit 1) (.call 1 (.pair (.var 0) .unit)), fn [] (.cmp .eq (.var 0) (.lit 8)) (.var 0)]
-    audit S = .broken ∧ runFn S 9 0 [.int 7] = .done (.int 7) := by decide +kernel
+/-- `while true invariant y == 0 { y = 1; }`. The program never ends, and the audit ends in the second round. -/
+example : let S := [fn [byte] (.lit 1) (.seq (.loop (.lit 1) (.cmp .eq (.var 1) (.lit 0)) none (.assign (.var 1) (.lit 1)))
+      (.var 0))]
+    audit S = .broken ∧ runFn S 9 0 [.int 7] = .timeout := by decide +kernel
+
+/-- A call with `k` of a function that requires `x <= 9` and ensures `result <= 8`. The type of `x` excludes -300. -/
+example : let S (k : Int) := [fn [] (.lit 1) (.call 1 (.pair (.lit k) .unit)),
+      { fn [] (.cmp .le (.var 0) (.lit 9)) (.var 0) with ens := .cmp .le .result (.lit 8) }]
+    audit (S 8) = .done (.int 8) ∧ audit (S 9) = .broken ∧ audit (S 10) = .broken ∧ audit (S (-300)) = .broken ∧
+      runFn (S 10) 9 0 [.int 7] = .done (.int 10) := by decide +kernel
 
 end Examples

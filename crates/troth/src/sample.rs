@@ -1,5 +1,5 @@
 //! Runs functions on sample inputs in the Lean semantics. It finds real counterexamples for functions that
-//! can't be proved, and checks that a contract isn't empty: some input must satisfy `requires`.
+//! can't be proved, and counts how many inputs satisfy `requires` and how many runs return.
 
 use crate::checker::{Checker, Outcome, Run};
 use troth_core::source::{self, Prog};

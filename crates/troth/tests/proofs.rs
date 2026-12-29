@@ -315,7 +315,6 @@ fn joined_branches() {
         ("fn f(x: i64) { if x > 0 { } else { return; } HERE }", "prove x > 0;", "prove x <= 0;"),
         ("fn f(x: i64) { if x > 0 { return; } else { HERE } }", "prove x <= 0;", "prove x < 0;"),
         ("fn f(x: i64) { if x > 0 { HERE } else { return; } }", "prove x > 0;", "prove x > 1;"),
-        ("fn f(x: i64) { if x > 0 { return; } else { HERE } prove false; }", "return;", ""),
         (
             "fn f(mut n: u64, b: bool) { while n > 0 decreases n { if b { HERE } else { n = n / 2; } } }",
             "n = n - 1;",

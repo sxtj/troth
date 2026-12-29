@@ -336,18 +336,19 @@ theorem wp_safe {P : Prog} (hP : P.ok = true) (hV : ∀ f ∈ P, f.verified P) {
   split <;> simp_all [Config.safe]
 
 /-- The next step of `c` relies on a contract that is false: a `prove`, the invariant of a loop, which counts every time
-that the loop is about to evaluate its condition, or what a function that is about to be called requires. -/
+that the loop is about to evaluate its condition, or the types or the contract of the arguments of a call. -/
 def Config.broken (P : Prog) : Config → Prop
   | .run (.prove _ p) _ σ => ¬ p.holds σ
   | .run (.while _ _ inv _ _) _ σ => ¬ inv.holds σ
   | .run (.call _ _ f args) _ σ =>
-    ∃ vs fd, evalArgs σ args = .ok vs ∧ P[f]? = some fd ∧ ¬ fd.req.holds (fd.entry vs)
+    ∃ vs fd, evalArgs σ args = .ok vs ∧ P[f]? = some fd ∧
+      ¬ (valsFit vs (tys fd.params) = true ∧ fd.req.holds (fd.entry vs))
   | _ => False
 
 theorem Config.safe.not_broken {P : Prog} {R₀ : List Val → Prop} {c : Config} (h : c.safe P R₀) : ¬ c.broken P := by
   match c, h with
   | .done _, _ | .fault _, _ => exact id
-  | .run s k σ, ⟨Γ, C, T, R, Q, _, _, hw, _⟩ =>
+  | .run s k σ, ⟨Γ, C, T, R, Q, hs, hσ, hw, _⟩ =>
     cases s with
     | prove l p => exact fun hb => hb hw.1
     | «while» l b inv dec s => exact fun hb => hb hw.1
@@ -356,7 +357,10 @@ theorem Config.safe.not_broken {P : Prog} {R₀ : List Val → Prop} {c : Config
       obtain ⟨vs', fd', h4, h5, h6, _⟩ := hw
       rw [h1] at h4; cases h4
       rw [h2] at h5; cases h5
-      exact h3 h6
+      simp only [Stmt.ok, h2, Bool.and_eq_true] at hs
+      rcases evalArgs_typed hσ args _ hs.1 with ⟨ws, hws, tws⟩ | ⟨e, he, _⟩
+      · rw [h1] at hws; cases hws; exact h3 ⟨tws, h6⟩
+      · rw [h1] at he; cases he
     | _ => exact id
 
 /-- If every function is verified, no run from a state that satisfies `req` comes to a contract that is false. -/

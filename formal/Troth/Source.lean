@@ -415,27 +415,6 @@ def Exp.run (call : Nat → List Val → End) (holds : Spec → Env → Bool) (n
 /-- The variables on entry. -/
 def Fn.entry (f : Fn) (args : List Val) : Env := args ++ f.locals.map Ty.default
 
-/-- Whether a run of a function that was called with `args` can go on where it comes to the contract `p`. Only an audited
-run evaluates it. -/
-def judge (audit : Bool) (args : List Val) (p : Spec) (env : Env) : Bool :=
-  !audit || (p.eval { vars := env, old := args }).truth
-
-/-- Runs function `f` with fuel `n`. An audited run also evaluates the contracts inside of functions: what a function
-requires when it is called, every `prove`, and the invariant of a loop whenever the loop is about to evaluate its
-condition. It ends at the first one that is false. -/
-def runWith (audit : Bool) (S : Prog) : Nat → Nat → List Val → End
-  | 0, _, _ => .timeout
-  | n + 1, f, args =>
-    match S[f]? with
-    | none => .fault .stuck
-    | some fd =>
-      if judge audit args fd.req args then
-        (fd.body.run (runWith audit S n) (judge audit args) n (fd.entry args)).toEnd
-      else .broken
-
-/-- What a program does. Its contracts have no influence on that. -/
-abbrev runFn (S : Prog) : Nat → Nat → List Val → End := runWith false S
-
 /-! ## Contracts -/
 
 def argsFit : List Val → List Ty → Bool
@@ -449,5 +428,40 @@ def Fn.pre (f : Fn) (args : List Val) : Prop := f.req.holds { vars := args, old 
 /-- The result satisfies `ensures`. -/
 def Fn.post (f : Fn) (args : List Val) (v : Val) : Prop :=
   f.ens.holds { vars := args, old := args, result := v }
+
+/-! ## Whole programs
+
+An audited run evaluates every contract that it comes to, apart from measures, and ends at the first one that is false.
+-/
+
+/-- Whether a call with `args` can go on. An audited run asks for the right types and for what `f` requires. -/
+def Fn.admits (audit : Bool) (f : Fn) (args : List Val) : Bool :=
+  !audit || argsFit args f.params && (f.req.eval { vars := args, old := args }).truth
+
+/-- The same for a `prove` or an invariant `p` inside of a function that was called with `args`. -/
+def judge (audit : Bool) (args : List Val) (p : Spec) (env : Env) : Bool :=
+  !audit || (p.eval { vars := env, old := args }).truth
+
+/-- The same for the result. -/
+def Fn.approves (audit : Bool) (f : Fn) (args : List Val) (v : Val) : Bool :=
+  !audit || v.hasTy f.ret && (f.ens.eval { vars := args, old := args, result := v }).truth
+
+def End.only (p : Val → Bool) : End → End
+  | .done v => if p v then .done v else .broken
+  | o => o
+
+/-- Runs function `f` with fuel `n`. -/
+def runWith (audit : Bool) (S : Prog) : Nat → Nat → List Val → End
+  | 0, _, _ => .timeout
+  | n + 1, f, args =>
+    match S[f]? with
+    | none => .fault .stuck
+    | some fd =>
+      if fd.admits audit args then
+        (fd.body.run (runWith audit S n) (judge audit args) n (fd.entry args)).toEnd.only (fd.approves audit args)
+      else .broken
+
+/-- What a program does. Its contracts have no influence on that. -/
+abbrev runFn (S : Prog) : Nat → Nat → List Val → End := runWith false S
 
 end Troth.Src
