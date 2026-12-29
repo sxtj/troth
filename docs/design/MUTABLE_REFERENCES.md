@@ -31,7 +31,7 @@ deposit(&mut book.from.balance, 50);
    results, and the overlap check exists and is part of the proved checker. Core, obligations, certificates and search don't change.
 2. **It is small.** I changed copies of `Source.lean` and `Lower.lean` this way: 38 lines added and 21 removed. They
    compile. On one program with an early return and two fields as places, two inputs gave the same result in source
-   and core, and an overlapping call was refused. The proofs weren't adapted.
+   and core, and an overlapping call was refused. The proofs weren't adapted, and the copies aren't in this branch.
 3. **It is provable.** In a small model ([MutRef.lean](../../research/models/MutRef.lean)), by reference and by value are
    proved equal, with recursion, reborrowing, faults and array elements. Without the check, they differ.
 4. **Today's prover handles the results.** Four examples below, written out by hand as value in, value out, verify now.
@@ -221,7 +221,7 @@ The rule that this gives, with `v` for the by-value arguments and `u` for the pl
 
 This is `SymExec`'s rule for `call` as it stands. A call adds no obligation because of `&mut`.
 
-Measured with the values written out by hand, using `troth prove` built from commit `558b6c4`:
+Measured with the values written out by hand, using `troth prove` built from commit `558b6c4` (the files aren't in this branch):
 
 | Example | Obligations | Result |
 |---|---|---|
@@ -326,11 +326,19 @@ theorem same_outcome (c : Bool) (P : List Fn) (n : Nat) (s : Stmt) (vs : List Va
     runR c P n s (fresh 0 vs.length) (.node vs) = runV true P n s (.node vs)
 
 theorem static_same (P : List Fn) (hP : ∀ fd ∈ P, fd.body.static = true) (n : Nat) (s : Stmt) (vs : List Val)
-    (hs : s.static = true) : runR false P n s (fresh 0 vs.length) (.node vs) = runV true P n s (.node vs)
+    (hs : s.static = true) : runR false P n s (fresh 0 vs.length) (.node vs) = runV false P n s (.node vs)
 ```
 
-The first is stage 2: if it is proved that no call stops with `alias`, native code doesn't need the check. The second is stage 1:
-places that differ in a field or a literal index need no check at all.
+The proposed `Source.lean` has no check inside a call. That is `runV false`, plain copy in and copy out. This connects the two:
+
+```lean
+theorem unchecked (P : List Fn) : ∀ (n : Nat) (s : Stmt) (E : Val),
+    NoAlias (runV true P n s E) → runV false P n s E = runV true P n s E
+```
+
+`NoAlias r` says that `r` isn't the error `alias`. So `same_outcome` and `unchecked` are stage 2: if it is proved that no call stops with
+`alias`, by reference equals plain by value, and neither needs the check. `static_same` is stage 1: places that differ in a
+field or a literal index never need it.
 
 ```lean
 /-- **Overlapping places.** `v = 0; bump(&mut v, &mut v)` leaves 1 in `v` by value and 2 by reference. -/
@@ -340,7 +348,7 @@ theorem overlap_differs :
 ```
 
 `overlap_faults` shows an `assert` that holds by value and fails by reference. So a proof about values says nothing about
-pointers if places overlap. All five theorems use only `propext`, `Classical.choice` and `Quot.sound`.
+pointers if places overlap. All six theorems use only `propext`, `Classical.choice` and `Quot.sound`.
 
 **Not in the model:** effects inside argument expressions, so it says nothing about the order rule in section 3; early `return`; enums; types and ranges;
 by-value arguments passed as pointers; a result written straight to its destination; and
@@ -364,7 +372,7 @@ Guesses. The measure is the commit that added enums and `match` (`4dadc57`): 643
 | `crates/troth/src/`: `gen`, `sample`, `mutate`, `report` | Random calls with places, printing final values, a mutant that swaps places | 150–250 |
 | `crates/prover` | None | 0 |
 | `tests/`, `SOURCE.md`, `LANGUAGE_SPEC.md`, `SOUNDNESS.md`, a decision record | About 25 rejected programs, some runs | 300 |
-| Later: `formal/Troth/Ref.lean` | Theorem 4. The model has about 1,200 lines, of which 200 are the static check | 1,000–2,000 |
+| Later: `formal/Troth/Ref.lean` | Theorem 4. The model has about 1,200 lines, of which 250 are about the check | 1,000–2,000 |
 
 **Order:** stage 1 up to the theorems 1–3; then stage 2; theorem 4 together with native code, not before.
 
@@ -433,7 +441,7 @@ fn half(x: &mut i64, d: i64) { x = 0; assert 10 / d > 0; }
 ```troth
 f(&mut v, &mut v);              // R1.  mut-overlap: by value and by reference would differ
 f(&mut s, &mut s.a);            // R2.  mut-overlap: `s` is a prefix of `s.a`
-f(&mut a, &mut a[0]);           // R3.  mut-overlap, for every index
+f(&mut a, &mut a[0]);           // R3.  mut-overlap, for every index (stage 2; before that, mut-place)
 swap(&mut a[1], &mut a[1]);     // R4.  mut-overlap: equal literals (stage 2)
 let y = 1; f(&mut y);           // R5.  mut-place: `y` isn't `mut`
 f(&mut (x + 1));                // R6.  mut-place: not a place. There would be nowhere to copy to
@@ -445,7 +453,7 @@ let mut b: u8 = 0; g(&mut b);   // R11. mut-type, if `g` takes `&mut u64`: it co
 fn inc(x: &mut i64) ensures { x > 0 } { .. }   // R12. bare-final: entry or return?
 match o { Order::Limit(p, s) => { reduce(&mut s); } .. }   // R13. mut-place: `s` is a copy that isn't `mut`
 while next(&mut x) { .. }       // R14. as today: no calls in a loop condition
-swap(&mut a[i], &mut a[j]);     // R15. runs, but `prove` fails without `i != j`
+swap(&mut a[i], &mut a[j]);     // R15. runs, but `prove` fails without `i != j` (stage 2; before that, mut-place)
 ```
 
 ## Open questions
@@ -482,9 +490,6 @@ swap(&mut a[i], &mut a[j]);     // R15. runs, but `prove` fails without `i != j`
 | `fromherz2021steel`, `protzenko2017lowstar` | Abstract; `swap` in Steel; contracts with `disjoint` and `modifies` in Low\* | Design D |
 | `jaloyan2018spark` | Abstract, start of §1 | Ownership in SPARK |
 | `jung2018rustbelt`, `jung2020stacked`, `villani2025tree`, `bernardy2018linearhaskell` | Abstract, start of §1 | Background only |
-| `ebner2025pulsecore` | Abstract of an earlier draft | Background only |
 | `filliatre2016pragmatic` (Why3 regions) | Abstract from HAL. The PDF couldn't be fetched | Background only |
-| `kassios2006dynamic` | Not opened. Bibliographic data, and a search summary of the abstract | Background only |
-| `almeida2020lastmile` | Searched for calls by reference; nothing relevant found | Background only |
 
 No tool or proof from these works was run.

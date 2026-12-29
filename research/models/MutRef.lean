@@ -2,7 +2,7 @@
 # `&mut` parameters: by reference and by value
 
 A small model for docs/design/MUTABLE_REFERENCES.md. It isn't part of `formal/`, and nobody but its author has
-reviewed it. Check it with `lean research/models/MutRef.lean` (Lean 4.37.1, no Mathlib).
+reviewed it. Check it in `formal/` with `lean ../research/models/MutRef.lean` (Lean 4.37.1, no Mathlib).
 
 One language, two semantics:
 
@@ -10,6 +10,7 @@ One language, two semantics:
 - `runR` has one memory and passes addresses. A write through a `&mut` parameter is a write to the caller's data.
 
 `agree` says that both give the same result, or the same fault, if the places of every call are apart.
+`unchecked` says that the check at run time, if it never fires, changes nothing.
 `overlap_differs` shows that they don't if two places overlap and nothing checks it.
 
 Left out: effects inside expressions, early return, types, integer ranges, and passing by-value arguments by address.
@@ -1116,10 +1117,59 @@ theorem static_noAlias (P : List Fn) (hP : ∀ fd ∈ P, fd.body.static = true) 
         | some fd =>
           exact (ih _ _ (hP fd (List.mem_of_getElem? hf))).bind fun _ _ => fd.ret.noAlias.bind fun _ _ => .write
 
-/-- So such a program runs by reference, without any check, exactly as it does by value. -/
+theorem NoAlias.congr {α β : Type} {x y : Except Stop α} {f g : α → Except Stop β} (h : NoAlias (x >>= f))
+    (hx : NoAlias x → y = x) (hf : ∀ v, NoAlias (f v) → g v = f v) : y >>= g = x >>= f := by
+  cases x with
+  | error e =>
+    rw [hx (by intro h'; apply h; simpa [Bind.bind, Except.bind] using h')]
+    rfl
+  | ok v =>
+    rw [hx (.ok v)]
+    exact hf v h
+
+/-- If no call stops with `alias`, the check made no difference. So this is plain copy-in copy-out. -/
+theorem unchecked (P : List Fn) : ∀ (n : Nat) (s : Stmt) (E : Val),
+    NoAlias (runV true P n s E) → runV false P n s E = runV true P n s E := by
+  intro n
+  induction n with
+  | zero => intro s E _; rfl
+  | succ n ih =>
+    intro s E h
+    cases s with
+    | assign p e => rfl
+    | seq s t => exact NoAlias.congr h (ih s E) fun _ => ih t _
+    | ite e s t =>
+      refine NoAlias.congr h (fun _ => rfl) fun _ h => NoAlias.congr h (fun _ => rfl) fun _ h => ?_
+      revert h
+      split
+      · exact ih s E
+      · exact ih t E
+    | loop e s =>
+      refine NoAlias.congr h (fun _ => rfl) fun _ h => NoAlias.congr h (fun _ => rfl) fun _ h => ?_
+      revert h
+      split
+      · exact fun h => NoAlias.congr h (ih s E) fun _ => ih (.loop e s) _
+      · exact fun _ => rfl
+    | assert e => rfl
+    | call dst f args muts =>
+      refine NoAlias.congr h (fun h => ?_) ?_
+      · refine NoAlias.congr h (fun _ => rfl) fun _ h => NoAlias.congr h (fun _ => rfl) fun _ h =>
+          NoAlias.congr h (fun _ => rfl) fun qs h => NoAlias.congr h (fun _ => rfl) fun _ h => ?_
+        cases ha : allApart qs with
+        | true => simp
+        | false => exact absurd (by simp [ha]) h
+      · rintro ⟨d, vs, qs, ws⟩ h
+        revert h
+        dsimp only
+        cases P[f]? with
+        | none => exact fun _ => rfl
+        | some fd => exact fun h => NoAlias.congr h (ih fd.body _) fun _ _ => rfl
+
+/-- So such a program runs by reference exactly as it does by value, without any check in either. -/
 theorem static_same (P : List Fn) (hP : ∀ fd ∈ P, fd.body.static = true) (n : Nat) (s : Stmt) (vs : List Val)
-    (hs : s.static = true) : runR false P n s (fresh 0 vs.length) (.node vs) = runV true P n s (.node vs) :=
-  same_outcome false P n s vs (static_noAlias P hP n s _ hs)
+    (hs : s.static = true) : runR false P n s (fresh 0 vs.length) (.node vs) = runV false P n s (.node vs) := by
+  have h := static_noAlias P hP n s (.node vs) hs
+  rw [unchecked P n s _ h, same_outcome false P n s vs h]
 
 /-! ## Examples -/
 
@@ -1166,6 +1216,7 @@ end MutRef
 
 #print axioms MutRef.agree
 #print axioms MutRef.same_outcome
+#print axioms MutRef.unchecked
 #print axioms MutRef.static_same
 #print axioms MutRef.overlap_differs
 #print axioms MutRef.overlap_faults
