@@ -1,0 +1,127 @@
+// run: three 1 2 3 => (T::Three(1, 2, 3), 123)
+// run: four 1 2 3 4 => (T::Four(1, 2, 3, 4), 1234)
+// run: five 1 2 3 4 5 => (T::Five(1, 2, 3, 4, 5), 12345)
+// run: mixed 1 true 2 false => (T::Mixed(1, true, 2, false), 1, true, 2, false)
+// run: some_of 1 2 3 4 => (23, 13, 24, 13, 14)
+// run: order 0 1 -1 0 => div-zero
+// run: order 1 1 -1 0 => bounds
+// run: order 1 0 -1 0 => overflow
+// run: order 1 0 1 0 => assert
+// run: order 1 0 2 3 => T::Four(1, 0, 2, 3)
+// run: hides 5 => (8, 5, 105)
+// run: only_reads 5 => (7, 8, 5)
+// run: each_arm 0 => (3, 50)
+// run: each_arm 1 => (2, 50)
+// run: each_arm 2 => (1, 50)
+// run: each_arm 3 => (50, 50)
+// run: inside 1 2 => (2, 1, 9)
+// run: in_a_loop 4 => (6, 40)
+// run: seven 0 => (Seven::A(0), 100, 1)
+// run: seven 1 => (Seven::B(1), 201, 0)
+// run: seven 2 => (Seven::C(2), 302, 1)
+// run: seven 3 => (Seven::D(3), 403, 0)
+// run: seven 4 => (Seven::E(4), 504, 1)
+// run: seven 5 => (Seven::F(5), 605, 0)
+// run: seven 6 => (Seven::G(6), 706, 1)
+
+// Variants with 3 and more fields of one type, which could be mixed up, and names that mean two things.
+
+enum T { None, Three(i64, i64, i64), Four(i64, i64, i64, i64), Five(i64, i64, i64, i64, i64), Mixed(i64, bool, i64, bool) }
+
+fn three(a: i64, b: i64, c: i64) -> (T, i64) {
+    let t = T::Three(a, b, c);
+    (t, match t { T::Three(x, y, z) => x * 100 + y * 10 + z, _ => -1 })
+}
+
+fn four(a: i64, b: i64, c: i64, d: i64) -> (T, i64) {
+    let t = T::Four(a, b, c, d);
+    (t, match t { T::Four(x, y, z, w) => x * 1000 + y * 100 + z * 10 + w, _ => -1 })
+}
+
+fn five(a: i64, b: i64, c: i64, d: i64, e: i64) -> (T, i64) {
+    let t = T::Five(a, b, c, d, e);
+    (t, match t { T::Five(x, y, z, v, w) => x * 10000 + y * 1000 + z * 100 + v * 10 + w, _ => -1 })
+}
+
+fn mixed(a: i64, b: bool, c: i64, d: bool) -> (T, i64, bool, i64, bool) {
+    let t = T::Mixed(a, b, c, d);
+    match t { T::Mixed(x, y, z, w) => (t, x, y, z, w), _ => (t, 0, false, 0, false) }
+}
+
+// `_` takes the field in its own place.
+fn some_of(a: i64, b: i64, c: i64, d: i64) -> (i64, i64, i64, i64, i64) {
+    let (three, four) = (T::Three(a, b, c), T::Four(a, b, c, d));
+    (
+        match three { T::Three(_, y, z) => y * 10 + z, _ => -1 },
+        match three { T::Three(x, _, z) => x * 10 + z, _ => -1 },
+        match four { T::Four(_, y, _, w) => y * 10 + w, _ => -1 },
+        match four { T::Four(x, _, z, _) => x * 10 + z, _ => -1 },
+        match four { T::Four(x, _, _, w) => x * 10 + w, _ => -1 },
+    )
+}
+
+fn positive(n: i64) -> i64 { assert n > 0; n }
+
+fn order(a: i64, b: i64, c: i64, d: i64) -> T { T::Four(1 / a, [0][b], c as u8 as i64, positive(d)) }
+
+// Assigning the variable of an arm doesn't change the one that it hides, which is back after the arm.
+fn hides(start: i64) -> (i64, i64, i64) {
+    let mut x = start;
+    let seen = match T::Three(7, 8, 9) { T::Three(mut x, _, _) => { x = x + 1; x } _ => 0 };
+    let after = x;
+    match T::Three(7, 8, 9) { T::Three(_, mut x, _) => { x = x + 1; } _ => {} }
+    x = x + 100;
+    (seen, after, x)
+}
+
+fn only_reads(start: i64) -> (i64, i64, i64) {
+    let mut x = start;
+    let mut y = 0;
+    match T::Three(7, 8, 9) { T::Three(x, z, _) => { y = x * 10 + z; } _ => {} }
+    (y / 10, y % 10, x)
+}
+
+fn each_arm(n: i64) -> (i64, i64) {
+    let x = 50;
+    let t = if n == 0 { T::Three(1, 2, 3) } else if n == 1 { T::Four(1, 2, 3, 4) } else if n == 2 { T::Five(1, 2, 3, 4, 5) } else { T::None };
+    (match t { T::Three(_, _, x) => x, T::Four(_, x, _, _) => x, T::Five(x, _, _, _, _) => x, _ => x }, x)
+}
+
+fn inside(a: i64, b: i64) -> (i64, i64, i64) {
+    let x = 9;
+    let (inner, outer) = match T::Three(a, 0, 0) {
+        T::Three(x, _, _) => (match T::Three(0, 0, b) { T::Three(_, _, x) => x, _ => 0 }, x),
+        _ => (0, 0),
+    };
+    (inner, outer, x)
+}
+
+fn in_a_loop(n: i64) -> (i64, i64) {
+    let mut x = 0;
+    let mut t = T::Three(0, 0, 0);
+    let mut i = 0;
+    while i < n {
+        match t { T::Three(i, x, _) => { t = T::Four(i, x, i + 1, 0); } T::Four(_, _, x, _) => { t = T::Three(x, x + 5, 0); } _ => {} }
+        x = x + 10;
+        i = i + 1;
+    }
+    (match t { T::Three(_, i, _) => i - 1, _ => -1 }, x)
+}
+
+enum Seven { A(i64), B(i64), C(i64), D(i64), E(i64), F(i64), G(i64) }
+
+fn seven(n: i64) -> (Seven, i64, i64) {
+    let s = if n == 0 { Seven::A(n) } else if n == 1 { Seven::B(n) } else if n == 2 { Seven::C(n) } else if n == 3 { Seven::D(n) }
+        else if n == 4 { Seven::E(n) } else if n == 5 { Seven::F(n) } else { Seven::G(n) };
+    let all = match s {
+        Seven::G(x) => 700 + x,
+        Seven::D(x) => 400 + x,
+        Seven::A(x) => 100 + x,
+        Seven::F(x) => 600 + x,
+        Seven::C(x) => 300 + x,
+        Seven::B(x) => 200 + x,
+        Seven::E(x) => 500 + x,
+    };
+    // `_` takes every other variant.
+    (s, all, match s { Seven::B(_) => 0, Seven::D(_) => 0, Seven::F(_) => 0, _ => 1 })
+}
