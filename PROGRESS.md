@@ -60,8 +60,8 @@ The reviewers were AI agents that wrote none of the code. Nobody independent has
 isn't a review of the definitions in Lean:
 
 1. A result outside of its type is a fault, and so is dividing by zero. `%` also faults if the quotient doesn't fit.
-2. Contracts use unlimited integers and never fault. An index outside of an array gives 0. To come next: a check that every index
-   in a contract is inside of its array.
+2. Contracts use unlimited integers and never fault. An index outside of an array gives 0. Since then, the front end also
+   demands that no index in a contract is outside ([decision 13](docs/decisions/0013-indices-in-contracts.md)).
 3. An invariant holds whenever the loop is about to evaluate its condition, also the last time.
 4. `&mut` arguments are copied in after the other arguments are evaluated, and copied back when the call returns.
 5. In `ensures`, a parameter by value means its value on entry.

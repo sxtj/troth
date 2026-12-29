@@ -71,6 +71,11 @@ prog  ::= (program fn*)
   outside of its own cases. It sees nothing else from outside, not even quantifiers.
 - `(dec N spec)` in a function is a rank and a measure, as in core.
 
+- **`(idx a i)`** in a specification is 0 if `i` is out of bounds. The compiler doesn't let a contract depend on that. It
+  adds the condition that every index is inside to each clause of `ens`, of an invariant and of a `prove`, and for `req` it
+  puts a `prove` with that condition at the start of the body. `trothck` doesn't ask for these: a tree without them means
+  what it says.
+
 Faults and the order of evaluation are those of [LANGUAGE_SPEC.md](../../LANGUAGE_SPEC.md#evaluation).
 
 ## Lowering
