@@ -4,6 +4,8 @@ Measured on 2026-12-28 on an Apple M3 Pro (11 cores, 18 GB) with macOS 26.6.2, R
 4.37.1. Other jobs ran on the computer the whole time, with a load average between 4 and 16, so compare numbers only
 within one job. Every line of [benchmarks/results/](benchmarks/results/) says what it was measured with.
 
+- **D**, measured on 2026-12-29 at commit fa07c1d, is C with what the reviews changed. Every program that C has takes within 8 % of the time
+  that it took in C, except `limit-each-8`, which gave up there and verifies now. So the tables weren't made again.
 - **C** is commit 03f8d35: also without variables that nothing reads, with a changed search, `&mut` parameters, and a faster
   reader for obligations. The two tables of programs are from C, the growth tables from B unless they say otherwise.
 - **B** is the compiler and checker of 558b6c4 (enums, branches that join) with these tools. The table of examples and
