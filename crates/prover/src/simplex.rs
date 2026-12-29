@@ -416,7 +416,7 @@ impl Simplex {
     /// `relevant` tells which atoms are in the context, because old ones stay in the tableau.
     pub fn fractional(&self, relevant: impl Fn(usize) -> bool) -> Res<Vec<(Sum, Int)>> {
         let mut out = vec![];
-        // After `check_rounded` this is a fractional bound, so one side of the split contradicts it.
+        // After `check_rounded` this is a fractional bound, so one side of the split contradicts it, unless moving it overflowed.
         for c in self.columns.iter().filter(|c| c.row.is_none() && !c.value.is_int()) {
             out.push((c.form.clone(), c.value.floor()));
         }

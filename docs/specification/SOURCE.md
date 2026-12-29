@@ -4,8 +4,8 @@ Status: normative for the text format. The meaning is defined by `formal/Troth/S
 with it, that file wins.
 
 A source tree is a typed Troth program with every name resolved and every type spelled out. `troth tree FILE` prints
-it. `trothck` reads it, lowers it to [core](CORE.md) and checks it there, and the theorems `source_sound` and
-`source_total` say what that means for the tree. The step from the text of a program to its tree is trusted.
+it. `trothck` reads it, lowers it to [core](CORE.md) and checks it there, and the theorems `source_sound`,
+`source_claims` and `source_total` say what that means for the tree. The step from the text of a program to its tree is trusted.
 
 ## Text format
 

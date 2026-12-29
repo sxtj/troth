@@ -855,15 +855,132 @@ fn bounds_of_factors() {
     }
 }
 
-/// They have no wrong versions here, but a change to the search can lose their proofs.
+/// A row of `if`s doesn't need a case for every path, also if what they change is a factor afterwards.
+#[test]
+fn factors_after_many_branches() {
+    let n = 30;
+    let params: Vec<String> = (0..n).map(|i| format!("b{i}: bool")).collect();
+    let ifs: String = (0..n).map(|i| format!("if b{i} {{ s = s + 1; }} ")).collect();
+    let src = format!(
+        "fn f(x: i64, {}) requires {{ 0 <= x, x <= 10 }} {{ let mut s: i64 = 0; {ifs}let q = s * x; prove q <= 300; }}",
+        params.join(", ")
+    );
+    assert!(verify(&src).0.accepted);
+    assert!(!verify(&src.replace("q <= 300", "q < 300")).0.accepted);
+}
+
+/// BENCHMARKS.md says that all of these verify.
 #[test]
 fn benchmark_programs() {
     let dir = format!("{}/../../benchmarks/programs", env!("CARGO_MANIFEST_DIR"));
-    let mut n = 0;
-    for file in std::fs::read_dir(dir).unwrap() {
-        let path = file.unwrap().path();
-        assert!(verify(&std::fs::read_to_string(&path).unwrap()).0.accepted, "{path:?}");
-        n += 1;
-    }
-    assert!(n >= 7);
+    let mut names: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).collect();
+    names.sort();
+    assert!(names.len() >= 7);
+    let failed = |p: &std::path::PathBuf| !verify(&std::fs::read_to_string(p).unwrap()).0.accepted;
+    names.retain(failed);
+    assert!(names.is_empty(), "not verified: {names:?}");
+}
+
+/// After an `if`, the obligations forget variables that nothing reads. Here something reads them, each time in another way:
+/// in the next round, only in a condition, a measure, a quantifier, an index, a length or an argument, or after an inner loop.
+#[test]
+fn variables_that_are_read_later() {
+    let src = "
+        fn next_iteration(n: u64, c: bool) -> u64 requires { n < 1000 } ensures { result <= 2 * n } {
+            let mut i: u64 = 0; let mut step: u64 = 1; let mut s: u64 = 0;
+            while i < n invariant { step == 1 || step == 2, s <= 2 * i, i <= n } decreases n - i {
+                s = s + step;
+                if c { step = 2; } else { step = 1; }
+                i = i + 1;
+            }
+            s
+        }
+        fn measure_only(n: u64, c: bool) {
+            let mut k = n;
+            while k > 0 decreases k { if c { k = k - 1; } else { k = 0; } }
+        }
+        fn condition_only(n: u64, c: bool) {
+            let mut go = true; let mut i: u64 = 0;
+            while go invariant { i <= 10, go ==> i < 10 } decreases if_go(i) { i = i + 1; if i == 10 || c { go = false; } else { go = true; } }
+        }
+        spec fn if_go(i: i64) -> i64 { 10 - i }
+        fn in_result(c: bool) -> (i64, i64) ensures { result.0 + result.1 == 3 } {
+            let mut a: i64 = 1; let mut b: i64 = 2;
+            if c { a = 2; b = 1; }
+            return (a, b);
+        }
+        fn in_quantifier(a: [i64], c: bool) requires { a.len() == 4, forall k in 0..4: a[k] == k } {
+            let mut n: i64 = 0;
+            if c { n = 4; } else { n = 2; }
+            prove forall k in 0..n: a[k] < n;
+        }
+        fn after_inner_return(c: bool, d: bool) -> i64 ensures { result >= 1 } {
+            let mut x: i64 = 0;
+            if c { x = 1; if d { return x; } } else { x = 2; if d { return x; } }
+            x
+        }
+        fn through_store(mut a: [i64], c: bool) -> [i64] requires { a.len() == 2 } ensures { result.len() == 2, result[0] == 7 || result[1] == 7 } {
+            let mut i: u64 = 0;
+            if c { i = 1; }
+            a[i] = 7;
+            a
+        }
+        fn whole_array(mut a: [i64], c: bool) -> i64 requires { a.len() == 2 } ensures { result == 5 } {
+            if c { a[0] = 5; } else { a = [5, 6]; }
+            a[1] = 9;
+            a[0]
+        }
+        fn id(x: i64) -> i64 requires { x > 0 } ensures { result == x } { x }
+        fn argument(c: bool) -> i64 ensures { result == 1 || result == 2 } { let mut x: i64 = 0; if c { x = 1; } else { x = 2; } id(x) }
+        fn old_and_now(mut x: i64, c: bool) -> i64 requires { x < 100, x > 0 } ensures { result > old(x) } { if c { x = x + 1; } else { x = x + 2; } prove x > old(x); x }
+        fn recursive(mut n: u64, c: bool) -> u64 ensures { result == 0 } decreases old(n) { if n == 0 { return 0; } if c { n = n - 1; } else { n = n / 2; } recursive(n, c) }
+        fn outer_loop(c: bool) -> i64 ensures { result == 3 } {
+            let mut i: i64 = 0; let mut j: i64 = 0; let mut x: i64 = 0;
+            while i < 3 invariant { 0 <= i, i <= 3, x == i } decreases 3 - i {
+                j = 0;
+                while j < 2 invariant { 0 <= j, j <= 2, i < 3, x == i, 0 <= i } decreases 2 - j { if c { j = j + 1; } else { j = 2; } }
+                if c { x = i + 1; } else { x = x + 1; }
+                i = i + 1;
+            }
+            x
+        }
+        fn early(c: bool, n: i64) -> i64 requires { 0 <= n, n < 10 } ensures { result == n || result == n + 1 } {
+            let mut r = n; let mut i: i64 = 0;
+            while i < 5 invariant { r == n || r == n + 1, 0 <= i } decreases 5 - i {
+                if c { r = n + 1; } else { r = n; }
+                if i == 3 { return r; }
+                i = i + 1;
+            }
+            r
+        }
+        fn condition(c: bool, d: bool) { let mut p = false; if c { p = true; } else { p = true; } if p { } else { assert false; } while !p { assert false; } }
+        enum E { A(i64), B }
+        fn matched(c: bool) -> i64 ensures { result == 4 } { let mut e = E::B; if c { e = E::A(4); } else { e = E::A(4); } match e { E::A(x) => x, E::B => 0 } }
+        fn filled(c: bool) -> [i64] ensures { result.len() == 2 || result.len() == 3, forall k in 0..result.len(): result[k] == result.len() } { let mut n: i64 = 0; if c { n = 2; } else { n = 3; } [n; n] }
+        fn only_in_index(mut a: [i64], c: bool) requires { a.len() == 2 } { let mut i: u64 = 0; if c { i = 1; } a[i] = 7; }
+        fn only_length(c: bool) { let mut a = [1, 2]; if c { a = [1, 2, 3]; } a[1] = 7; }
+        fn only_in_length(c: bool) { let mut n: i64 = 0; if c { n = 2; } else { n = 3; } let a = [0; n]; }
+        fn only_in_assert(c: bool) { let mut x: i64 = 0; if c { x = 1; } else { x = 2; } assert x > 0; }
+        fn only_its_length(c: bool) { let mut a = [1, 2]; if c { a = [1, 2, 3]; } let n = a.len(); prove n >= 2; }
+        fn only_in_loop_condition(c: bool) { let mut k: i64 = 0; if c { k = 1; } else { k = 2; } while k == 0 { assert false; } }
+        fn only_in_invariant(c: bool) {
+            let mut k: i64 = 0; let mut i: i64 = 0;
+            if c { k = 1; } else { k = 2; }
+            while i < 3 invariant { i < 3 + k } { i = i + 1; }
+        }
+        fn only_in_measure(c: bool) {
+            let mut n: i64 = 0; let mut i: i64 = 0;
+            if c { n = 3; } else { n = 4; }
+            while i < 3 decreases n - i { i = i + 1; }
+        }
+        fn only_in_loop_body(c: bool) {
+            let mut k: i64 = 0; let mut i: i64 = 0;
+            if c { k = 1; } else { k = 2; }
+            while i < 3 { assert k > 0; i = i + 1; }
+        }
+    ";
+    let report = verify(src).0;
+    let failed: Vec<_> =
+        report.obs.iter().filter(|c| c.reason.is_some()).map(|c| (c.ob.func, &c.ob.kind)).collect();
+    assert!(report.accepted, "{failed:?}");
 }

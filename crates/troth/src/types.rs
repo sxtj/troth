@@ -154,6 +154,17 @@ impl Stmt {
             _ => false,
         }
     }
+
+    /// Whether nothing after the statement can run. Also if it only needs the value of something that always returns.
+    fn leaves(&self) -> bool {
+        match &self.kind {
+            Do::Return(_) => true,
+            Do::Let(_, e) | Do::Expr(e) | Do::Assert(e) => e.leaves(),
+            Do::Assign(place, e) => place.index.as_ref().is_some_and(Expr::leaves) || e.leaves(),
+            Do::While { cond, .. } => cond.leaves(),
+            Do::Prove(_) => false,
+        }
+    }
 }
 
 impl Expr {
@@ -162,6 +173,28 @@ impl Expr {
             Kind::If(_, a, Some(b)) => a.ty.is_none() && b.ty.is_none(),
             Kind::Match(_, arms) => arms.iter().all(|a| a.body.ty.is_none()),
             _ => false,
+        }
+    }
+
+    /// Whether evaluating this always returns from the function, on the way or at the end.
+    fn leaves(&self) -> bool {
+        let block = |b: &Block| {
+            b.ty.is_none()
+                || b.stmts.last().is_some_and(Stmt::leaves)
+                || b.tail.as_ref().is_some_and(|e| e.leaves())
+        };
+        match &self.kind {
+            Kind::Neg(a) | Kind::Not(a) | Kind::Cast(a) | Kind::Field(a, _) | Kind::Len(a) => a.leaves(),
+            Kind::Bin(BinOp::And | BinOp::Or, a, _) => a.leaves(),
+            Kind::Bin(_, a, b) | Kind::Index(a, b) | Kind::Fill(a, b) => a.leaves() || b.leaves(),
+            Kind::Call(_, es, _) | Kind::Tuple(es) | Kind::Array(es) | Kind::Variant(_, es) => {
+                es.iter().any(Expr::leaves)
+            }
+            Kind::Struct(fields) => fields.iter().any(|f| f.1.leaves()),
+            Kind::If(c, a, b) => c.leaves() || b.as_ref().is_some_and(|b| block(a) && block(b)),
+            Kind::Match(e, arms) => e.leaves() || arms.iter().all(|a| block(&a.body)),
+            Kind::Int(_) | Kind::Bool(_) | Kind::Var(_) => false,
+            Kind::Old(_) | Kind::Final(_) | Kind::Result | Kind::SpecCall(..) | Kind::Quant { .. } => false,
         }
     }
 }
@@ -684,7 +717,7 @@ impl Checker<'_> {
         }
         let mut stmts: Vec<Stmt> = vec![];
         let runs = |stmts: &[Stmt], span| match stmts.last() {
-            Some(s) if s.returns() => {
+            Some(s) if s.leaves() => {
                 err("unreachable-code", span, "this never runs, because the code before it returns")
             }
             _ => Ok(()),

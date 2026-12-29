@@ -907,6 +907,8 @@ def check_runs(seed):
         tree = call(TROTH, "tree", path)
         if tree.returncode:
             line = tree.stderr.splitlines()[0]
+            if "unreachable-code" in line:
+                return {"skipped: unreachable code": 1}, []
             if "too-large" in line or "too-deep" in line:
                 return {"skipped: program too large": 1}, []
             return n, [f"seed {seed}: doesn't compile: {tree.stderr[:600]}\n{text}"]
@@ -1068,6 +1070,9 @@ def check_proofs(seed):
         finally:
             os.unlink(path)
         if r.returncode == 2 or "error" in r.stderr:
+            if "error[unreachable-code]" in r.stderr:
+                n["skipped: unreachable code"] = n.get("skipped: unreachable code", 0) + 1
+                continue
             if "too-large" in r.stderr or "too-deep" in r.stderr:
                 n["skipped: too large"] = n.get("skipped: too large", 0) + 1
                 continue

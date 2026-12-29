@@ -33,6 +33,9 @@ const LATE: u32 = 2;
 const SMALL_RANGE: Int = 16;
 /// Larger bounds are useless in a product, and could overflow when they are multiplied.
 const LARGE: u128 = 1 << 62;
+/// How often a bound of one factor is derived on a path. Two factors can improve each other's bounds by 1 for ever, but a
+/// proof can also need one more for each time that a range is halved, and `LARGE` can be halved 62 times.
+const MAX_DERIVED: usize = 64;
 const MAX_BRANCH_DEPTH: u32 = 200;
 /// Bounds the recursion when a certificate is built and dropped.
 const MAX_FACTS: usize = 5000;
@@ -104,6 +107,8 @@ struct Mark {
     ground: usize,
     skolems: usize,
     resolved: usize,
+    bounded: Option<usize>,
+    derived: usize,
     lp: Snapshot,
 }
 
@@ -139,6 +144,8 @@ pub struct Search {
     factors: bool,
     /// How many facts without a lemma there were when no factor had a better bound.
     bounded: Option<usize>,
+    /// The factors that got a derived bound on this path, and whether it is an upper one.
+    derived: Vec<(usize, bool)>,
     /// A fact was ignored because its numbers are too large.
     overflow: bool,
     model: Option<Model>,
@@ -176,6 +183,7 @@ fn attempt(
         names: BTreeMap::new(),
         factors,
         bounded: None,
+        derived: vec![],
         overflow: false,
         model: None,
     };
@@ -278,6 +286,8 @@ impl Search {
             ground: self.ground.len(),
             skolems: self.skolems.len(),
             resolved: self.resolved.len(),
+            bounded: self.bounded,
+            derived: self.derived.len(),
             lp: self.lp.snapshot(),
         }
     }
@@ -297,6 +307,8 @@ impl Search {
         self.steps.truncate(mark.steps);
         self.skolems.truncate(mark.skolems);
         self.resolved.truncate(mark.resolved);
+        self.bounded = mark.bounded;
+        self.derived.truncate(mark.derived);
         self.lp.tick(self.names.len())?;
         self.lp.restore(&mark.lp)
     }
@@ -645,7 +657,8 @@ impl Search {
             if guided && self.bound_factors()? {
                 continue;
             }
-            let factor = if guided { self.undecided_factor()? } else { None };
+            // Not before the instances and products of `LATE`, because it takes a case for every path through a row of `if`s.
+            let factor = if guided && level >= LATE { self.undecided_factor()? } else { None };
             let (rule, [p, q], generation) = if let Some(c) = factor {
                 split(&c, 0)
             } else if let Some(id) = choice {
@@ -844,12 +857,16 @@ impl Search {
                     }
                 }
                 for upper in [false, true] {
+                    if self.derived.iter().filter(|d| **d == (x, upper)).count() >= MAX_DERIVED {
+                        continue;
+                    }
                     let Some(bound) = self.derived_bound(x, &u, upper)? else { continue };
                     let mark = self.mark();
                     self.push(not(bound.clone()), generation)?;
                     let proof = self.settle_bound(&u, mark.facts)?.map(|p| self.finish(p, mark.steps));
                     self.undo(&mark)?;
                     if let Some(proof) = proof {
+                        self.derived.push((x, upper));
                         self.record(Rule::Split(bound.clone()), 1, Some((1, proof)));
                         self.push(bound, generation)?;
                         return Ok(true);

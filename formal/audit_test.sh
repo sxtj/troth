@@ -62,7 +62,7 @@ echo 'def one := 1 #eval one' >> "$tmp/command/Troth/Check.lean"
 expect command 'a command above'
 
 copy weaker-theorem
-sed -i.bak "s/^      | \.fault e => e ≠ \.stuck ∧ ∃ m, runN .*/      | .fault e => e ≠ .stuck/; s/^    exact ⟨this, m, hm⟩$/    exact this/" "$tmp/weaker-theorem/Troth/LowerSound.lean"
+sed -i.bak "s/^      | \.fault e => e ≠ .*/      | .fault _ => True/; s/^    exact ⟨this, m, hm⟩$/    trivial/" "$tmp/weaker-theorem/Troth/LowerSound.lean"
 expect weaker-theorem 'a statement has changed'
 
 # A lowering that drops contracts inside of functions.

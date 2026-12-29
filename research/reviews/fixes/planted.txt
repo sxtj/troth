@@ -1,0 +1,56 @@
+What planted.py printed, without times. For the bugs that say so, the test was added by this review.
+
+none                       (no bug) nothing fails (NOT NOTICED before that test)
+loop-forgets-measure       proofs::joins_around_other_statements, proofs::joined_branches
+loop-forgets-invariant     proofs::array_ops, proofs::joins_around_other_statements, proofs::orders, proofs::sort, proofs::proofs_that_joins_lost, proofs::benchmark_programs
+seq-forgets-outside        proofs::array_ops, proofs::joins_around_other_statements, proofs::orders, proofs::sort, proofs::proofs_that_joins_lost, proofs::benchmark_programs
+seq-forgets-next           proofs::enums, proofs::bounded, proofs::joined_branches, proofs::factors_after_many_branches, proofs::branches_in_a_row, proofs::bounds_of_factors, proofs::orders, proofs::joins_around_other_statements, proofs::proofs_that_joins_lost, proofs::benchmark_programs, proofs::ring_buffer, proofs::long_branch, checker::messages_name_the_values_of_the_source
+store-forgets-array        proofs::variables_that_are_read_later (NOT NOTICED before that test)
+store-forgets-index        proofs::variables_that_are_read_later (NOT NOTICED before that test)
+fill-forgets-length        NOT NOTICED
+call-forgets-arguments     proofs::proofs_that_joins_lost
+ret-forgets-values         checker::messages_name_the_values_of_the_source, proofs::bounded, proofs::enums, proofs::joined_branches, proofs::orders, proofs::benchmark_programs, proofs::ring_buffer
+while-forgets-condition    proofs::variables_that_are_read_later (NOT NOTICED before that test)
+while-forgets-invariant    proofs::variables_that_are_read_later (NOT NOTICED before that test)
+while-forgets-measure      proofs::variables_that_are_read_later (NOT NOTICED before that test)
+while-forgets-body         proofs::variables_that_are_read_later (NOT NOTICED before that test)
+ite-forgets-condition      proofs::joins_around_other_statements
+ite-forgets-else           proofs::joins_around_other_statements
+prove-forgets              proofs::joined_branches, proofs::bounds_of_factors, proofs::joins_around_other_statements, proofs::proofs_that_joins_lost
+assert-forgets             proofs::variables_that_are_read_later (NOT NOTICED before that test)
+idx-forgets-index          proofs::proofs_that_joins_lost
+len-forgets                proofs::variables_that_are_read_later (NOT NOTICED before that test)
+everything-is-live         proofs::proofs_that_joins_lost
+no-type-after-join         proof: Troth/SymExec.lean
+reader-swaps               prover::agrees_with_trothck, proofs::bounds_of_factors, proofs::products, proofs::proofs_that_joins_lost, proofs::benchmark_programs
+reader-as-mulmono          prover::agrees_with_trothck, proofs::bounds_of_factors, proofs::products, proofs::proofs_that_joins_lost, proofs::benchmark_programs
+lemma-without-premise      proof: Troth/Check.lean
+lemma-only-le              proof: Troth/Check.lean
+writer-swaps               prover::agrees_with_trothck, proofs::bounds_of_factors, proofs::products, proofs::proofs_that_joins_lost, proofs::benchmark_programs
+rust-lemma-turned          proofs::bounds_of_factors, proofs::products, proofs::proofs_that_joins_lost, proofs::benchmark_programs, prover::agrees_with_trothck
+match-returns-if-any       corpus::rejected_programs, proofs::joins_around_other_statements
+if-returns-if-one          proofs::joined_branches, proofs::joins_around_other_statements, proofs::proofs_that_joins_lost
+value-after-return         corpus::rejected_programs
+statement-after-return     corpus::code_after_something_that_returns, corpus::rejected_programs
+value-that-returns         corpus::code_after_something_that_returns, corpus::rejected_programs
+right-of-and-returns       corpus::code_after_something_that_returns
+no-warning-without-sample  checker::contracts_that_say_nothing_are_noticed
+warning-if-one-unfinished  checker::contracts_that_say_nothing_are_noticed
+warning-for-total          checker::contracts_that_say_nothing_are_noticed (NOT NOTICED before that test)
+says-total                 checker::contracts_that_say_nothing_are_noticed
+counts-all-as-accepted     checker::counts_only_what_was_accepted (NOT NOTICED before that test)
+lower-bound-sign           prover::proves_the_valid_obligations (NOT NOTICED before that test)
+bound-from-assumption      proofs::bounds_of_factors, prover::proves_the_valid_obligations
+no-bounds-of-factors       proofs::bounds_of_factors, prover::proves_the_valid_obligations
+no-split-on-factors        proofs::bounds_of_factors, proofs::proofs_that_joins_lost
+splits-on-factors-early    proofs::factors_after_many_branches
+derives-for-ever           proofs::benchmark_programs
+branch-remembers-bounded   prover::proves_the_valid_obligations
+no-mulcong                 proofs::proofs_that_joins_lost, prover::agrees_with_trothck
+quotient-without-lemma     NOT NOTICED
+open-if-model-agrees       proofs::bounds_of_factors, proofs::proofs_that_joins_lost, proofs::benchmark_programs, prover::proves_the_valid_obligations
+double-negation            NOT NOTICED
+sum-mixes-denominators     proofs::binary_search, proofs::bounds_of_factors, proofs::bounded, proofs::array_ops, proofs::grouping_in_specifications, proofs::orders, proofs::prefix_sums, proofs::ring_buffer, proofs::proofs_that_joins_lost, proofs::benchmark_programs, proofs::joined_branches, prover::fails_on_the_invalid_obligations, prover::forged_certificates_for_products, prover::limits_are_kept_and_outcomes_repeat, prover::proves_real_obligations, prover::proves_the_valid_obligations, prover::forged_certificates_for_arrays, prover::forged_certificates_for_linear_goals, prover::products_are_sound, prover::arrays_are_sound, prover::agrees_with_trothck, prover::permutations_are_sound, prover::arithmetic_is_sound_and_nearly_complete
+product-not-reduced        proofs::bounds_of_factors, proofs::factors_after_many_branches, proofs::prefix_sums, proofs::proofs_that_joins_lost, proofs::benchmark_programs
+shift-forgets-rows         troth_prover::simplex::tests::multipliers_cancel_the_atoms, proofs::enums, proofs::bounded, proofs::binary_search, proofs::joined_branches, proofs::bounds_of_factors, proofs::array_ops, proofs::branches_in_a_row, proofs::joins_around_other_statements, proofs::factors_after_many_branches, proofs::ledger, proofs::array_creation, proofs::kinds_and_places, proofs::products, proofs::old_is_the_value_on_entry, proofs::prefix_sums, proofs::sort, proofs::grouping_in_specifications, proofs::proofs_that_joins_lost, proofs::ring_buffer, proofs::orders, proofs::benchmark_programs, prover::fails_on_the_invalid_obligations, prover::limits_are_kept_and_outcomes_repeat, prover::proves_real_obligations, prover::proves_the_valid_obligations, prover::arithmetic_is_sound_and_nearly_complete, prover::agrees_with_trothck, prover::products_are_sound, prover::arrays_are_sound, prover::permutations_are_sound
+fraction-ends-search       NOT NOTICED

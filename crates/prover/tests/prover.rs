@@ -24,6 +24,23 @@ fn valid() -> Vec<(&'static str, Ob)> {
         "(hasty (var 0) (arr 0 255)) (hasty (var 1) (int 0 255)) (le 0 (var 2)) (lt (var 2) (len (var 0)))";
     vec![
         ("transitivity", ob("(le (var 0) (var 1)) (le (var 1) (var 2))", "(le (var 0) (var 2))")),
+        // The first side needs no bound of a factor. The other one does, and it has as many facts.
+        (
+            "a bound of a factor on the second side of a split",
+            ob(
+                "(perm (var 1) (var 0)) (eq (var 2) (add (var 3) (var 6))) (le (var 6) (var 7)) (le 0 (var 5))
+                 (le 0 (var 2)) (imp (le (var 8) 0) (not (perm (var 0) (var 1))))
+                 (imp (not (le (var 8) 0)) (le (add (var 3) (var 7)) 10))",
+                "(le (mul (var 2) (var 5)) (mul 10 (var 5)))",
+            ),
+        ),
+        (
+            "a lower bound of a factor",
+            ob(
+                "(eq (var 0) (add (var 1) (var 2))) (le 1 (var 1)) (le 1 (var 2)) (le 0 (var 3))",
+                "(le (mul 2 (var 3)) (mul (var 0) (var 3)))",
+            ),
+        ),
         ("strict", ob("(lt (var 0) (var 1)) (lt (var 1) (var 2))", "(le (add (var 0) 2) (var 2))")),
         ("parity", ob("", "(not (eq (mul 2 (var 0)) (add (mul 2 (var 1)) 1)))")),
         (
