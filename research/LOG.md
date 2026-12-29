@@ -96,6 +96,10 @@ entry says otherwise. "Commit" is where the change or the measurement can be rep
   4. Adding two fractions multiplied their denominators, also if they were equal.
 - **Cost.** The test with 4,000 random products takes 10 seconds instead of 7, because failing searches look for bounds first.
   They are looked for again only when a condition or a certain fact is new; without that it took 31.
+- **What it broke.** All tests passed and the random comparison found nothing lost, but the benchmarks did: one obligation in
+  `benchmarks/programs/integers.troth` wasn't proved any more. Looking for bounds gives the solver facts that send it elsewhere. So
+  the search now runs without this first, and with it only if that fails and there are products. The benchmark
+  programs are part of `cargo test` since.
 - **Repeat.** `cargo test -p troth --test proofs bounds_of_factors`. Branch `joins-fixes`.
 
 ## 7. Why do some programs take long although search and checker are fast?

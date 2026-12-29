@@ -6,12 +6,6 @@
 // run: saturating_add 4294967295 1 => 4294967295
 // run: saturating_add_signed -100 -100 => -128
 
-// What is missing from `isqrt`: the midpoint and the square have to be functions of their own. With
-// `let mid = lo + (hi - lo) / 2;` and `mid * mid` written in the loop, the search can't show that the product fits `u64`
-// ("a number was too large for the search"), even with `hi <= 65536`. The smallest program that shows it:
-//
-//     fn f(lo: u64, hi: u64) -> u64 requires { lo < hi, hi <= 65536 } { let mid = lo + (hi - lo) / 2; mid * mid }
-
 fn midpoint(lo: u64, hi: u64) -> u64
     requires { lo + 1 < hi, hi <= 4294967296 }
     ensures { lo < result, result < hi }

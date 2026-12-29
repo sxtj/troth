@@ -4,8 +4,11 @@ Measured on 2026-12-28 on an Apple M3 Pro (11 cores, 18 GB) with macOS 26.6.2, R
 4.37.1. Other jobs ran on the computer the whole time, with a load average between 4 and 16, so compare numbers only
 within one job. Every line of [benchmarks/results/](benchmarks/results/) says what it was measured with.
 
+- **C** is commit 03f8d35: also without variables that nothing reads, with a changed search, `&mut` parameters, and a faster
+  reader for obligations. The two tables of programs are from C, the growth tables from B unless they say otherwise.
 - **B** is the compiler and checker of 558b6c4 (enums, branches that join) with these tools. The table of examples and
-  realistic programs was measured at commit 69a58f2, the rest at 3b0f550.
+  realistic programs was measured at commit 69a58f2, the rest at 3b0f550. Its numbers are in the results files and in the
+  comparisons below.
 - **A** is commit 3f8a674, the old generator without enums, with the same `bench.rs` and the same program files. The
   search changed between A and B too, so a difference can come from either.
 
@@ -46,33 +49,33 @@ round may take 30 s (20 s in `grow`) and 1.5 GB.
 - Left out here: the front end takes 0.1 to 0.5 ms, `trothck core` (lowering alone) 3.2 to 4.5 ms, and the source tree is
   at most 17 kB.
 
-## Examples and realistic programs, B
+## Examples and realistic programs, C
 
-The first eight are in `examples/`, the rest in [benchmarks/programs/](benchmarks/programs/). All verify.
+The first nine are in `examples/`, the rest in [benchmarks/programs/](benchmarks/programs/). All verify.
 
 | Program | Obl. | vcgen | Search | Check | `troth prove` | Obl., kB | Cert., kB | Peak, MB: trothck / search | Rounds |
 |---|---|---|---|---|---|---|---|---|---|
-| array_ops | 72 | 6.1 | 7.5 | 4.9 | 37 | 46 | 15 | 5 / 4 | 7 |
-| binary_search | 30 | 5.7 | 4.1 | 4.0 | 24 | 33 | 5.7 | 5 / 4 | 7 |
-| bounded | 39 | 4.8 | 1.4 | 4.0 | 28 | 26 | 4.5 | 5 / 3 | 7 |
-| ledger | 31 | 4.8 | 3.2 | 4.1 | 25 | 26 | 6.3 | 5 / 3 | 7 |
-| orders | 63 | 97 | 49 | 13 | 158 | 719 | 47 | 7 / 25 | 3 |
-| prefix_sums | 39 | 5.5 | 6.7 | 4.4 | 28 | 33 | 9.2 | 5 / 4 | 7 |
-| ring_buffer | 56 | 16 | 134 | 5.8 | 160 | 140 | 11 | 5 / 11 | 3 |
-| sort | 45 | 5.8 | 6.7 | 4.5 | 30 | 46 | 8.4 | 5 / 4 | 7 |
-| compact | 50 | 8.1 | 210 | 5.3 | 117 | 72 | 17 | 6 / 7 | 3 |
-| connection | 59 | 61 | 65 | 10 | 114 | 423 | 39 | 6 / 17 | 3 |
-| fletcher | 39 | 6.2 | 6.0 | 4.2 | 29 | 36 | 7.0 | 5 / 4 | 7 |
-| insertion_sort | 42 | 6.1 | 6.0 | 4.2 | 29 | 47 | 7.7 | 5 / 4 | 7 |
-| integers | 57 | 6.3 | 10 | 4.6 | 41 | 46 | 10 | 5 / 4 | 7 |
-| records | 45 | 6.2 | 2.1 | 4.1 | 24 | 53 | 4.0 | 5 / 4 | 7 |
-| stack | 61 | 6.5 | 4.2 | 4.3 | 34 | 69 | 5.4 | 5 / 5 | 7 |
+| array_ops | 72 | 4.8 | 7.8 | 5.1 | 36 | 46 | 16 | 6 / 5 | 7 |
+| binary_search | 30 | 4.4 | 4.2 | 4.0 | 22 | 32 | 5.9 | 5 / 4 | 7 |
+| bounded | 39 | 4.2 | 1.5 | 4.0 | 27 | 26 | 4.5 | 5 / 4 | 7 |
+| buffer | 58 | 4.9 | 2.5 | 4.0 | 25 | 52 | 4.9 | 5 / 5 | 7 |
+| ledger | 31 | 4.1 | 3.4 | 4.1 | 24 | 26 | 6.5 | 5 / 4 | 7 |
+| orders | 63 | 19 | 41 | 11 | 77 | 557 | 46 | 7 / 21 | 3 |
+| prefix_sums | 39 | 4.4 | 6.8 | 4.3 | 24 | 33 | 9.4 | 5 / 5 | 7 |
+| ring_buffer | 56 | 8.4 | 137 | 5.5 | 156 | 140 | 11 | 5 / 11 | 3 |
+| sort | 45 | 4.5 | 6.8 | 4.4 | 25 | 46 | 8.5 | 5 / 5 | 7 |
+| compact | 50 | 5.3 | 225 | 5.4 | 121 | 72 | 17 | 6 / 8 | 3 |
+| connection | 59 | 11 | 46 | 8.5 | 59 | 287 | 36 | 6 / 13 | 3 |
+| fletcher | 39 | 4.8 | 6.2 | 4.0 | 23 | 36 | 7.0 | 5 / 4 | 7 |
+| insertion_sort | 42 | 4.6 | 6.2 | 4.3 | 24 | 47 | 7.7 | 5 / 4 | 7 |
+| integers | 57 | 4.7 | 6.2 | 4.5 | 37 | 46 | 9.8 | 5 / 5 | 7 |
+| records | 45 | 4.9 | 2.2 | 3.9 | 23 | 53 | 4.0 | 5 / 4 | 7 |
+| stack | 61 | 5.3 | 4.4 | 4.2 | 32 | 69 | 5.4 | 5 / 5 | 7 |
 
 ### What the realistic programs don't prove
 
 | Program | Missing | Why |
 |---|---|---|
-| integers | `isqrt` with `mid * mid` written in the loop | The search gives up on the overflow check, "a number was too large for the search" |
 | integers | The result of `gcd` divides both numbers and is the greatest that does | Dividing by a variable needs `exists`, and the invariant gets no proof |
 | fletcher | The result is the Fletcher-16 sum | No recursive definitions in specifications |
 | records | Where the records start, and that each before an error is well formed | The same |
@@ -80,14 +83,10 @@ The first eight are in `examples/`, the rest in [benchmarks/programs/](benchmark
 | connection | No `Close` between the `Listen`, `Syn` and `Ack` of a connection, or after them | Not tried. That the three came in this order is proved |
 | stack | The stack as a sequence | No sequences; the contracts speak of the array |
 
-`isqrt` verifies over all of `u64` when the midpoint and the square are functions of their own. The smallest program that
-shows the problem doesn't verify, although `mid` is below 65536:
+`isqrt` verifies over all of `u64`, since C also with the midpoint and the square written in the loop. On B that failed with "a
+number was too large for the search" ([log](research/LOG.md), entry 6).
 
-```troth
-fn f(lo: u64, hi: u64) -> u64 requires { lo < hi, hi <= 65536 } { let mid = lo + (hi - lo) / 2; mid * mid }
-```
-
-## Scaling and regression programs, B
+## Scaling and regression programs, C
 
 `tools/scaling.py` writes them. The number is the size. The programs from `largest` on were rebuilt from the descriptions
 of programs that were never committed, so their obligations differ from earlier versions of this document: 9 and 22 for
@@ -97,33 +96,59 @@ and `two-chains`), B finds no proof for any.
 
 | Program | Obl. | vcgen | Search | Check | `troth prove` | Obl., kB | Cert., kB | Peak, MB: trothck / search | Rounds |
 |---|---|---|---|---|---|---|---|---|---|
-| ifs-10 | 22 | 6.9 | 3.4 | 4.7 | 23 | 56 | 9.4 | 5 / 4 | 7 |
-| nested-ifs-16 | 3 | 6.5 | 3.2 | 4.7 | 22 | 10 | 10 | 5 / 4 | 7 |
-| match-arms-16 | 4 | 6.3 | 4.5 | 5.0 | 40 | 24 | 6.4 | 5 / 4 | 7 |
-| match-wildcard-16 | 4 | 4.9 | 2.4 | 4.1 | 31 | 15 | 3.6 | 5 / 4 | 7 |
-| matches-8 | 22 | 7.3 | 3.8 | 5.1 | 26 | 58 | 12 | 5 / 5 | 7 |
-| array-50 | 52 | 71 | 115 | 6.2 | 180 | 321 | 23 | 6 / 16 | 3 |
-| calls-32 | 126 | 5.0 | 0.8 | 4.4 | 108 | 33 | 4.4 | 5 / 3 | 7 |
-| recursion-16 | 80 | 5.4 | 2.2 | 4.5 | 321 | 31 | 9.0 | 5 / 4 | 7 |
-| nested-loops-4 | 29 | 4.0 | 0.5 | 3.3 | 29 | 25 | 0.7 | 5 / 3 | 7 |
-| loops-8 | 65 | 6.6 | 1.9 | 3.9 | 31 | 69 | 2.7 | 5 / 4 | 7 |
-| clauses-32 | 33 | 5.2 | 0.8 | 3.5 | 19 | 40 | 0.7 | 5 / 4 | 7 |
-| quantifiers-4 | 1 | 3.0 | 0.2 | 3.1 | 16 | 0.4 | 0.3 | 5 / 2 | 7 |
-| functions-32 | 96 | 5.8 | 1.4 | 4.9 | 55 | 40 | 8.4 | 5 / 4 | 7 |
-| fields-16 | 81 | 18 | 5.4 | 5.1 | 52 | 267 | 4.8 | 5 / 9 | 7 |
-| largest-10 | 11 | 4.7 | 8.8 | 6.2 | 29 | 28 | 26 | 6 / 4 | 7 |
-| sort3-values-3 | 9 | 4.2 | 2.7 | 4.0 | 20 | 20 | 7.1 | 5 / 3 | 7 |
-| sort3-array-3 | 22 | 5.3 | 10 | 4.9 | 26 | 29 | 20 | 6 / 4 | 7 |
-| partition-1 | 26 | 4.8 | 4.5 | 3.9 | 22 | 27 | 7.4 | 5 / 4 | 7 |
-| else-ifs-30 | 3 | 13 | 16 | 12 | 43 | 16 | 54 | 7 / 8 | 7 |
-| two-chains-5 | 14 | 5.6 | 5.5 | 5.1 | 24 | 18 | 18 | 6 / 4 | 7 |
-| two-chains-30 | 64 | 225 | 612 | 346 | 986 | 326 | 1,324 | 63 / 37 | 3 |
-| limit-each-5 | 12 | 3.8 | 39 | 7.3 | 59 | 11 | 41 | 6 / 5 | 7 |
-| limit-each-6 | 14 | 4.2 | 117 | 13 | 144 | 15 | 94 | 9 / 6 | 3 |
-| limit-each-7 | 16 | 4.4 | 304 | 25 | 347 | 20 | 197 | 13 / 9 | 3 |
-| limit-each-8 (gave up) | 18 | 4.8 | 597 | 4.8 | 622 | 25 | 15 | 5 / 9 | 3 |
+| ifs-10 | 22 | 5.0 | 3.7 | 4.5 | 22 | 56 | 9.4 | 5 / 5 | 5 |
+| nested-ifs-16 | 3 | 3.5 | 3.4 | 4.5 | 19 | 10 | 10 | 5 / 4 | 5 |
+| match-arms-16 | 4 | 3.5 | 1.4 | 4.2 | 27 | 7.8 | 5.3 | 5 / 3 | 5 |
+| match-wildcard-16 | 4 | 3.4 | 0.8 | 3.7 | 24 | 5.4 | 3.1 | 5 / 3 | 5 |
+| matches-8 | 22 | 4.8 | 3.6 | 4.8 | 22 | 50 | 11 | 5 / 5 | 5 |
+| array-50 | 52 | 5.5 | 75 | 5.8 | 94 | 64 | 23 | 6 / 9 | 3 |
+| calls-32 | 126 | 4.5 | 0.9 | 4.6 | 108 | 33 | 4.4 | 5 / 4 | 5 |
+| recursion-16 | 80 | 4.3 | 2.0 | 4.4 | 317 | 27 | 8.9 | 5 / 4 | 5 |
+| nested-loops-4 | 29 | 3.7 | 0.6 | 3.4 | 29 | 25 | 0.7 | 5 / 3 | 5 |
+| loops-8 | 65 | 5.3 | 2.1 | 4.0 | 29 | 69 | 2.7 | 5 / 5 | 5 |
+| clauses-32 | 33 | 4.4 | 0.9 | 3.3 | 19 | 40 | 0.7 | 5 / 4 | 5 |
+| quantifiers-4 | 1 | 3.0 | 0.3 | 3.1 | 16 | 0.4 | 0.3 | 5 / 2 | 5 |
+| functions-32 | 96 | 4.9 | 1.5 | 4.9 | 54 | 40 | 8.4 | 5 / 4 | 5 |
+| fields-16 | 81 | 11 | 5.7 | 5.1 | 40 | 267 | 4.8 | 6 / 9 | 5 |
+| largest-10 | 11 | 3.9 | 9.3 | 6.0 | 28 | 28 | 26 | 6 / 4 | 5 |
+| sort3-values-3 | 9 | 3.5 | 2.4 | 3.9 | 19 | 15 | 8.0 | 5 / 3 | 5 |
+| sort3-array-3 | 22 | 3.8 | 9.8 | 4.7 | 24 | 22 | 20 | 6 / 4 | 5 |
+| partition-1 | 26 | 3.7 | 4.8 | 4.0 | 21 | 25 | 7.3 | 5 / 4 | 5 |
+| else-ifs-30 | 3 | 3.7 | 17 | 12 | 34 | 16 | 54 | 7 / 8 | 5 |
+| two-chains-5 | 14 | 3.7 | 5.7 | 5.3 | 22 | 18 | 18 | 6 / 4 | 5 |
+| two-chains-30 | 64 | 14 | 617 | 347 | 779 | 326 | 1,324 | 63 / 37 | 3 |
+| limit-each-5 | 12 | 3.4 | 38 | 7.2 | 59 | 11 | 41 | 6 / 5 | 3 |
+| limit-each-6 | 14 | 3.5 | 117 | 13 | 143 | 15 | 94 | 9 / 7 | 3 |
+| limit-each-7 | 16 | 3.6 | 309 | 26 | 349 | 20 | 197 | 13 / 9 | 3 |
+| limit-each-8 (gave up) | 18 | 3.8 | 599 | 4.6 | 624 | 25 | 15 | 5 / 9 | 3 |
 
-## Against A
+## From B to C
+
+Programs where a time in ms differs by more than a quarter and 1.5 ms. The obligations and outcomes are the same for all.
+
+| Program | vcgen | Search | Check | `troth prove` |
+|---|---|---|---|---|
+| orders | 97 → 19 | 49 → 41 | 13 → 11 | 158 → 77 |
+| ring_buffer | 16 → 8.4 | 134 → 137 | 5.8 → 5.5 | 160 → 156 |
+| compact | 8.1 → 5.3 | 210 → 225 | 5.3 → 5.4 | 117 → 121 |
+| connection | 61 → 11 | 65 → 46 | 10 → 8.5 | 114 → 59 |
+| integers | 6.3 → 4.7 | 10 → 6.2 | 4.6 → 4.5 | 41 → 37 |
+| array-50 | 71 → 5.5 | 115 → 75 | 6.2 → 5.8 | 180 → 94 |
+| else-ifs-30 | 13 → 3.7 | 16 → 17 | 12 → 12 | 43 → 34 |
+| fields-16 | 18 → 11 | 5.4 → 5.7 | 5.1 → 5.1 | 52 → 40 |
+| ifs-10 | 6.9 → 5.0 | 3.4 → 3.7 | 4.7 → 4.5 | 23 → 22 |
+| match-arms-16 | 6.3 → 3.5 | 4.5 → 1.4 | 5.0 → 4.2 | 40 → 27 |
+| match-wildcard-16 | 4.9 → 3.4 | 2.4 → 0.8 | 4.1 → 3.7 | 31 → 24 |
+| matches-8 | 7.3 → 4.8 | 3.8 → 3.6 | 5.1 → 4.8 | 26 → 22 |
+| nested-ifs-16 | 6.5 → 3.5 | 3.2 → 3.4 | 4.7 → 4.5 | 22 → 19 |
+| sort3-array-3 | 5.3 → 3.8 | 10 → 9.8 | 4.9 → 4.7 | 26 → 24 |
+| two-chains-30 | 225 → 14 | 612 → 617 | 346 → 347 | 986 → 779 |
+| two-chains-5 | 5.6 → 3.7 | 5.5 → 5.7 | 5.1 → 5.3 | 24 → 22 |
+
+The gain in vcgen comes from reading the obligations, where every list was first formatted into an error message that nobody saw.
+Obligations of functions with enums are also smaller. `limit-each-8` still gives up.
+
+## A against B
 
 Programs where the number of obligations differs, or a time by more than a quarter and 1.5 ms. `orders`, `connection`,
 `records` and the `match` families need enums, which A rejects.
@@ -199,6 +224,17 @@ the largest cases, with `python3 tools/limit.py --log FILE 3 target/release/trot
 | chain of `else if`s | 190 | 2.4 s (2.0) | 100, 150, 190: ×1.9, ×2.6, ×1.9 | end of the sizes |
 | two such chains | 30 | 1.2 s (0.98) | 20, 25, 30: ×1.9, ×1.9, ×1.7 | end of the sizes |
 | limit each element | 7 | 0.33 s (0.35) | 5, 6, 7: ×2.3, ×2.7, ×2.5 | 8: gave up |
+
+On C, only these families were measured again:
+
+| Family, C | Largest verified | Time | Sizes, ratios | Then |
+|---|---|---|---|---|
+| `if`s in a row | 64 | 0.39 s (0.29) | 32, 48, 64: ×3.3, ×2.5, ×2.1 | 96: gave up on the postcondition |
+| nested `if`s | 96 | 0.16 s (0.11) | 48, 64, 96: ×1.9, ×1.6, ×2.2 | 128: rejected, `nesting-too-deep` |
+| `match` with n arms | 192 | 1.1 s (6.5) | 96, 128, 192: ×2.7, ×2.2, ×3.2 | stopped: `troth prove` over 5 s |
+| the same with `_` | 192 | 0.41 s (2.5) | 96, 128, 192: ×2.3, ×2.0, ×3.0 | 256: rejected, `type-too-large` |
+| `match`es in a row | 64 | 0.52 s (0.40) | 32, 48, 64: ×1.8, ×2.4, ×2.0 | 96: gave up |
+| limit each element | 7 | 0.34 s (0.35) | 5, 6, 7: ×2.3, ×2.7, ×2.5 | 8: gave up |
 
 | Family, A | Largest verified | Time | Sizes, ratios | Then |
 |---|---|---|---|---|

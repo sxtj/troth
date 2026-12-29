@@ -821,6 +821,15 @@ fn totality_of_matches() {
 fn bounds_of_factors() {
     let midpoint = "fn f(lo: u64, hi: u64) -> u64 requires { lo < hi, hi <= 65536 }
         { let mid = lo + (hi - lo) / 2; mid * mid }";
+    let inline_isqrt =
+        "fn isqrt(n: u64) -> u64 ensures { result * result <= n, n < (result + 1) * (result + 1) } {
+        let mut lo: u64 = 0;
+        let mut hi: u64 = 4294967296;
+        while lo + 1 < hi invariant { lo < hi, hi <= 4294967296, lo * lo <= n, n < hi * hi } {
+            let mid = lo + (hi - lo) / 2;
+            if mid * mid <= n { lo = mid; } else { hi = mid; }
+        }
+        lo }";
     let after_two_ifs = "fn f(x: i64, p: bool, b: bool) requires { x <= 3 } {
         let mut z = x;
         if z < 3 { return; }
@@ -834,6 +843,7 @@ fn bounds_of_factors() {
             "-5000000000 <= lo",
         ),
         (after_two_ifs.to_string(), "== 9", "== 6"),
+        (inline_isqrt.to_string(), "n < hi * hi }", "n <= hi * hi }"),
         (
             "fn f(x: i64, m: i64) requires { m - x == 2, x <= 7, m >= 9 } { prove m * m == 81; }".into(),
             "<= 7",

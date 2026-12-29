@@ -45,7 +45,7 @@ average.troth: NOT verified, trothck accepted 6 of 7 obligations
 not from the failed proof. [`examples/bounded.troth`](examples/bounded.troth) has a version that verifies.
 
 More programs, all verified: [binary search](examples/binary_search.troth), [selection sort](examples/sort.troth),
-[ring buffer](examples/ring_buffer.troth), [ledger](examples/ledger.troth), [state machine](examples/orders.troth) and [three others](examples/README.md).
+[ring buffer](examples/ring_buffer.troth), [ledger](examples/ledger.troth), [state machine](examples/orders.troth) and [four others](examples/README.md).
 
 ## Install
 
@@ -78,22 +78,23 @@ reference.
 
 ## Performance so far
 
-`troth prove` from start to end, on an Apple M3 Pro. Each time is the median of 11 runs.
+`troth prove` from start to end, on an Apple M3 Pro. Each time is the median of 3 to 7 runs.
 
 | Program | Lines | Obligations | Time |
 |---|---|---|---|
-| [binary_search](examples/binary_search.troth) | 41 | 35 | 33 ms |
-| [ledger](examples/ledger.troth) | 48 | 31 | 35 ms |
-| [bounded](examples/bounded.troth) | 61 | 60 | 38 ms |
-| [sort](examples/sort.troth) | 52 | 53 | 42 ms |
-| [prefix_sums](examples/prefix_sums.troth) | 46 | 39 | 46 ms |
-| [array_ops](examples/array_ops.troth) | 120 | 77 | 50 ms |
-| [orders](examples/orders.troth) | 88 | 389 | 208 ms |
-| [ring_buffer](examples/ring_buffer.troth) | 81 | 68 | 247 ms |
+| [binary_search](examples/binary_search.troth) | 41 | 30 | 22 ms |
+| [prefix_sums](examples/prefix_sums.troth) | 46 | 39 | 24 ms |
+| [ledger](examples/ledger.troth) | 48 | 31 | 24 ms |
+| [sort](examples/sort.troth) | 52 | 45 | 25 ms |
+| [buffer](examples/buffer.troth) | 66 | 58 | 25 ms |
+| [bounded](examples/bounded.troth) | 61 | 39 | 27 ms |
+| [array_ops](examples/array_ops.troth) | 120 | 72 | 36 ms |
+| [orders](examples/orders.troth) | 88 | 63 | 77 ms |
+| [ring_buffer](examples/ring_buffer.troth) | 81 | 56 | 156 ms |
 
-These programs are small, and nothing larger has been verified. Some things grow badly: claims about arrays that many
-`if`s in a row change need a `prove` in between. There is no compiled code to measure, and no comparison with other
-verifiers. [BENCHMARKS.md](BENCHMARKS.md) has the details and how to repeat them.
+These programs are small, and nobody has written and verified a longer one. Some things grow badly: a claim about all
+elements of an array after eight `if`s that each change one needs a `prove` in between. There is no compiled code to
+measure, and no comparison with other verifiers. [BENCHMARKS.md](BENCHMARKS.md) has the details and how to repeat them.
 
 ## What is proved
 
