@@ -34,6 +34,13 @@ fn valid() -> Vec<(&'static str, Ob)> {
                 "(le (mul (var 2) (var 5)) (mul 10 (var 5)))",
             ),
         ),
+        (
+            "a lower bound of a factor",
+            ob(
+                "(eq (var 0) (add (var 1) (var 2))) (le 1 (var 1)) (le 1 (var 2)) (le 0 (var 3))",
+                "(le (mul 2 (var 3)) (mul (var 0) (var 3)))",
+            ),
+        ),
         ("strict", ob("(lt (var 0) (var 1)) (lt (var 1) (var 2))", "(le (add (var 0) 2) (var 2))")),
         ("parity", ob("", "(not (eq (mul 2 (var 0)) (add (mul 2 (var 1)) 1)))")),
         (

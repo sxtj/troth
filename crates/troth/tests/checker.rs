@@ -483,6 +483,11 @@ fn contracts_that_say_nothing_are_noticed() {
             format!("{spin} fn f() {{ spin(); prove 1 == 2; }}"),
             "300 didn't finish\n    warning: no sample finished",
         ),
+        // It does return, only not soon.
+        (
+            "fn f() { let mut n: i64 = 1000000000000; while n > 0 decreases n { n = n - 1; } }".into(),
+            "300 didn't finish\nf.troth: verified",
+        ),
         ("fn f(x: i64) { while x > 0 { } }".into(), "didn't finish\nf.troth: verified"),
         ("fn f(x: i64) requires { x > 0 } { }".into(), "samples satisfy `requires`\nf.troth: verified"),
     ];
@@ -491,6 +496,20 @@ fn contracts_that_say_nothing_are_noticed() {
         let (code, text) = troth(&dir, &["prove", "f.troth"]);
         assert!(code == 0 && text.contains(expected), "{src}\n{text}");
     }
+}
+
+/// Each function counts its own obligations, and only the accepted ones as proved.
+#[test]
+fn counts_only_what_was_accepted() {
+    let dir = scratch("counts");
+    std::fs::write(
+        dir.join("f.troth"),
+        "fn f(x: i64) { prove x == x; prove x > 0; } fn g() { prove 1 == 1; }",
+    )
+    .unwrap();
+    let (code, text) = troth(&dir, &["prove", "f.troth"]);
+    assert!(code == 1 && text.contains(" 1/2 obligations") && text.contains(" 1/1 obligations"), "{text}");
+    assert!(text.contains("accepted 2 of 3 obligations"), "{text}");
 }
 
 /// What a failing proof shows is in the words of the source.
