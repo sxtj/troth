@@ -27,7 +27,18 @@ load average of about 5.
 | ring_buffer | 81 | 68 | 0.3 (0.3) | 15.6 (15.9) | 176.6 (179.0) | 5.8 (5.9) | 11742 |
 | sort | 52 | 53 | 0.1 (0.1) | 5.7 (5.8) | 7.7 (7.8) | 4.2 (4.7) | 8115 |
 
-`troth prove examples/sort.troth` takes 30 ms in all (one run), including 300 sample runs for each function.
+`troth prove` from start to end, including 300 sample runs for each function and the start of `trothck` for each step. Medians
+of 11 runs, with the maximum in parentheses, measured separately on the same computer with a load average of about 12:
+
+| Program | Time, ms |
+|---|---|
+| array_ops | 40 (45) |
+| binary_search | 24 (25) |
+| bounded | 28 (30) |
+| ledger | 26 (27) |
+| prefix_sums | 36 (37) |
+| ring_buffer | 205 (207) |
+| sort | 32 (34) |
 
 The slowest search is `ring_buffer`. Most of it comes from its `main`, which now creates its own buffer: before that
 change the program had 55 obligations and took 53 ms. On that older program, the search is about a tenth slower than

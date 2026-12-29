@@ -150,7 +150,7 @@ Date: 2026-12-28. Keys refer to `REFERENCES.bib`. Repositories are cited at the 
 | brady2021idris2 | Idris 2 and quantitative types. | arXiv version; "to appear in ECOOP 2021". | Erasure by quantity. | not obtained | no |
 | mccormick2015spark | Textbook on SPARK. | — | Comparison. | not obtained | no |
 | repo_rattle | Rust-like language with proofs over MIR and verified x86 backends. | Its threat model says that the front end is trusted and miscompiles some programs. | See `RATTLE_ANALYSIS.md`. | partial (README, THREAT_MODEL) | no |
-| repo_blood | Reference project named in the charter. | — | See `BLOOD_ANALYSIS.md`. | partial (80 lines of README) | no |
+| repo_blood | Reference project that this project started from. | — | See `BLOOD_ANALYSIS.md`. | partial (80 lines of README) | no |
 
 ## Compilers and systems proofs
 
@@ -185,16 +185,16 @@ Date: 2026-12-28. Keys refer to `REFERENCES.bib`. Repositories are cited at the 
 | hofmann2003heap | Linear heap bounds from types. | — | As above. | not obtained | no |
 | carbonneaux2015cost | Certified compositional bounds for C. | — | As above. | not obtained | no |
 
-## Charter bibliography corrections
+## Corrections to our first bibliography
 
-1. **arXiv 2612.26424.** The paper is titled "Formally Verifying Signal's Security at the Machine-Code Level". "AlphaProof Code" is the framework; the charter's wording mixes the paper title with the title of the project page, "AlphaProof Code: Verifying Signal's Security at the Machine-Code Level". The page `google-deepmind.github.io/code-verification` resolves.
+1. **arXiv 2612.26424.** The paper is titled "Formally Verifying Signal's Security at the Machine-Code Level". "AlphaProof Code" is the framework; our first wording mixes the paper title with the title of the project page, "AlphaProof Code: Verifying Signal's Security at the Machine-Code Level". The page `google-deepmind.github.io/code-verification` resolves.
 2. **arXiv 2303.05491 (Verus).** This is the extended version of the OOPSLA 2023 paper (10.1145/3586037). The systems paper "Verus: A Practical Foundation for Systems Verification" is a different work (SOSP 2024, 10.1145/3694715.3695952).
 3. **Oxide.** Only an arXiv draft was found (1903.00982, v4, comment "Latest draft"). No venue is listed.
 4. **ExVerus.** Confirmed: ICML 2026, PMLR 306, pages 146030–146060, arXiv 2603.25810. The PMLR page and `github.com/claudeyj/exverus` both resolve. The title is "ExVerus: Verus Proof Repair via Counterexample Reasoning".
 5. **Hoare Type Theory.** No paper with exactly this title was found. The works are "Polymorphism and separation in Hoare type theory" (ICFP 2006) and "Hoare type theory, polymorphism and separation" (JFP 18(5–6), 2008, 865–911).
 6. **Verified Low-Level Programming Embedded in F\*.** Confirmed: PACMPL 1, ICFP 2017, 10.1145/3110261.
-7. **Aeneas.** arXiv 2206.07185 is confirmed (ICFP 2022). The charter doesn't list its 2024 follow-up on the soundness of the borrow semantics (`ho2024borrowcheck`).
+7. **Aeneas.** arXiv 2206.07185 is confirmed (ICFP 2022). Our first list lacked its 2024 follow-up on the soundness of the borrow semantics (`ho2024borrowcheck`).
 8. **Gradual C0.** arXiv 2210.02428 is confirmed as a preprint (v3). The published version is TOPLAS 46(4), 2024, 10.1145/3704808; cite that one.
-9. **Dates.** Crossref gives December 2017 for RustBelt and December 2019 for Stacked Borrows. The issues are POPL 2018 and POPL 2020, as in the charter.
+9. **Dates.** Crossref gives December 2017 for RustBelt and December 2019 for Stacked Borrows. The issues are POPL 2018 and POPL 2020, as in our first list.
 10. **Systematic concurrency testing.** The OSDI 2008 CHESS paper was not confirmed: a guessed USENIX address returned 404. The confirmed PLDI 2007 and ASPLOS 2010 papers are cited instead.
-11. The remaining charter entries exist with the stated venue and year.
+11. The remaining entries exist with the stated venue and year.

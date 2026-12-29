@@ -1,0 +1,208 @@
+# Guide
+
+How to verify a first program, what the commands do, and what to do when a proof fails. The output below is copied
+from real runs. [LANGUAGE_SPEC.md](../LANGUAGE_SPEC.md) has the whole language.
+
+- [A first program](#a-first-program)
+- [Commands](#commands)
+- [When a proof fails](#when-a-proof-fails)
+- [Is the contract strong enough?](#is-the-contract-strong-enough)
+- [Evidence](#evidence)
+- [When a tool fails](#when-a-tool-fails)
+
+## A first program
+
+Save this as `count.troth`:
+
+```troth
+/// How many elements of `a` are zero.
+fn zeros(a: [i64]) -> u64
+    ensures { result <= a.len() }
+{
+    let mut n: u64 = 0;
+    let mut i: u64 = 0;
+    while i < a.len() {
+        if a[i] == 0 { n = n + 1; }
+        i = i + 1;
+    }
+    n
+}
+```
+
+`ensures` is a promise about the result. `troth run` runs the function, and `troth prove` tries to prove the
+promise:
+
+```
+$ troth run count.troth zeros '[0,5,0]'
+2
+$ troth prove count.troth
+count.troth:8:28: error[overflow]: the result might not fit its type (no proof found)
+            if a[i] == 0 { n = n + 1; }
+                               ^^^^^
+    to prove: 0 <= n + 1 && n + 1 <= 18446744073709551615
+    known: a: [i64]
+    known: n: u64
+    known: i: u64
+    known: i < a.len()
+    known: 0 <= i && i < a.len()
+    known: a[i] == 0
+count.troth:11:5: error[postcondition]: `ensures` might not hold here (no proof found)
+        n
+        ^
+    to prove: n <= a.len()
+    known: a: [i64]
+    known: n: u64
+    known: i: u64
+    known: a.len() <= i
+zeros  unproved     unknown  3/5 obligations  300/300 samples satisfy `requires`
+count.troth: NOT verified, trothck accepted 3 of 5 obligations
+```
+
+The program is right, but the proof doesn't know enough. After a loop, only its condition and its **invariant** are
+known, and this loop has no invariant. The lists under `known` show what is missing: nothing connects `n` with `i`. So
+say it:
+
+```troth
+    while i < a.len()
+        invariant { i <= a.len(), n <= i }
+    {
+```
+
+```
+$ troth prove count.troth
+zeros  proved       partial  11/11 obligations  300/300 samples satisfy `requires`
+count.troth: verified, trothck accepted 11 of 11 obligations
+```
+
+`partial` means that the promise holds if the function returns, but not that it does. A **measure**, a number that gets
+smaller in every round and never negative, shows that too:
+
+```troth
+    while i < a.len()
+        invariant { i <= a.len(), n <= i }
+        decreases a.len() - i
+    {
+```
+
+```
+zeros  proved       total    14/14 obligations  300/300 samples satisfy `requires`
+```
+
+[examples/](../examples/README.md) has larger programs to read next.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `troth check FILE` | Parses the file and checks its types. Doesn't look at contracts |
+| `troth run FILE [FUNCTION] [ARG..]` | Runs `main` or another function. Arguments are integers, `true`, `false`, or arrays like `'[1,2,3]'`, in quotes because of the shell |
+| `troth prove FILE` | Verifies all contracts of the file, and runs each function on 300 sample inputs |
+| `troth mutate FILE` | Changes the program in small ways and reports which changes the contracts allow |
+| `troth tree FILE` | Prints the typed source tree, which is what the proof is about |
+| `troth core FILE` | Prints the core program that `trothck` makes of it |
+
+Exit codes: 0 for success, 1 for a program that was rejected, wasn't proved or faulted, and 2 if the command itself went
+wrong, for example because `trothck` is missing.
+
+`troth check` and `troth prove` take `--json`, for editors and other tools. Errors have stable codes such as
+`type-mismatch`:
+
+```
+$ troth check type.troth --json
+{"status":"rejected","diagnostics":[{"code":"type-mismatch","message":"expected i64, found u8","line":1,"col":22,"end_line":1,"end_col":27}]}
+```
+
+## When a proof fails
+
+A failed proof doesn't say that the program is wrong. It says that nobody found a proof. Go through these in order.
+
+**1. Is there a counterexample?** Then the program or the contract is wrong. The line comes from a real run:
+
+```
+first  unproved     unknown  0/1 obligations  300/300 samples satisfy `requires`
+    counterexample: a = []: fault: bounds
+```
+
+Repeat it with `troth run first.troth first '[]'`. Either handle the case in the code, or rule it out with
+`requires { a.len() > 0 }`. No counterexample means little, since there are only 300 small samples.
+
+**2. Compare `to prove` with `known`.** `known` is everything that the proof may use, and what isn't there isn't known,
+even if it is obvious from the code. Ask which fact is missing, and then where it should come from:
+
+| Error | What it usually needs |
+|---|---|
+| `overflow` | A bound in `requires`, or in the invariant for a variable that a loop changes |
+| `bounds` | `i < a.len()`. After a loop that changes `a`, the invariant must repeat `a.len() == old(a).len()` |
+| `div-zero` | A `requires`, or an `if` around the division |
+| `inv-entry` | The invariant is false before the first round, often because of an empty array |
+| `inv-step` | The invariant is too weak to prove itself. Add what the body relies on |
+| `postcondition` | The invariant, together with the negated loop condition, doesn't imply `ensures` |
+| `precondition` | The caller doesn't know that the called function's `requires` holds |
+| `decreases` | The measure doesn't get smaller on some path, or could be negative |
+| `assert`, `prove` | The claim itself isn't known here |
+
+**3. After a call, only `ensures` is known.** The proof never looks into the body of the called function. If a fact
+about its result is missing, add it to that function's `ensures`.
+
+**4. Narrow it down with `prove`.** `prove P;` in a function body asks for a proof of `P` at that place, and `P` is known
+after it. It never runs. Put one in the middle of the function: if it fails, the problem is above it. A `prove` that
+holds also helps the search, as an intermediate step.
+
+**5. Look for common traps.**
+
+- Write `old(p)` in `ensures` for the value of a `mut` parameter on entry.
+- Integers in contracts have no limit, so `a + b` can't overflow there. In code, it can.
+- `a[k]` out of bounds in a contract is 0, not an error. Guard it, as in `forall k in 0..a.len(): a[k] > 0`.
+
+**6. Maybe the search can't do it.** `gave up after too much work` and `a number was too large for the search` mean that the
+search stopped, not that the claim is false. It is linear once products are multiplied out, so it doesn't find
+`2*a*b <= a*a + b*b`, for example. Smaller functions and a `prove` in between help.
+[KNOWN_LIMITATIONS.md](../KNOWN_LIMITATIONS.md) lists what doesn't work.
+
+## Is the contract strong enough?
+
+A proof is only as good as its contract. Two things help to find weak ones.
+
+`troth prove` warns if nothing satisfies `requires`, because then everything is true:
+
+```
+f  proved       total    1/1 obligations  0/300 samples satisfy `requires`
+    warning: nothing satisfies `requires`, so this contract says nothing
+```
+
+`troth mutate` breaks the program on purpose and lists the changes that the contract doesn't notice:
+
+```
+$ troth mutate max.troth
+max: 3 mutants, 2 killed by a run, 1 still meet the contract, 0 unknown
+  survives: max.troth:5:8: `<=` becomes `<`
+```
+
+Look at each survivor. Here the change is harmless: for equal numbers it doesn't matter which one `max` returns. If a
+survivor does something that you don't want, the contract is missing a clause.
+
+## Evidence
+
+`troth prove FILE --evidence DIR` writes the source tree, the certificates, and a manifest that says what was proved,
+what is trusted, and the hashes of all files. Anyone can check it again without `troth`:
+
+```
+$ troth prove count.troth --evidence ev
+$ trothck check ev/program.tree ev/program.certs && echo accepted
+```
+
+`trothck` is in `formal/.lake/build/bin`. It says nothing about the text of the program. For that, compare
+the tree with what `troth tree` prints. The manifest isn't signed.
+
+## When a tool fails
+
+| Message or symptom | What to do |
+|---|---|
+| `can't find trothck` | Run `lake build` in `formal/`, or set `TROTHCK` to its path |
+| `lake: command not found` | Install [elan](https://github.com/leanprover/elan), and add `~/.elan/bin` to `PATH` |
+| `trothck .. was stopped, because it used more than 4096 MB` | The program is too large for the checker. Split it up, and avoid long array literals and many `if`s in a row |
+| `.. isn't evidence from troth, was changed, or is left from an interrupted run` | `troth` doesn't delete files that it doesn't know. Move them away, or use an empty folder |
+| `troth` was killed, and `trothck` still runs | Stop it with `pkill trothck` |
+| `.. was accepted but fails on a sample. This is a bug in troth` | Please [report it](https://github.com/sxtj/troth/issues/new/choose) |
+
+If you work on `troth` itself, see [Debugging](../CONTRIBUTING.md#debugging) in CONTRIBUTING.md.

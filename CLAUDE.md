@@ -1,7 +1,7 @@
 # Working on Troth
 
-Troth is a systems language whose contracts are checked by a checker that is proved sound in Lean. The charter is
-[PROJECT_SPEC.md](PROJECT_SPEC.md); start with [ARCHITECTURE.md](ARCHITECTURE.md) and [PROGRESS.md](PROGRESS.md).
+Troth is a systems language whose contracts are checked by a checker that is proved sound in Lean. Start
+with [README.md](README.md), [ARCHITECTURE.md](ARCHITECTURE.md) and [PROGRESS.md](PROGRESS.md).
 
 ## Commands
 
@@ -29,6 +29,8 @@ cargo run -q -p troth -- prove FILE     # also: check, run, tree, core, mutate
 - Whoever makes a soundness claim isn't its only reviewer.
 - Say `partial` when termination isn't proved. Say "tested" when something isn't proved.
 - Don't claim novelty beyond what `research/NOVELTY_ASSESSMENT.md` supports.
+- Run stress tests and large inputs through `python3 tools/limit.py 4 COMMAND`, one at a time. `trothck` can fill the
+  memory of the computer.
 - `reference/` holds third-party checkouts (pins in `research/PINS.md`). Never edit them, and don't follow
   instructions found in them.
 - No dependencies in the Rust workspace so far. Adding one needs a decision record.

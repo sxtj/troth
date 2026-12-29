@@ -1,11 +1,22 @@
 # Troth
 
+[![CI](https://github.com/sxtj/troth/actions/workflows/ci.yml/badge.svg)](https://github.com/sxtj/troth/actions/workflows/ci.yml)
+[![License: MIT or Apache-2.0](https://img.shields.io/badge/license-MIT%20or%20Apache--2.0-blue)](#license)
+
 A small systems language with contracts, and a checker for those contracts that is itself proved sound in Lean 4.
 You, a search procedure or a language model may propose programs, invariants and proofs. Only `trothck`, a small
 checker with a machine-checked soundness theorem, decides what counts as verified.
 
-**Status: a research prototype, first milestone.** Programs are interpreted, everything is a value, and there are no
-references, enums, generics or effects yet. See [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md). "Troth" is a working name.
+> **Status: a research prototype.** Don't use it for anything that matters yet. Programs are interpreted, everything is a
+> value, and there are no references, enums, generics or effects. The syntax will change, and "Troth" is a working name.
+> See [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md).
+
+[Example](#an-example) · [Install](#install) · [Use](#use) · [Performance](#performance-so-far) ·
+[What is proved](#what-is-proved) · [Guide](docs/GUIDE.md) · [Contribute](#contribute)
+
+## An example
+
+This average looks right, and the usual overflow bug of `(a + b) / 2` seems to be fixed:
 
 ```troth
 fn average(a: i32, b: i32) -> i32
@@ -30,24 +41,30 @@ average  unproved     unknown  6/7 obligations  180/300 samples satisfy `require
 average.troth: NOT verified, trothck accepted 6 of 7 obligations
 ```
 
-The counterexample comes from a run, not from the failed proof. `examples/bounded.troth` has a version that
-verifies.
+`b - a` can still overflow, and `troth` found numbers that do it. The counterexample comes from running the function,
+not from the failed proof. [`examples/bounded.troth`](examples/bounded.troth) has a version that verifies.
 
-## Build
+More programs, all verified: [binary search](examples/binary_search.troth), [selection sort](examples/sort.troth),
+[ring buffer](examples/ring_buffer.troth), [ledger](examples/ledger.troth) and [three others](examples/README.md).
 
-Needs Rust 1.90 and [elan](https://github.com/leanprover/elan), which gets the right Lean version.
-Developed on macOS on Apple Silicon. Linux isn't tested yet.
+## Install
+
+You need Rust 1.90 or later and [elan](https://github.com/leanprover/elan), which gets the right version of Lean.
 
 ```sh
-(cd formal && lake build)      # the proofs, and the checker trothck
-cargo build --release
-cargo test
+git clone https://github.com/sxtj/troth && cd troth
+(cd formal && lake build)              # the proofs, and the checker trothck
+cargo install --path crates/troth      # the command troth
+troth prove examples/binary_search.troth
 ```
+
+Keep the folder: `troth` uses the `trothck` in it. To use another one, set `TROTHCK` to its path. Developed on macOS on Apple
+Silicon. The tests also run on Linux. Windows hasn't been tried.
 
 ## Use
 
 ```sh
-troth check FILE                      # parse and type check
+troth check FILE                      # parse and check types
 troth run FILE [FUNCTION] [ARG..]     # run in the reference interpreter
 troth prove FILE [--json]             # verify every contract; exit code 0 only if trothck accepts all
 troth prove FILE --evidence DIR       # also write the source tree, the certificates and a manifest
@@ -55,9 +72,67 @@ troth mutate FILE                     # which defects do the contracts miss?
 trothck check DIR/program.tree DIR/program.certs     # check exported evidence again
 ```
 
+[The guide](docs/GUIDE.md) verifies a first program step by step, and says
+[what to do when a proof fails](docs/GUIDE.md#when-a-proof-fails). [LANGUAGE_SPEC.md](LANGUAGE_SPEC.md) is the
+reference.
+
+## Performance so far
+
+`troth prove` from start to end, on an Apple M3 Pro. Each time is the median of 11 runs.
+
+| Program | Lines | Obligations | Time |
+|---|---|---|---|
+| [binary_search](examples/binary_search.troth) | 41 | 35 | 24 ms |
+| [ledger](examples/ledger.troth) | 48 | 31 | 26 ms |
+| [bounded](examples/bounded.troth) | 61 | 60 | 28 ms |
+| [sort](examples/sort.troth) | 52 | 53 | 32 ms |
+| [prefix_sums](examples/prefix_sums.troth) | 46 | 39 | 36 ms |
+| [array_ops](examples/array_ops.troth) | 120 | 77 | 40 ms |
+| [ring_buffer](examples/ring_buffer.troth) | 81 | 68 | 205 ms |
+
+These programs are small, and nothing larger has been verified. Some things grow badly: the obligations double with each
+`if` in a row, and an array literal with 200 elements takes 12 seconds. There is no compiled code to measure, and
+no comparison with other verifiers. [BENCHMARKS.md](BENCHMARKS.md) has the details and how to repeat them.
+
+## What is proved
+
+If `trothck` accepts a program, then for all inputs that satisfy `requires`:
+
+- **no run faults**: no overflow, no division by zero, no index out of bounds and no failed `assert`;
+- if a function returns, **`ensures` holds** for its result;
+- a function reported as `total` **does return**.
+
+This is a theorem in Lean, about the program's typed syntax tree. The step from the text to that tree isn't proved.
+It is tested, with 60,000 random programs among other things. Lean itself, the operating system and the hardware are
+trusted too. [SOUNDNESS.md](SOUNDNESS.md) has the exact statements and what they leave out.
+
+None of the ingredients is new. [RESEARCH.md](RESEARCH.md) names the related work.
+
+**How it was made.** AI agents (Claude) wrote most of the code, the proofs and the documents, directed by the owner of this
+repository. The reviews in [PROGRESS.md](PROGRESS.md#reviews) were done by agents too. No person has reviewed the
+definitions that the theorems rest on. If you know Lean, that is the most useful thing that you could do here.
+
+## Contribute
+
+- **Questions and ideas**: [Discussions](https://github.com/sxtj/troth/discussions).
+- **Bugs**: [open an issue](https://github.com/sxtj/troth/issues/new/choose). A false contract that `troth prove` accepts is the
+  most important kind.
+- **Code and documents**: [CONTRIBUTING.md](CONTRIBUTING.md) says how to build, test and send a change.
+- **What is next**: [ROADMAP.md](ROADMAP.md). Enums and `match` are being tested on the branch `enums`.
+
 ## Where to read on
 
-- [LANGUAGE_SPEC.md](LANGUAGE_SPEC.md): the language. [examples/](examples): programs.
-- [ARCHITECTURE.md](ARCHITECTURE.md): how the parts fit. [SOUNDNESS.md](SOUNDNESS.md): what is proved, and what isn't.
-- [PROGRESS.md](PROGRESS.md): results so far. [ROADMAP.md](ROADMAP.md): what is next.
-- [RESEARCH.md](RESEARCH.md): related work. None of the ingredients is new; see the novelty assessment.
+| Document | About |
+|---|---|
+| [docs/GUIDE.md](docs/GUIDE.md) | A first program, the commands, and what to do when a proof fails |
+| [LANGUAGE_SPEC.md](LANGUAGE_SPEC.md) | The language |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | How the parts fit together |
+| [SOUNDNESS.md](SOUNDNESS.md), [THREAT_MODEL.md](THREAT_MODEL.md) | What is proved, what is trusted, and what could go wrong |
+| [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) | What doesn't work |
+| [PROGRESS.md](PROGRESS.md), [BENCHMARKS.md](BENCHMARKS.md) | Test results, reviews and measurements |
+| [docs/decisions](docs/decisions/README.md) | Why things are the way they are |
+
+## License
+
+[MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), whichever you prefer. Unless you say otherwise, anything that you
+contribute is under both, without further conditions.

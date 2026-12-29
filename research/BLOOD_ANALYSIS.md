@@ -253,7 +253,7 @@ References to our own files are to their state on 2026-12-28.
 
 ### Adopt
 
-1. **Verdicts that can't be confused** (`pkg/verify/README.md:26-34`). Use distinct outcomes for proved, bounded, sampled, violated and unknown with a reason. This is the charter's rule expressed as a type.
+1. **Verdicts that can't be confused** (`pkg/verify/README.md:26-34`). Use distinct outcomes for proved, bounded, sampled, violated and unknown with a reason. This is our rule for words like "verified", expressed as a type.
 2. **Tracked reads, including absence** (`pkg/core/query.blood:24`), with sticky gaps (`pkg/core/query.blood:41`). An untracked input must disable caching, not weaken it.
 3. **Reject malformed cache entries, never repair them** (`pkg/core/cache.blood:218`).
 4. **No `assume` and no bypass flag; unproved means still checked** (`compiler/prove/README.md:43`, `compiler/prove/README.md:44`). This is the safer half of the Rattle/Blood contrast.

@@ -1,15 +1,34 @@
 //! Talks to `trothck`, the checker that is proved sound in Lean.
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::mpsc;
+use std::time::Duration;
 use troth_core::sexpr::{self, Sexpr};
 use troth_core::source::{self, Prog};
 use troth_core::{Cert, Ob};
 
+/// A program can make `trothck` use more memory than the computer has.
+const MAX_MEMORY: u64 = 4 << 30;
+
 pub struct Checker {
     pub path: PathBuf,
+    /// `trothck` is stopped when it uses more bytes than this.
+    pub max_memory: u64,
+}
+
+/// The memory that a process uses now, or 0 if `ps` doesn't say.
+fn memory(pid: u32) -> u64 {
+    let out = Command::new("ps").args(["-o", "rss=", "-p", &pid.to_string()]).output();
+    let kilobytes = out.ok().and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<u64>().ok());
+    kilobytes.unwrap_or(0) * 1024
+}
+
+fn read_all(mut pipe: impl Read) -> std::io::Result<Vec<u8>> {
+    let mut out = vec![];
+    pipe.read_to_end(&mut out).map(|_| out)
 }
 
 /// A directory for one exchange with the checker, removed when dropped.
@@ -68,7 +87,7 @@ impl Checker {
             // A full path, so that the program that runs is the one whose hash goes into the evidence.
             let path = std::fs::canonicalize(&path)
                 .map_err(|e| format!("can't find trothck at {}: {e}", Path::new(&path).display()))?;
-            return Ok(Checker { path });
+            return Ok(Checker { path, max_memory: MAX_MEMORY });
         }
         let beside = std::env::current_exe().ok().map(|p| p.with_file_name("trothck"));
         let built = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../formal/.lake/build/bin/trothck");
@@ -76,7 +95,7 @@ impl Checker {
             .into_iter()
             .chain([built])
             .find(|p| p.is_file())
-            .map(|path| Checker { path })
+            .map(|path| Checker { path, max_memory: MAX_MEMORY })
             .ok_or("can't find trothck; build it with `lake build` in formal/, or set TROTHCK".into())
     }
 
@@ -91,12 +110,29 @@ impl Checker {
             .spawn()
             .map_err(fail)?;
         let mut stdin = child.stdin.take().unwrap();
-        // From a second thread, so that neither side blocks on a full pipe.
+        let (stdout, stderr) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+        let (send, done) = mpsc::channel();
+        // One thread for each pipe, so that neither side blocks on a full one.
         std::thread::scope(|s| {
             s.spawn(move || stdin.write_all(input.as_bytes()));
-            child.wait_with_output()
+            s.spawn(move || send.send(read_all(stdout)));
+            let stderr = s.spawn(move || read_all(stderr));
+            let stdout = loop {
+                match done.recv_timeout(Duration::from_millis(200)) {
+                    Ok(stdout) => break stdout.map_err(fail)?,
+                    Err(_) if memory(child.id()) > self.max_memory => {
+                        child.kill().and_then(|()| child.wait()).map_err(fail)?;
+                        let most = self.max_memory >> 20;
+                        return Err(format!(
+                            "trothck {command} was stopped, because it used more than {most} MB"
+                        ));
+                    }
+                    Err(_) => {}
+                }
+            };
+            let stderr = stderr.join().expect("doesn't panic").map_err(fail)?;
+            Ok(Output { status: child.wait().map_err(fail)?, stdout, stderr })
         })
-        .map_err(fail)
     }
 
     fn lines(&self, command: &str, files: &[&Path], input: &str) -> Result<(Vec<Sexpr>, bool), String> {
