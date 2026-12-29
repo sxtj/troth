@@ -32,8 +32,7 @@ The step from the text of a program to its tree isn't proved. The next section i
 | Programs that must be rejected, with their error codes | 268 of 268 |
 | Runs with a known result (`// run:` lines) | 255 of 255 |
 | Examples with a wrong contract or a broken implementation | 34 of 34 rejected |
-| Source interpreter against the Lean semantics of the source tree, 60,000 random programs, 60% of them with enums | no difference |
-| The same with `&mut` parameters, by reference against copied in and out, 30,000 random programs, 15,890 calls with `&mut` arguments inside of runs that returned | no difference |
+| Source interpreter against the Lean semantics of the source tree, 60,000 random programs with enums and `&mut` parameters: 541,000 runs, 700,000 values of contracts, 29,819 calls with `&mut` arguments inside of runs that returned | no difference |
 | Search against brute force on small values | proved nothing invalid |
 | Rust certificate check against the one in Lean, about 105,000 certificates | they agree, except for one harmless case below |
 | Broken, missing, lying or too hungry `trothck`, 11 kinds | never reported as verified |
