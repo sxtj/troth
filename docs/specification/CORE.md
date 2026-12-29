@@ -174,6 +174,7 @@ grouping of its factors. Anything else is an atom as written, and atoms are equa
 | `(congsel a i j)` | `(imp (eq i j) (eq (sel a i) (sel a j)))` |
 | `(congarr a b i)` | `(imp (aeq a b) (and (eq (sel a i) (sel b i)) (eq (len a) (len b))))` |
 | `(mulmono a b c)` | `(imp (and (le a b) (le 0 c)) (le (mul a c) (mul b c)))` |
+| `(mulcong a b c)` | `(imp (eq a b) (eq (mul a c) (mul b c)))` |
 | `(aeqrefl a)` | `(aeq a a)` |
 | `(divvar a d)` | With `q = (div a d)` and `r = (mod a d)`: `(imp (not (eq d 0)) (and (eq a (add (mul d q) r)) (and (and (imp (le 0 a) (le 0 r)) (imp (le a 0) (le r 0))) (and (imp (lt 0 d) (and (lt (sub 0 d) r) (lt r d))) (imp (lt d 0) (and (lt d r) (lt r (sub 0 d))))))))` |
 | `(selout a i)` | `(imp (or (lt i 0) (le (len a) i)) (eq (sel a i) 0))` |
@@ -199,13 +200,16 @@ an array in code is written as that of the array before the last stores, which d
 `(not c)`. If only one of them can reach the end, the walk goes on with its state. If both can, their states are
 joined, and the hypotheses are, in this order:
 
-1. those from before the `if`;
+1. those from before the `if`, and that evaluating `c` doesn't fault;
 2. `(imp c p)` for each formula `p` that the first branch learned, then `(imp (not c) p)` for each from the second.
    These are the hypotheses that the branch added after its condition, joined in pairs eight times: each time, `(and p q)`
    replaces the first two, the next two, and so on. So up to 256 of them end up in one formula;
 3. `(hasty x ty)` with a new logical variable `x`, for each program variable whose terms `a` and `b` at the ends of
    the branches differ, the last declared one first;
 4. `(imp c (eq x a))` and `(imp (not c) (eq x b))` for each of these, with `aeq` for an array.
+
+3 and 4 leave out the variables that nothing reads any more: neither what comes after the `if` in the same loop body or
+function, nor the loop's invariant and measure.
 
 **Termination** (`decreases`). In a loop with a measure `t`, an iteration must start with `0 ≤ t` and end with a
 smaller `t`. If the function has a `dec`, every loop that can be reached must have a measure, and every call must go to a function

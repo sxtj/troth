@@ -1029,6 +1029,7 @@ fn perturb(cert: &mut Cert, rng: &mut Rng) {
                 Lemma::CongSel(a, b, d)
                 | Lemma::CongArr(a, b, d)
                 | Lemma::MulMono(a, b, d)
+                | Lemma::MulCong(a, b, d)
                 | Lemma::AEqTrans(a, b, d)
                 | Lemma::PermTrans(a, b, d)
                 | Lemma::PermSwap(a, b, d),
@@ -1428,6 +1429,7 @@ fn agrees_with_trothck() {
         "congsel",
         "congarr",
         "mulmono",
+        "mulcong",
         "aeqrefl",
         "divvar",
         "selout",

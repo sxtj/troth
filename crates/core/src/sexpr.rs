@@ -147,6 +147,7 @@ impl Display for Lemma {
             Lemma::CongSel(a, i, j) => write!(f, "(congsel {a} {i} {j})"),
             Lemma::CongArr(a, b, i) => write!(f, "(congarr {a} {b} {i})"),
             Lemma::MulMono(a, b, c) => write!(f, "(mulmono {a} {b} {c})"),
+            Lemma::MulCong(a, b, c) => write!(f, "(mulcong {a} {b} {c})"),
             Lemma::AEqRefl(a) => write!(f, "(aeqrefl {a})"),
             Lemma::DivVar(a, d) => write!(f, "(divvar {a} {d})"),
             Lemma::SelOut(a, i) => write!(f, "(selout {a} {i})"),
@@ -193,7 +194,7 @@ impl Ty {
 impl Term {
     pub fn read(s: &Sexpr) -> Read<Term> {
         let sub = |s: &Sexpr| Term::read(s).map(Box::new);
-        if s.atom().is_ok() {
+        if matches!(s, Sexpr::Atom(_)) {
             return Ok(Term::Lit(s.num()?));
         }
         let (head, rest) = s.node()?;
@@ -215,7 +216,7 @@ impl Term {
 impl Form {
     pub fn read(s: &Sexpr) -> Read<Form> {
         let sub = |s: &Sexpr| Form::read(s).map(Box::new);
-        if let Ok(a) = s.atom() {
+        if let Sexpr::Atom(a) = s {
             return a.parse().map(Form::Lit).map_err(|_| format!("bad formula {s}"));
         }
         let (head, rest) = s.node()?;

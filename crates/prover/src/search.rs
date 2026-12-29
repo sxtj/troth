@@ -189,6 +189,17 @@ fn weight(p: &Form) -> usize {
     }
 }
 
+fn variables(t: &Term, out: &mut HashSet<Var>) {
+    if let Term::Var(x) = t {
+        out.insert(*x);
+    }
+    subterms(t, &mut |s| variables(s, out));
+}
+
+fn split(p: &Form, generation: u32) -> (Rule, [Form; 2], u32) {
+    (Rule::Split(p.clone()), [p.clone(), not(p.clone())], generation)
+}
+
 fn leaf(node: Node) -> Proof {
     let used = match &node {
         Node::Lin(sum) => sum.iter().map(|s| s.0).collect(),
@@ -477,6 +488,11 @@ impl Search {
     }
 
     fn literally(&self, p: &Form) -> Option<bool> {
+        if let Form::Not(q) = p
+            && let Form::Not(p) = &**q
+        {
+            return self.literally(p);
+        }
         let (side, key) = signed(p);
         if self.known[side].contains_key(key) {
             return Some(true);
@@ -490,9 +506,14 @@ impl Search {
             return Ok(false);
         }
         let form = Rc::clone(&fact.form);
-        // The model can miss that a condition is false.
-        if matches!(&*form, Form::Imp(p, _) if self.literally(p) == Some(false)) {
-            return Ok(false);
+        // The model can miss that a condition is false. If it is true, what follows may be needed for a product, about
+        // which the model says nothing.
+        if let Form::Imp(p, _) = &*form
+            && let Some(holds) = self.literally(p)
+        {
+            if !holds || !self.products.is_empty() {
+                return Ok(holds);
+            }
         }
         Ok(self.eval(&form)? != Some(true))
     }
@@ -597,14 +618,17 @@ impl Search {
             if self.bound_joins()? {
                 continue;
             }
-            let (rule, [p, q], generation) = if let Some(id) = self.choose()? {
+            let choice = self.choose()?;
+            let certain = choice.is_some_and(|id| self.facts[id].generation == 0);
+            let factor = if certain { None } else { self.undecided_factor()? };
+            let (rule, [p, q], generation) = if let Some(c) = factor {
+                split(&c, 0)
+            } else if let Some(id) = choice {
                 let Fact { form, generation, .. } = &self.facts[id];
                 let (form, generation) = (Rc::clone(form), *generation);
                 match &*form {
                     // Both sides settle every fact with this condition, such as the others from the same `if`.
-                    Form::Imp(p, _) if self.literally(p).is_none() => {
-                        (Rule::Split((**p).clone()), [(**p).clone(), not((**p).clone())], generation)
-                    }
+                    Form::Imp(p, _) if self.literally(p).is_none() => split(p, generation),
                     form => {
                         let Some((p, q)) = disjuncts(form) else {
                             continue;
@@ -616,7 +640,7 @@ impl Search {
             } else if self.connect()? {
                 continue;
             } else if let Some(p) = cut {
-                (Rule::Split(p.clone()), [p.clone(), not(p)], MAX_GENERATION)
+                split(&p, MAX_GENERATION)
             } else if level < MAX_GENERATION {
                 level += 1;
                 continue;
@@ -718,6 +742,33 @@ impl Search {
             }
         }
         Ok(best.map(|b| b.2.0))
+    }
+
+    /// The condition of a fact about a variable in a product, if it isn't known whether it holds. The lemmas about products
+    /// need the bounds and equations of their factors, also those that the model satisfies by chance.
+    fn undecided_factor(&mut self) -> Res<Option<Form>> {
+        let mut factors = HashSet::new();
+        for Ground { term, .. } in &self.ground {
+            if let Term::Bin(Op::Mul | Op::Div | Op::Mod, ..) = &**term {
+                variables(term, &mut factors);
+            }
+        }
+        for id in (0..self.facts.len()).rev() {
+            let fact = &self.facts[id];
+            if let Form::Imp(c, p) = &*fact.form
+                && fact.generation == 0
+                && !fact.duplicate
+                && self.literally(c).is_none()
+            {
+                self.lp.tick(weight(p))?;
+                let mut found = HashSet::new();
+                terms(p, &mut |t| variables(t, &mut found));
+                if !found.is_disjoint(&factors) {
+                    return Ok(Some((**c).clone()));
+                }
+            }
+        }
+        Ok(None)
     }
 
     /// Splits on a sum that has a fractional value, if one side is refuted at once. Otherwise leaves
@@ -868,10 +919,12 @@ impl Search {
                         && f.atoms.contains_key(atom)
                         && self.missing_products(&f, &v)? <= new
                     {
-                        let small = if gap == 0 { small.clone() } else { plus(small, gap) };
                         if is_eq {
-                            pairs.push((big.clone(), small.clone()));
+                            let lemma = Lemma::MulCong(big.clone(), small.clone(), v.clone());
+                            added |= self.lemma(lemma, g + 1)?;
+                            continue;
                         }
+                        let small = if gap == 0 { small.clone() } else { plus(small, gap) };
                         pairs.push((small, big.clone()));
                     }
                 }
@@ -1349,6 +1402,7 @@ impl Emit {
                 Lemma::CongSel(a, i, j) => Lemma::CongSel(term(&a), term(&i), term(&j)),
                 Lemma::CongArr(a, b, i) => Lemma::CongArr(term(&a), term(&b), term(&i)),
                 Lemma::MulMono(a, b, c) => Lemma::MulMono(term(&a), term(&b), term(&c)),
+                Lemma::MulCong(a, b, c) => Lemma::MulCong(term(&a), term(&b), term(&c)),
                 Lemma::AEqRefl(a) => Lemma::AEqRefl(term(&a)),
                 Lemma::DivVar(a, d) => Lemma::DivVar(term(&a), term(&d)),
                 Lemma::SelOut(a, i) => Lemma::SelOut(term(&a), term(&i)),

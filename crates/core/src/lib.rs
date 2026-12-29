@@ -82,6 +82,7 @@ pub enum Lemma {
     CongSel(Term, Term, Term),
     CongArr(Term, Term, Term),
     MulMono(Term, Term, Term),
+    MulCong(Term, Term, Term),
     AEqRefl(Term),
     DivVar(Term, Term),
     SelOut(Term, Term),

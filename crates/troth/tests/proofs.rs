@@ -581,3 +581,24 @@ fn obligations_of_stores_in_a_row_stay_small() {
     };
     assert!(size(100) < 5 * size(50));
 }
+
+/// Programs that verified before branches were joined, and then didn't for a while.
+#[test]
+fn proofs_that_joins_lost() {
+    for name in ["products", "one_if", "machine13"] {
+        let path = format!("{}/../../research/reviews/joins/{name}.troth", env!("CARGO_MANIFEST_DIR"));
+        let src = std::fs::read_to_string(path).unwrap();
+        assert!(verify(&src).0.accepted, "{name}");
+        for (from, to) in [("result == x * x ", "result == x * x + 1 "), ("result == w * h ", "result == w * w ")] {
+            if name == "products" {
+                assert!(src.contains(from));
+                assert!(!verify(&src.replace(from, to)).0.accepted, "{name} is accepted with `{to}`");
+            }
+        }
+    }
+    // A condition that is a negation, and known to hold.
+    let src = "fn f(a: i64, x: i8, on: bool)
+        requires { on ==> a == x, !on ==> a == 0 - x, on } { prove a * a == x * x; }";
+    assert!(verify(src).0.accepted);
+    assert!(!verify(&src.replace("prove a * a", "prove a * a + 1")).0.accepted);
+}

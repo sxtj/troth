@@ -234,6 +234,7 @@ def readLemma : Sexpr → Read Lemma
   | .list [.atom "congsel", a, i, j] => return .congSel (← readTerm a) (← readTerm i) (← readTerm j)
   | .list [.atom "congarr", a, b, i] => return .congArr (← readTerm a) (← readTerm b) (← readTerm i)
   | .list [.atom "mulmono", a, b, c] => return .mulMono (← readTerm a) (← readTerm b) (← readTerm c)
+  | .list [.atom "mulcong", a, b, c] => return .mulCong (← readTerm a) (← readTerm b) (← readTerm c)
   | .list [.atom "aeqrefl", a] => return .aeqRefl (← readTerm a)
   | .list [.atom "divvar", a, d] => return .divVar (← readTerm a) (← readTerm d)
   | .list [.atom "selout", a, i] => return .selOut (← readTerm a) (← readTerm i)

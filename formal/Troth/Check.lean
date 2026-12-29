@@ -99,6 +99,7 @@ inductive Lemma where
   | congSel (a i j : Term)
   | congArr (a b i : Term)
   | mulMono (a b c : Term)
+  | mulCong (a b c : Term)
   | aeqRefl (a : Term)
   | divVar (a d : Term)
   | selOut (a i : Term)
@@ -130,6 +131,7 @@ def Lemma.form : Lemma → Option Form
     some (.imp (.aeq a b) (.and (.cmp .eq (.sel a i) (.sel b i)) (.cmp .eq (.len a) (.len b))))
   | .mulMono a b c =>
     some (.imp (.and (.cmp .le a b) (.cmp .le (.lit 0) c)) (.cmp .le (.bin .mul a c) (.bin .mul b c)))
+  | .mulCong a b c => some (.imp (.cmp .eq a b) (.cmp .eq (.bin .mul a c) (.bin .mul b c)))
   | .aeqRefl a => some (.aeq a a)
   | .divVar a d =>
     let q := Term.bin .div a d
@@ -703,6 +705,11 @@ theorem Lemma.form_sound {α : Var → Val} {l : Lemma} {p : Form} (h : l.form =
     subst h
     simp only [Form.eval_imp, Form.eval_and, Form.eval_cmp, Term.eval, Val.toInt_int, Op.eval]
     exact fun h => Int.mul_le_mul_of_nonneg_right h.1 h.2
+  | mulCong a b c =>
+    simp only [Lemma.form, Option.some.injEq] at h
+    subst h
+    simp only [Form.eval_imp, Form.eval_cmp, Term.eval, Val.toInt_int, Op.eval]
+    intro e; rw [e]
   | aeqRefl a =>
     simp only [Lemma.form, Option.some.injEq] at h
     subst h
