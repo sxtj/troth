@@ -1,0 +1,10 @@
+73a74,76
+> 
+> /-- Any choice of variables whose value after a join is remembered, here as a constant that proofs can't look into. -/
+> opaque keep : Var → Bool := fun _ => true
+85c88
+<   j.assume (differ.flatMap fun d =>
+---
+>   j.assume ((differ.filter fun d => keep d.1).flatMap fun d =>
+563a567
+>   replace hd := (List.mem_filter.mp hd).1
