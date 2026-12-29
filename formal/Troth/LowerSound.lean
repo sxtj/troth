@@ -1,5 +1,6 @@
 import Troth.LowerRun
 import Troth.Check
+import Troth.Fuel
 
 /-!
 # The lowering keeps the meaning
@@ -11,16 +12,18 @@ true of the source program.
 
 namespace Troth.Src
 
+variable {E : Store} {audit : Bool} {holds : Spec → Env → Bool}
+
 theorem direct_run {C : Ctx} {P : Troth.Prog} {n : Nat} {call : Nat → List Val → End} {e : Exp} {l : Nat} {t : Ty}
     {xs : List Var} {s : Stmt} (h : (do if (← e.ty C).like t then (← e.code C).assign l xs else none) = some s) :
-    ∀ {env : Env} {σ : Store}, C.Rel env σ →
-      (∃ v, e.run call n env = .ok v env ∧ v.like t = true ∧
+    ∀ {env : Env} {σ : Store}, C.Rel E env σ →
+      (∃ v, e.run call holds n env = .ok v env ∧ v.like t = true ∧
         ∀ k, Reaches P (.run s k σ) (.run .skip k (σ.setMany xs (v.leaves t)))) ∨
-      ∃ f, e.run call n env = .fault f ∧ ∀ k, Reaches P (.run s k σ) (.fault f) := by
+      ∃ f, e.run call holds n env = .fault f ∧ ∀ k, Reaches P (.run s k σ) (.fault f) := by
   simp only [bind, Option.bind_eq_some_iff, Option.ite_none_right_eq_some] at h
   obtain ⟨t', ht, hl, c, hc, h⟩ := h
   intro env σ rel
-  rcases (Exp.code_run rel call n e hc ht).2 with ⟨v, h1, h2, h3⟩ | ⟨f, h1, h3⟩
+  rcases (Exp.code_run rel call holds n e hc ht).2 with ⟨v, h1, h2, h3⟩ | ⟨f, h1, h3⟩
   · exact .inl ⟨v, h1, Val.like_like h2 hl, (Code.assign_run h).1 _ (Val.leaves_like h2 hl ▸ h3)⟩
   · exact .inr ⟨f, h1, (Code.assign_run h).2 _ h3⟩
 
@@ -32,12 +35,12 @@ theorem Keeps.then {C : Ctx} {m m' : Nat} {xs : List Var} {σ₁ σ₂ σ₃ : S
   simpa using h.trans h' hm
 
 theorem Done.before {C : Ctx} {t : Ty} {xs : List Var} {m m' : Nat} {σ σ' σ'' : Store} {v : Val} {env : Env}
-    (h : Done C t xs m' σ' v env σ'') (K : Keeps C m [] σ σ') (hm : m ≤ m') : Done C t xs m σ v env σ'' :=
+    (h : Done C E t xs m' σ' v env σ'') (K : Keeps C m [] σ σ') (hm : m ≤ m') : Done C E t xs m σ v env σ'' :=
   ⟨h.1, h.2.1, h.2.2.1, K.then h.2.2.2 hm⟩
 
 /-- A write to a place changes nothing after the source variables. -/
 theorem Keeps.place {C : Ctx} {m : Nat} {σ σ' : Store} {env : Env} {p : Place} {ys : List Var} {t : Ty}
-    {vs : List Troth.Val} (K : Keeps C m [] σ σ') (rel : C.Rel env σ') (hp : p.slots C = some (ys, t)) :
+    {vs : List Troth.Val} (K : Keeps C m [] σ σ') (rel : C.Rel E env σ') (hp : p.slots C = some (ys, t)) :
     Keeps C m [] σ (σ'.setMany ys vs) := by
   intro y h1 h2 h3
   rw [Store.get_setMany_of_not_mem, K y h1 h2 h3]
@@ -59,7 +62,7 @@ theorem tagged_run {P : Troth.Prog} {l : Nat} {i : Int} {x : Var} {ys zs : List 
     (∀ k, Reaches P (.run ((Stmt.assign l x (.lit i)).then (clear l zs ts)) k σ) (.run .skip k σ')) ∧
     (σ'.get x = .int i ∧ reads σ' ys = reads σ ys) ∧ reads σ' zs = ts.map Troth.Ty.default ∧
     (∀ {C : Ctx} {env : Env} {xs : List Var}, (∀ y : Nat, y ∈ x :: xs → C.limit ≤ y) → (∀ {y}, y ∈ zs → y ∈ xs) →
-      C.Rel env σ → C.Rel env σ') ∧
+      C.Rel E env σ → C.Rel E env σ') ∧
     ∀ {C : Ctx} {m : Nat} {xs : List Var} {σ₀ : Store}, (∀ {y}, y ∈ ys → y ∈ xs) → (∀ {y}, y ∈ zs → y ∈ xs) →
       Keeps C m ys σ₀ σ → Keeps C m (x :: xs) σ₀ σ' := by
   refine ⟨fun k => then_reaches (by simp) (fun _ => .step rfl .refl) (fun k => clear_run hl k) k, ⟨?_, ?_⟩,
@@ -77,21 +80,23 @@ theorem tagged_run {P : Troth.Prog} {l : Nat} {i : Int} {x : Var} {ys zs : List 
 
 variable {C : Ctx} {P : Troth.Prog} {n : Nat} {call : Nat → List Val → End}
 
-theorem Exp.lower_run (calls : CallOk C.P P call n) :
-    ∀ (e : Exp) (l : Nat), Low.Ok C P n (e.run call n) (e.lower C l) := by
+theorem Exp.lower_run (calls : CallOk audit C.P P call n)
+    (judge : ∀ {p : Spec} {q : Form} {env : Env} {σ : Store}, p.form C.scope = some q → C.Rel E env σ →
+      holds p env = false → audit = true ∧ ¬ q.holds σ) :
+    ∀ (e : Exp) (l : Nat), Low.Ok audit C E P n (e.run call holds n) (e.lower C l) := by
   have direct : ∀ {e : Exp} {l : Nat} {t : Ty} {xs : List Var} {m : Nat} {s : Stmt},
       (do if (← e.ty C).like t then (← e.code C).assign l xs else none) = some s → Dest C t xs m →
-      ∀ {env : Env} {σ : Store}, C.Rel env σ → Sim P C.ret n (e.run call n env) (Done C t xs m σ) s σ := by
+      ∀ {env : Env} {σ : Store}, C.Rel E env σ → Sim audit P C.ret n (e.run call holds n env) (Done C E t xs m σ) s σ := by
     intro e l t xs m s h D env σ rel k
-    rcases direct_run (P := P) (n := n) (call := call) h rel with ⟨v, h1, h2, h3⟩ | ⟨f, h1, h3⟩ <;> rw [h1]
+    rcases direct_run (P := P) (n := n) (call := call) (holds := holds) h rel with ⟨v, h1, h2, h3⟩ | ⟨f, h1, h3⟩ <;> rw [h1]
     · exact ⟨_, Done.of_setMany D h2 rel (fun _ _ _ _ => rfl) (fun _ => rfl), h3 k⟩
     · exact h3 k
   have start : ∀ {e : Exp} {l : Nat} {t : Ty} {xs : List Var} {m m' : Temps} {s : Stmt} {rest : Option (Stmt × Temps)},
       (match (do if (← e.ty C).like t then (← e.code C).assign l xs else none) with
         | some s => some (s, m)
         | none => rest) = some (s, m') → Dest C t xs m.next →
-      (m.next ≤ m'.next ∧ ∀ {env : Env} {σ : Store}, C.Rel env σ →
-        Sim P C.ret n (e.run call n env) (Done C t xs m.next σ) s σ) ∨ rest = some (s, m') := by
+      (m.next ≤ m'.next ∧ ∀ {env : Env} {σ : Store}, C.Rel E env σ →
+        Sim audit P C.ret n (e.run call holds n env) (Done C E t xs m.next σ) s σ) ∨ rest = some (s, m') := by
     intro e l t xs m m' s rest h D
     split at h
     · next s' hs =>
@@ -102,7 +107,7 @@ theorem Exp.lower_run (calls : CallOk C.P P call n) :
   -- How to finish after `atoms`: the parts `zs` go to `xs`.
   have copy : ∀ {l : Nat} {t u : Ty} {xs zs : List Var} {m : Nat} {s : Stmt} {v : Val} {env : Env} {σ σ' : Store},
       assigns l xs (zs.map .var) = some s → Dest C t xs m → v.like u = true → u.like t = true →
-      reads σ' zs = v.leaves u → C.Rel env σ' → Keeps C m [] σ σ' → Sim P C.ret n (.ok v env) (Done C t xs m σ) s σ' := by
+      reads σ' zs = v.leaves u → C.Rel E env σ' → Keeps C m [] σ σ' → Sim audit P C.ret n (.ok v env) (Done C E t xs m σ) s σ' := by
     intro l t u xs zs m s v env σ σ' h D hv hl hr rel K k
     exact ⟨_, Done.of_setMany D (Val.like_like hv hl) rel K (fun _ => rfl),
       (assigns_run h).1 _ (by rw [evalArgs_vars, hr, Val.leaves_like hv hl]) k⟩
@@ -145,7 +150,7 @@ theorem Exp.lower_run (calls : CallOk C.P P call n) :
     refine (r1 rel).then ?_
     rintro v env₁ σ₁ ⟨v1, v2, v3, v4⟩ k
     have h3 := r2 v3 k
-    cases ho : b.run call n env₁ with
+    cases ho : b.run call holds n env₁ with
     | ok w env₂ =>
       rw [ho] at h3
       obtain ⟨σ₂, ⟨w1, w2, w3, w4⟩, h4⟩ := h3
@@ -160,6 +165,7 @@ theorem Exp.lower_run (calls : CallOk C.P P call n) :
         rwa [List.take_append_drop] at this
     | ret w => rw [ho] at h3; exact h3
     | fault f => rw [ho] at h3; exact h3
+    | broken => rw [ho] at h3; exact h3
     | timeout => rw [ho] at h3; exact h3
   | fst a iha | snd a iha =>
     intro l t xs m m' s h hm D
@@ -272,10 +278,10 @@ theorem Exp.lower_run (calls : CallOk C.P P call n) :
         rw [← Val.width hz, List.take_left, Val.width hz, Val.leaves_like hz hlp] at e3
         refine Sim.step (t := left.then r) (fun k => by
           simp only [Troth.step, BExp.eval, e1, AExp.eval, Res.int, bind, Except.bind, Cmp.eval]; rfl) ?_
-        have r0 : Sim P C.ret n (.ok .unit (p.write env₁ z)) (fun _ env' σ' => env' = p.write env₁ z ∧
-            C.Rel env' σ' ∧ Keeps C m.next [] σ σ') left σ₁ := fun k =>
+        have r0 : Sim audit P C.ret n (.ok .unit (p.write env₁ z)) (fun _ env' σ' => env' = p.write env₁ z ∧
+            C.Rel E env' σ' ∧ Keeps C m.next [] σ σ') left σ₁ := fun k =>
           ⟨_, ⟨rfl, Place.slots_write v3 hp (Val.like_like hz hlp), v4.place v3 hp⟩, (assigns_run h2).1 _ e3 k⟩
-        refine r0.then (f := fun _ env => a.run call n env) ?_
+        refine r0.then (f := fun _ env => a.run call holds n env) ?_
         rintro _ _ σ₂ ⟨rfl, h7, h8⟩
         exact (r2 h7).imp fun _ _ _ h => h.before h8 g1
       · simp only [Val.leaves, List.cons.injEq] at hw
@@ -283,10 +289,10 @@ theorem Exp.lower_run (calls : CallOk C.P P call n) :
         rw [← Ty.zeros_length ta, List.drop_left, Ty.zeros_length, Val.leaves_like hz hlq] at e4
         refine Sim.step (t := right.then r') (fun k => by
           simp only [Troth.step, BExp.eval, e1, AExp.eval, Res.int, bind, Except.bind, Cmp.eval]; rfl) ?_
-        have r0 : Sim P C.ret n (.ok .unit (q.write env₁ z)) (fun _ env' σ' => env' = q.write env₁ z ∧
-            C.Rel env' σ' ∧ Keeps C m.next [] σ σ') right σ₁ := fun k =>
+        have r0 : Sim audit P C.ret n (.ok .unit (q.write env₁ z)) (fun _ env' σ' => env' = q.write env₁ z ∧
+            C.Rel E env' σ' ∧ Keeps C m.next [] σ σ') right σ₁ := fun k =>
           ⟨_, ⟨rfl, Place.slots_write v3 hq (Val.like_like hz hlq), v4.place v3 hq⟩, (assigns_run h3).1 _ e4 k⟩
-        refine r0.then (f := fun _ env => b.run call n env) ?_
+        refine r0.then (f := fun _ env => b.run call holds n env) ?_
         rintro _ _ σ₂ ⟨rfl, h7, h8⟩
         exact (r3 h7).imp fun _ _ _ h => h.before h8 (Nat.le_trans g1 g2)
     · intro σ' e _ he
@@ -399,8 +405,8 @@ theorem Exp.lower_run (calls : CallOk C.P P call n) :
     dsimp only at h
     split at h <;> try simp only [reduceCtorEq] at h
     next ys tp hp _ =>
-    have fin : ∀ {v : Val} {env : Env} {σ σ' : Store}, v.like tp = true → C.Rel env σ' → Keeps C m.next [] σ σ' →
-        Done C .unit xs m.next σ .unit (p.write env v) (σ'.setMany ys (v.leaves tp)) := by
+    have fin : ∀ {v : Val} {env : Env} {σ σ' : Store}, v.like tp = true → C.Rel E env σ' → Keeps C m.next [] σ σ' →
+        Done C E .unit xs m.next σ .unit (p.write env v) (σ'.setMany ys (v.leaves tp)) := by
       intro v env σ σ' hv rel K
       exact Done.unit D (Place.slots_write rel hp hv) (K.place rel hp)
     split at h
@@ -409,7 +415,7 @@ theorem Exp.lower_run (calls : CallOk C.P P call n) :
       obtain ⟨rfl, rfl⟩ := h
       refine ⟨Nat.le_refl _, ?_⟩
       intro env σ rel k
-      rcases direct_run (P := P) (n := n) (call := call) hs rel with ⟨v, h1, h2, h3⟩ | ⟨f, h1, h3⟩
+      rcases direct_run (P := P) (n := n) (call := call) (holds := holds) hs rel with ⟨v, h1, h2, h3⟩ | ⟨f, h1, h3⟩
       · simp only [Exp.run, h1, Out.andThen]
         exact ⟨_, fin h2 rel fun _ _ _ _ => rfl, h3 k⟩
       · simp only [Exp.run, h1, Out.andThen]
@@ -493,8 +499,8 @@ theorem Exp.lower_run (calls : CallOk C.P P call n) :
     simp only [Prod.mk.injEq] at heq
     obtain ⟨rfl, rfl, rfl⟩ := heq
     simp only [Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at h
-    obtain ⟨⟨s₁, ys, tb, m₂⟩, h2, I, _, d, _, rfl, rfl⟩ := h
-    obtain ⟨g1, r1⟩ := loop_run h1 (ihb l) h2 hm
+    obtain ⟨⟨s₁, ys, tb, m₂⟩, h2, I, hI, d, _, rfl, rfl⟩ := h
+    obtain ⟨g1, r1⟩ := loop_run h1 (ihb l) h2 hm (judge hI)
     refine ⟨g1, ?_⟩
     intro env σ rel
     refine (r1 n (Nat.le_refl _) rel).imp ?_
@@ -543,10 +549,13 @@ theorem Exp.lower_run (calls : CallOk C.P P call n) :
     dsimp only at h
     split at h <;> try simp only [reduceCtorEq] at h
     simp only [bind, pure, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at h
-    obtain ⟨p', _, rfl, rfl⟩ := h
+    obtain ⟨p', hp, rfl, rfl⟩ := h
     refine ⟨Nat.le_refl _, ?_⟩
     intro env σ rel k
-    exact ⟨σ, Done.unit D rel fun _ _ _ _ => rfl, .step rfl .refl⟩
+    simp only [Exp.run]
+    cases hb : holds p env
+    · exact ⟨(judge hp rel hb).1, _, .refl, (judge hp rel hb).2⟩
+    · exact ⟨σ, Done.unit D rel fun _ _ _ _ => rfl, .step rfl .refl⟩
   | call f a iha =>
     intro l t xs m m' s h hm D
     unfold Exp.lower at h
@@ -570,6 +579,7 @@ theorem Exp.lower_run (calls : CallOk C.P P call n) :
         exact ⟨_, Done.of_setMany D h3 v3 v4 (fun _ => by rw [Val.leaves_like h2.1 hr]),
           h2.2 l xs es σ₁ k v2 (by rw [D.length, ← Val.width h3, Val.leaves_like h2.1 hr])⟩
       | fault e => rw [ho] at h2; exact h2 l xs es σ₁ k v2
+      | broken => rw [ho] at h2; exact ⟨h2.1, h2.2 l xs es σ₁ k v2⟩
       | timeout => rw [ho] at h2; exact h2 l xs es σ₁ k v2
     · intro σ' e _ he k
       exact .step (by simp only [Troth.step, he]) .refl
@@ -604,6 +614,12 @@ theorem tuple_width {ts : List Ty} {v : Val} (h : v.like (tupleTy ts) = true) : 
   induction ts with
   | nil => rfl
   | cons t ts ih => rw [tupleTy, Ty.width, ih, widths_cons]
+
+theorem tuple_comps : ∀ {ts : List Ty} {v : Val}, v.like (tupleTy ts) = true → tuple v.comps = v
+  | [], v, h => by obtain rfl := Val.like_unit h; rfl
+  | _ :: _, v, h => by
+    obtain ⟨a, r, rfl, _, hr⟩ := Val.like_pair h
+    rw [Val.comps, tuple, tuple_comps hr]
 
 /-- The parts of a tuple of variables. -/
 theorem reads_pair {σ : Store} {b n k : Nat} {xs ys : List Troth.Val} (h : reads σ (List.range' b (n + k)) = xs ++ ys)
@@ -682,6 +698,17 @@ theorem valsFrom_eval {σ : Store} : ∀ {ts : List Ty} {b : Nat} {v : Val}, v.l
     | succ x =>
       simp only [valsFrom, List.getElem?_cons_succ] at h
       exact valsFrom_eval hb h2 h
+
+theorem valsFrom_get : ∀ {ts : List Ty} {b x : Nat} {w : LVal}, (valsFrom b ts)[x]? = some w →
+    ∃ t, ts[x]? = some t ∧ w = .ofVars (b + widths (ts.take x)) t
+  | [], _, _, _, h => by simp [valsFrom] at h
+  | t :: ts, b, 0, w, h => by
+    simp only [valsFrom, List.getElem?_cons_zero, Option.some.injEq] at h
+    exact ⟨t, rfl, h.symm⟩
+  | t :: ts, b, x + 1, w, h => by
+    simp only [valsFrom, List.getElem?_cons_succ] at h
+    obtain ⟨u, h1, h2⟩ := valsFrom_get h
+    exact ⟨u, by simpa using h1, by rw [h2, List.take_succ_cons, widths_cons, Nat.add_assoc]⟩
 
 theorem default_leaves : ∀ t : Ty, t.default.leaves t = t.leaves.map Troth.Ty.default := by
   intro t
@@ -802,6 +829,7 @@ structure Fn.Lowered (S : Prog) (f : Fn) (g : Troth.Fn) : Prop where
   ens : f.ens.form { f.scope with result := some (.ofVars (widths f.params) f.ret) } = some g.ens
   dec : f.dec.isSome = g.dec.isSome
   body : ∃ C : Ctx, C.P = S ∧ C.Γ = f.params ++ f.locals ∧ C.base = widths f.params + f.ret.width ∧ C.ret = f.ret ∧
+    C.scope = { vars := valsFrom C.base C.Γ, old := valsFrom 0 f.params } ∧
     ∃ copy s es t m m', operand C f.body (f.body.lower C 0) m = some (s, es, t, m') ∧ m.next = C.limit ∧
       t.like f.ret = true ∧
       assigns 0 (List.range' C.base (widths f.params)) ((List.range' 0 (widths f.params)).map .var) = some copy ∧
@@ -817,7 +845,7 @@ theorem Fn.lower_spec {S : Prog} {f : Fn} {g : Troth.Fn} (h : f.lower S = some g
       simp only [hd, optional, Option.map_eq_some_iff] at h5
       obtain ⟨_, _, rfl⟩ := h5
       rfl
-  · exact ⟨_, rfl, rfl, rfl, rfl, copy, s, es, t, _, m, h1, rfl, hl, h2, rfl⟩
+  · exact ⟨_, rfl, rfl, rfl, rfl, rfl, copy, s, es, t, _, m, h1, rfl, hl, h2, rfl⟩
 
 theorem Fn.entry_reads {S : Prog} {P : Troth.Prog} {f : Fn} {g : Troth.Fn} (L : f.Lowered S g) (ok : g.Ok P) {v : Val}
     (hv : v.like (tupleTy f.params) = true) :
@@ -858,102 +886,27 @@ theorem Fn.params_fine {S : Prog} {P : Troth.Prog} {f : Fn} {g : Troth.Fn} (L : 
   rw [he, hz.2, List.flatMap_append] at h
   exact (Fine.append h).1
 
-/-- The body of a function in core does what the body does, up to the return. -/
-theorem Fn.lower_run {S : Prog} {P : Troth.Prog} {n : Nat} (calls : CallOk S P (runFn S n) n) {f : Fn} {g : Troth.Fn}
-    (L : f.Lowered S g) (ok : g.Ok P) {v : Val} (hv : v.like (tupleTy f.params) = true) (k : Kont) :
-    match f.body.run (runFn S n) n (f.entry v.comps) with
-    | .ok w _ | .ret w => w.like f.ret = true ∧ Reaches P (.run g.body k (g.entry (v.leaves (tupleTy f.params)))) (unwind (w.leaves f.ret) k)
-    | .fault e => Reaches P (.run g.body k (g.entry (v.leaves (tupleTy f.params)))) (.fault e)
-    | .timeout => Runs P n (.run g.body k (g.entry (v.leaves (tupleTy f.params)))) := by
-  obtain ⟨C, hS, hΓ, hb, hr, copy, s, es, t, m, m', h1, hm, hl, h2, hbody⟩ := L.body
-  obtain ⟨e1, e2⟩ := Fn.entry_reads L ok hv
-  have hw := tuple_width hv
-  subst hS
-  -- After the copies, the variables of the body hold the arguments and the defaults.
-  have rel : C.Rel (f.entry v.comps) ((g.entry (v.leaves (tupleTy f.params))).setMany (List.range' C.base (widths f.params)) (v.leaves (tupleTy f.params))) := by
-    obtain ⟨d1, d2⟩ := defaults_tuple f.locals
-    obtain ⟨u, u1, u2, u3⟩ := tuple_append hv d1
-    rw [comps_tuple] at u1
-    have hu : reads ((g.entry (v.leaves (tupleTy f.params))).setMany (List.range' C.base (widths f.params)) (v.leaves (tupleTy f.params)))
-        (List.range' C.base (widths C.Γ)) = u.leaves (tupleTy (f.params ++ f.locals)) := by
-      rw [← hb, widths_append, List.flatMap_append, List.map_append] at e2
-      have e3 := (reads_pair e2 (by rw [List.length_map, flat_length])).2
-      rw [hΓ, widths_append, ← List.range'_append_1, reads_append, u3, d2, ← e3,
-        reads_setMany (distinct_range' _ _) (by simp [hw]), reads_setMany_of_not_mem]
-      simp only [List.mem_range'_1]
-      omega
-    have he : f.entry v.comps = u.comps := u1.symm
-    refine ⟨by rw [he, tuple_length u2, hΓ], fun x t hx => ?_⟩
-    rw [he]
-    rw [← hΓ] at u2 hu
-    exact tuple_slots u2 hu hx
-  have r2 := (operand_run (P := P) (n := n) (Exp.lower_run calls f.body 0) h1 (Nat.le_of_eq hm.symm)).2
-    (f := fun w _ => .ret w) (R := fun _ _ _ => False) (u := .ret (f.body.label 0) es) rel
-    (fun w env' σ' w1 w2 _ _ k => ⟨by rw [hr]; exact Val.like_like w1 hl,
-      .step (by simp only [Troth.step, w2, hr, Val.leaves_like w1 hl]) .refl⟩)
-    (fun σ' e _ he k => .step (by simp only [Troth.step, he]) .refl)
-  have r1 : Sim P C.ret n (.ok .unit (f.entry v.comps))
-      (fun _ env σ => env = f.entry v.comps ∧
-        σ = (g.entry (v.leaves (tupleTy f.params))).setMany (List.range' C.base (widths f.params)) (v.leaves (tupleTy f.params))) copy (g.entry (v.leaves (tupleTy f.params))) :=
-    fun k => ⟨_, ⟨rfl, rfl⟩, (assigns_run h2).1 _ (by rw [evalArgs_vars, e1]) k⟩
-  have r := r1.then (f := fun _ env => (f.body.run (runFn C.P n) n env).andThen fun w _ => .ret w)
-    (R := fun _ _ _ => False) (t := s.then (.ret (f.body.label 0) es)) (by rintro _ _ _ ⟨rfl, rfl⟩; exact r2) k
-  rw [hbody]
-  simp only [Out.andThen] at r
-  cases ho : f.body.run (runFn C.P n) n (f.entry v.comps) with
-  | ok w env => rw [ho] at r; rw [← hr]; exact r
-  | ret w => rw [ho] at r; rw [← hr]; exact r
-  | fault e => rw [ho] at r; exact r
-  | timeout => rw [ho] at r; exact r
+theorem judge_false {args : List Val} {p : Spec} {env : Env} (h : judge audit args p env = false) :
+    audit = true ∧ ¬ p.holds { vars := env, old := args } := by
+  simp only [judge, Bool.or_eq_false_iff, Bool.not_eq_false'] at h
+  exact ⟨h.1, by simp [Spec.holds, h.2]⟩
 
-theorem mapM_get {α β : Type} {g : α → Option β} : ∀ {xs : List α} {ys : List β}, xs.mapM g = some ys →
-    ∀ {i : Nat} {a : α}, xs[i]? = some a → ∃ b, ys[i]? = some b ∧ g a = some b
-  | [], _, _, i, a, h => by simp at h
-  | x :: xs, ys, h, i, a, hi => by
-    simp only [List.mapM_cons, bind, pure, Option.bind_eq_some_iff, Option.some.injEq] at h
-    obtain ⟨y, hy, zs, hz, rfl⟩ := h
-    cases i with
-    | zero => simp only [List.getElem?_cons_zero, Option.some.injEq] at hi; subst hi; exact ⟨y, rfl, hy⟩
-    | succ i => exact mapM_get hz (by simpa using hi)
-
-/-- The lowered function at the same position. -/
-theorem Prog.lower_get {S : Prog} {P : Troth.Prog} (h : S.lower = some P) (ok : P.ok = true) {i : Nat} {f : Fn}
-    (hf : S[i]? = some f) : ∃ g, P[i]? = some g ∧ g ∈ P ∧ f.Lowered S g ∧ g.Ok P := by
-  obtain ⟨g, h1, h2⟩ := mapM_get h hf
-  have hg := List.mem_of_getElem? h1
-  exact ⟨g, h1, hg, Fn.lower_spec h2, Troth.Fn.ok_iff (List.all_eq_true.mp ok g hg)⟩
-
-theorem calls_ok {S : Prog} {P : Troth.Prog} (h : S.lower = some P) (ok : P.ok = true) : ∀ n, CallOk S P (runFn S n) n
-  | 0 => fun _ _ _ _ _ _ _ _ _ _ _ => Runs.zero
-  | n + 1 => by
-    intro i f v hf hv
-    obtain ⟨g, h1, _, L, hg⟩ := Prog.lower_get h ok hf
-    have r := Fn.lower_run (calls_ok h ok n) L hg hv
-    have hl : (v.leaves (tupleTy f.params)).length = g.params.length := by
-      have := congrArg List.length L.params.1
-      simp only [names, List.length_map, List.length_range'] at this
-      rw [this, tuple_width hv]
-    have enter : ∀ l xs es σ k, evalArgs σ es = .ok (v.leaves (tupleTy f.params)) →
-        Troth.step P (.run (.call l xs i es) k σ) = .run g.body (.frame xs σ k) (g.entry (v.leaves (tupleTy f.params))) := by
-      intro l xs es σ k he
-      simp only [Troth.step, he, h1, hl, ite_true]
-    simp only [runFn, hf]
-    cases ho : f.body.run (runFn S n) n (f.entry v.comps) with
-    | ok w _ | ret w =>
-      rw [ho] at r
-      refine ⟨(r .stop).1, fun l xs es σ k he hx => .step (enter l xs es σ k he) ?_⟩
-      have := (r (.frame xs σ k)).2
-      simpa only [unwind, hx, ite_true] using this
-    | fault e => rw [ho] at r; exact fun l xs es σ k he => .step (enter l xs es σ k he) (r _)
-    | timeout => rw [ho] at r; exact fun l xs es σ k he => Runs.step (enter l xs es σ k he) (r _)
-
-/-! ## The theorems -/
-
-/-- What `trothck check` decides about a source program. -/
-def Prog.check (S : Prog) (cs : List Cert) : Bool :=
-  match S.lower with
-  | some P => P.check cs
-  | none => false
+/-- A contract in the body of a function that was called with `v` says the same in core. -/
+theorem judge_core {C : Ctx} {ts : List Ty} (hC : C.scope = { vars := valsFrom C.base C.Γ, old := valsFrom 0 ts })
+    {v : Val} (hv : v.like (tupleTy ts) = true) (he : reads E (List.range' 0 (widths ts)) = v.leaves (tupleTy ts))
+    (hb : widths ts ≤ C.base) {p : Spec} {q : Form} {env : Env} {σ : Store} (hp : p.form C.scope = some q)
+    (rel : C.Rel E env σ) (h : judge audit v.comps p env = false) : audit = true ∧ ¬ q.holds σ := by
+  obtain ⟨h1, h2⟩ := judge_false h
+  refine ⟨h1, fun hq => h2 ?_⟩
+  rw [hC] at hp
+  refine (Spec.form_eval hp ⟨fun x w hw ρ => ?_, fun x w hw ρ => valsFrom_eval hv ?_ hw ρ, by simp, rfl, ⟨[], rfl⟩, by simp⟩).mp hq
+  · obtain ⟨t, ht, rfl⟩ := valsFrom_get hw
+    obtain ⟨h3, h4⟩ := rel.var x t ht
+    exact ofVars_eval h3 h4 ρ
+  · rw [← he]
+    refine List.map_congr_left fun (y : Nat) hy => rel.entry y ?_
+    simp only [List.mem_range'_1] at hy
+    omega
 
 theorem Fn.pre_core {S : Prog} {P : Troth.Prog} {f : Fn} {g : Troth.Fn} (L : f.Lowered S g) (ok : g.Ok P)
     {args : List Val} (ha : (tuple args).like (tupleTy f.params) = true) :
@@ -981,6 +934,118 @@ theorem Fn.post_core {S : Prog} {P : Troth.Prog} {f : Fn} {g : Troth.Fn} (L : f.
   rw [L.rets.1]
   exact ofVars_eval hw (reads_setMany (distinct_range' _ _) (by simp [Val.width hw])) ρ
 
+/-- The body of a function in core does what the body does, up to the return. -/
+theorem Fn.lower_run {S : Prog} {P : Troth.Prog} {n : Nat} (calls : CallOk audit S P (runWith audit S n) n) {f : Fn} {g : Troth.Fn}
+    (L : f.Lowered S g) (ok : g.Ok P) {v : Val} (hv : v.like (tupleTy f.params) = true) (k : Kont) :
+    match f.body.run (runWith audit S n) (judge audit v.comps) n (f.entry v.comps) with
+    | .ok w _ | .ret w => w.like f.ret = true ∧ Reaches P (.run g.body k (g.entry (v.leaves (tupleTy f.params)))) (unwind (w.leaves f.ret) k)
+    | .fault e => Reaches P (.run g.body k (g.entry (v.leaves (tupleTy f.params)))) (.fault e)
+    | .broken => audit = true ∧ Breaks P (.run g.body k (g.entry (v.leaves (tupleTy f.params))))
+    | .timeout => Runs P n (.run g.body k (g.entry (v.leaves (tupleTy f.params)))) := by
+  obtain ⟨C, hS, hΓ, hb, hr, hC, copy, s, es, t, m, m', h1, hm, hl, h2, hbody⟩ := L.body
+  obtain ⟨e1, e2⟩ := Fn.entry_reads L ok hv
+  have hw := tuple_width hv
+  subst hS
+  -- After the copies, the variables of the body hold the arguments and the defaults.
+  have rel : C.Rel (g.entry (v.leaves (tupleTy f.params))) (f.entry v.comps) ((g.entry (v.leaves (tupleTy f.params))).setMany (List.range' C.base (widths f.params)) (v.leaves (tupleTy f.params))) := by
+    obtain ⟨d1, d2⟩ := defaults_tuple f.locals
+    obtain ⟨u, u1, u2, u3⟩ := tuple_append hv d1
+    rw [comps_tuple] at u1
+    have hu : reads ((g.entry (v.leaves (tupleTy f.params))).setMany (List.range' C.base (widths f.params)) (v.leaves (tupleTy f.params)))
+        (List.range' C.base (widths C.Γ)) = u.leaves (tupleTy (f.params ++ f.locals)) := by
+      rw [← hb, widths_append, List.flatMap_append, List.map_append] at e2
+      have e3 := (reads_pair e2 (by rw [List.length_map, flat_length])).2
+      rw [hΓ, widths_append, ← List.range'_append_1, reads_append, u3, d2, ← e3,
+        reads_setMany (distinct_range' _ _) (by simp [hw]), reads_setMany_of_not_mem]
+      simp only [List.mem_range'_1]
+      omega
+    have he : f.entry v.comps = u.comps := u1.symm
+    refine ⟨by rw [he, tuple_length u2, hΓ], fun x t hx => ?_, fun y hy => ?_⟩
+    case refine_2 => exact Store.get_setMany_of_not_mem (by simp only [List.mem_range'_1]; omega)
+    rw [he]
+    rw [← hΓ] at u2 hu
+    exact tuple_slots u2 hu hx
+  have r2 := (operand_run (P := P) (n := n) (Exp.lower_run calls (fun hp rel => judge_core hC hv e1 (by omega) hp rel) f.body 0) h1 (Nat.le_of_eq hm.symm)).2
+    (f := fun w _ => .ret w) (R := fun _ _ _ => False) (u := .ret (f.body.label 0) es) rel
+    (fun w env' σ' w1 w2 _ _ k => ⟨by rw [hr]; exact Val.like_like w1 hl,
+      .step (by simp only [Troth.step, w2, hr, Val.leaves_like w1 hl]) .refl⟩)
+    (fun σ' e _ he k => .step (by simp only [Troth.step, he]) .refl)
+  have r1 : Sim audit P C.ret n (.ok .unit (f.entry v.comps))
+      (fun _ env σ => env = f.entry v.comps ∧
+        σ = (g.entry (v.leaves (tupleTy f.params))).setMany (List.range' C.base (widths f.params)) (v.leaves (tupleTy f.params))) copy (g.entry (v.leaves (tupleTy f.params))) :=
+    fun k => ⟨_, ⟨rfl, rfl⟩, (assigns_run h2).1 _ (by rw [evalArgs_vars, e1]) k⟩
+  have r := r1.then (f := fun _ env => (f.body.run (runWith audit C.P n) (judge audit v.comps) n env).andThen fun w _ => .ret w)
+    (R := fun _ _ _ => False) (t := s.then (.ret (f.body.label 0) es)) (by rintro _ _ _ ⟨rfl, rfl⟩; exact r2) k
+  rw [hbody]
+  simp only [Out.andThen] at r
+  cases ho : f.body.run (runWith audit C.P n) (judge audit v.comps) n (f.entry v.comps) with
+  | ok w env => rw [ho] at r; rw [← hr]; exact r
+  | ret w => rw [ho] at r; rw [← hr]; exact r
+  | fault e => rw [ho] at r; exact r
+  | broken => rw [ho] at r; exact r
+  | timeout => rw [ho] at r; exact r
+
+theorem mapM_get {α β : Type} {g : α → Option β} : ∀ {xs : List α} {ys : List β}, xs.mapM g = some ys →
+    ∀ {i : Nat} {a : α}, xs[i]? = some a → ∃ b, ys[i]? = some b ∧ g a = some b
+  | [], _, _, i, a, h => by simp at h
+  | x :: xs, ys, h, i, a, hi => by
+    simp only [List.mapM_cons, bind, pure, Option.bind_eq_some_iff, Option.some.injEq] at h
+    obtain ⟨y, hy, zs, hz, rfl⟩ := h
+    cases i with
+    | zero => simp only [List.getElem?_cons_zero, Option.some.injEq] at hi; subst hi; exact ⟨y, rfl, hy⟩
+    | succ i => exact mapM_get hz (by simpa using hi)
+
+/-- The lowered function at the same position. -/
+theorem Prog.lower_get {S : Prog} {P : Troth.Prog} (h : S.lower = some P) (ok : P.ok = true) {i : Nat} {f : Fn}
+    (hf : S[i]? = some f) : ∃ g, P[i]? = some g ∧ g ∈ P ∧ f.Lowered S g ∧ g.Ok P := by
+  obtain ⟨g, h1, h2⟩ := mapM_get h hf
+  have hg := List.mem_of_getElem? h1
+  exact ⟨g, h1, hg, Fn.lower_spec h2, Troth.Fn.ok_iff (List.all_eq_true.mp ok g hg)⟩
+
+theorem calls_ok {S : Prog} {P : Troth.Prog} (h : S.lower = some P) (ok : P.ok = true) :
+    ∀ n, CallOk audit S P (runWith audit S n) n
+  | 0 => fun _ _ _ _ _ _ _ _ _ _ _ => Runs.zero
+  | n + 1 => by
+    intro i f v hf hv
+    obtain ⟨g, h1, _, L, hg⟩ := Prog.lower_get h ok hf
+    have r := Fn.lower_run (calls_ok h ok n) L hg hv
+    have hl : (v.leaves (tupleTy f.params)).length = g.params.length := by
+      have := congrArg List.length L.params.1
+      simp only [names, List.length_map, List.length_range'] at this
+      rw [this, tuple_width hv]
+    have enter : ∀ l xs es σ k, evalArgs σ es = .ok (v.leaves (tupleTy f.params)) →
+        Troth.step P (.run (.call l xs i es) k σ) = .run g.body (.frame xs σ k) (g.entry (v.leaves (tupleTy f.params))) := by
+      intro l xs es σ k he
+      simp only [Troth.step, he, h1, hl, ite_true]
+    simp only [runWith, hf]
+    cases hj : judge audit v.comps f.req v.comps
+    · obtain ⟨h2, h3⟩ := judge_false hj
+      refine ⟨h2, fun l xs es σ k he => ⟨_, .refl, _, g, he, h1, fun hq => h3 ?_⟩⟩
+      rw [← tuple_comps hv] at hq hv
+      exact (Fn.pre_core L hg hv).mp hq
+    simp only [ite_true]
+    cases ho : f.body.run (runWith audit S n) (judge audit v.comps) n (f.entry v.comps) with
+    | ok w _ | ret w =>
+      rw [ho] at r
+      refine ⟨(r .stop).1, fun l xs es σ k he hx => .step (enter l xs es σ k he) ?_⟩
+      have := (r (.frame xs σ k)).2
+      simpa only [unwind, hx, ite_true] using this
+    | fault e => rw [ho] at r; exact fun l xs es σ k he => .step (enter l xs es σ k he) (r _)
+    | broken => rw [ho] at r; exact ⟨(r .stop).1, fun l xs es σ k he => (r _).2.step (enter l xs es σ k he)⟩
+    | timeout => rw [ho] at r; exact fun l xs es σ k he => Runs.step (enter l xs es σ k he) (r _)
+
+/-! ## The theorems -/
+
+/-- What `trothck check` decides about a source program. -/
+def Prog.check (S : Prog) (cs : List Cert) : Bool :=
+  match S.lower with
+  | some P => P.check cs
+  | none => false
+
+theorem runFn_succ {S : Prog} {i : Nat} {f : Fn} (hf : S[i]? = some f) {n : Nat} {args : List Val} :
+    runFn S (n + 1) i args = (f.body.run (runFn S n) (judge false args) n (f.entry args)).toEnd := by
+  simp only [runFn, runWith, hf, show judge false args f.req args = true from rfl, ite_true]
+
 /-- **The lowering keeps every outcome**, also of programs that nobody has verified. A run that is still going when
 the fuel is used up is also still going in core, after at least as many steps. -/
 theorem source_run {S : Prog} {P : Troth.Prog} (h : S.lower = some P) (ok : P.ok = true) {i : Nat} {f : Fn}
@@ -989,26 +1054,27 @@ theorem source_run {S : Prog} {P : Troth.Prog} (h : S.lower = some P) (ok : P.ok
       match runFn S (n + 1) i args with
       | .done v => ∃ m, runN P m (g.start ((tuple args).leaves (tupleTy f.params))) = .done (v.leaves f.ret)
       | .fault e => ∃ m, runN P m (g.start ((tuple args).leaves (tupleTy f.params))) = .fault e
+      | .broken => False
       | .timeout => ∃ m s k σ, n ≤ m ∧ runN P m (g.start ((tuple args).leaves (tupleTy f.params))) = .run s k σ := by
   obtain ⟨g, hg, _, L, hok⟩ := Prog.lower_get h ok hf
   refine ⟨g, hg, ?_⟩
-  have r := Fn.lower_run (calls_ok h ok n) L hok (argsFit_like ha) .stop
+  have r := Fn.lower_run (calls_ok (audit := false) h ok n) L hok (argsFit_like ha) .stop
   rw [comps_tuple] at r
-  simp only [runFn, hf]
-  cases ho : f.body.run (runFn S n) n (f.entry args) <;> rw [ho] at r
+  rw [runFn_succ hf]
+  cases ho : f.body.run (runWith false S n) (judge false args) n (f.entry args) <;> rw [ho] at r
   · exact r.2
   · exact r.2
   · exact r
+  · exact Bool.noConfusion r.1
   · exact r
 
-/-- **Soundness for source programs** (partial correctness). If the checker accepts the certificates for `S`, then no
-call of a function with arguments of the right types that satisfy `requires` faults, whatever the fuel, and if it
-returns, the result has the right type and satisfies `ensures`. -/
-theorem source_sound {S : Prog} {cs : List Cert} (h : S.check cs = true) {i : Nat} {f : Fn} (hf : S[i]? = some f)
+/-- `source_sound`, also for audited runs. -/
+theorem run_sound {S : Prog} {cs : List Cert} (h : S.check cs = true) {i : Nat} {f : Fn} (hf : S[i]? = some f)
     {args : List Val} (ha : argsFit args f.params = true) (hreq : f.pre args) (n : Nat) :
-    match runFn S n i args with
+    match runWith audit S n i args with
     | .done v => v.hasTy f.ret = true ∧ f.post args v
     | .fault _ => False
+    | .broken => False
     | .timeout => True := by
   simp only [Prog.check] at h
   split at h <;> try simp only [Bool.false_eq_true] at h
@@ -1017,12 +1083,14 @@ theorem source_sound {S : Prog} {cs : List Cert} (h : S.check cs = true) {i : Na
   obtain ⟨g, _, hg, L, hok⟩ := Prog.lower_get hP ok hf
   have a1 := argsFit_like ha
   have a2 := argsFit_leaves (Fn.params_fine L hok) ha
+  have claims := verified_claims h hg (vs := ((tuple args).leaves (tupleTy f.params))) (by rw [L.params.2]; exact a2)
+    ((Fn.pre_core L hok a1).mpr hreq)
   have core := verified_sound h hg (vs := ((tuple args).leaves (tupleTy f.params))) (by rw [L.params.2]; exact a2)
     ((Fn.pre_core L hok a1).mpr hreq)
   cases n with
   | zero => trivial
   | succ n =>
-    have r := Fn.lower_run (calls_ok hP ok n) L hok a1 .stop
+    have r := Fn.lower_run (calls_ok (audit := audit) hP ok n) L hok a1 .stop
     rw [comps_tuple] at r
     have fin : ∀ {w : Val}, w.like f.ret = true →
         Reaches P (.run g.body .stop (g.entry ((tuple args).leaves (tupleTy f.params)))) (unwind (w.leaves f.ret) .stop) →
@@ -1033,8 +1101,11 @@ theorem source_sound {S : Prog} {cs : List Cert} (h : S.check cs = true) {i : Na
       simp only [unwind] at this
       rw [L.rets.2] at this
       exact ⟨leaves_hasTy hw this.1, (Fn.post_core L hok a1 hw).mp this.2⟩
-    simp only [runFn, hf]
-    cases ho : f.body.run (runFn S n) n (f.entry args) with
+    simp only [runWith, hf]
+    cases hj : judge audit args f.req args
+    · exact absurd hreq (judge_false hj).2
+    simp only [ite_true]
+    cases ho : f.body.run (runWith audit S n) (judge audit args) n (f.entry args) with
     | ok w _ | ret w => rw [ho] at r; exact fin r.1 r.2
     | fault e =>
       rw [ho] at r
@@ -1042,7 +1113,36 @@ theorem source_sound {S : Prog} {cs : List Cert} (h : S.check cs = true) {i : Na
       have := core m
       rw [Troth.Fn.start, hm] at this
       exact this
+    | broken =>
+      rw [ho] at r
+      obtain ⟨_, _, ⟨m, rfl⟩, hb⟩ := r
+      exact claims m hb
     | timeout => trivial
+
+/-- **Soundness for source programs** (partial correctness). If the checker accepts the certificates for `S`, then no
+call of a function with arguments of the right types that satisfy `requires` faults, whatever the fuel, and if it
+returns, the result has the right type and satisfies `ensures`. -/
+theorem source_sound {S : Prog} {cs : List Cert} (h : S.check cs = true) {i : Nat} {f : Fn} (hf : S[i]? = some f)
+    {args : List Val} (ha : argsFit args f.params = true) (hreq : f.pre args) (n : Nat) :
+    match runFn S n i args with
+    | .done v => v.hasTy f.ret = true ∧ f.post args v
+    | .fault _ => False
+    | .broken => False
+    | .timeout => True :=
+  run_sound h hf ha hreq n
+
+/-- **Contracts inside of source functions.** If the checker accepts, then an audit of such a call finds nothing: it is
+never `broken`, and it does what the program does. So whatever the program comes to is true: what a function requires
+when it is called, every `prove`, and the invariant of a loop whenever its condition is evaluated. -/
+theorem source_claims {S : Prog} {cs : List Cert} (h : S.check cs = true) {i : Nat} {f : Fn} (hf : S[i]? = some f)
+    {args : List Val} (ha : argsFit args f.params = true) (hreq : f.pre args) (n : Nat) :
+    runWith true S n i args ≠ .broken ∧ runWith true S n i args = runFn S n i args := by
+  have h1 : runWith true S n i args ≠ .broken := by
+    intro h2
+    have := run_sound (audit := true) h hf ha hreq n
+    rw [h2] at this
+    exact this
+  exact ⟨h1, ((audit_run n i args).resolve_left h1).symm⟩
 
 /-- **Total correctness for source programs.** If the checker accepts and `f` has a measure, then every such call
 returns, given enough fuel, with a result that satisfies `ensures`. -/
@@ -1063,12 +1163,13 @@ theorem source_total {S : Prog} {cs : List Cert} (h : S.check cs = true) {i : Na
   refine ⟨n + 1, ?_⟩
   cases ho : runFn S (n + 1) i args with
   | done v => rw [ho] at part; exact ⟨v, rfl, part⟩
-  | fault e => rw [ho] at part; exact part.elim
+  | fault e | broken => rw [ho] at part; exact part.elim
   | timeout =>
-    have r := Fn.lower_run (calls_ok hP ok n) L hok a1 .stop
+    have r := Fn.lower_run (calls_ok (audit := false) hP ok n) L hok a1 .stop
     rw [comps_tuple] at r
-    simp only [runFn, hf] at ho
-    cases hb : f.body.run (runFn S n) n (f.entry args) <;> rw [hb] at ho r <;> simp only [reduceCtorEq] at ho
+    rw [runFn_succ hf] at ho
+    cases hb : f.body.run (runWith false S n) (judge false args) n (f.entry args) <;> rw [hb] at ho r <;>
+      simp only [Out.toEnd, reduceCtorEq] at ho
     exact absurd r (Runs.done hn)
 
 end Troth.Src

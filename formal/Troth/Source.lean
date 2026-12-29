@@ -326,6 +326,8 @@ inductive Out where
   | ok (v : Val) (env : Env)
   | ret (v : Val)
   | fault (f : Fault)
+  /-- An audited run came to a contract that is false. -/
+  | broken
   | timeout
   deriving Repr, Inhabited
 
@@ -333,8 +335,17 @@ inductive Out where
 inductive End where
   | done (v : Val)
   | fault (f : Fault)
+  /-- An audited run came to a contract that is false. -/
+  | broken
   | timeout
   deriving Repr, DecidableEq, Inhabited
+
+/-- The outcome of a function whose body has the outcome `o`. -/
+def Out.toEnd : Out → End
+  | .ok v _ | .ret v => .done v
+  | .fault f => .fault f
+  | .broken => .broken
+  | .timeout => .timeout
 
 def Out.andThen (o : Out) (k : Val → Env → Out) : Out :=
   match o with
@@ -348,69 +359,82 @@ def Out.test (o : Out) (k : Bool → Env → Out) : Out :=
     | some b => k b env
     | none => .fault .stuck
 
-/-- At most `n` rounds. -/
-def rounds (c body : Env → Out) : Nat → Env → Out
+/-- At most `n` rounds. The invariant has to hold whenever the loop is about to evaluate its condition. -/
+def rounds (inv : Env → Bool) (c body : Env → Out) : Nat → Env → Out
   | 0, _ => .timeout
   | n + 1, env =>
-    (c env).test fun b env => if b then (body env).andThen fun _ env => rounds c body n env else .ok .unit env
+    if inv env then
+      (c env).test fun b env => if b then (body env).andThen fun _ env => rounds inv c body n env else .ok .unit env
+    else .broken
 
-/-- `call` runs a function on its arguments, and `n` limits the rounds of each loop. -/
-def Exp.run (call : Nat → List Val → End) (n : Nat) : Exp → Env → Out
+/-- `call` runs a function on its arguments, `holds` judges `prove` and invariants, and `n` limits the rounds of each
+loop. -/
+def Exp.run (call : Nat → List Val → End) (holds : Spec → Env → Bool) (n : Nat) : Exp → Env → Out
   | .unit, env => .ok .unit env
   | .lit k, env => .ok (.int k) env
   | .var x, env => .ok (env.get x) env
-  | .pair a b, env => (a.run call n env).andThen fun v env => (b.run call n env).andThen fun w env => .ok (.pair v w) env
-  | .fst a, env => (a.run call n env).andThen fun v env => .ok v.fst env
-  | .snd a, env => (a.run call n env).andThen fun v env => .ok v.snd env
-  | .inl _ a, env => (a.run call n env).andThen fun v env => .ok (.inl v) env
-  | .inr _ a, env => (a.run call n env).andThen fun v env => .ok (.inr v) env
-  | .case _ e p q a b, env => (e.run call n env).andThen fun v env =>
+  | .pair a b, env => (a.run call holds n env).andThen fun v env => (b.run call holds n env).andThen fun w env => .ok (.pair v w) env
+  | .fst a, env => (a.run call holds n env).andThen fun v env => .ok v.fst env
+  | .snd a, env => (a.run call holds n env).andThen fun v env => .ok v.snd env
+  | .inl _ a, env => (a.run call holds n env).andThen fun v env => .ok (.inl v) env
+  | .inr _ a, env => (a.run call holds n env).andThen fun v env => .ok (.inr v) env
+  | .case _ e p q a b, env => (e.run call holds n env).andThen fun v env =>
     match v with
-    | .inl v => a.run call n (p.write env v)
-    | .inr v => b.run call n (q.write env v)
+    | .inl v => a.run call holds n (p.write env v)
+    | .inr v => b.run call holds n (q.write env v)
     | _ => .fault .stuck
-  | .prim p a, env => (a.run call n env).andThen fun v env =>
+  | .prim p a, env => (a.run call holds n env).andThen fun v env =>
     match p.eval v with
     | some (.ok w) => .ok w env
     | some (.error f) => .fault f
     | none => .fault .stuck
-  | .and a b, env => (a.run call n env).test fun x env => if x then (b.run call n env).test fun y env => .ok (ofBool y) env
+  | .and a b, env => (a.run call holds n env).test fun x env => if x then (b.run call holds n env).test fun y env => .ok (ofBool y) env
     else .ok (ofBool false) env
-  | .or a b, env => (a.run call n env).test fun x env => if x then .ok (ofBool true) env
-    else (b.run call n env).test fun y env => .ok (ofBool y) env
-  | .ite _ c a b, env => (c.run call n env).test fun x env => if x then a.run call n env else b.run call n env
-  | .seq a b, env => (a.run call n env).andThen fun _ env => b.run call n env
-  | .assign p a, env => (a.run call n env).andThen fun v env => .ok .unit (p.write env v)
-  | .store p a, env => (a.run call n env).andThen fun v env =>
+  | .or a b, env => (a.run call holds n env).test fun x env => if x then .ok (ofBool true) env
+    else (b.run call holds n env).test fun y env => .ok (ofBool y) env
+  | .ite _ c a b, env => (c.run call holds n env).test fun x env => if x then a.run call holds n env else b.run call holds n env
+  | .seq a b, env => (a.run call holds n env).andThen fun _ env => b.run call holds n env
+  | .assign p a, env => (a.run call holds n env).andThen fun v env => .ok .unit (p.write env v)
+  | .store p a, env => (a.run call holds n env).andThen fun v env =>
     match v, p.read env with
     | .pair (.int i) (.int e), .arr xs =>
       if inBounds xs i then .ok .unit (p.write env (.arr (setI xs i e))) else .fault .bounds
     | _, _ => .fault .stuck
-  | .loop c _ _ body, env => rounds (c.run call n) (body.run call n) n env
-  | .ret _ a, env => (a.run call n env).andThen fun v _ => .ret v
-  | .assert c, env => (c.run call n env).test fun x env => if x then .ok .unit env else .fault .assert
-  | .prove _, env => .ok .unit env
-  | .call f a, env => (a.run call n env).andThen fun v env =>
+  | .loop c inv _ body, env => rounds (holds inv) (c.run call holds n) (body.run call holds n) n env
+  | .ret _ a, env => (a.run call holds n env).andThen fun v _ => .ret v
+  | .assert c, env => (c.run call holds n env).test fun x env => if x then .ok .unit env else .fault .assert
+  | .prove p, env => if holds p env then .ok .unit env else .broken
+  | .call f a, env => (a.run call holds n env).andThen fun v env =>
     match call f v.comps with
     | .done w => .ok w env
     | .fault f => .fault f
+    | .broken => .broken
     | .timeout => .timeout
-  | .at _ a, env => a.run call n env
+  | .at _ a, env => a.run call holds n env
 
 /-- The variables on entry. -/
 def Fn.entry (f : Fn) (args : List Val) : Env := args ++ f.locals.map Ty.default
 
-/-- Runs function `f` with fuel `n`. -/
-def runFn (S : Prog) : Nat → Nat → List Val → End
+/-- Whether a run of a function that was called with `args` can go on where it comes to the contract `p`. Only an audited
+run evaluates it. -/
+def judge (audit : Bool) (args : List Val) (p : Spec) (env : Env) : Bool :=
+  !audit || (p.eval { vars := env, old := args }).truth
+
+/-- Runs function `f` with fuel `n`. An audited run also evaluates the contracts inside of functions: what a function
+requires when it is called, every `prove`, and the invariant of a loop whenever the loop is about to evaluate its
+condition. It ends at the first one that is false. -/
+def runWith (audit : Bool) (S : Prog) : Nat → Nat → List Val → End
   | 0, _, _ => .timeout
   | n + 1, f, args =>
     match S[f]? with
     | none => .fault .stuck
     | some fd =>
-      match fd.body.run (runFn S n) n (fd.entry args) with
-      | .ok v _ | .ret v => .done v
-      | .fault f => .fault f
-      | .timeout => .timeout
+      if judge audit args fd.req args then
+        (fd.body.run (runWith audit S n) (judge audit args) n (fd.entry args)).toEnd
+      else .broken
+
+/-- What a program does. Its contracts have no influence on that. -/
+abbrev runFn (S : Prog) : Nat → Nat → List Val → End := runWith false S
 
 /-! ## Contracts -/
 

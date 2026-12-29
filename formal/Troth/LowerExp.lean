@@ -237,9 +237,14 @@ theorem evalArgs_simple {σ : Store} : ∀ {es : List AExp}, es.all AExp.simple 
 
 /-! ## Source variables in the store -/
 
-structure Ctx.Rel (C : Ctx) (env : Env) (σ : Store) : Prop where
+/-- The source variables of a body are in the store, and what comes before them, the parameters and results, is as in
+`E`, the store on entry. -/
+structure Ctx.Rel (C : Ctx) (E : Store) (env : Env) (σ : Store) : Prop where
   len : env.length = C.Γ.length
   var : ∀ x t, C.Γ[x]? = some t → (env.get x).like t = true ∧ reads σ (C.slots x t) = (env.get x).leaves t
+  entry : ∀ y : Nat, y < C.base → σ.get y = E.get y
+
+variable {E : Store}
 
 def Code.eval (σ : Store) : Code → Res (List Troth.Val)
   | .vals es => evalArgs σ es
@@ -572,8 +577,9 @@ theorem Prim.code_error {σ : Store} {p : Prim} {es : List AExp} {t u : Ty} {c :
 
 theorem Val.truth?_int (n : Int) : (Val.int n).truth? = some (n != 0) := rfl
 
-theorem Exp.code_run {C : Ctx} {env : Env} {σ : Store} (R : C.Rel env σ) (call : Nat → List Val → End) (n : Nat) :
-    ∀ (e : Exp) {c : Code} {t : Ty}, e.code C = some c → e.ty C = some t → Agree (e.run call n env) env t c σ := by
+theorem Exp.code_run {C : Ctx} {env : Env} {σ : Store} (R : C.Rel E env σ) (call : Nat → List Val → End)
+    (holds : Spec → Env → Bool) (n : Nat) :
+    ∀ (e : Exp) {c : Code} {t : Ty}, e.code C = some c → e.ty C = some t → Agree (e.run call holds n env) env t c σ := by
   intro e
   induction e with
   | unit =>
@@ -760,8 +766,9 @@ theorem Same.setMany : ∀ {xs : List Var} {vs : List Troth.Val} {σ σ' : Store
 theorem Same.reads {σ σ' : Store} (h : Same σ σ') (xs : List Var) : reads σ xs = reads σ' xs :=
   List.map_congr_left fun x _ => h x
 
-theorem Ctx.Rel.same {C : Ctx} {env : Env} {σ σ' : Store} (R : C.Rel env σ) (h : Same σ σ') : C.Rel env σ' :=
-  ⟨R.len, fun x t hx => ⟨(R.var x t hx).1, by rw [← h.reads]; exact (R.var x t hx).2⟩⟩
+theorem Ctx.Rel.same {C : Ctx} {env : Env} {σ σ' : Store} (R : C.Rel E env σ) (h : Same σ σ') : C.Rel E env σ' :=
+  ⟨R.len, fun x t hx => ⟨(R.var x t hx).1, by rw [← h.reads]; exact (R.var x t hx).2⟩,
+    fun y hy => by rw [← h y, R.entry y hy]⟩
 
 theorem setMany_append : ∀ {xs ys : List Var} {vs ws : List Troth.Val} {σ : Store}, xs.length = vs.length →
     σ.setMany (xs ++ ys) (vs ++ ws) = (σ.setMany xs vs).setMany ys ws
@@ -866,7 +873,7 @@ theorem Env.get_set {env : Env} {x y : Nat} {v : Val} (h : x < env.length) :
   · rfl
 
 /-- The slots of a place hold its value. -/
-theorem Place.slots_read {C : Ctx} {env : Env} {σ : Store} (R : C.Rel env σ) : ∀ {p : Place} {xs : List Var} {t : Ty},
+theorem Place.slots_read {C : Ctx} {env : Env} {σ : Store} (R : C.Rel E env σ) : ∀ {p : Place} {xs : List Var} {t : Ty},
     p.slots C = some (xs, t) → (p.read env).like t = true ∧ reads σ xs = (p.read env).leaves t ∧
       ∀ x : Nat, x ∈ xs → C.base ≤ x ∧ x < C.base + widths C.Γ := by
   intro p
@@ -921,7 +928,7 @@ theorem Place.slots_read {C : Ctx} {env : Env} {σ : Store} (R : C.Rel env σ) :
 
 /-- Writing to a place is writing to its slots. -/
 theorem Place.slots_write {C : Ctx} : ∀ {p : Place} {xs : List Var} {t : Ty} {env : Env} {σ : Store} {v : Val},
-    C.Rel env σ → p.slots C = some (xs, t) → v.like t = true → C.Rel (p.write env v) (σ.setMany xs (v.leaves t)) := by
+    C.Rel E env σ → p.slots C = some (xs, t) → v.like t = true → C.Rel E (p.write env v) (σ.setMany xs (v.leaves t)) := by
   intro p
   induction p with
   | unit =>
@@ -938,7 +945,9 @@ theorem Place.slots_write {C : Ctx} : ∀ {p : Place} {xs : List Var} {t : Ty} {
       rcases Nat.lt_or_ge x C.Γ.length with h' | h'
       · exact h'
       · simp [List.getElem?_eq_none h'] at h
-    refine ⟨by simp [Place.write, R.len], fun y s hy => ?_⟩
+    refine ⟨by simp [Place.write, R.len], fun y s hy => ?_, fun y hy => ?_⟩
+    case refine_2 =>
+      rw [Store.get_setMany_of_not_mem fun h' => Nat.not_lt.mpr (slots_lt h y h').1 hy, R.entry y hy]
     simp only [Place.write, Env.get_set hx]
     split
     · next hxy =>
