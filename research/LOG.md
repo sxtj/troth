@@ -124,3 +124,15 @@ entry says otherwise. "Commit" is where the change or the measurement can be rep
   a false claim, took 5.5 s together in place of 4.2, because most searches end by having nothing left to try.
 - **Not solved.** Time still grows by 2.5 for each such `if`.
 - **Repeat.** `python3 tools/scaling.py gen DIR limit-each:8,9,10 ifs:96 matches:96 largest:24`. Branch `next`.
+
+## 9. How often may the search improve the bound of a factor?
+
+- **Question.** Two factors can improve each other's bounds by 1 for ever. The review of the fixes allowed two improvements for each
+  side of a factor on a path, and saw nothing lost by it.
+- **Result.** Merged with entry 6, two lose the inline `isqrt`. It fails with 12 and works with 16: each halving of the range takes
+  one more. With 16 and without any limit, the same of 947 random claims are proved, in the same time.
+- **Decision.** 64, because `LARGE` can be halved 62 times.
+- **Also measured.** Whether conditions of factors are looked at early or late makes no difference now, since rows of `if`s before a
+  product are proved by the first attempt, which doesn't look at factors: 44 of them in 0.5 s. Without that attempt the late variant
+  gave up from 36 on. Late was kept.
+- **Repeat.** `cargo test -p troth --test proofs bounds_of_factors`, `research/reviews/fixes/rows.py`. Branch `next`.

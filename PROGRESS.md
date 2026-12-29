@@ -28,8 +28,8 @@ The step from the text of a program to its tree isn't proved. The next section i
 
 | Test | Result |
 |---|---|
-| `cargo test` | 87 tests pass, 1 is skipped because it only prints times |
-| Programs that must be rejected, with their error codes | 267 of 267 |
+| `cargo test` | 91 tests pass, 1 is skipped because it only prints times |
+| Programs that must be rejected, with their error codes | 268 of 268 |
 | Runs with a known result (`// run:` lines) | 255 of 255 |
 | Examples with a wrong contract or a broken implementation | 34 of 34 rejected |
 | Source interpreter against the Lean semantics of the source tree, 60,000 random programs, 60% of them with enums | no difference |
@@ -156,6 +156,17 @@ The author had planted 19 more, one at a time. The 9 in Lean, such as final valu
 swapped at a `return`, or an `old` that is the final value, each stopped the proofs from building. The 10 in the front end and
 the interpreter each failed a test. Places that overlap are refused twice: with `mut-overlap`, and by `trothck` if the front
 end lets them through. That passing by reference does the same as copying is tested, not proved.
+
+**The fixes of these reviews** ([review](research/reviews/fixes/README.md) at `8bedcd4`), without `&mut`. No soundness bug: none of
+2,389 false claims was proved, and definitions and statements say what the documents say. Of 48 planted bugs the tests missed at
+least 15. Four are still missed, which can only lose proofs or time. What was wrong:
+
+- The better search had lost proofs again: `gcd` in the benchmark programs, which no test ran, and rows of more than 13 `if`s
+  before a product, because it took a case for every path. Both are back, with tests.
+- `unreachable-code` missed code after a value that always returns, such as `let x = if c { return 1; } else { return 2; };`. A
+  `prove 1 == 2` after it was "verified, 0 of 0 obligations". It is an error now. Dead code inside a single statement still isn't reported.
+- `formal/audit_test.sh` failed on this commit, because it planted its weaker theorem in a statement that had changed.
+- One fix of the reviewer lost a proof, the inline `isqrt`, which the author's test noticed when both were merged.
 
 ## Known bugs and gaps
 
