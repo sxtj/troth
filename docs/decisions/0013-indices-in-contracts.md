@@ -30,7 +30,9 @@ calls well-formedness, with `&&` and `||` read from left to right, and Verus has
 this in search results and didn't read their manuals.
 
 **Costs.** 0 to 29 more obligations for each example and benchmark program, all proved without a change to any contract. The
-search takes 1.0 to 2.6 times as long ([measurements](../../BENCHMARKS.md)).
+search takes 1.0 to 2.5 times as long ([measurements](../../BENCHMARKS.md#from-d-to-e)). The first version added a condition for every use of an
+index, so that a contract which uses one index 4096 times took more than 4 GB. A [review](../../research/reviews/indices/README.md) found
+that. Now the same condition isn't added twice in a row, and what a chain of `&&` or `||` adds grows with its length.
 
 **Not covered.** `decreases`, because a condition can't be added to a number. That a verified function with a measure
 returns doesn't depend on what the measure reads.

@@ -21,6 +21,9 @@
 - For a function reported as `partial`, "verified" doesn't mean that it returns.
 - An index out of bounds is an error in every contract except `decreases`, where it is 0. A function with such a measure
   still returns if it is verified.
+- That every index is inside is one claim for each clause. For a long chain of `&&` it can be too much for the search: 60 calls of a
+  spec function with 26 parts work, 120 don't. As separate clauses they do. `troth run` doesn't say that an index in
+  `requires` is out of bounds; `troth prove` does.
 - Arithmetic proofs are linear after products are multiplied out. Something like `2*a*b <= a*a + b*b` isn't found.
   Specifications can divide only by a literal above zero.
 - Specifications have no sequences, sets, multisets or recursive definitions. `permutation(a, b)` is built in,

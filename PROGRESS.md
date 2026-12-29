@@ -28,11 +28,12 @@ The step from the text of a program to its tree isn't proved. The next section i
 
 | Test | Result |
 |---|---|
-| `cargo test` | 94 tests pass, 1 is skipped because it only prints times |
+| `cargo test` | 95 tests pass, 1 is skipped because it only prints times |
 | Programs that must be rejected, with their error codes | 268 of 268 |
 | Runs with a known result (`// run:` lines) | 255 of 255 |
 | Examples with a wrong contract or a broken implementation | 34 of 34 rejected |
 | Source interpreter against the Lean semantics of the source tree, 60,000 random programs with enums and `&mut` parameters: 541,000 runs, 700,000 values of contracts, 29,819 calls with `&mut` arguments inside of runs that returned | no difference |
+| The same since contracts demand that no index is out of bounds, 12,000 random programs: 104,615 runs that ended, 139,968 values of contracts | no difference |
 | Search against brute force on small values | proved nothing invalid |
 | Rust certificate check against the one in Lean, about 105,000 certificates | they agree, except for one harmless case below |
 | Broken, missing, lying or too hungry `trothck`, 11 kinds | never reported as verified |
@@ -197,7 +198,20 @@ were wrong, and are corrected: `a % 0` is `a` and not 0 in specifications, audit
 an audit never returns, some terms are defined in other files than the header said, and `verified_claims` says less than
 `source_claims`. That report isn't in the repository.
 
-Each reviewer also fixed some of what they found. Only the author of the rest has read those fixes. All have tests, except that
+**No index out of bounds in contracts** ([review](research/reviews/indices/README.md) at `9fbff58`). An index outside of an array is 0 in a
+contract, and a contract that depends on it was accepted, such as `a[result] == 0` for a function that returns `a.len()`. No false claim was proved,
+but it isn't what a reader expects. Now the front end adds the condition that there is no such index. The reviewer compared it with an evaluator of
+their own on 1.3 million runs and 9,184 functions and found no index that gets through. What was wrong:
+
+- One index used thousands of times filled the memory, because every use had a condition of its own. Fixed, with a test.
+- Long chains of `&&` and expressions without an index counted too much against the limits. Fixed. Some long chains are still
+  [too much for the search](KNOWN_LIMITATIONS.md).
+- The note about indices came with goals that have nothing to do with one, and `troth mutate` pointed to `requires` instead of the body. Fixed.
+
+The author made these fixes, and nobody else has read them. The evaluator of the reviewer still agrees, on 775,000 other runs and 3,332 other functions.
+Of 34 bugs planted in the final version, the regression test noticed 32, and all since two cases were added.
+
+Each reviewer also fixed some of what they found, except for the last review. Only the author of the rest has read those fixes. All have tests, except that
 obligations are read one at a time. What the author changed after the review of all of it together, a message, comments and documents, nobody else has read.
 
 ## Known bugs and gaps
