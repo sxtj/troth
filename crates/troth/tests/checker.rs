@@ -198,7 +198,7 @@ fn certificates_belong_to_one_program() {
 /// that it doesn't type check.
 fn check_fn(name: &str, req: &str, ens: &str, measure: &str, body: &str) -> i32 {
     let tree = format!(
-        "(program (fn f (params (arr 0 9) (int 0 9)) (locals (int 0 9) (pair (int 0 9) unit)) (ret (arr 0 9))
+        "(program (fn f (params (arr 0 9) (int 0 9)) (locals (int 0 9) (pair (int 0 9) unit) (sum (int 0 9) (arr 0 9))) (ret (arr 0 9))
             (req {req}) (ens {ens}) (dec 0 {measure}) {body}))"
     );
     check(name, &tree, "(certs)")
@@ -210,6 +210,8 @@ fn specifications_with_mixed_types_are_rejected() {
     let types = |name: &str, req, ens, measure| check_fn(name, req, ens, measure, "(var 0)");
     assert_eq!(types("fine", "(le 0 (len (var 0)))", "(same result (var 0))", "(var 1)"), 1);
     assert_eq!(types("fine-elem", "(var 1)", "(perm result (old 0))", "(idx (var 0) 1)"), 1);
+    let sums = "(case (inr (pair (inl (var 1)) unit)) 0 (case (fst (arg 0)) (all 0 9 (le (arg 0) (var 1))) (arg 0)))";
+    assert_eq!(types("fine-sum", sums, "(same (inl (var 0)) (inr result))", "(var 1)"), 1);
     for (i, (req, ens, measure)) in [
         ("(not (eq (var 0) (var 0)))", "1", "0"),
         ("1", "(eq result (var 0))", "0"),
@@ -230,7 +232,18 @@ fn specifications_with_mixed_types_are_rejected() {
         ("result", "1", "0"),
         ("(var 2)", "1", "0"),
         ("(old 2)", "1", "0"),
-        ("arg", "1", "0"),
+        ("(arg 0)", "1", "0"),
+        ("(case (inl 1) (arg 1) 1)", "1", "0"),
+        ("(app (case (inl 1) 1 1) (arg 0))", "1", "0"),
+        ("(app (arg 1) 1)", "1", "0"),
+        ("(all 0 1 (case (inl 1) (bound 1) 1))", "1", "0"),
+        ("(case (var 1) 1 1)", "1", "0"),
+        ("(case (inl (var 0)) (arg 0) 1)", "1", "0"),
+        ("(case (inl (inl 1)) (arg 0) 1)", "1", "0"),
+        ("(inl 1)", "1", "0"),
+        ("(same (inl 1) 1)", "1", "0"),
+        ("(same (inl 1) (inl (var 0)))", "1", "0"),
+        ("(eq (inl 1) (inl 1))", "1", "0"),
         ("(bound 0)", "1", "0"),
         ("(all 0 1 (bound 1))", "1", "0"),
         ("(app (var 1) 1)", "1", "0"),
@@ -251,8 +264,17 @@ fn specifications_with_mixed_types_are_rejected() {
 #[test]
 fn ill_typed_code_is_rejected() {
     let code = |name: &str, body: &str| check_fn(name, "1", "1", "0", &format!("(seq {body} (var 0))"));
-    for (i, body) in
-        ["unit", "(var 0)", "(assign (var 2) 5)", "(assign (fst (var 3)) (var 1))"].iter().enumerate()
+    for (i, body) in [
+        "unit",
+        "(var 0)",
+        "(assign (var 2) 5)",
+        "(assign (fst (var 3)) (var 1))",
+        "(assign (var 4) (inl (arr 0 9) 1))",
+        "(assign (var 4) (inr (int 0 9) (var 0)))",
+        "(case unit (var 4) (var 2) (var 0) unit (assign (var 2) 1))",
+    ]
+    .iter()
+    .enumerate()
     {
         assert_ne!(code(&format!("code-fine-{i}"), body), 2, "{body}");
     }
@@ -260,7 +282,22 @@ fn ill_typed_code_is_rejected() {
         "(assign (var 0) 5)",
         // A literal that doesn't fit the variable.
         "(assign (var 2) 10)",
+        "(assign (var 5) 1)",
         "(assign (var 4) 1)",
+        "(assign (var 4) (inl (int 0 9) 1))",
+        "(assign (var 4) (inl (arr 0 9) (var 0)))",
+        "(assign (var 4) (inr (int 0 9) 1))",
+        "(assign (var 4) (inl (arr 0 9) 10))",
+        "(case unit (var 1) unit unit unit unit)",
+        "(case unit (var 4) (var 0) (var 0) unit unit)",
+        "(case unit (var 4) (var 2) (var 2) unit unit)",
+        "(case unit (var 4) (var 2) unit unit unit)",
+        "(case unit (var 4) (var 2) (var 5) unit unit)",
+        "(case unit (var 4) (var 2) (var 0) unit 1)",
+        "(case (int 0 9) (var 4) (var 2) (var 0) unit 1)",
+        "(eq (pair (var 4) (var 4)))",
+        "(and (var 4) 1)",
+        "(inl unit)",
         "(assign (fst (var 2)) 1)",
         "(assign (pair (var 2) unit) (pair 1 1))",
         "(store (var 2) (pair 0 1))",
@@ -288,7 +325,7 @@ fn ill_typed_code_is_rejected() {
         "(assert unit)",
         "(and 1 (var 0))",
         "(fst 1)",
-        "(var 4)",
+        "(var 5)",
         "(sum 1 2)",
     ]
     .iter()
@@ -432,6 +469,59 @@ fn messages_have_no_control_characters() {
         let (code, text) = troth(&std::env::temp_dir(), args);
         assert!(code == 2 && !text.contains("\ngood"), "{text}");
     }
+}
+
+/// What a failing proof shows is in the words of the source.
+#[test]
+fn messages_name_the_values_of_the_source() {
+    let dir = scratch("messages");
+    let types = "struct P { x: i64, on: bool } enum Step { Stop, Go(i64, bool), At(P) }";
+    // Each with what the message has to contain, and what it must not contain.
+    let programs = [
+        (
+            "fn f(s: Step) -> Step ensures { result == s } {
+                match s { Step::Stop => Step::At(P { x: 1, on: true }), _ => s } }",
+            &[
+                "known: s is Stop\n",
+                "counterexample: s = Step::Stop: returns Step::At(P { x: 1, on: true }), which breaks",
+            ][..],
+            &["isn't"][..],
+        ),
+        (
+            "fn f(s: Step) requires { match s { Step::Stop => false, _ => true } } { match s {
+                Step::Go(n, _) => { prove n > 0; }, _ => { } } }",
+            &["to prove: 0 < n\n", "known: s isn't Stop\n", "known: match is Go\n"],
+            &["?"],
+        ),
+        // The value on entry has a name after every assignment, also when a loop forgets the value.
+        (
+            "fn f(mut n: i64) requires { 0 <= n, n < 10 } ensures { old(n) == 4 } { if n > 3 { n = 3; } }",
+            &[
+                "to prove: old(n) == 4\n",
+                "known: 3 < old(n)\n",
+                "counterexample: n = ",
+                ": returns (), which breaks",
+            ],
+            &["?"],
+        ),
+        (
+            "fn f(mut n: u64) -> u64 requires { n < 9 } ensures { result == 1 } {
+                while n > 0 invariant { n <= old(n) } decreases n { n = n - 1; } n }",
+            &["to prove: n == 1\n", "known: old(n) < 9\n", "known: n <= old(n)\n", "returns 0, which breaks"],
+            &["?"],
+        ),
+    ];
+    for (src, has, has_not) in programs {
+        std::fs::write(dir.join("a"), format!("{types} {src}")).unwrap();
+        let (code, text) = troth(&dir, &["prove", "a"]);
+        assert_eq!(code, 1, "{text}");
+        has.iter().for_each(|part| assert!(text.contains(part), "no {part:?} in {text}"));
+        // Not in the source lines that the message quotes.
+        let facts = text.lines().filter(|l| l.contains("known: ") || l.contains("to prove: "));
+        let facts = facts.collect::<Vec<_>>().join("\n");
+        has_not.iter().for_each(|part| assert!(!facts.contains(part), "{part:?} in {text}"));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 /// Mutants of a function that breaks its contract say nothing about the contract.

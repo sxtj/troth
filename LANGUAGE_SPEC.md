@@ -46,15 +46,16 @@ A line ends with a line feed, or with a carriage return and a line feed. Tabs ar
 other line and paragraph separators, and marks that change the direction of text are errors, even in comments,
 because an editor could show such a program differently from what the compiler reads.
 
-Keywords: `fn spec struct let mut if else while return assert prove true false as requires ensures
-invariant decreases forall exists in result old permutation`. They can't be identifiers.
+Keywords: `fn spec struct enum let mut if else match while return assert prove true false as requires ensures
+invariant decreases forall exists in result old permutation _`. They can't be identifiers.
 
 ## Grammar
 
 ```
 file      ::= item*
-item      ::= fn | specfn | struct
+item      ::= fn | specfn | struct | enum
 struct    ::= "struct" NAME "{" (NAME ":" type),* "}"
+enum      ::= "enum" NAME "{" (NAME ("(" type,* ")")?),* "}"
 fn        ::= "fn" NAME "(" param,* ")" ("->" type)? ("requires" clauses)? ("ensures" clauses)?
               ("decreases" spec)? block
 param     ::= "mut"? NAME ":" type
@@ -66,19 +67,23 @@ block     ::= "{" stmt* expr? "}"
 stmt      ::= "let" "mut"? NAME (":" type)? "=" expr ";"
             | "let" "(" ("mut"? NAME),* ")" "=" expr ";"
             | place "=" expr ";" | expr ";"
-            | "if" expr block ("else" (block | if))?
+            | "if" expr block ("else" (block | if))? | match
             | "while" expr ("invariant" clauses)? ("decreases" spec)? block
             | "return" expr? ";" | "assert" expr ";" | "prove" spec ";"
 place     ::= NAME ("." NAME)* ("[" expr "]")?
+match     ::= "match" expr "{" arm* "}"
+arm       ::= pattern "=>" (block ","? | expr ",")
+pattern   ::= "_" | NAME "::" NAME ("(" ("_" | "mut"? NAME),* ")")?
 ```
 
-`X,*` is a list separated by commas, which may end with one.
+`X,*` is a list separated by commas, which may end with one. The last arm of a `match` needs no comma. The parentheses
+of a variant can't be empty.
 
 Expressions, loosest first: `||`; `&&`; `== != < <= > >=` (not associative); `+ -`; `* / %`; `as type`;
 unary `- !`; postfix `.field`, `.0`, `[i]`, `.len()`, `f(..)`. Primaries: literals, names, `( .. )`, tuples
-`(a, b)`, struct literals `Name { field: e, .. }`, arrays `[a, b, c]` and `[element; length]`, and
-`if c { .. } else { .. }`. A struct literal can't appear directly in the condition of an `if` or `while`, or
-in a measure.
+`(a, b)`, struct literals `Name { field: e, .. }`, variants `Name::Variant(a, b)` and `Name::Variant`, arrays `[a, b, c]`
+and `[element; length]`, `if c { .. } else { .. }` and `match`. A struct literal can't appear directly in the condition
+of an `if` or `while`, in the value of a `match`, or in a measure.
 
 A tuple has at least two components, in types, values and patterns: `(T)` is `T`, and `(e)` is `e`. `()` is a type
 but not an expression. `[]` is an error; an empty array is `[0; 0]`.
@@ -93,13 +98,15 @@ primaries are `old(NAME)` and `permutation(a, b)`.
   gives it. Without one, it is `i64`. A literal that doesn't fit is a compile-time error.
 - `e as T` converts between integer types and **faults if the value doesn't fit**. It never truncates.
 - `[T]` is an array of integers or booleans with a length that is fixed when it is created and is at most
-  2^63 - 1, so `(lo + hi) / 2` can't overflow for two `u64` indices. Arrays, structs and tuples
+  2^63 - 1, so `(lo + hi) / 2` can't overflow for two `u64` indices. Arrays, structs, enums and tuples
   are values: assigning or passing one copies it. There are no references in 0.1.
 - The elements of a new array have the type that the context gives them. Without one, they have the type of the
   first element that doesn't only consist of integer literals, or `i64` if there is none. The length can have any
   integer type.
-- Struct fields may have any type except `()`. A struct can't contain itself.
-- Structs, functions and `spec fn`s share one namespace, and a name is defined once. Their order doesn't matter.
+- A value of an enum is one of its variants, with values for the fields of that variant. An enum has at least one variant.
+- Fields of structs and variants may have any type except `()`. A struct or enum can't contain itself.
+- Structs, enums, functions and `spec fn`s share one namespace, and a name is defined once. Their order doesn't matter.
+  A variant is always written with the name of its enum.
 - The parameters of `main` come from the command line, so they are integers, booleans or arrays.
 
 ## Evaluation
@@ -112,6 +119,10 @@ primaries are `old(NAME)` and `permutation(a, b)`.
   is 0. It faults with `overflow` if `n` is negative or above 2^63 - 1.
 - `a[i]` faults if `i` is out of bounds. The index can have any integer type.
 - A fault ends the program. It can't be caught. The faults are `overflow`, `div-zero`, `bounds` and `assert`.
+- `match e { .. }` evaluates `e` once, and then only the arm for its variant, whose variables are copies of the fields.
+  Every variant needs an arm, and only one. `_` stands for all variants that have none, so it comes last, and it is an
+  error if there are none left. Patterns can't be nested, and there are no literals, guards or alternatives.
+- The arms of a `match` have one type, like the blocks of an `if`. As a statement without `;` it has no value.
 - A function without a result type returns `()`. Otherwise every path must return a value, or it is a
   compile-time error. Every loop counts as one that can end, even `while true`.
 - Running out of memory or stack is outside the semantics, and no theorem speaks about it.
@@ -122,9 +133,9 @@ primaries are `old(NAME)` and `permutation(a, b)`.
   integer types can be mixed. A `spec fn` with an integer parameter takes any integer, whatever its width. The types
   of arrays still have to be the same: `[u8]` isn't `[i64]`. `as` isn't allowed. `/` and `%` need a literal divisor
   above zero, and truncate toward zero as in code.
-- A specification can't contain statements or create arrays, and its `if` always has an `else`.
+- A specification can't contain statements or create arrays, and its `if` always has an `else`. `match` works as in code.
 - In a specification, `a[i]` out of bounds is 0. It isn't an error, so guard it.
-- `==` and `!=` on arrays, structs and tuples compare the contents, only in specifications.
+- `==` and `!=` on arrays, structs, enums and tuples compare the contents, only in specifications.
 - `permutation(a, b)` says that two arrays of the same type have the same elements, each equally often, in any order.
 - `requires` can mention parameters. `ensures` can also mention `result`. A parameter there means its
   **value on entry**. For a `mut` parameter this must be written `old(p)`; a bare `p` is an error, so that
@@ -135,8 +146,11 @@ primaries are `old(NAME)` and `permutation(a, b)`.
 - `assert e` is executable and is checked at run time. `prove P` is ghost: it never runs.
 - A `spec fn` is a non-recursive definition that is expanded where it is used. It exists only in
   specifications. Executable functions can't be called in specifications, and the other way around.
-- A name bound by a quantifier can't shadow another name, including those of structs and functions. A `let`
-  may shadow an earlier `let` or parameter, except that a function with `ensures` can't shadow a parameter.
+- A name bound by a quantifier, or by a pattern in a specification, can't shadow another name, including those of
+  structs, enums and functions. In code, a `let` or a pattern may shadow a variable, except that a function with
+  `ensures` can't shadow a parameter.
+- A variable in a pattern can't have the name of a variant of any enum, because it would look like that variant but take
+  every value.
 
 ## What verification establishes
 
@@ -152,7 +166,7 @@ also shows that it returns after finitely many steps. A measure is an integer: i
 the start of an iteration, or when a recursive call is made, and must be smaller at the end of the iteration, or for
 the arguments of the call. A function's measure can mention only its parameters, with `old(p)` for a `mut` one, as
 in `ensures`. It is evaluated only when a call in the function may lead back to it, so on a function without recursion
-it says nothing. A measure can't contain `if`.
+it says nothing. A measure can't contain `if` or `match`.
 
 A `decreases` on a function that isn't total is an error (`unchecked-measure`), since nothing would check it.
 
@@ -161,11 +175,11 @@ typed tree of the program; see [SOUNDNESS.md](SOUNDNESS.md) for what is trusted.
 
 ## Rejected in 0.1, with an error
 
-Calls in a loop condition or on the right of `&&` or `||`, also inside a block there; arrays of arrays, structs or
-tuples; assigning to a component of a tuple (`t.0 = e`); recursion through structs; reading an uninitialized
+Calls in a loop condition or on the right of `&&` or `||`, also inside a block there; arrays of arrays, structs, enums or
+tuples; assigning to a component of a tuple (`t.0 = e`); recursion through structs and enums; reading an uninitialized
 variable (every `let` has an initializer).
 
-A loop condition can't contain an `if` or a new array. It can't use `==` or `!=` on the result of `!`, `&&`, `||` or a
+A loop condition can't contain an `if`, a `match` or a new array. It can't use `==` or `!=` on the result of `!`, `&&`, `||` or a
 comparison, or take a component of a tuple or struct literal whose components aren't all variables or constants.
 Compute such a condition in the body.
 
@@ -174,8 +188,12 @@ Compute such a condition in the body.
 The compiler rejects a program, with an error, if
 
 - its syntax tree is more than 200 levels high. Every operator of a chain such as `a + b + c` is a level;
-- a type has more than 256 parts, counting every struct, tuple, array and scalar inside it;
+- a type has more than 256 parts, counting every struct, enum, variant, tuple, array and scalar inside it;
 - an array literal has more than 200 elements, or a `fn` or `spec fn` more than 200 parameters;
+- its code has more than 1,000,000 expressions and parts of the types that they carry. The body of a `_` arm counts once
+  for each group of variants that it takes, since the tree has a copy for each;
+- the variables of a function have more than 10,000 parts, with the parameters counted twice, and with those that a
+  `match` needs for a group of variants;
 - its specifications have more than 1,000,000 nodes together, or one is more than 1,000 levels high, after
   expanding the `spec fn`s.
 
@@ -186,5 +204,5 @@ depend on them.
 
 ## Not in 0.1
 
-Ownership and references, enums and `match`, generics, modules, closures, effects, error handling,
+Ownership and references, recursive types, nested patterns, generics, modules, closures, effects, error handling,
 wrapping and saturating operators, strings, floating point, native code.

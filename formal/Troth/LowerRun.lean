@@ -46,7 +46,7 @@ variables and the store. `T` is the type of what the function returns. -/
 def Sim (P : Troth.Prog) (T : Ty) (n : Nat) (o : Out) (Q : Val → Env → Store → Prop) (s : Stmt) (σ : Store) : Prop :=
   ∀ k, match o with
   | .ok v env => ∃ σ', Q v env σ' ∧ Reaches P (.run s k σ) (.run .skip k σ')
-  | .ret v => v.like T = true ∧ Reaches P (.run s k σ) (unwind v.leaves k)
+  | .ret v => v.like T = true ∧ Reaches P (.run s k σ) (unwind (v.leaves T) k)
   | .fault f => Reaches P (.run s k σ) (.fault f)
   | .timeout => Runs P n (.run s k σ)
 
@@ -258,13 +258,21 @@ theorem Code.assign_run {l : Nat} {xs : List Var} {c : Code} {s : Stmt} {σ : St
       subst hv
       exact .step (by simp only [Troth.step, hb]; rfl) .refl
 
+theorem clear_run {l : Nat} : ∀ {xs : List Var} {ts : List Troth.Ty} {σ : Store}, xs.length = ts.length → ∀ k,
+    Reaches P (.run (clear l xs ts) k σ) (.run .skip k (σ.setMany xs (ts.map Troth.Ty.default)))
+  | [], [], _, _, _ => .refl
+  | x :: xs, .int _ _ :: ts, _, h, k =>
+    then_reaches (by simp) (fun _ => .step rfl .refl) (fun k => clear_run (by simpa using h) k) k
+  | x :: xs, .arr _ _ :: ts, _, h, k =>
+    then_reaches (by simp) (fun _ => .step rfl .refl) (fun k => clear_run (by simpa using h) k) k
+
 /-! ## Arrays from their elements -/
 
 theorem ints_leaves : ∀ {v : Val} {t : Ty}, t.ints = true → v.like t = true →
-    ∃ ns, v.ints? = some ns ∧ v.leaves = ns.map .int := by
+    ∃ ns, v.ints? = some ns ∧ v.leaves t = ns.map .int := by
   intro v
   induction v with
-  | unit => intro t _ _; exact ⟨[], rfl, rfl⟩
+  | unit => intro t _ _; exact ⟨[], rfl, by simp [Val.leaves]⟩
   | pair a b _ ihb =>
     intro t h hv
     cases t <;> simp only [Val.like, Bool.and_eq_true, Bool.false_eq_true] at hv
@@ -318,12 +326,12 @@ theorem stores_run {l : Nat} {x : Var} : ∀ {ys : List Var} {ns ms zs : List In
       simp only [Troth.step, AExp.eval, hr.1, Res.int, hx, hb, ite_true, set_mid]
 
 theorem Prim.stmt_run {l : Nat} {ys xs : List Var} {t u : Ty} {p : Prim} {s : Stmt} {σ : Store} {v : Val}
-    (h : p.stmt l ys t xs = some s) (hu : p.ty t = some u) (hv : v.like t = true) (hr : reads σ ys = v.leaves) :
-    (∃ w, p.eval v = some (.ok w) ∧ w.like u = true ∧ ∃ σ', Same σ' (σ.setMany xs w.leaves) ∧
+    (h : p.stmt l ys t xs = some s) (hu : p.ty t = some u) (hv : v.like t = true) (hr : reads σ ys = v.leaves t) :
+    (∃ w, p.eval v = some (.ok w) ∧ w.like u = true ∧ ∃ σ', Same σ' (σ.setMany xs (w.leaves u)) ∧
       ∀ k, Reaches P (.run s k σ) (.run .skip k σ')) ∨
     (∃ f, p.eval v = some (.error f) ∧ ∀ k, Reaches P (.run s k σ) (.fault f)) := by
   have simple : p.code (ys.map .var) t >>= (·.assign l xs) = some s →
-      (∃ w, p.eval v = some (.ok w) ∧ w.like u = true ∧ ∃ σ', Same σ' (σ.setMany xs w.leaves) ∧
+      (∃ w, p.eval v = some (.ok w) ∧ w.like u = true ∧ ∃ σ', Same σ' (σ.setMany xs (w.leaves u)) ∧
         ∀ k, Reaches P (.run s k σ) (.run .skip k σ')) ∨
       (∃ f, p.eval v = some (.error f) ∧ ∀ k, Reaches P (.run s k σ) (.fault f)) := by
     intro h
@@ -404,7 +412,7 @@ def Keeps (C : Ctx) (m : Nat) (xs : List Var) (σ σ' : Store) : Prop :=
 
 /-- `xs` hold the value, and the source variables are in the store. -/
 def Done (C : Ctx) (t : Ty) (xs : List Var) (m : Nat) (σ : Store) (v : Val) (env : Env) (σ' : Store) : Prop :=
-  v.like t = true ∧ reads σ' xs = v.leaves ∧ C.Rel env σ' ∧ Keeps C m xs σ σ'
+  v.like t = true ∧ reads σ' xs = v.leaves t ∧ C.Rel env σ' ∧ Keeps C m xs σ σ'
 
 theorem Keeps.trans {C : Ctx} {m m' : Nat} {xs ys : List Var} {σ₁ σ₂ σ₃ : Store} (h : Keeps C m xs σ₁ σ₂)
     (h' : Keeps C m' ys σ₂ σ₃) (hm : m ≤ m') : Keeps C m (xs ++ ys) σ₁ σ₃ := by
@@ -424,7 +432,7 @@ theorem Rel.setMany {C : Ctx} {env : Env} {σ : Store} {xs : List Var} {vs : Lis
 
 theorem Done.of_setMany {C : Ctx} {t : Ty} {xs : List Var} {m : Nat} {σ σ₁ σ₂ : Store} {v : Val} {env : Env}
     (D : Dest C t xs m) (hv : v.like t = true) (R : C.Rel env σ₁) (K : Keeps C m [] σ σ₁)
-    (h : Same σ₂ (σ₁.setMany xs v.leaves)) : Done C t xs m σ v env σ₂ := by
+    (h : Same σ₂ (σ₁.setMany xs (v.leaves t))) : Done C t xs m σ v env σ₂ := by
   refine ⟨hv, ?_, (Rel.setMany (fun x hx => (D.range x hx).1) R).same fun y => (h y).symm, ?_⟩
   · rw [h.reads, reads_setMany D.distinct (by rw [D.length, Val.width hv])]
   · intro y h1 h2 h3
@@ -454,7 +462,7 @@ theorem alloc_dest {C : Ctx} {m : Temps} {t : Ty} (h : C.limit ≤ m.next) :
 theorem atoms_run {C : Ctx} {run : Env → Out} {a : Exp} {low : Low} {m m' : Temps} {s : Stmt} {xs : List Var} {t : Ty}
     (ok : low.Ok C P n run) (h : atoms C a low m = some (s, xs, t, m')) (hm : C.limit ≤ m.next) :
     m.next ≤ m'.next ∧ ∀ {env : Env} {σ : Store}, C.Rel env σ → Sim P C.ret n (run env)
-      (fun v env σ' => v.like t = true ∧ reads σ' xs = v.leaves ∧ C.Rel env σ' ∧ Keeps C m.next [] σ σ') s σ := by
+      (fun v env σ' => v.like t = true ∧ reads σ' xs = v.leaves t ∧ C.Rel env σ' ∧ Keeps C m.next [] σ σ') s σ := by
   simp only [atoms, bind, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at h
   obtain ⟨t', _, ⟨s', m₁⟩, h, rfl, rfl, rfl, rfl⟩ := h
   obtain ⟨h1, h2⟩ := ok h (by simp only [Temps.alloc]; omega) (alloc_dest hm)
@@ -469,7 +477,7 @@ theorem operand_run {C : Ctx} {call : Nat → List Val → End} {a : Exp} {low :
     (hm : C.limit ≤ m.next) :
     m.next ≤ m'.next ∧ ∀ {env : Env} {σ : Store} {f : Val → Env → Out} {R : Val → Env → Store → Prop} {u : Stmt},
       C.Rel env σ →
-      (∀ v env' σ', v.like t = true → evalArgs σ' es = .ok v.leaves → C.Rel env' σ' → Keeps C m.next [] σ σ' →
+      (∀ v env' σ', v.like t = true → evalArgs σ' es = .ok (v.leaves t) → C.Rel env' σ' → Keeps C m.next [] σ σ' →
         Sim P C.ret n (f v env') R u σ') →
       (∀ σ' e, Kinds σ' es t.leaves → evalArgs σ' es = .error e → ∀ k, Reaches P (.run u k σ') (.fault e)) →
       Sim P C.ret n ((a.run call n env).andThen f) R (s.then u) σ := by
@@ -540,10 +548,10 @@ theorem condition_run {C : Ctx} {call : Nat → List Val → End} {a : Exp} {low
 def CallOk (S : Prog) (P : Troth.Prog) (call : Nat → List Val → End) (n : Nat) : Prop :=
   ∀ (f : Nat) (fd : Fn) (v : Val), S[f]? = some fd → v.like (tupleTy fd.params) = true →
     match call f v.comps with
-    | .done w => w.like fd.ret = true ∧ ∀ l xs es σ k, evalArgs σ es = .ok v.leaves → xs.length = w.leaves.length →
-        Reaches P (.run (.call l xs f es) k σ) (.run .skip k (σ.setMany xs w.leaves))
-    | .fault e => ∀ l xs es σ k, evalArgs σ es = .ok v.leaves → Reaches P (.run (.call l xs f es) k σ) (.fault e)
-    | .timeout => ∀ l xs es σ k, evalArgs σ es = .ok v.leaves → Runs P n (.run (.call l xs f es) k σ)
+    | .done w => w.like fd.ret = true ∧ ∀ l xs es σ k, evalArgs σ es = .ok (v.leaves (tupleTy fd.params)) → xs.length = (w.leaves fd.ret).length →
+        Reaches P (.run (.call l xs f es) k σ) (.run .skip k (σ.setMany xs (w.leaves fd.ret)))
+    | .fault e => ∀ l xs es σ k, evalArgs σ es = .ok (v.leaves (tupleTy fd.params)) → Reaches P (.run (.call l xs f es) k σ) (.fault e)
+    | .timeout => ∀ l xs es σ k, evalArgs σ es = .ok (v.leaves (tupleTy fd.params)) → Runs P n (.run (.call l xs f es) k σ)
 
 theorem loop_run {C : Ctx} {call : Nat → List Val → End} {c body : Exp} {b : BExp} {low : Low} {m m₁ m' : Temps}
     {s : Stmt} {l : Nat} {I : Form} {d : Option Term} {ys : List Var} {t : Ty}

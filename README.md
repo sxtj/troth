@@ -8,7 +8,7 @@ You, a search procedure or a language model may propose programs, invariants and
 checker with a machine-checked soundness theorem, decides what counts as verified.
 
 > **Status: a research prototype.** Don't use it for anything that matters yet. Programs are interpreted, everything is a
-> value, and there are no references, enums, generics or effects. The syntax will change, and "Troth" is a working name.
+> value, and there are no references, generics or effects. The syntax will change, and "Troth" is a working name.
 > See [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md).
 
 [Example](#an-example) · [Install](#install) · [Use](#use) · [Performance](#performance-so-far) ·
@@ -45,7 +45,7 @@ average.troth: NOT verified, trothck accepted 6 of 7 obligations
 not from the failed proof. [`examples/bounded.troth`](examples/bounded.troth) has a version that verifies.
 
 More programs, all verified: [binary search](examples/binary_search.troth), [selection sort](examples/sort.troth),
-[ring buffer](examples/ring_buffer.troth), [ledger](examples/ledger.troth) and [three others](examples/README.md).
+[ring buffer](examples/ring_buffer.troth), [ledger](examples/ledger.troth), [state machine](examples/orders.troth) and [three others](examples/README.md).
 
 ## Install
 
@@ -82,13 +82,14 @@ reference.
 
 | Program | Lines | Obligations | Time |
 |---|---|---|---|
-| [binary_search](examples/binary_search.troth) | 41 | 35 | 24 ms |
-| [ledger](examples/ledger.troth) | 48 | 31 | 26 ms |
-| [bounded](examples/bounded.troth) | 61 | 60 | 28 ms |
-| [sort](examples/sort.troth) | 52 | 53 | 32 ms |
-| [prefix_sums](examples/prefix_sums.troth) | 46 | 39 | 36 ms |
-| [array_ops](examples/array_ops.troth) | 120 | 77 | 40 ms |
-| [ring_buffer](examples/ring_buffer.troth) | 81 | 68 | 205 ms |
+| [binary_search](examples/binary_search.troth) | 41 | 35 | 33 ms |
+| [ledger](examples/ledger.troth) | 48 | 31 | 35 ms |
+| [bounded](examples/bounded.troth) | 61 | 60 | 38 ms |
+| [sort](examples/sort.troth) | 52 | 53 | 42 ms |
+| [prefix_sums](examples/prefix_sums.troth) | 46 | 39 | 46 ms |
+| [array_ops](examples/array_ops.troth) | 120 | 77 | 50 ms |
+| [orders](examples/orders.troth) | 88 | 389 | 208 ms |
+| [ring_buffer](examples/ring_buffer.troth) | 81 | 68 | 247 ms |
 
 These programs are small, and nothing larger has been verified. Some things grow badly: the obligations double with each
 `if` in a row, and an array literal with 200 elements takes 12 seconds. There is no compiled code to measure, and
@@ -118,7 +119,7 @@ definitions that the theorems rest on. If you know Lean, that is the most useful
 - **Bugs**: [open an issue](https://github.com/sxtj/troth/issues/new/choose). A false contract that `troth prove` accepts is the
   most important kind.
 - **Code and documents**: [CONTRIBUTING.md](CONTRIBUTING.md) says how to build, test and send a change.
-- **What is next**: [ROADMAP.md](ROADMAP.md). Enums and `match` are being tested on the branch `enums`.
+- **What is next**: [ROADMAP.md](ROADMAP.md).
 
 ## Where to read on
 

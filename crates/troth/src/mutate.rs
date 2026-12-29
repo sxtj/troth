@@ -90,6 +90,7 @@ fn zero(t: &Ty) -> Option<Exp> {
             Ty::Int(..) => Some(Exp::Lit(0)),
             Ty::Arr(..) => None,
             Ty::Pair(a, b) => Some(Exp::Pair(value(a)?.into(), value(b)?.into())),
+            Ty::Sum(a, b) => Some(Exp::Inl((**b).clone(), value(a)?.into())),
         }
     }
     value(t).filter(|_| !t.leaves().is_empty())

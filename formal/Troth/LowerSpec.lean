@@ -46,6 +46,9 @@ def LVal.eval (α : Var → Troth.Val) (ρ : List Int) : LVal → Val
   | .arr t => .arr (t.eval α ρ).toArr
   | .bool p => ofBool (p.eval α ρ)
   | .pair a b => .pair (a.eval α ρ) (b.eval α ρ)
+  | .inl a => .inl (a.eval α ρ)
+  | .inr b => .inr (b.eval α ρ)
+  | .sum p a b => if p.eval α ρ then .inl (a.eval α ρ) else .inr (b.eval α ρ)
 
 def Cases.eval (α : Var → Troth.Val) (ρ : List Int) : Cases → Val
   | .one v => v.eval α ρ
@@ -66,6 +69,9 @@ theorem LVal.eval_shift {ys zs : List Int} : ∀ v : LVal, (v.shift ys.length).e
   | int t => simpa [LVal.shift, LVal.eval] using congrArg (Val.int ·.toInt) (Term.eval_shift (α := α) (xs := []) t)
   | arr t => simpa [LVal.shift, LVal.eval] using congrArg (Val.arr ·.toArr) (Term.eval_shift (α := α) (xs := []) t)
   | bool p => simpa [LVal.shift, LVal.eval] using congrArg ofBool (Form.eval_shift (α := α) p [])
+  | sum p a b iha ihb =>
+    have h : (p.shift 0 ys.length).eval α (ys ++ zs) = p.eval α zs := by simpa using Form.eval_shift (α := α) p []
+    simp only [LVal.shift, LVal.eval, h, iha, ihb]
   | _ => simp_all [LVal.shift, LVal.eval]
 
 theorem Cases.bind_eval {k : LVal → Option Cases} : ∀ {c d : Cases}, c.bind k = some d →
@@ -189,6 +195,39 @@ theorem LVal.same_eval : ∀ {v w : LVal} {p : Form}, v.same w = some p →
       subst h
       rfl
     | _ => simp [LVal.same] at h
+  | inl a iha =>
+    intro w p h
+    cases w <;> simp only [LVal.same, bind, pure, Option.bind_eq_some_iff, Option.some.injEq, reduceCtorEq] at h
+    case inl c => simp only [LVal.eval, iha h, Val.inl.injEq]
+    case inr c => subst h; simp [Form.eval, LVal.eval]
+    case sum q c d =>
+      obtain ⟨p', ha, rfl⟩ := h
+      simp only [Form.eval, LVal.eval, iha ha]
+      by_cases hq : q.eval α ρ = true <;> simp [hq]
+  | inr b ihb =>
+    intro w p h
+    cases w <;> simp only [LVal.same, bind, pure, Option.bind_eq_some_iff, Option.some.injEq, reduceCtorEq] at h
+    case inr d => simp only [LVal.eval, ihb h, Val.inr.injEq]
+    case inl c => subst h; simp [Form.eval, LVal.eval]
+    case sum q c d =>
+      obtain ⟨p', hb, rfl⟩ := h
+      simp only [Form.eval, LVal.eval, ihb hb]
+      by_cases hq : q.eval α ρ = true <;> simp [hq]
+  | sum q a b iha ihb =>
+    intro w p h
+    cases w <;> simp only [LVal.same, bind, pure, Option.bind_eq_some_iff, Option.some.injEq, reduceCtorEq] at h
+    case inl c =>
+      obtain ⟨p', ha, rfl⟩ := h
+      simp only [Form.eval, LVal.eval, iha ha]
+      by_cases hq : q.eval α ρ = true <;> simp [hq]
+    case inr d =>
+      obtain ⟨p', hb, rfl⟩ := h
+      simp only [Form.eval, LVal.eval, ihb hb]
+      by_cases hq : q.eval α ρ = true <;> simp [hq]
+    case sum r c d =>
+      obtain ⟨p', ha, q', hb, rfl⟩ := h
+      simp only [Form.eval, LVal.eval, iha ha, ihb hb]
+      by_cases hq : q.eval α ρ = true <;> by_cases hr : r.eval α ρ = true <;> simp [hq, hr]
 
 /-- `K` describes the view `V`. -/
 structure Scope.Models (K : Scope) (α : Var → Troth.Val) (ρ : List Int) (V : View) : Prop where
@@ -196,7 +235,19 @@ structure Scope.Models (K : Scope) (α : Var → Troth.Val) (ρ : List Int) (V :
   old : ∀ x v, K.old[x]? = some v → ∀ ρ, v.eval α ρ = V.old.get x
   result : ∀ v, K.result = some v → ∀ ρ, v.eval α ρ = V.result
   depth : V.bound.length = K.depth
-  outer : ∃ ρ₀, ρ = V.bound ++ ρ₀ ∧ ∀ v, K.arg = some v → v.eval α ρ₀ = V.arg
+  bound : ∃ ρ₀, ρ = V.bound ++ ρ₀
+  args : ∀ i d v, K.args[i]? = some (d, v) → d ≤ K.depth ∧ v.eval α (ρ.drop (K.depth - d)) = V.args.getD i .unit
+
+/-- Inside a `case`. -/
+theorem Scope.Models.bind {K : Scope} {V : View} (M : K.Models α ρ V) {v : LVal} {w : Val} (h : v.eval α ρ = w) :
+    Scope.Models { K with args := (K.depth, v) :: K.args } α ρ { V with args := w :: V.args } := by
+  refine ⟨M.vars, M.old, M.result, M.depth, M.bound, fun i d u hu => ?_⟩
+  cases i with
+  | zero =>
+    simp only [List.getElem?_cons_zero, Option.some.injEq, Prod.mk.injEq] at hu
+    obtain ⟨rfl, rfl⟩ := hu
+    simpa using h
+  | succ i => exact M.args i d u (by simpa using hu)
 
 theorem Spec.lower_eval : ∀ (s : Spec) {K : Scope} {ρ : List Int} {V : View} {c : Cases},
     s.lower K = some c → K.Models α ρ V → c.eval α ρ = s.eval V := by
@@ -222,17 +273,22 @@ theorem Spec.lower_eval : ∀ (s : Spec) {K : Scope} {ρ : List Int} {V : View} 
     intro K ρ V c h M
     simp only [Spec.lower, Option.ite_none_right_eq_some, Option.some.injEq] at h
     obtain ⟨hi, rfl⟩ := h
-    obtain ⟨ρ₀, rfl, _⟩ := M.outer
+    obtain ⟨ρ₀, rfl⟩ := M.bound
     rw [← M.depth] at hi
     simp only [Cases.eval, LVal.eval, Term.eval, Troth.Val.toInt, Spec.eval, List.getD_eq_getElem?_getD,
       List.getElem?_append_left hi]
-  | arg =>
+  | arg i =>
     intro K ρ V c h M
     simp only [Spec.lower, Option.map_eq_some_iff] at h
-    obtain ⟨v, h, rfl⟩ := h
-    obtain ⟨ρ₀, rfl, ha⟩ := M.outer
-    rw [Cases.eval, ← M.depth, LVal.eval_shift, ha v h]
-    rfl
+    obtain ⟨⟨d, v⟩, h, rfl⟩ := h
+    obtain ⟨_, ha⟩ := M.args i d v h
+    have hl : (ρ.take (K.depth - d)).length = K.depth - d := by
+      obtain ⟨ρ₀, rfl⟩ := M.bound
+      rw [List.length_take, List.length_append, M.depth]
+      omega
+    have := LVal.eval_shift (α := α) (ys := ρ.take (K.depth - d)) (zs := ρ.drop (K.depth - d)) v
+    rw [hl, List.take_append_drop] at this
+    simp only [Cases.eval, this, ha, Spec.eval]
   | pair a b iha ihb =>
     intro K ρ V c h M
     obtain ⟨c1, c2, v, w, e, h1, h2, h3, e1, e2, e3⟩ := both_eval (α := α) (ρ := ρ) h
@@ -240,12 +296,29 @@ theorem Spec.lower_eval : ∀ (s : Spec) {K : Scope} {ρ : List Int} {V : View} 
     subst h3
     rw [e3, Spec.eval, ← iha h1 M, ← ihb h2 M, e1, e2]
     rfl
-  | fst a iha | snd a iha | len a iha =>
+  | case a p q iha ihp ihq =>
     intro K ρ V c h M
     simp only [Spec.lower, bind, Option.bind_eq_some_iff] at h
     obtain ⟨c1, h1, h⟩ := h
     obtain ⟨v, e, h3, e1, e3⟩ := Cases.bind_eval (α := α) (ρ := ρ) h
-    split at h3 <;> simp only [Option.some.injEq, reduceCtorEq] at h3
+    rw [e3, Spec.eval, ← iha h1 M, e1]
+    split at h3 <;> try simp only [reduceCtorEq] at h3
+    · exact ihp h3 (M.bind rfl)
+    · exact ihq h3 (M.bind rfl)
+    · next r v w =>
+      simp only [Option.bind_eq_some_iff, Option.some.injEq] at h3
+      obtain ⟨left, h4, right, h5, rfl⟩ := h3
+      simp only [Cases.eval, LVal.eval]
+      by_cases hr : r.eval α ρ = true <;> simp only [hr, ite_true, Bool.false_eq_true, ite_false]
+      · exact ihp h4 (M.bind rfl)
+      · exact ihq h5 (M.bind rfl)
+  | inl a iha | inr a iha | fst a iha | snd a iha | len a iha =>
+    intro K ρ V c h M
+    simp only [Spec.lower, bind, Option.bind_eq_some_iff] at h
+    obtain ⟨c1, h1, h⟩ := h
+    obtain ⟨v, e, h3, e1, e3⟩ := Cases.bind_eval (α := α) (ρ := ρ) h
+    try split at h3
+    all_goals simp only [Option.some.injEq, reduceCtorEq] at h3
     subst h3
     rw [e3, Spec.eval, ← iha h1 M, e1]
     rfl
@@ -301,19 +374,25 @@ theorem Spec.lower_eval : ∀ (s : Spec) {K : Scope} {ρ : List Int} {V : View} 
     congr 2
     funext k
     rw [Cases.form_eval hb, ihp hp]
-    obtain ⟨ρ₀, rfl, ha⟩ := M.outer
-    exact ⟨M.vars, M.old, M.result, by simp [M.depth], ρ₀, rfl, ha⟩
+    obtain ⟨ρ₀, rfl⟩ := M.bound
+    refine ⟨M.vars, M.old, M.result, by simp [M.depth], ⟨ρ₀, rfl⟩, fun i d v hv => ?_⟩
+    obtain ⟨h5, h6⟩ := M.args i d v hv
+    refine ⟨Nat.le_succ_of_le h5, ?_⟩
+    rw [Nat.succ_sub h5]
+    exact h6
   | app f a ihf iha =>
     intro K ρ V c h M
     simp only [Spec.lower, bind, Option.bind_eq_some_iff] at h
     obtain ⟨c1, h1, h⟩ := h
     obtain ⟨v, e, h3, e1, e3⟩ := Cases.bind_eval (α := α) (ρ := ρ) h
     rw [e3, Spec.eval, ihf h3]
-    refine ⟨by simp, by simp, by simp, rfl, ρ, rfl, ?_⟩
-    intro v' hv
-    simp only [Option.some.injEq] at hv
-    subst hv
-    rw [← iha h1 M, e1]
+    refine ⟨by simp, by simp, by simp, rfl, ⟨ρ, rfl⟩, fun i d u hu => ?_⟩
+    cases i with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq, Prod.mk.injEq] at hu
+      obtain ⟨rfl, rfl⟩ := hu
+      exact ⟨Nat.le_refl _, by simpa [iha h1 M] using e1.symm⟩
+    | succ i => simp at hu
 
 theorem Spec.form_eval {s : Spec} {K : Scope} {V : View} {p : Form} (h : s.form K = some p) (M : K.Models α [] V) :
     p.eval α [] = true ↔ s.holds V := by

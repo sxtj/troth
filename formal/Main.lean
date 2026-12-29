@@ -124,18 +124,22 @@ partial def readSrcTy : Sexpr → Read Src.Ty
   | .list [.atom "int", lo, hi] => return .int (← int lo) (← int hi)
   | .list [.atom "arr", lo, hi] => return .arr (← int lo) (← int hi)
   | .list [.atom "pair", a, b] => return .pair (← readSrcTy a) (← readSrcTy b)
+  | .list [.atom "sum", a, b] => return .sum (← readSrcTy a) (← readSrcTy b)
   | s => bad "type" s
 
 partial def readSpec : Sexpr → Read Src.Spec
   | .atom "unit" => return .unit
   | .atom "result" => return .result
-  | .atom "arg" => return .arg
   | .list [.atom "var", x] => return .var (← nat x)
   | .list [.atom "old", x] => return .old (← nat x)
   | .list [.atom "bound", i] => return .bound (← nat i)
+  | .list [.atom "arg", i] => return .arg (← nat i)
   | .list [.atom "pair", a, b] => return .pair (← readSpec a) (← readSpec b)
   | .list [.atom "fst", a] => return .fst (← readSpec a)
   | .list [.atom "snd", a] => return .snd (← readSpec a)
+  | .list [.atom "inl", a] => return .inl (← readSpec a)
+  | .list [.atom "inr", a] => return .inr (← readSpec a)
+  | .list [.atom "case", a, p, q] => return .case (← readSpec a) (← readSpec p) (← readSpec q)
   | .list [.atom "len", a] => return .len (← readSpec a)
   | .list [.atom "idx", a, i] => return .idx (← readSpec a) (← readSpec i)
   | .list [.atom "same", a, b] => return .same (← readSpec a) (← readSpec b)
@@ -169,6 +173,10 @@ partial def readExp : Sexpr → Read Src.Exp
   | .list [.atom "pair", a, b] => return .pair (← readExp a) (← readExp b)
   | .list [.atom "fst", a] => return .fst (← readExp a)
   | .list [.atom "snd", a] => return .snd (← readExp a)
+  | .list [.atom "inl", t, a] => return .inl (← readSrcTy t) (← readExp a)
+  | .list [.atom "inr", t, a] => return .inr (← readSrcTy t) (← readExp a)
+  | .list [.atom "case", t, e, p, q, a, b] =>
+    return .case (← readSrcTy t) (← readExp e) (← readPlace p) (← readPlace q) (← readExp a) (← readExp b)
   | .list [.atom "cast", lo, hi, a] => return .prim (.cast (← int lo) (← int hi)) (← readExp a)
   | .list [.atom "not", a] => return .prim .not (← readExp a)
   | .list [.atom "len", a] => return .prim .len (← readExp a)

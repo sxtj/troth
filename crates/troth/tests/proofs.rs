@@ -116,6 +116,65 @@ fn prefix_sums() {
     example("prefix_sums", &[wrong_contract, shifted, too_short, may_overflow]);
 }
 
+#[test]
+fn orders() {
+    let wrong_contract =
+        ("Order::Paid(price, paid) => price <= paid", "Order::Paid(price, paid) => price < paid");
+    let keeps_the_change = ("(Order::Sent(price), paid - price)", "(Order::Sent(price), 0)");
+    let sends_for_another_price = ("(Order::Sent(price), paid - price)", "(Order::Sent(paid), 0)");
+    let revives = (
+        "Event::Pay(amount) => (o, amount), _ => (o, 0) }",
+        "Event::Pay(amount) => (Order::Open(amount), amount), _ => (o, 0) }",
+    );
+    let last_instead = ("if a[i] < a[k]", "if a[i] <= a[k]");
+    example("orders", &[wrong_contract, keeps_the_change, sends_for_another_price, revives, last_instead]);
+}
+
+#[test]
+fn enums() {
+    let e = "enum E { A, B(i64), C(i64, bool), D([i64]) } spec fn n(e: E) -> i64 { match e { E::B(x) => x, _ => 0 } }";
+    let accepted = [
+        "fn f(e: E) -> i64 ensures { result == n(e) } { match e { E::B(x) => x, _ => 0 } }",
+        "fn f() { prove E::A != E::B(0); prove E::B(1) == E::B(1); prove n(E::C(5, true)) == 0; }",
+        "fn f(e: E, x: i64) requires { e == E::B(x) } { prove n(e) == x; match e { E::B(y) => { prove x == y; } _ => { assert false; } } }",
+        // What isn't there doesn't matter.
+        "fn f(e: E) requires { match e { E::C(_, on) => on, _ => false } } { match e { E::C(x, on) => { prove e == E::C(x, true); assert on; } _ => { prove false; } } }",
+        "fn f(mut e: E) -> E ensures { result == old(e) } { let g = e; e = E::D([1]); match e { E::D(a) => { assert a[0] == 1; } _ => { assert false; } } g }",
+        "fn f(e: E) -> E ensures { result == e } { match e { E::A => E::A, E::B(x) => E::B(x), E::C(x, b) => E::C(x, b), E::D(a) => E::D(a) } }",
+        // A variable of a `match` below and above quantifiers.
+        "fn f(e: E) requires { match e { E::D(a) => forall i in 0..a.len(): a[i] > i, _ => true } }
+            { match e { E::D(a) => { if a.len() > 3 { prove a[3] > 3; } } _ => {} } }",
+        "fn f(a: [i64], e: E) requires { forall i in 0..a.len(): match e { E::B(x) => a[i] > x + i, _ => false } }
+            { if a.len() > 3 { prove match e { E::B(x) => a[3] > x + 3, _ => false }; } }",
+    ];
+    for f in accepted {
+        assert!(verify(&format!("{e} {f}")).0.accepted, "{f}");
+    }
+    let rejected = [
+        "fn f(e: E) -> i64 ensures { result == n(e) } { match e { E::C(x, _) => x, _ => 0 } }",
+        "fn f(e: E) { prove e == E::A || n(e) != 0; }",
+        "fn f(e: E, g: E) requires { n(e) == n(g) } { prove e == g; }",
+        "fn f(e: E, g: E) requires { e != g } { prove n(e) != n(g); }",
+        "fn f() { prove E::A == E::B(0); }",
+        "fn f() { prove E::B(0) == E::C(0, false); }",
+        "fn f() { prove E::B(1) == E::B(2); }",
+        "fn f() { prove E::C(1, true) == E::C(1, false); }",
+        "fn f(e: E) { match e { E::B(x) => { assert x == 0; } _ => {} } }",
+        "fn f(e: E) { match e { E::A => {} _ => { assert false; } } }",
+        "fn f(e: E) { match e { E::A => { assert false; } _ => {} } }",
+        // Knows nothing about the enum after the loop.
+        "fn f(n: u8) { let mut e = E::A; let mut i: u8 = 0; while i < n decreases n - i { i = i + 1; e = E::B(1); } prove e == E::A; }",
+        "fn f(a: [i64], e: E) requires { match e { E::D(b) => forall i in 0..b.len(): b[i] > i, _ => true } }
+            { match e { E::D(b) => { if b.len() > 3 { prove b[3] > 4; } } _ => {} } }",
+        "fn f(a: [i64], e: E) requires { forall i in 0..a.len(): match e { E::B(x) => a[i] > x + i, _ => true } }
+            { if a.len() > 3 { prove match e { E::B(x) => a[3] > x + 3, _ => false }; } }",
+        "fn g(e: E) -> E { e } fn f() { let e = g(E::A); prove e == E::A; }",
+    ];
+    for f in rejected {
+        assert!(!verify(&format!("{e} {f}")).0.accepted, "{f}");
+    }
+}
+
 /// The search may not find proofs of true claims, but false ones must stay rejected.
 #[test]
 fn permutations_that_do_not_hold() {

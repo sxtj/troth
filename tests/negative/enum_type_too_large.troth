@@ -1,0 +1,4 @@
+// error: type-too-large
+enum A { X(i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64) }
+struct B { a: A, b: A, c: A, d: A }
+enum C { X(B), Y(B), Z(B), W(B) }

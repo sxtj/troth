@@ -41,7 +41,7 @@ theorem exp_mono {call call' : Nat → List Val → End} (h : ∀ f a, EndLe (ca
   induction x with
   | unit | lit | var | prove => intro e; exact .inr rfl
   | pair a b ia ib => intro e; exact andThen_mono (ia e) fun _ e => andThen_mono (ib e) fun _ _ => .inr rfl
-  | fst a ia | snd a ia | prim p a ia | assign p a ia | store p a ia | ret t a ia =>
+  | fst a ia | snd a ia | inl t a ia | inr t a ia | prim p a ia | assign p a ia | store p a ia | ret t a ia =>
     intro e; exact andThen_mono (ia e) fun _ _ => .inr rfl
   | and a b ia ib | or a b ia ib =>
     intro e
@@ -54,6 +54,10 @@ theorem exp_mono {call call' : Nat → List Val → End} (h : ∀ f a, EndLe (ca
     · exact ib e
     · exact ia e
   | seq a b ia ib => intro e; exact andThen_mono (ia e) fun _ e => ib e
+  | case t x p q a b ix ia ib =>
+    intro e
+    refine andThen_mono (ix e) fun v e => ?_
+    cases v <;> first | exact ia _ | exact ib _ | exact .inr rfl
   | loop c i d b ic ib => intro e; exact rounds_mono ic ib hn e
   | assert c ic => intro e; exact test_mono (ic e) fun _ _ => .inr rfl
   | call f a ia =>

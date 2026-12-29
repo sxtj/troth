@@ -32,13 +32,14 @@ of 11 runs, with the maximum in parentheses, measured separately on the same com
 
 | Program | Time, ms |
 |---|---|
-| array_ops | 40 (45) |
-| binary_search | 24 (25) |
-| bounded | 28 (30) |
-| ledger | 26 (27) |
-| prefix_sums | 36 (37) |
-| ring_buffer | 205 (207) |
-| sort | 32 (34) |
+| array_ops | 50 (59) |
+| binary_search | 33 (34) |
+| bounded | 38 (39) |
+| ledger | 35 (36) |
+| orders | 208 (212) |
+| prefix_sums | 46 (47) |
+| ring_buffer | 247 (248) |
+| sort | 42 (43) |
 
 The slowest search is `ring_buffer`. Most of it comes from its `main`, which now creates its own buffer: before that
 change the program had 55 obligations and took 53 ms. On that older program, the search is about a tenth slower than

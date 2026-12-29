@@ -4,7 +4,7 @@
 use crate::ast::BinOp;
 use crate::diag::Span;
 use crate::lexer::{Tok, lex};
-use crate::types::{Block, Do, Expr, Fn, Kind, Place, Program, Stmt, Ty};
+use crate::types::{Arm, Block, Do, Expr, Fn, Kind, Place, Program, Stmt, Ty};
 use std::fmt::{self, Display};
 use std::sync::Arc;
 
@@ -21,6 +21,8 @@ pub enum Value {
     Arr(Arc<Vec<Value>>),
     /// A tuple, or the fields of a struct.
     Tuple(Vec<Value>),
+    /// The number of a variant, its name and its fields.
+    Variant(usize, String, Vec<Value>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,6 +67,8 @@ impl Display for Value {
             Value::Bool(b) => write!(f, "{b}"),
             Value::Arr(vs) => write!(f, "[{}]", join(vs)),
             Value::Tuple(vs) => write!(f, "({})", join(vs)),
+            Value::Variant(_, name, vs) if vs.is_empty() => f.write_str(name),
+            Value::Variant(_, name, vs) => write!(f, "{name}({})", join(vs)),
         }
     }
 }
@@ -81,15 +85,59 @@ impl Display for Fault {
 }
 
 /// The values as the lowered program sees them, in the format of `trothck run`.
-pub fn core_text(values: &[Value]) -> String {
-    let leaf = |v: &Value| match v {
-        Value::Bool(b) => (*b as u8).to_string(),
-        Value::Arr(vs) => format!("(arr {})", core_text(vs)).replace("(arr )", "(arr)"),
-        Value::Tuple(vs) => core_text(vs),
-        v => v.to_string(),
+pub fn core_text<'a>(p: &Program, values: impl IntoIterator<Item = (&'a Value, &'a Ty)>) -> String {
+    let mut out = vec![];
+    values.into_iter().for_each(|(v, ty)| core_values(p, Some(v), ty, &mut out));
+    out.join(" ")
+}
+
+/// `None` is what stands for the fields of a variant that the value isn't: zeros and empty arrays.
+fn core_values(p: &Program, v: Option<&Value>, ty: &Ty, out: &mut Vec<String>) {
+    let mut fields = |vs: Option<&Vec<Value>>, tys: &mut dyn Iterator<Item = &Ty>| {
+        tys.enumerate().for_each(|(i, ty)| core_values(p, vs.map(|vs| &vs[i]), ty, out));
     };
-    // `()` has no leaves.
-    values.iter().map(leaf).filter(|text| !text.is_empty()).collect::<Vec<_>>().join(" ")
+    match (ty, v) {
+        (Ty::Tuple(tys), Some(Value::Tuple(vs))) => fields(Some(vs), &mut tys.iter()),
+        (Ty::Tuple(tys), _) => fields(None, &mut tys.iter()),
+        (Ty::Struct(s), Some(Value::Tuple(vs))) => {
+            fields(Some(vs), &mut p.structs[*s].fields.iter().map(|f| &f.1))
+        }
+        (Ty::Struct(s), _) => fields(None, &mut p.structs[*s].fields.iter().map(|f| &f.1)),
+        (Ty::Enum(e), v) => {
+            let v = if let Some(Value::Variant(i, _, vs)) = v { Some((*i, vs)) } else { None };
+            core_variants(p, v, &p.enums[*e].variants, out);
+        }
+        (Ty::Arr(_), Some(Value::Arr(vs))) => {
+            let items = vs.iter().map(|v| format!(" {}", scalar_text(v))).collect::<String>();
+            out.push(format!("(arr{items})"));
+        }
+        (Ty::Arr(_), _) => out.push("(arr)".into()),
+        (_, v) => out.push(v.map_or("0".into(), scalar_text)),
+    }
+}
+
+/// One of `variants`, with its position and fields: whether it is in the second half, and then both halves.
+fn core_variants(
+    p: &Program,
+    v: Option<(usize, &Vec<Value>)>,
+    variants: &[(String, Vec<Ty>)],
+    out: &mut Vec<String>,
+) {
+    if let [(_, tys)] = variants {
+        for (i, ty) in tys.iter().enumerate() {
+            core_values(p, v.map(|v| &v.1[i]), ty, out);
+        }
+        return;
+    }
+    let half = variants.len() / 2;
+    let second = v.is_some_and(|v| v.0 >= half);
+    out.push((second as u8).to_string());
+    core_variants(p, v.filter(|_| !second), &variants[..half], out);
+    core_variants(p, v.filter(|_| second).map(|v| (v.0 - half, v.1)), &variants[half..], out);
+}
+
+fn scalar_text(v: &Value) -> String {
+    if let Value::Bool(b) = v { (*b as u8).to_string() } else { v.to_string() }
 }
 
 /// Reads a literal of type `ty`: an integer, a boolean or an array such as `[1,2]`.
@@ -111,7 +159,9 @@ pub fn parse_value(text: &str, ty: &Ty) -> Result<Value, String> {
         }
     };
     match (&toks[..toks.len() - 1], ty) {
-        (_, Ty::Struct(_) | Ty::Tuple(_)) => Err("struct and tuple arguments aren't supported".into()),
+        (_, Ty::Struct(_) | Ty::Enum(_) | Ty::Tuple(_)) => {
+            Err("struct, enum and tuple arguments aren't supported".into())
+        }
         ([Tok::Sym("["), Tok::Sym("]")], Ty::Arr(_)) => Ok(Value::Arr(Arc::default())),
         ([Tok::Sym("["), items @ .., Tok::Sym("]")], Ty::Arr(elem)) => {
             let items = items.split(|t| *t == Tok::Sym(","));
@@ -207,7 +257,7 @@ fn component(v: Value, i: usize) -> Value {
 fn elements(v: &Value) -> usize {
     match v {
         Value::Arr(vs) => vs.len(),
-        Value::Tuple(vs) => vs.iter().map(elements).sum(),
+        Value::Tuple(vs) | Value::Variant(_, _, vs) => vs.iter().map(elements).sum(),
         _ => 0,
     }
 }
@@ -244,7 +294,22 @@ fn arith(op: BinOp, a: i128, b: i128) -> Option<i128> {
     }
 }
 
+/// The arm for a value, after giving its variables their values.
+fn enter<'a>(arms: &'a [Arm], v: Value, fr: &mut Frame) -> &'a Block {
+    let Value::Variant(i, _, fields) = v else { unreachable!("type checked") };
+    let arm = arms.iter().find(|a| a.variant.is_none_or(|v| v == i)).expect("type checked");
+    // There are none in a `_` arm.
+    arm.vars.iter().zip(fields).for_each(|(x, v)| fr.set(*x, v));
+    &arm.body
+}
+
 impl Machine<'_> {
+    fn variant(&self, ty: &Ty, i: usize, fields: Vec<Value>) -> Value {
+        let Ty::Enum(e) = ty else { unreachable!("type checked") };
+        let e = &self.p.enums[*e];
+        Value::Variant(i, format!("{}::{}", e.name, e.variants[i].0), fields)
+    }
+
     fn step(&mut self) -> bool {
         self.depth < MAX_DEPTH && self.pay(1)
     }
@@ -417,6 +482,15 @@ impl Machine<'_> {
                 }
                 Value::Tuple(vs)
             }
+            Kind::Variant(i, fields) => {
+                let fields = self.eval_all(fields, fr)?;
+                self.variant(&e.ty, *i, fields)
+            }
+            Kind::Match(value, arms) => {
+                let v = self.eval(value, fr)?;
+                let body = enter(arms, v, fr);
+                self.block(body, fr)?
+            }
             Kind::If(c, a, b) => {
                 if truth(self.eval(c, fr)?) {
                     self.block(a, fr)?
@@ -507,6 +581,15 @@ impl Machine<'_> {
                     vs[*i] = self.spec(e, fr)?;
                 }
                 Value::Tuple(vs)
+            }
+            Kind::Variant(i, fields) => {
+                let fields = fields.iter().map(|e| self.spec(e, fr)).collect::<Result<_, _>>()?;
+                self.variant(&e.ty, *i, fields)
+            }
+            Kind::Match(value, arms) => {
+                let v = self.spec(value, fr)?;
+                let body = enter(arms, v, fr);
+                self.spec(body.tail.as_ref().expect("type checked"), fr)?
             }
             Kind::If(c, a, b) => {
                 let taken = if truth(self.spec(c, fr)?) { Some(a) } else { b.as_ref() };

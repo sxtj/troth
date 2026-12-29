@@ -20,7 +20,24 @@ spec fn pick(c: bool, x: i64, y: i64) -> i64 { if c { x } else { y - 1 } }
 pub fn generate(seed: u64) -> (String, Vec<(String, Vec<Value>)>) {
     let mut g = Gen { state: seed, ..Gen::default() };
     let mut src = String::from(PRELUDE);
-    for s in 0..g.below(3) {
+    for _ in 0..g.below(5) {
+        if g.chance(50) {
+            let e = g.enums.len();
+            let variants: Vec<Vec<Ty>> =
+                (0..1 + g.below(5)).map(|_| (0..g.below(3)).map(|_| g.ty(1)).collect()).collect();
+            let all: Vec<_> = variants.iter().enumerate().collect();
+            let text = g.list(&all, |g, (i, tys)| {
+                if tys.is_empty() {
+                    format!("A{i}")
+                } else {
+                    format!("A{i}({})", g.list(tys, |_, t| show(t)))
+                }
+            });
+            src += &format!("enum E{e} {{ {text} }}\n");
+            g.enums.push(variants);
+            continue;
+        }
+        let s = g.structs.len();
         let mut fields: Vec<(String, Ty)> = vec![];
         for i in 0..1 + g.below(3) {
             // Fields of the same type can be swapped.
@@ -31,6 +48,12 @@ pub fn generate(seed: u64) -> (String, Vec<(String, Vec<Value>)>) {
         src += &format!("struct S{s} {{ {text} }}\n");
         g.structs.push(fields);
     }
+    for e in 0..g.enums.len() {
+        let var = |name: &str, ty| Var { name: name.into(), ty, mutable: false };
+        let vars = [var("e", Ty::Enum(e)), var("n", INTS[3].1.clone())];
+        src += &format!("spec fn weigh{e}(e: E{e}, n: i64) -> i64 {{ {} }}\n", g.choice(&vars, 1, Gen::term));
+    }
+    g.specs_ready = true;
     let mut calls = vec![];
     for f in 0..2 + g.below(3) {
         src += &g.function(f);
@@ -63,6 +86,8 @@ struct Var {
 struct Gen {
     state: u64,
     structs: Vec<Vec<(String, Ty)>>,
+    /// The fields of the variants of each.
+    enums: Vec<Vec<Vec<Ty>>>,
     /// Parameters and result of the functions so far.
     fns: Vec<(Vec<Ty>, Ty)>,
     vars: Vec<Var>,
@@ -71,6 +96,8 @@ struct Gen {
     /// Expressions left before only leaves are used.
     budget: usize,
     no_call: bool,
+    /// Whether the `weigh` functions exist.
+    specs_ready: bool,
     /// In a loop condition, which has to be a pure expression.
     pure: bool,
 }
@@ -80,6 +107,7 @@ fn show(ty: &Ty) -> String {
         Ty::Bool => "bool".into(),
         Ty::Arr(elem) => format!("[{}]", show(elem)),
         Ty::Struct(s) => format!("S{s}"),
+        Ty::Enum(e) => format!("E{e}"),
         Ty::Tuple(tys) => format!("({})", tys.iter().map(show).collect::<Vec<_>>().join(", ")),
         ty => INTS.iter().find(|i| i.1 == *ty).expect("an integer type").0.into(),
     }
@@ -131,6 +159,7 @@ impl Gen {
             0 | 1 => Ty::Arr(Ty::Int(i64::MIN.into(), i64::MAX.into()).into()),
             2 => Ty::Arr(self.scalar_ty().into()),
             3 | 4 if depth > 0 && !self.structs.is_empty() => Ty::Struct(self.below(self.structs.len())),
+            6 if depth > 0 && !self.enums.is_empty() => Ty::Enum(self.below(self.enums.len())),
             5 if depth > 0 => Ty::Tuple((0..2 + self.below(2)).map(|_| self.ty(depth - 1)).collect()),
             _ => self.scalar_ty(),
         }
@@ -165,6 +194,11 @@ impl Gen {
             }
             Ty::Struct(_) | Ty::Tuple(_) => {
                 Value::Tuple(self.components(ty).iter().map(|c| self.value(&c.1)).collect())
+            }
+            Ty::Enum(e) => {
+                let i = self.below(self.enums[*e].len());
+                let tys = self.enums[*e][i].clone();
+                Value::Variant(i, format!("E{e}::A{i}"), tys.iter().map(|t| self.value(t)).collect())
             }
             _ => Value::Bool(self.chance(50)),
         }
@@ -213,6 +247,75 @@ impl Gen {
         format!("(if {cond} {then} else {other})")
     }
 
+    /// A `match` on `of`, of the type `E{e}`, in which `body` makes what follows each `=>`. It gets the variables of
+    /// the pattern.
+    fn arms(
+        &mut self,
+        of: &str,
+        e: usize,
+        spec: bool,
+        mut body: impl FnMut(&mut Self, Vec<Var>) -> String,
+    ) -> String {
+        let mut left: Vec<usize> = (0..self.enums[e].len()).collect();
+        let mut text = format!("match {of} {{");
+        while !left.is_empty() {
+            if self.chance(25) {
+                return format!("{text} _ => {} }}", body(self, vec![]));
+            }
+            let i = left.swap_remove(self.below(left.len()));
+            let mut vars = vec![];
+            let names = self.list(&self.enums[e][i].clone(), |g, ty| {
+                if g.chance(15) {
+                    return "_".into();
+                }
+                g.names += 1;
+                let name = format!("x{}", g.names);
+                let mutable = !spec && g.chance(40);
+                vars.push(Var { name: name.clone(), ty: ty.clone(), mutable });
+                format!("{}{name}", if mutable { "mut " } else { "" })
+            });
+            let names = if self.enums[e][i].is_empty() { names } else { format!("({names})") };
+            text += &format!(" E{e}::A{i}{names} => {}", body(self, vars));
+        }
+        text + " }"
+    }
+
+    /// With a block for every arm that has up to `stmts` statements.
+    fn match_expr(&mut self, stmts: usize, value: impl Fn(&mut Self) -> String) -> Option<String> {
+        if self.enums.is_empty() {
+            return None;
+        }
+        let e = self.below(self.enums.len());
+        let of = self.expr(&Ty::Enum(e));
+        Some(self.arms(&of, e, false, |g, vars| {
+            let visible = g.vars.len();
+            g.vars.extend(vars);
+            let block = g.block(stmts, &value);
+            g.vars.truncate(visible);
+            block
+        }))
+    }
+
+    /// A `match` in a specification, or a condition.
+    fn choice(
+        &mut self,
+        vars: &[Var],
+        depth: usize,
+        value: fn(&mut Self, &[Var], usize) -> String,
+    ) -> String {
+        let enums: Vec<_> = vars.iter().filter(|p| matches!(p.ty, Ty::Enum(_))).collect();
+        if let Some(v) = self.pick(&enums)
+            && let Ty::Enum(e) = v.ty
+            && self.chance(70)
+        {
+            let text =
+                self.arms(&v.name, e, true, |g, new| format!("{},", value(g, &[vars, &new].concat(), depth)));
+            return format!("({text})");
+        }
+        let c = self.formula(vars, depth);
+        format!("(if {c} {{ {} }} else {{ {} }})", value(self, vars, depth), value(self, vars, depth))
+    }
+
     fn index(&mut self) -> String {
         if self.chance(70) {
             return self.below(3).to_string();
@@ -259,6 +362,11 @@ impl Gen {
                 }
             }
             2 | 3 if !self.pure => return self.if_expr(|g| g.expr(ty)),
+            7 if !self.pure => {
+                if let Some(text) = self.match_expr(1, |g| g.expr(ty)) {
+                    return format!("({text})");
+                }
+            }
             4 if !self.pure => {
                 // The other component is dropped, but it still has to be evaluated.
                 let other = self.int_ty();
@@ -329,7 +437,7 @@ impl Gen {
     }
 
     fn leaf(&mut self, ty: &Ty) -> String {
-        let common = if matches!(ty, Ty::Struct(_) | Ty::Tuple(_)) { 40 } else { 70 };
+        let common = if matches!(ty, Ty::Struct(_) | Ty::Enum(_) | Ty::Tuple(_)) { 40 } else { 70 };
         if self.chance(common)
             && let Some(p) = self.path(|p| p.ty == *ty)
         {
@@ -351,6 +459,16 @@ impl Gen {
                     format!("{f}: {}", if faults { g.fault(t) } else { g.expr(t) })
                 });
                 format!("(S{s} {{ {fields} }})")
+            }
+            Ty::Enum(e) => {
+                let i = self.below(self.enums[*e].len());
+                let tys = self.enums[*e][i].clone();
+                if tys.is_empty() {
+                    return format!("E{e}::A{i}");
+                }
+                let faults = self.chance(15);
+                let fields = self.list(&tys, |g, t| if faults { g.fault(t) } else { g.expr(t) });
+                format!("E{e}::A{i}({fields})")
             }
             Ty::Tuple(tys) => format!("({})", self.list(tys, |g, t| g.expr(t))),
             Ty::Arr(elem) => self.array(elem),
@@ -410,7 +528,7 @@ impl Gen {
     fn stmt(&mut self) -> String {
         self.budget = self.budget.saturating_sub(1);
         let unit = |_: &mut Self| String::new();
-        match self.below(if self.budget == 0 { 7 } else { 16 }) {
+        match self.below(if self.budget == 0 { 7 } else { 18 }) {
             0 | 1 => {
                 // Sometimes shadows a local of the same type.
                 let ty = self.ty(2);
@@ -500,6 +618,7 @@ impl Gen {
                 let vars: Vec<Var> = self.paths();
                 format!("prove {};\n", self.formula(&vars, 2))
             }
+            16 | 17 => self.match_expr(2, unit).map_or(String::new(), |text| text + "\n"),
             _ => {
                 // Swaps two variables or fields of the same type through a tuple or struct.
                 let Some(p) = self.path(|p| p.mutable && matches!(p.ty, Ty::Struct(_))) else {
@@ -531,7 +650,7 @@ impl Gen {
         if depth == 0 {
             return self.pick(&ints).map_or(small.to_string(), |p| p.name.clone());
         }
-        match self.below(8) {
+        match self.below(9) {
             0 => small.to_string(),
             1 => match self.pick(&arrays) {
                 Some(a) => format!("{}.len()", a.name),
@@ -548,13 +667,16 @@ impl Gen {
                 let op = ["*", "/", "%"][self.below(3)];
                 format!("({} {op} {})", self.term(vars, depth - 1), small + 1)
             }
-            6 => {
+            6 if self.chance(50) => {
                 let c = self.formula(vars, depth - 1);
-                let (a, b) = (self.term(vars, depth - 1), self.term(vars, depth - 1));
-                if self.chance(50) {
-                    format!("pick({c}, {a}, {b})")
-                } else {
-                    format!("(if {c} {{ {a} }} else {{ {b} }})")
+                format!("pick({c}, {}, {})", self.term(vars, depth - 1), self.term(vars, depth - 1))
+            }
+            6 => self.choice(vars, depth - 1, Self::term),
+            7 if self.specs_ready => {
+                let enums: Vec<_> = paths.iter().filter(|p| matches!(p.ty, Ty::Enum(_))).collect();
+                match self.pick(&enums).map(|p| (&p.name, &p.ty)) {
+                    Some((name, Ty::Enum(e))) => format!("weigh{e}({name}, {})", self.term(vars, depth - 1)),
+                    _ => small.to_string(),
                 }
             }
             _ => self.pick(&ints).map_or(small.to_string(), |p| p.name.clone()),
@@ -563,7 +685,25 @@ impl Gen {
 
     fn formula(&mut self, vars: &[Var], depth: usize) -> String {
         if depth > 0 {
-            match self.below(10) {
+            match self.below(12) {
+                10 => return self.choice(vars, depth - 1, Self::formula),
+                11 => {
+                    // With a new value, if its fields are easy to make.
+                    let enums: Vec<_> = vars.iter().filter(|p| matches!(p.ty, Ty::Enum(_))).collect();
+                    if let Some(a) = self.pick(&enums)
+                        && let Ty::Enum(e) = a.ty
+                    {
+                        let i = self.below(self.enums[e].len());
+                        let tys = self.enums[e][i].clone();
+                        if tys.iter().all(|t| matches!(t, Ty::Bool | Ty::Int(..))) {
+                            let fields = self.list(&tys, |g, t| {
+                                if *t == Ty::Bool { g.formula(vars, 0) } else { g.term(vars, 0) }
+                            });
+                            let fields = if tys.is_empty() { fields } else { format!("({fields})") };
+                            return format!("({} == E{e}::A{i}{fields})", a.name);
+                        }
+                    }
+                }
                 n @ 0..=2 => {
                     let op = ["&&", "||", "==>"][n];
                     return format!(

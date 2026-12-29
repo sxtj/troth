@@ -1,15 +1,15 @@
 # Progress
 
-State after the proof of the lowering, 2026-12-28. What is next: [ROADMAP.md](ROADMAP.md). Times: [BENCHMARKS.md](BENCHMARKS.md).
+State after enums and `match`, 2026-12-28. What is next: [ROADMAP.md](ROADMAP.md). Times: [BENCHMARKS.md](BENCHMARKS.md).
 
 ## What runs
 
 `troth` parses and type checks a program, runs it, prints its typed source tree, searches for proofs of its
 contracts, and has `trothck` check them. `trothck` lowers the tree to core and checks it there. It is compiled from the
-Lean code that the soundness theorems are about. All seven programs in [examples/](examples) verify, with termination: 363 obligations.
+Lean code that the soundness theorems are about. All eight programs in [examples/](examples) verify, with termination: 752 obligations.
 
-- **Language**: integers of 8 to 64 bits, `bool`, structs, tuples, arrays with creation and update, functions,
-  loops, recursion, early return, `assert`.
+- **Language**: integers of 8 to 64 bits, `bool`, structs, enums and `match`, tuples, arrays with creation and update,
+  functions, loops, recursion, early return, `assert`.
 - **Contracts**: `requires`, `ensures`, `invariant`, `decreases`, `prove`, `spec fn`, `old`, bounded `forall` and
   `exists`, `permutation`.
 - **Commands**: `check`, `tree`, `core`, `run`, `prove` (with JSON and exported evidence), `mutate`.
@@ -28,11 +28,11 @@ The step from the text of a program to its tree isn't proved. The next section i
 
 | Test | Result |
 |---|---|
-| `cargo test` | 60 tests pass, 1 is skipped because it only prints times |
-| Programs that must be rejected, with their error codes | 144 of 144 |
-| Runs with a known result (`// run:` lines) | 165 of 165 |
-| Examples with a wrong contract or a broken implementation | 24 of 24 rejected |
-| Source interpreter against the Lean semantics of the source tree, 60,000 random programs | no difference |
+| `cargo test` | 63 tests pass, 1 is skipped because it only prints times |
+| Programs that must be rejected, with their error codes | 208 of 208 |
+| Runs with a known result (`// run:` lines) | 197 of 197 |
+| Examples with a wrong contract or a broken implementation | 29 of 29 rejected |
+| Source interpreter against the Lean semantics of the source tree, 60,000 random programs, 60% of them with enums | no difference |
 | Search against brute force on small values | proved nothing invalid |
 | Rust certificate check against the one in Lean, about 105,000 certificates | they agree, except for one harmless case below |
 | Broken, missing, lying or too hungry `trothck`, 11 kinds | never reported as verified |
@@ -43,10 +43,10 @@ The random programs run with 1,500 seeds in `cargo test`. The larger numbers are
 
 | Mutants | Killed by a run | Still meet the contract | Unknown |
 |---|---|---|---|
-| 254 | 195 | 27 | 32 |
+| 285 | 218 | 30 | 37 |
 
-The first milestone had 306. Mutants are now made from the source tree, so statements that the lowering adds, such as
-one store for each element of an array literal, are no longer changed. Of the 27, 10 change the test data in the `main`
+The first milestone had 306, without `orders`. Mutants are now made from the source tree, so statements that the lowering adds, such as
+one store for each element of an array literal, are no longer changed. Of the 30, 10 change the test data in the `main`
 of `sort`, whose contract is weak on purpose. The rest are mostly
 equivalent to the original, such as `<` for `<=` between equal values. "Unknown" is mostly loops that never end.
 An example of what this is for: the first contract of `sort` asked only for a sorted result. A sort that
@@ -117,6 +117,9 @@ the definitions and statements. It found these:
 
 The reviewer also proved that more fuel never changes an outcome, and that proof is now `Troth/Fuel.lean`. Its author
 wasn't the author of the rest. The fixes themselves have been tested, but nobody except their author has reviewed them.
+
+**Enums and `match`**, with their semantics, lowering and proof, have been tested, but nobody except their author has
+reviewed them yet.
 
 ## Known bugs and gaps
 

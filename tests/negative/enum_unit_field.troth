@@ -1,0 +1,2 @@
+// error: unit-field
+enum E { A(()) }
