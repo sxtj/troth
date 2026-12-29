@@ -203,7 +203,8 @@ contract, and a contract that depends on it was accepted, such as `a[result] == 
 but it isn't what a reader expects. Now the front end adds the condition that there is no such index. The reviewer compared it with an evaluator of
 their own on 1.3 million runs and 9,184 functions and found no index that gets through. What was wrong:
 
-- One index used thousands of times filled the memory, because every use had a condition of its own. Fixed, with a test.
+- An index used thousands of times filled the memory, because every use had a condition of its own. Fixed for the same use again, with a
+  test. Open for thousands of different ones, such as `a[i]`, `a[i + 1]` and so on from nested spec functions ([limitations](KNOWN_LIMITATIONS.md)).
 - Long chains of `&&` and expressions without an index counted too much against the limits. Fixed. Some long chains are still
   [too much for the search](KNOWN_LIMITATIONS.md).
 - The note about indices came with goals that have nothing to do with one, and `troth mutate` pointed to `requires` instead of the body. Fixed.

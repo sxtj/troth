@@ -154,8 +154,8 @@ Obligations of functions with enums are also smaller. `limit-each-8` still gives
 
 ## From D to E
 
-What it costs that every index in a contract has to be inside of its array ([decision 13](docs/decisions/0013-indices-in-contracts.md)). Both
-were measured one after the other, D again with 5 rounds. `troth prove` for D is from its results file. No contract was changed, and all verify.
+What it costs that every index in a contract has to be inside of its array ([decision 13](docs/decisions/0013-indices-in-contracts.md)). The
+search for D was measured again with 5 rounds, a minute before E but in another job. `troth prove` for D is from its results file. No contract was changed, and all verify.
 
 | Program | Obligations | Search | `troth prove` |
 |---|---|---|---|

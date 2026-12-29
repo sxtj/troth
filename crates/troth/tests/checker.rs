@@ -649,7 +649,11 @@ fn run_prints_final_values() {
     let results =
         [&["1", "20", "300"][..], &["1", "20"]].map(|args| troth(&dir, &[&["run", "a", "f"], args].concat()));
     let other = troth(&dir, &["run", "a", "g", "1", "true"]);
+    // `ensures` is false, but the interpreter doesn't come to an end, because an index might be outside later.
+    std::fs::write(dir.join("a"), "fn f(n: u64) ensures { forall i in 0..n: i < 5 } { }").unwrap();
+    let endless = troth(&dir, &["run", "a", "f", "9000000000"]);
     std::fs::remove_dir_all(dir).unwrap();
+    assert!(endless.0 == 0 && endless.1.contains("couldn't check `ensures`"), "{endless:?}");
     assert_eq!(results[0], (0, "20\nfinal(a) = 21\nfinal(c) = 7\n".into()));
     assert!(results[1].0 == 2 && results[1].1.contains("`f` takes 3 arguments, not 2"), "{results:?}");
     assert_eq!(other, (0, "()\n".into()));
