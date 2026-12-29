@@ -1,10 +1,11 @@
 # Benchmarks
 
 Measured on 2026-12-28 on an Apple M3 Pro (11 cores, 18 GB) with macOS 26.6.2, Rust 1.90.0 (release build) and Lean
-4.37.1. Other jobs ran on the computer the whole time, with a load average between 4 and 12, so compare numbers only
+4.37.1. Other jobs ran on the computer the whole time, with a load average between 4 and 16, so compare numbers only
 within one job. Every line of [benchmarks/results/](benchmarks/results/) says what it was measured with.
 
-- **B** is commit 3b0f550: the compiler and checker of 558b6c4 (enums, branches that join) with these tools.
+- **B** is the compiler and checker of 558b6c4 (enums, branches that join) with these tools. The table of examples and
+  realistic programs was measured at commit 69a58f2, the rest at 3b0f550.
 - **A** is commit 3f8a674, the old generator without enums, with the same `bench.rs` and the same program files. The
   search changed between A and B too, so a difference can come from either.
 
@@ -36,12 +37,12 @@ new binary takes about 0.2 s more. A program gets 7 rounds if one takes under 50
 round may take 30 s (20 s in `grow`) and 1.5 GB.
 
 - **vcgen** and **Check**: one run of `trothck` each. Both include lowering, starting the process and exchanging files,
-  about 3 ms, so the columns don't add up.
+  about 3 ms, so the columns don't add up. **vcgen** also includes reading the printed obligations.
 - **Search**: finds the certificates, on one thread.
 - **`troth prove`**: the command from start to end: all cores, 300 sample runs for each function and the check for
   contracts that say nothing.
 - **Peak**: of `trothck` (vcgen or check, the larger), and of the process that runs the search, which also holds the
-  front end and the obligations. macOS only.
+  front end and the obligations. macOS only. The memory in the growth tables is something else: see there.
 - Left out here: the front end takes 0.1 to 0.5 ms, `trothck core` (lowering alone) 3.2 to 4.5 ms, and the source tree is
   at most 17 kB.
 
@@ -51,21 +52,21 @@ The first eight are in `examples/`, the rest in [benchmarks/programs/](benchmark
 
 | Program | Obl. | vcgen | Search | Check | `troth prove` | Obl., kB | Cert., kB | Peak, MB: trothck / search | Rounds |
 |---|---|---|---|---|---|---|---|---|---|
-| array_ops | 72 | 6.1 | 7.5 | 5.1 | 38 | 46 | 15 | 5 / 4 | 7 |
-| binary_search | 30 | 5.6 | 4.1 | 4.0 | 23 | 33 | 5.7 | 5 / 4 | 7 |
+| array_ops | 72 | 6.1 | 7.5 | 4.9 | 37 | 46 | 15 | 5 / 4 | 7 |
+| binary_search | 30 | 5.7 | 4.1 | 4.0 | 24 | 33 | 5.7 | 5 / 4 | 7 |
 | bounded | 39 | 4.8 | 1.4 | 4.0 | 28 | 26 | 4.5 | 5 / 3 | 7 |
-| ledger | 31 | 4.8 | 3.2 | 4.0 | 24 | 26 | 6.3 | 5 / 3 | 7 |
-| orders | 63 | 98 | 49 | 13 | 155 | 719 | 47 | 7 / 25 | 3 |
-| prefix_sums | 39 | 5.5 | 6.6 | 4.3 | 28 | 33 | 9.2 | 5 / 4 | 7 |
-| ring_buffer | 56 | 16 | 134 | 5.4 | 160 | 140 | 11 | 5 / 10 | 3 |
-| sort | 45 | 5.7 | 6.6 | 4.3 | 30 | 46 | 8.4 | 5 / 4 | 7 |
-| compact | 50 | 8.2 | 211 | 5.4 | 117 | 72 | 17 | 6 / 7 | 3 |
-| connection | 44 | 49 | 37 | 7.8 | 90 | 325 | 23 | 6 / 14 | 3 |
-| fletcher | 39 | 6.1 | 6.0 | 4.1 | 29 | 36 | 7.0 | 5 / 4 | 7 |
-| insertion_sort | 42 | 6.0 | 6.0 | 4.2 | 29 | 47 | 7.7 | 5 / 4 | 7 |
-| integers | 57 | 6.3 | 10 | 4.7 | 41 | 46 | 10 | 5 / 5 | 7 |
-| records | 45 | 6.2 | 2.1 | 3.9 | 24 | 53 | 4.0 | 5 / 4 | 7 |
-| stack | 61 | 6.5 | 4.2 | 4.3 | 33 | 69 | 5.4 | 5 / 5 | 7 |
+| ledger | 31 | 4.8 | 3.2 | 4.1 | 25 | 26 | 6.3 | 5 / 3 | 7 |
+| orders | 63 | 97 | 49 | 13 | 158 | 719 | 47 | 7 / 25 | 3 |
+| prefix_sums | 39 | 5.5 | 6.7 | 4.4 | 28 | 33 | 9.2 | 5 / 4 | 7 |
+| ring_buffer | 56 | 16 | 134 | 5.8 | 160 | 140 | 11 | 5 / 11 | 3 |
+| sort | 45 | 5.8 | 6.7 | 4.5 | 30 | 46 | 8.4 | 5 / 4 | 7 |
+| compact | 50 | 8.1 | 210 | 5.3 | 117 | 72 | 17 | 6 / 7 | 3 |
+| connection | 59 | 61 | 65 | 10 | 114 | 423 | 39 | 6 / 17 | 3 |
+| fletcher | 39 | 6.2 | 6.0 | 4.2 | 29 | 36 | 7.0 | 5 / 4 | 7 |
+| insertion_sort | 42 | 6.1 | 6.0 | 4.2 | 29 | 47 | 7.7 | 5 / 4 | 7 |
+| integers | 57 | 6.3 | 10 | 4.6 | 41 | 46 | 10 | 5 / 4 | 7 |
+| records | 45 | 6.2 | 2.1 | 4.1 | 24 | 53 | 4.0 | 5 / 4 | 7 |
+| stack | 61 | 6.5 | 4.2 | 4.3 | 34 | 69 | 5.4 | 5 / 5 | 7 |
 
 ### What the realistic programs don't prove
 
@@ -76,7 +77,7 @@ The first eight are in `examples/`, the rest in [benchmarks/programs/](benchmark
 | fletcher | The result is the Fletcher-16 sum | No recursive definitions in specifications |
 | records | Where the records start, and that each before an error is well formed | The same |
 | compact | The kept elements are in their old order, and as many of each value | No sequences, and nothing counts |
-| connection | A connection only after `Listen`, `Syn`, `Ack` in this order | A claim about the history |
+| connection | No `Close` between the `Listen`, `Syn` and `Ack` of a connection, or after them | Not tried. That the three came in this order is proved |
 | stack | The stack as a sequence | No sequences; the contracts speak of the array |
 
 `isqrt` verifies over all of `u64` when the midpoint and the square are functions of their own. The smallest program that
@@ -129,14 +130,14 @@ Programs where the number of obligations differs, or a time by more than a quart
 
 | Program | Obligations | vcgen, ms | Search, ms | Check, ms | Certificates, kB | Outcome on A |
 |---|---|---|---|---|---|---|
-| array_ops | 77 → 72 | 6.3 → 6.1 | 9.5 → 7.5 | 5.4 → 5.1 | 17 → 15 | verified |
-| binary_search | 35 → 30 | 6.0 → 5.6 | 3.3 → 4.1 | 4.0 → 4.0 | 4.9 → 5.7 | verified |
-| bounded | 60 → 39 | 4.9 → 4.8 | 1.2 → 1.4 | 3.8 → 4.0 | 3.5 → 4.5 | verified |
-| prefix_sums | 39 → 39 | 5.5 → 5.5 | 14 → 6.6 | 4.7 → 4.3 | 12 → 9.2 | verified |
-| ring_buffer | 68 → 56 | 17 → 16 | 180 → 134 | 5.4 → 5.4 | 12 → 11 | verified |
-| sort | 53 → 45 | 6.2 → 5.7 | 8.6 → 6.6 | 4.5 → 4.3 | 8.1 → 8.4 | verified |
-| compact | 60 → 50 | 8.8 → 8.2 | 38 → 211 | 4.6 → 5.4 | 8.9 → 17 | verified |
-| integers | 70 → 57 | 6.5 → 6.3 | 4.1 → 10 | 4.4 → 4.7 | 7.9 → 10 | verified |
+| array_ops | 77 → 72 | 6.2 → 6.1 | 9.4 → 7.5 | 5.2 → 4.9 | 17 → 15 | verified |
+| binary_search | 35 → 30 | 5.9 → 5.7 | 3.3 → 4.1 | 3.9 → 4.0 | 4.9 → 5.7 | verified |
+| bounded | 60 → 39 | 4.7 → 4.8 | 1.2 → 1.4 | 3.8 → 4.0 | 3.5 → 4.5 | verified |
+| prefix_sums | 39 → 39 | 5.5 → 5.5 | 14 → 6.7 | 4.8 → 4.4 | 12 → 9.2 | verified |
+| ring_buffer | 68 → 56 | 17 → 16 | 180 → 134 | 5.6 → 5.8 | 12 → 11 | verified |
+| sort | 53 → 45 | 6.2 → 5.8 | 8.6 → 6.7 | 4.4 → 4.5 | 8.1 → 8.4 | verified |
+| compact | 60 → 50 | 8.8 → 8.1 | 38 → 210 | 4.6 → 5.3 | 8.9 → 17 | verified |
+| integers | 70 → 57 | 6.5 → 6.3 | 4.1 → 10 | 4.3 → 4.6 | 7.9 → 10 | verified |
 | ifs-10 | 4,094 → 22 | 1,176 → 6.9 | 212 → 3.4 | 31 → 4.7 | 104 → 9.4 | verified |
 | nested-ifs-16 | 51 → 3 | 3.9 → 6.5 | 0.4 → 3.2 | 3.3 → 4.7 | 1.0 → 10 | verified |
 | recursion-16 | 96 → 80 | 4.8 → 5.4 | 0.9 → 2.2 | 4.1 → 4.5 | 5.0 → 9.0 | verified |
@@ -152,17 +153,31 @@ Programs where the number of obligations differs, or a time by more than a quart
 | limit-each-5 | 126 → 12 | 9.1 → 3.8 | 18 → 39 | 6.4 → 7.3 | 34 → 41 | verified |
 | limit-each-6 | 254 → 14 | 18 → 4.2 | 50 → 117 | 11 → 13 | 83 → 94 | verified |
 | limit-each-7 | 510 → 16 | 40 → 4.4 | 142 → 304 | 22 → 25 | 196 → 197 | verified |
-| limit-each-8 | 1,022 → 18 | 92 → 4.8 | 394 → 597 | 47 → 4.8 | 457 → 15 | verified |
+| limit-each-8 (B gave up) | 1,022 → 18 | 92 → 4.8 | 394 → 597 | 47 → 4.8 | 457 → 15 | verified |
 
 Joining branches turns the exponential cases into small ones: see `ifs-10` and `largest-10`. Where A could still manage
-the paths, B is often slower, and the certificates larger: `compact`, `else-ifs-30`, `two-chains-30`, `limit-each`. There
-one obligation of B holds what A split over many. `limit-each-8` verifies on A and not on B.
+the paths, B is often slower, and its certificates often larger: `compact`, `else-ifs-30`, `two-chains-30`, `limit-each`.
+Why wasn't measured: the search changed too. `limit-each-8` verifies on A and not on B, so its smaller check time and
+certificates on B are those of a failure.
 
 ## Growth
 
 Each family grows until a step takes over 5 s or 1 GB, the compiler rejects it, or two sizes in a row don't verify. "Time"
 is front end, vcgen, search and check, with `troth prove` in parentheses, at the largest size that verified. The ratios are
 between that time and the ones at the sizes before. "Gave up" means that the search ran out of steps.
+
+Memory here, and in the growth results files, is that of a whole round: the `bench` process, which still holds the
+obligations and certificates, together with `troth prove` and its `trothck`. `troth prove` alone was measured once for
+the largest cases, with `python3 tools/limit.py --log FILE 3 target/release/troth prove PROGRAM`:
+
+| Program | Whole round, MB | `troth prove` alone, MB |
+|---|---|---|
+| array literal of 150 | 470 | 250 |
+| 190 `else if`s | 700 | 520 |
+| 192 loops in a row | 1,290 | 650 |
+| struct with 128 fields | 750 | 390 |
+| struct with 192 fields | over 1,500 | 840 |
+| 96 nested loops | over 1,500 | 1,480 |
 
 | Family, B | Largest verified | Time | Sizes, ratios | Then |
 |---|---|---|---|---|
@@ -171,27 +186,30 @@ between that time and the ones at the sizes before. "Gave up" means that the sea
 | `match` with n arms | 96 | 0.65 s (1.8) | 48, 64, 96: ×2.3, ×2.0, ×2.7 | 128: gave up |
 | the same with `_` | 96 | 0.27 s (0.95) | 48, 64, 96: ×2.1, ×1.8, ×2.6 | 128: gave up |
 | `match`es in a row | 64 | 0.72 s (0.59) | 32, 48, 64: ×1.7, ×2.4, ×2.0 | 96: gave up |
-| array literal | 150 | 8.0 s (6.4), 470 MB | 50, 100, 150: ×6.2, ×9.9, ×4.2 | stopped: over 5 s |
+| array literal | 150 | 8.0 s (6.4) | 50, 100, 150: ×6.2, ×9.9, ×4.2 | stopped: over 5 s |
 | chain of calls | 256 | 41 ms (6.3 s) | 128, 192, 256: ×1.2, ×1.4, ×1.3 | stopped: `troth prove` over 5 s |
 | cycle of recursive functions | 192 | 73 ms (5.1 s) | 96, 128, 192: ×1.4, ×1.3, ×1.4 | stopped: `troth prove` over 5 s |
-| nested loops | 48 | 0.50 s (0.55) | 24, 32, 48: ×2.4, ×2.0, ×3.0 | 64: gave up on a measure. 96: `troth prove` over 1.5 GB |
-| loops in a row | 192 | 2.1 s (1.7), 1.3 GB | 96, 128, 192: ×2.2, ×1.8, ×2.3 | stopped: over 1 GB |
+| nested loops | 48 | 0.50 s (0.55) | 24, 32, 48: ×2.4, ×2.0, ×3.0 | 64: gave up on a measure. 96: the round over 1.5 GB |
+| loops in a row | 192 | 2.1 s (1.7) | 96, 128, 192: ×2.2, ×1.8, ×2.3 | stopped: the round over 1 GB |
 | clauses in a contract | 512 | 0.56 s (0.46) | 256, 384, 512: ×1.7, ×2.1, ×1.7 | end of the sizes |
 | nested quantifiers | 192 | 69 ms (81 ms) | 96, 128, 192: ×1.6, ×1.6, ×2.4 | 256: rejected, `nesting-too-deep` |
 | functions in a program | 512 | 0.10 s (0.70) | 256, 384, 512: ×1.3, ×1.4, ×1.3 | end of the sizes |
-| struct fields | 128 | 1.5 s (2.1), 750 MB | 64, 96, 128: ×1.8, ×2.3, ×1.9 | 192: verified in 3.8 s, `troth prove` over 1.5 GB |
+| struct fields | 128 | 1.5 s (2.1) | 64, 96, 128: ×1.8, ×2.3, ×1.9 | 192: verified in 3.8 s, the round over 1.5 GB |
 | largest of n numbers | 16 | 0.12 s (0.12) | 8, 10, 16: ×1.7, ×1.5, ×6.0 | 24: gave up |
-| chain of `else if`s | 190 | 2.4 s (2.0), 700 MB | 100, 150, 190: ×1.9, ×2.6, ×1.9 | end of the sizes |
+| chain of `else if`s | 190 | 2.4 s (2.0) | 100, 150, 190: ×1.9, ×2.6, ×1.9 | end of the sizes |
 | two such chains | 30 | 1.2 s (0.98) | 20, 25, 30: ×1.9, ×1.9, ×1.7 | end of the sizes |
 | limit each element | 7 | 0.33 s (0.35) | 5, 6, 7: ×2.3, ×2.7, ×2.5 | 8: gave up |
 
 | Family, A | Largest verified | Time | Sizes, ratios | Then |
 |---|---|---|---|---|
-| `if`s in a row | 8 | 0.24 s | 4, 8: ×1.6, ×19.7 | 16: vcgen over 1.5 GB |
-| largest of n numbers | 10 | 0.80 s | 8, 10: ×14.7, ×6.1 | 16: vcgen over 1.5 GB |
+| `if`s in a row | 8 | 0.24 s | 4, 8: ×1.6, ×19.7 | 16: over 1.5 GB in the vcgen step |
+| largest of n numbers | 10 | 0.80 s | 8, 10: ×14.7, ×6.1 | 16: over 1.5 GB in the vcgen step |
 | chain of `else if`s | 190 | 99 ms | 100, 150, 190: ×1.5, ×1.9, ×1.5 | end of the sizes |
 | two such chains | 30 | 0.21 s | 20, 25, 30: ×1.6, ×1.7, ×1.5 | end of the sizes |
 | limit each element | 10 | 3.6 s | 7, 8, 10: ×2.6, ×2.6, ×6.8 | 12: search over the time for a round |
+
+The vcgen step is both `trothck` and reading what it prints. At size 10 of `ifs` on A, `trothck` takes 8 MB and the
+`bench` process, which reads the obligations and searches, 241 MB. Which one fills the memory at size 16 wasn't measured.
 
 Where a program has many functions, `troth prove` takes far longer than the steps together. It does more than they do
 (sample runs, the check for contracts that say nothing); which part costs what wasn't measured.
@@ -204,6 +222,6 @@ programs, not measured again: with a `prove` after each `if` that says what hold
 - Compiled code: there is no native backend.
 - Other verifiers. Nothing here says that Troth is faster or slower than any of them.
 - A computer with nothing else running, and another computer or operating system.
-- The memory of `troth prove` and of `troth`'s sample runs, apart from the limit on a round.
+- The memory of `troth prove` alone, apart from the six programs above.
 - Why the search gives up, or how far a larger step limit would get.
 - `troth mutate`, and failing programs apart from the near misses, which differ in one claim.
