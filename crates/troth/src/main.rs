@@ -5,6 +5,7 @@ use troth::checker::Checker;
 use troth::diag::{json, line_col, render};
 use troth::interp::{MAX_ARRAY, Outcome, parse_value, run};
 use troth::lexer::misleads;
+use troth::limits::{self, Limits};
 use troth::mutate::{self, Fate};
 use troth::report::{self, Proof};
 use troth::sample::sample;
@@ -15,7 +16,8 @@ const USAGE: &str = "usage: troth check FILE [--json]
        troth core FILE
        troth run FILE [FUNCTION] [ARGUMENT..]
        troth prove FILE [--json] [--evidence DIRECTORY]
-       troth mutate FILE";
+       troth mutate FILE
+environment: TROTH_MEMORY_MB and TROTH_SECONDS limit troth and trothck, TROTHCK is the path of trothck";
 
 /// Steps before `troth run` gives up.
 const FUEL: u64 = 100_000_000;
@@ -28,6 +30,10 @@ const SAMPLE_FUEL: u64 = 10_000;
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    match Limits::from_env() {
+        Ok(limits) => limits::watch_self(limits),
+        Err(e) => return usage(&e),
+    }
     let result = match args[..] {
         ["check", file] => load(file).map(|_| println!("{file}: ok")),
         ["check", file, "--json"] | ["check", "--json", file] => check_json(file),

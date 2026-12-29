@@ -2,8 +2,10 @@
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 use troth::checker::{Checker, certs_text};
+use troth::limits::Limits;
 use troth_core::Cert;
 use troth_core::source::{self, Spec};
 use troth_prover::{Outcome, prove};
@@ -53,19 +55,89 @@ fn a_broken_checker_proves_nothing() {
     }
 }
 
-/// The limit is one byte here, so that the test doesn't need much memory itself.
-#[test]
-fn a_checker_that_needs_too_much_memory_is_stopped() {
-    let dir = scratch("memory");
+/// A checker that writes its process number to the file `pid` and then sleeps.
+fn sleeper(dir: &Path) -> PathBuf {
     let path = dir.join("trothck");
-    std::fs::write(&path, "#!/bin/sh\nexec sleep 60\n").unwrap();
+    let script =
+        format!("#!/bin/sh\necho $$ > '{0}/new' && mv '{0}/new' '{0}/pid'\nexec sleep 60\n", dir.display());
+    std::fs::write(&path, script).unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let checker = Checker { path, max_memory: 1 };
-    let start = std::time::Instant::now();
-    let error = checker.obligations(&troth::compile(GOOD).ok().unwrap().tree).unwrap_err();
+    path
+}
+
+/// The limits are so small that the test doesn't need much memory or time itself.
+#[test]
+fn a_checker_that_exceeds_the_limits_is_stopped() {
+    let dir = scratch("limits");
+    let path = sleeper(&dir);
+    let tree = troth::compile(GOOD).ok().unwrap().tree;
+    let much = Duration::from_secs(1000);
+    for (memory, time, message) in
+        [(1, much, "used more than"), (1 << 40, Duration::from_millis(1), "ran for more than")]
+    {
+        let start = Instant::now();
+        let checker = Checker { path: path.clone(), limits: Limits { memory, time } };
+        let error = checker.obligations(&tree).unwrap_err();
+        assert!(error.contains(message), "{error}");
+        assert!(start.elapsed().as_secs() < 30);
+    }
     std::fs::remove_dir_all(dir).unwrap();
-    assert!(error.contains("used more than"), "{error}");
-    assert!(start.elapsed().as_secs() < 30);
+}
+
+/// No signal that ends `troth` may leave `trothck` or its files behind, not even one that it can't handle.
+#[test]
+fn killing_troth_stops_the_checker() {
+    let alive =
+        |pid: &str| Command::new("kill").args(["-0", pid]).stderr(Stdio::null()).status().unwrap().success();
+    let wait_until = |what: &str, done: &dyn Fn() -> bool| {
+        let start = Instant::now();
+        while !done() {
+            assert!(start.elapsed().as_secs() < 30, "waited too long until {what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    for signal in ["KILL", "TERM", "INT", "HUP"] {
+        let dir = scratch(&format!("signal-{signal}"));
+        let program = dir.join("good.troth");
+        std::fs::write(&program, GOOD).unwrap();
+        let mut troth = Command::new(env!("CARGO_BIN_EXE_troth"));
+        let troth = troth.arg("prove").arg(&program).env("TROTHCK", sleeper(&dir)).env("TMPDIR", &dir);
+        let mut troth = troth.spawn().unwrap();
+        wait_until("the checker runs", &|| dir.join("pid").exists());
+        let pid = std::fs::read_to_string(dir.join("pid")).unwrap();
+        let pid = pid.trim();
+        let files = dir.join(format!("troth-{}-0", troth.id()));
+        assert!(alive(pid) && files.exists());
+        let kill = Command::new("kill").arg(format!("-{signal}")).arg(troth.id().to_string()).status();
+        assert!(kill.unwrap().success());
+        assert!(!troth.wait().unwrap().success());
+        wait_until("the checker is stopped", &|| !alive(pid));
+        wait_until("its files are gone", &|| !files.exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn limits_from_the_environment() {
+    let dir = scratch("environment");
+    let program = dir.join("good.troth");
+    std::fs::write(&program, GOOD).unwrap();
+    let path = sleeper(&dir);
+    let run = |name: &str, value: &str| {
+        let mut troth = Command::new(env!("CARGO_BIN_EXE_troth"));
+        let out = troth.arg("prove").arg(&program).env("TROTHCK", &path).env(name, value).output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{name}={value}");
+        assert!(out.stdout.is_empty());
+        String::from_utf8(out.stderr).unwrap()
+    };
+    // `troth` itself uses more than 1 MB too, so either of the two may be noticed first.
+    assert!(run("TROTH_MEMORY_MB", "1").contains("used more than 1 MB"));
+    assert!(run("TROTH_SECONDS", "1").contains("ran for more than 1 s"));
+    for bad in ["0", "-1", "", "4GB", "1.5", "99999999999999999999"] {
+        assert!(run("TROTH_MEMORY_MB", bad).contains("must be a whole number"), "{bad}");
+        assert!(run("TROTH_SECONDS", bad).contains("must be a whole number"), "{bad}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

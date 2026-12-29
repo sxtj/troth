@@ -1,29 +1,20 @@
 //! Talks to `trothck`, the checker that is proved sound in Lean.
 
+use crate::limits::{self, Limits, Watched};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::Instant;
 use troth_core::sexpr::{self, Sexpr};
 use troth_core::source::{self, Prog};
 use troth_core::{Cert, Ob};
 
-/// A program can make `trothck` use more memory than the computer has.
-const MAX_MEMORY: u64 = 4 << 30;
-
 pub struct Checker {
     pub path: PathBuf,
-    /// `trothck` is stopped when it uses more bytes than this.
-    pub max_memory: u64,
-}
-
-/// The memory that a process uses now, or 0 if `ps` doesn't say.
-fn memory(pid: u32) -> u64 {
-    let out = Command::new("ps").args(["-o", "rss=", "-p", &pid.to_string()]).output();
-    let kilobytes = out.ok().and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<u64>().ok());
-    kilobytes.unwrap_or(0) * 1024
+    /// `trothck` is stopped when it exceeds these.
+    pub limits: Limits,
 }
 
 fn read_all(mut pipe: impl Read) -> std::io::Result<Vec<u8>> {
@@ -38,7 +29,7 @@ impl Scratch {
     fn new() -> Result<Scratch, String> {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("troth-{}-{n}", std::process::id()));
+        let dir = PathBuf::from(format!("{}-{n}", limits::scratch_prefix().display()));
         // Fails if it exists, so nobody else can have prepared it.
         std::fs::create_dir(&dir).map_err(|e| format!("can't create {}: {e}", dir.display()))?;
         Ok(Scratch(dir))
@@ -83,11 +74,12 @@ pub struct Run {
 impl Checker {
     /// `$TROTHCK`, then next to this program, then the build directory of this repository.
     pub fn find() -> Result<Checker, String> {
+        let limits = Limits::from_env()?;
         if let Some(path) = std::env::var_os("TROTHCK") {
             // A full path, so that the program that runs is the one whose hash goes into the evidence.
             let path = std::fs::canonicalize(&path)
                 .map_err(|e| format!("can't find trothck at {}: {e}", Path::new(&path).display()))?;
-            return Ok(Checker { path, max_memory: MAX_MEMORY });
+            return Ok(Checker { path, limits });
         }
         let beside = std::env::current_exe().ok().map(|p| p.with_file_name("trothck"));
         let built = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../formal/.lake/build/bin/trothck");
@@ -95,7 +87,7 @@ impl Checker {
             .into_iter()
             .chain([built])
             .find(|p| p.is_file())
-            .map(|path| Checker { path, max_memory: MAX_MEMORY })
+            .map(|path| Checker { path, limits })
             .ok_or("can't find trothck; build it with `lake build` in formal/, or set TROTHCK".into())
     }
 
@@ -109,6 +101,11 @@ impl Checker {
             .stderr(Stdio::piped())
             .spawn()
             .map_err(fail)?;
+        let start = Instant::now();
+        let watched = Watched::new(child.id()).map_err(|e| {
+            let _ = child.kill().and_then(|()| child.wait());
+            format!("can't watch {}: {e}", self.path.display())
+        })?;
         let mut stdin = child.stdin.take().unwrap();
         let (stdout, stderr) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
         let (send, done) = mpsc::channel();
@@ -118,20 +115,26 @@ impl Checker {
             s.spawn(move || send.send(read_all(stdout)));
             let stderr = s.spawn(move || read_all(stderr));
             let stdout = loop {
-                match done.recv_timeout(Duration::from_millis(200)) {
+                match done.recv_timeout(limits::INTERVAL) {
                     Ok(stdout) => break stdout.map_err(fail)?,
-                    Err(_) if memory(child.id()) > self.max_memory => {
+                    Err(_) => {
+                        let Limits { memory, time } = self.limits;
+                        let why = if limits::memory(child.id()) > memory {
+                            format!("used more than {} MB", memory >> 20)
+                        } else if start.elapsed() > time {
+                            format!("ran for more than {} s", time.as_secs())
+                        } else {
+                            continue;
+                        };
                         child.kill().and_then(|()| child.wait()).map_err(fail)?;
-                        let most = self.max_memory >> 20;
-                        return Err(format!(
-                            "trothck {command} was stopped, because it used more than {most} MB"
-                        ));
+                        return Err(format!("trothck {command} was stopped, because it {why}"));
                     }
-                    Err(_) => {}
                 }
             };
             let stderr = stderr.join().expect("doesn't panic").map_err(fail)?;
-            Ok(Output { status: child.wait().map_err(fail)?, stdout, stderr })
+            let status = child.wait().map_err(fail)?;
+            drop(watched);
+            Ok(Output { status, stdout, stderr })
         })
     }
 

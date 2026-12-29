@@ -875,6 +875,18 @@ fn closed_branches_leave_no_trace() {
 
 /// Returns how many obligations should have been proved but weren't, and those that were.
 fn fuzz(seed: u64, count: usize, kind: Kind) -> (usize, Vec<(Ob, Cert)>) {
+    const THREADS: usize = 4;
+    std::thread::scope(|s| {
+        let part = |i| s.spawn(move || fuzz_part(seed + ((i as u64) << 32), count / THREADS, kind));
+        let parts: Vec<_> = (0..THREADS).map(part).collect();
+        parts
+            .into_iter()
+            .map(|p| p.join().unwrap())
+            .fold((0, vec![]), |(m, a), (n, b)| (m + n, [a, b].concat()))
+    })
+}
+
+fn fuzz_part(seed: u64, count: usize, kind: Kind) -> (usize, Vec<(Ob, Cert)>) {
     let mut random = Gen { rng: Rng(seed), kind };
     let domain = domain(kind);
     let (mut valid, mut proofs, mut missed, mut hopeless) = (0, vec![], 0, 0);
@@ -1082,35 +1094,57 @@ fn forged_certificates_prove_nothing_invalid() {
             }
         }
     }
-    // On random obligations, whatever is accepted has to be valid.
-    for kind in [Kind::Linear, Kind::Products, Kind::Arrays, Kind::Perms] {
-        let (domain, mut accepted, mut rejected, mut invalid) = (domain(kind), 0, 0, 0);
-        for (ob, cert) in fuzz(4, 300, kind).1 {
-            for n in 0..12 {
-                let mut ob = ob.clone();
-                for _ in 0..if n % 3 == 0 { 0 } else { 8 } {
-                    if is_valid(&ob, &domain) {
-                        ob = perturb_ob(&ob, &mut rng);
-                    }
-                }
-                let mut cert = cert.clone();
-                if n % 3 != 1 {
-                    perturb(&mut cert, &mut rng);
-                }
-                let is_valid = is_valid(&ob, &domain);
-                invalid += usize::from(!is_valid);
-                if check(&ob, &cert) {
-                    accepted += 1;
-                    assert!(is_valid, "{ob:?} {cert}");
-                } else {
-                    rejected += 1;
+}
+
+/// On random obligations, whatever is accepted has to be valid.
+fn forge(kind: Kind) {
+    let mut rng = Rng(3);
+    let (domain, mut accepted, mut rejected, mut invalid) = (domain(kind), 0, 0, 0);
+    for (ob, cert) in fuzz(4, 300, kind).1 {
+        for n in 0..12 {
+            let mut ob = ob.clone();
+            for _ in 0..if n % 3 == 0 { 0 } else { 8 } {
+                if is_valid(&ob, &domain) {
+                    ob = perturb_ob(&ob, &mut rng);
                 }
             }
+            let mut cert = cert.clone();
+            if n % 3 != 1 {
+                perturb(&mut cert, &mut rng);
+            }
+            let is_valid = is_valid(&ob, &domain);
+            invalid += usize::from(!is_valid);
+            if check(&ob, &cert) {
+                accepted += 1;
+                assert!(is_valid, "{ob:?} {cert}");
+            } else {
+                rejected += 1;
+            }
         }
-        println!(
-            "{kind:?}: {accepted} forged certificates accepted, all for valid obligations; {rejected} rejected; {invalid} of the obligations were invalid"
-        );
     }
+    println!(
+        "{kind:?}: {accepted} forged certificates accepted, all for valid obligations; {rejected} rejected; {invalid} of the obligations were invalid"
+    );
+}
+
+#[test]
+fn forged_certificates_for_linear_goals() {
+    forge(Kind::Linear);
+}
+
+#[test]
+fn forged_certificates_for_products() {
+    forge(Kind::Products);
+}
+
+#[test]
+fn forged_certificates_for_arrays() {
+    forge(Kind::Arrays);
+}
+
+#[test]
+fn forged_certificates_for_permutations() {
+    forge(Kind::Perms);
 }
 
 #[test]

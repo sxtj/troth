@@ -35,7 +35,7 @@ cmp .lake/build/bin/trothck "$tmp/formal/.lake/build/bin/trothck" || fail "troth
 
 cd "$tmp/formal"
 echo $sources | tr ' ' '\n' | grep -vx './Statements.lean' | sed 's|^\./||; s|\.lean$||; s|/|.|g' |
-  xargs -P 4 -n 1 lake env leanchecker
+  xargs -P "${AUDIT_JOBS:-4}" -n 1 lake env leanchecker
 theorems="Src.runFn_mono Src.source_sound Src.source_total Src.source_run verified_sound verified_total type_safety erasure Cert.check_sound Fn.obs_sound wp_safe"
 { cat Statements.lean; for t in $theorems; do echo "#print axioms Troth.$t"; done; } > "$tmp/Audit.lean"
 lake env lean "$tmp/Audit.lean" > "$tmp/out" || { cat "$tmp/out"; fail "a statement has changed"; }

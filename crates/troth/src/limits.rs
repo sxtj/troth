@@ -1,0 +1,115 @@
+//! Limits on memory and time, for `trothck` and for `troth` itself, and a watcher that stops `trothck` when `troth` is
+//! killed.
+
+use std::io::{self, Write};
+use std::process::{ChildStdin, Command, Stdio};
+use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
+
+/// How often memory and time are looked at.
+pub const INTERVAL: Duration = Duration::from_millis(200);
+
+#[derive(Clone, Copy)]
+pub struct Limits {
+    /// Bytes that one process may use.
+    pub memory: u64,
+    /// For one run of `trothck`.
+    pub time: Duration,
+}
+
+impl Limits {
+    /// `$TROTH_MEMORY_MB` and `$TROTH_SECONDS`, or 4 GB and 10 minutes. A program can make `trothck` use more
+    /// memory than the computer has.
+    pub fn from_env() -> Result<Limits, String> {
+        let number = |name: &str, default: u64| match std::env::var(name) {
+            Err(std::env::VarError::NotPresent) => Ok(default),
+            Ok(s) if s.parse().is_ok_and(|n: u64| (1..1 << 40).contains(&n)) => Ok(s.parse().unwrap()),
+            _ => Err(format!("{name} must be a whole number above zero")),
+        };
+        Ok(Limits {
+            memory: number("TROTH_MEMORY_MB", 4 << 10)? << 20,
+            time: Duration::from_secs(number("TROTH_SECONDS", 600)?),
+        })
+    }
+}
+
+fn output(command: &str, args: &[&str]) -> String {
+    let out = Command::new(command).args(args).stderr(Stdio::null()).output();
+    out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
+}
+
+/// The memory that a process uses now, or 0 if nothing tells.
+pub fn memory(pid: u32) -> u64 {
+    let pid = pid.to_string();
+    let resident = output("ps", &["-o", "rss=", "-p", &pid]).trim().parse::<u64>().unwrap_or(0) * 1024;
+    if !cfg!(target_os = "macos") {
+        return resident;
+    }
+    // Resident memory leaves out what macOS has compressed, so on a full computer it stops growing.
+    let text = output("footprint", &["-f", "bytes", "--noCategories", "-p", &pid]);
+    let footprint =
+        text.lines().find_map(|l| l.trim().strip_prefix("phys_footprint: ")?.split(' ').next()?.parse().ok());
+    resident.max(footprint.unwrap_or(0))
+}
+
+/// Ends this program with exit code 2 when it uses too much memory itself.
+pub fn watch_self(limits: Limits) {
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(INTERVAL);
+            if memory(std::process::id()) > limits.memory {
+                eprintln!("troth: stopped, because it used more than {} MB", limits.memory >> 20);
+                std::process::exit(2);
+            }
+        }
+    });
+}
+
+/// Reads `+ PID` and `- PID`. When the pipe closes, because `troth` ended or was killed, stops the processes that
+/// are left and removes their files. Signals from the keyboard go to it too, so it ignores them.
+const WATCHER: &str = r#"
+trap '' INT TERM HUP
+pids=' '
+while read -r op pid; do
+  case $op in
+    +) pids="$pids$pid " ;;
+    -) pids="${pids%% $pid *} ${pids#* $pid }" ;;
+  esac
+done
+[ "$pids" = ' ' ] || kill -9 $pids
+rm -rf "$1"-*
+"#;
+
+/// One watcher for all runs of `trothck`.
+static PIPE: Mutex<Option<ChildStdin>> = Mutex::new(None);
+
+/// Where [`crate::checker`] keeps the files that it exchanges with `trothck`: this, a hyphen and a number.
+pub fn scratch_prefix() -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("troth-{}", std::process::id()))
+}
+
+/// A process that is stopped if this one ends before the value is dropped. Drop it only after waiting for the process,
+/// so that its number can't belong to another one yet.
+pub struct Watched(u32);
+
+impl Watched {
+    pub fn new(pid: u32) -> io::Result<Watched> {
+        let mut pipe = PIPE.lock().unwrap_or_else(PoisonError::into_inner);
+        if pipe.is_none() {
+            let mut sh = Command::new("sh");
+            sh.args(["-c", WATCHER, "sh"]).arg(scratch_prefix());
+            sh.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
+            *pipe = sh.spawn()?.stdin;
+        }
+        writeln!(pipe.as_mut().expect("it is piped"), "+ {pid}")?;
+        Ok(Watched(pid))
+    }
+}
+
+impl Drop for Watched {
+    fn drop(&mut self) {
+        if let Some(pipe) = PIPE.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
+            let _ = writeln!(pipe, "- {}", self.0);
+        }
+    }
+}

@@ -38,6 +38,8 @@
 - The evidence manifest isn't signed.
 - If `prove --evidence` is interrupted while it writes, the next run asks to move the files away.
 - With exit code 2, `--json` prints nothing on standard output, only a message on standard error.
-- `troth` stops `trothck` when it uses more than 4 GB. That limit is fixed, and is measured five times a second.
-- Killing `troth` can leave a running `trothck`, which nothing limits then, and a folder in the temporary directory behind.
+- `troth` stops `trothck`, and itself, above 4 GB each, and stops one run of `trothck` after 10 minutes.
+  `TROTH_MEMORY_MB` and `TROTH_SECONDS` change that. Memory is measured five times a second, so a process can go over
+  the limit for a moment. Several `troth`s at once aren't limited together: use `tools/limit.py`.
+- If `troth` is killed, a small shell process stops `trothck`. Killing that one too leaves `trothck` running.
 - Developed on macOS on Apple Silicon. On Linux, only the tests have been run. Windows hasn't been tried.
