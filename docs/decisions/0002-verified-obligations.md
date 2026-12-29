@@ -13,5 +13,6 @@ symbolic execution that emits first-order obligations (`SymExec.lean`), and cert
 (`Check.lean`). Loops are cut at invariants and calls at contracts.
 
 **Given up.** Obligations grow with the number of paths, since code after an `if` is walked once per branch.
+No longer: see [8](0008-branches-join.md).
 
 **Revisit if** path growth hurts real programs. The fix is a join point with a stated condition, not trust.

@@ -18,8 +18,7 @@ fn main() {
         let name = file.rsplit('/').next().unwrap().trim_end_matches(".troth");
         row(name, &src, &checker);
     }
-    // The code after an `if` is walked once per branch.
-    for n in [2, 4, 6, 8, 10] {
+    for n in [2, 4, 6, 8, 10, 20, 40] {
         let ifs = "    if x > y { x = x - 1; } else { x = x + 1; }\n".repeat(n);
         let src = format!(
             "fn f(mut x: i64, y: i64) -> i64\n    requires {{ -1000 <= x, x <= 1000 }}\n{{\n{ifs}    x\n}}\n"

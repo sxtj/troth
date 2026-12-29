@@ -56,69 +56,112 @@ def callClaim (F fd : Fn) (δ : Var → Term) : Conds :=
       else if r' = r then [("decreases", .and (.cmp .le (.lit 0) t) (.cmp .lt (t'.subst δ) t))]
       else [("decreases", .lit false)]
 
-/-- `k` continues the walk after the statement falls through. -/
-def Stmt.walk (P : Prog) (F : Fn) (B : Nat) : Stmt → Sym → (Sym → List Ob) → List Ob
-  | .skip, st, k => k st
-  | .assign l x e, st, k =>
+/-- New variables will be fresh for `c` too. -/
+def Sym.reserve (B : Nat) (c : Form) (st : Sym) : Sym := { st with next := (st.assume [c]).fresh B }
+
+/-- Equality of two values of a type. -/
+def Ty.same : Ty → Term → Term → Form
+  | .int _ _ => .cmp .eq
+  | .arr _ _ => .aeq
+
+def pairs : List Form → List Form
+  | p :: q :: ps => .and p q :: pairs ps
+  | ps => ps
+
+/-- `ps` under the condition `c`. Up to 256 in one formula, because formulas from nested branches would repeat `c`. As a
+balanced tree, because the search refuses deep formulas. -/
+def under (c : Form) (ps : List Form) : List Form := (Nat.repeat pairs 8 ps).map (.imp c)
+
+/-- The state after a branch on `c` in the state `st`, if the branches end in `s` and `t`. Variables that differ get
+new values, and what each branch learned holds under its condition. -/
+def Sym.join (Γ : TyEnv) (B : Nat) (c : Form) (st s t : Sym) : Sym :=
+  -- In reverse, so that a message shows the variables of the source last.
+  let differ := withTys Γ ((names Γ).reverse.filter fun x => s.look x != t.look x)
+  -- Without what was known before and the condition.
+  let learned := fun (e : Sym) => e.hyps.drop (st.hyps.length + 1)
+  let j := { s with
+    hyps := st.hyps ++ under c (learned s) ++ under (.not c) (learned t)
+    next := max s.next t.next }.havoc (max (s.fresh B) (t.fresh B)) differ
+  j.assume (differ.flatMap fun d =>
+    [.imp c (d.2.same (j.look d.1) (s.look d.1)), .imp (.not c) (d.2.same (j.look d.1) (t.look d.1))])
+
+/-- The obligations of a statement that starts in the state `st`, and the state after it, unless it always returns. -/
+def Stmt.walk (P : Prog) (F : Fn) (B : Nat) : Stmt → Sym → List Ob × Option Sym
+  | .skip, st => ([], some st)
+  | .assign l x e, st =>
     let r := e.sym st.look
-    obsOf l st.vars st.hyps r.2 ++ k ((st.assumes r.2).set x r.1)
-  | .assignB l x b, st, k =>
+    (obsOf l st.vars st.hyps r.2, some ((st.assumes r.2).set x r.1))
+  | .assignB l x b, st =>
     let r := b.sym st.look
     let st1 := st.assumes r.2
     let n := (st1.assume [r.1]).fresh B
-    obsOf l st.vars st.hyps r.2 ++
-      k ({ st1 with next := n + 1 }.assume [.hasTy (.var n) (.int 0 1),
+    (obsOf l st.vars st.hyps r.2,
+      some ({ st1 with next := n + 1 }.assume [.hasTy (.var n) (.int 0 1),
         .imp r.1 (.cmp .eq (.var n) (.lit 1)), .imp (.not r.1) (.cmp .eq (.var n) (.lit 0))]
-        |>.set x (.var n))
-  | .store l a i e, st, k =>
+        |>.set x (.var n)))
+  | .store l a i e, st =>
     let ri := i.sym st.look
     let re := e.sym st.look
     let cs := ri.2 ++ re.2 ++
       [("bounds", .and (.cmp .le (.lit 0) ri.1) (.cmp .lt ri.1 (.len (st.look a))))]
-    obsOf l st.vars st.hyps cs ++ k ((st.assumes cs).set a (.upd (st.look a) ri.1 re.1))
-  | .fill l a e i, st, k =>
+    (obsOf l st.vars st.hyps cs, some ((st.assumes cs).set a (.upd (st.look a) ri.1 re.1)))
+  | .fill l a e i, st =>
     let re := e.sym st.look
     let ri := i.sym st.look
     let cs := re.2 ++ ri.2
     let st1 := (st.assumes cs).havoc ([re.1, ri.1].foldr (fun t n => max t.bound n) B)
       (withTys F.env [a])
-    obsOf l st.vars st.hyps cs ++ k (st1.assume [.cmp .eq (.len (st1.look a)) ri.1,
-      .all (.lit 0) ri.1 (.cmp .eq (.sel (st1.look a) (.bvar 0)) re.1)])
-  | .seq s t, st, k => s.walk P F B st fun st => t.walk P F B st k
-  | .ite l b s t, st, k =>
+    (obsOf l st.vars st.hyps cs, some (st1.assume [.cmp .eq (.len (st1.look a)) ri.1,
+      .all (.lit 0) ri.1 (.cmp .eq (.sel (st1.look a) (.bvar 0)) re.1)]))
+  | .seq s t, st =>
+    match s.walk P F B st with
+    | (os, none) => (os, none)
+    | (os, some st1) =>
+      let r := t.walk P F B st1
+      (os ++ r.1, r.2)
+  | .ite l b s t, st =>
     let r := b.sym st.look
-    let st1 := st.assumes r.2
-    obsOf l st.vars st.hyps r.2 ++ s.walk P F B (st1.assume [r.1]) k ++ t.walk P F B (st1.assume [.not r.1]) k
-  | .while l b inv dec s, st, k =>
+    let st1 := (st.assumes r.2).reserve B r.1
+    let rs := s.walk P F B (st1.assume [r.1])
+    -- The other side uses other names for its new variables.
+    let rt := t.walk P F B { st1.assume [.not r.1] with next := max st1.next (rs.2.elim 0 (·.next)) }
+    (obsOf l st.vars st.hyps r.2 ++ rs.1 ++ rt.1,
+      match rs.2, rt.2 with
+      | some s1, some t1 => some (st1.join F.env B r.1 s1 t1)
+      | some s1, none => some s1
+      | none, r => r)
+  | .while l b inv dec s, st =>
     let st1 := st.havoc B (withTys F.env (dedup s.mods))
     let st2 := st1.assume (inv.subst st1.look).conjs
     let r := b.sym st2.look
     let st3 := st2.assumes r.2
     let entry := obsOf l st.vars st.hyps (clauses "inv-entry" (inv.subst st.look))
     let step := fun (st' : Sym) => clauses "inv-step" (inv.subst st'.look)
-    entry ++ obsOf l st2.vars st2.hyps r.2 ++
+    (entry ++ obsOf l st2.vars st2.hyps r.2 ++
       (match dec with
       | some t =>
         let st4 := st3.assume [r.1]
         let t0 := t.subst st4.look
-        obsOf l st4.vars st4.hyps [("decreases", .cmp .le (.lit 0) t0)] ++
-          -- Variables created in the body must be fresh for the measure at the start.
-          s.walk P F B { st4 with next := max st4.next t0.bound } fun st' =>
+        -- Variables created in the body must be fresh for the measure at the start.
+        let r := s.walk P F B { st4 with next := max st4.next t0.bound }
+        obsOf l st4.vars st4.hyps [("decreases", .cmp .le (.lit 0) t0)] ++ r.1 ++
+          r.2.elim [] fun st' =>
             obsOf l st'.vars st'.hyps (step st' ++ [("decreases", .cmp .lt (t.subst st'.look) t0)])
       | none =>
-        (if F.dec.isSome then [⟨l, "decreases", st3.vars, st3.hyps, .lit false⟩] else []) ++
-          s.walk P F B (st3.assume [r.1]) fun st' => obsOf l st'.vars st'.hyps (step st')) ++
-      k (st3.assume [.not r.1])
-  | .assert l b, st, k =>
+        let r := s.walk P F B (st3.assume [r.1])
+        (if F.dec.isSome then [⟨l, "decreases", st3.vars, st3.hyps, .lit false⟩] else []) ++ r.1 ++
+          r.2.elim [] fun st' => obsOf l st'.vars st'.hyps (step st')),
+      some (st3.assume [.not r.1]))
+  | .assert l b, st =>
     let r := b.sym st.look
     let cs := r.2 ++ [("assert", r.1)]
-    obsOf l st.vars st.hyps cs ++ k (st.assumes cs)
-  | .prove l p, st, k =>
+    (obsOf l st.vars st.hyps cs, some (st.assumes cs))
+  | .prove l p, st =>
     let cs := clauses "prove" (p.subst st.look)
-    obsOf l st.vars st.hyps cs ++ k (st.assumes cs)
-  | .call l xs f args, st, k =>
+    (obsOf l st.vars st.hyps cs, some (st.assumes cs))
+  | .call l xs f args, st =>
     match P[f]? with
-    | none => [⟨l, "unknown-function", st.vars, st.hyps, .lit false⟩]
+    | none => ([⟨l, "unknown-function", st.vars, st.hyps, .lit false⟩], none)
     | some fd =>
       let r := symArgs st.look args
       let δ := bindT (names fd.params) r.1 fun _ => .lit 0
@@ -126,10 +169,10 @@ def Stmt.walk (P : Prog) (F : Fn) (B : Nat) : Stmt → Sym → (Sym → List Ob)
       -- The new variables must be fresh for the arguments too.
       let st1 := (st.assumes cs).havoc (r.1.foldr (fun t n => max t.bound n) B) (xs.zip (tys fd.rets))
       let δ' := bindT (names fd.rets) (xs.map st1.look) δ
-      obsOf l st.vars st.hyps cs ++ k (st1.assume (fd.ens.subst δ').conjs)
-  | .ret l es, st, _ =>
+      (obsOf l st.vars st.hyps cs, some (st1.assume (fd.ens.subst δ').conjs))
+  | .ret l es, st =>
     let r := symArgs st.look es
-    obsOf l st.vars st.hyps (r.2 ++ clauses "postcondition" (F.ens.subst (bindT (names F.rets) r.1 .var)))
+    (obsOf l st.vars st.hyps (r.2 ++ clauses "postcondition" (F.ens.subst (bindT (names F.rets) r.1 .var))), none)
 
 /-! ## Soundness -/
 
@@ -202,39 +245,54 @@ theorem Rel.put {Γ : TyEnv} {B : Nat} (hB : Γ.under B) {σ₀ : Store} {st : S
   · have : x ≠ n := by omega
     simp [Troth.put, this, h.entry x hx]
 
-theorem havoc_sound {Γ : TyEnv} {B B' : Nat} (hB : Γ.under B) (hBB : B ≤ B') {σ₀ : Store} :
-    ∀ (xs : List (Var × Ty)) {st : Sym} {α : Var → Val} {σ σ' : Store}, Rel Γ B σ₀ st α σ →
-      (∀ d ∈ xs, (σ'.get d.1).hasTy d.2 = true) →
-      (∀ x, Γ.has x = true → x ∉ xs.map (·.1) → σ'.get x = σ.get x) →
-      ∃ α', Rel Γ B σ₀ (st.havoc B' xs) α' σ' ∧ st.next ≤ (st.havoc B' xs).next ∧
+theorem Sym.look_bound {B x : Nat} (st : Sym) (h : x < B) : (st.look x).bound ≤ st.fresh B := by
+  have := lookT_bound (x := x) st.vars
+  simp only [Sym.look, Sym.fresh]
+  omega
+
+theorem Sym.hyp_bound {st : Sym} {p : Form} (B : Nat) (h : p ∈ st.hyps) : p.bound ≤ st.fresh B := by
+  have := bound_le_boundAll h
+  unfold Sym.fresh
+  omega
+
+/-- In `σ`, the variables of `xs` can have any value of their type, and `st` describes the others. -/
+theorem havoc_sound {Γ : TyEnv} {B B' : Nat} (hB : Γ.under B) (hBB : B ≤ B') {σ₀ σ : Store} :
+    ∀ (xs : List (Var × Ty)) {st : Sym} {α : Var → Val},
+      (∀ x, Γ.has x = true → x ∉ xs.map (·.1) →
+        (st.look x).closed 0 = true ∧ σ.get x = (st.look x).eval α []) →
+      holdAll α st.hyps → (∀ x : Nat, x < B → α x = σ₀.get x) →
+      (∀ d ∈ xs, (σ.get d.1).hasTy d.2 = true) →
+      ∃ α', Rel Γ B σ₀ (st.havoc B' xs) α' σ ∧ st.next ≤ (st.havoc B' xs).next ∧
         ∀ m : Nat, m < st.fresh B' → α' m = α m
-  | [], st, α, σ, σ', h, _, ha => by
-    refine ⟨α, ⟨fun x hx => ?_, h.hyps, h.entry⟩, Nat.le_refl _, fun _ _ => rfl⟩
-    rw [ha x hx (by simp)]
-    exact h.look x hx
-  | (x, t) :: xs, st, α, σ, σ', h, ht, ha => by
-    have hp := Rel.put hB h (n := st.fresh B') (by unfold Sym.fresh; omega) (σ'.get x)
-    have hv : (Term.var (st.fresh B')).eval (Troth.put α (st.fresh B') (σ'.get x)) [] = σ'.get x := by
-      simp [Term.eval, Troth.put]
-    have hs := Rel.set hp (x := x) (t := .var (st.fresh B')) rfl
-    rw [hv] at hs
-    have hs' := Rel.assume (st := { st.set x (.var (st.fresh B')) with next := st.fresh B' + 1 })
-      ⟨hs.look, hs.hyps, hs.entry⟩ (Φ := [.hasTy (.var (st.fresh B')) t]) (by
-      simp only [holdAll, List.mem_singleton, forall_eq, Form.eval, hv]
-      exact ht (x, t) (by simp))
-    obtain ⟨α', h1, h0, h2⟩ := havoc_sound hB hBB xs hs' (fun d hd => ht d (by simp [hd])) (by
-      intro y hy hn
-      rw [Store.get_set]
-      split
-      · next e => rw [e]
-      · next e => exact ha y hy (by simp only [List.map_cons, List.mem_cons, not_or]; exact ⟨e, hn⟩))
+  | [], st, α, hl, hh, he, _ => ⟨α, ⟨fun x hx => hl x hx (by simp), hh, he⟩, Nat.le_refl _, fun _ _ => rfl⟩
+  | (x, t) :: xs, st, α, hl, hh, he, ht => by
+    have hn : B' ≤ st.fresh B' := by unfold Sym.fresh; omega
+    have hv : (Term.var (st.fresh B')).eval (put α (st.fresh B') (σ.get x)) [] = σ.get x := by
+      simp [Term.eval, put]
+    obtain ⟨α', h1, h0, h2⟩ := havoc_sound hB hBB (σ₀ := σ₀) xs
+      (st := { st.set x (.var (st.fresh B')) with next := st.fresh B' + 1 }.assume [.hasTy (.var (st.fresh B')) t])
+      (α := put α (st.fresh B') (σ.get x)) (fun y hy hm => by
+        show ((st.set x (.var (st.fresh B'))).look y).closed 0 = true ∧
+          σ.get y = ((st.set x (.var (st.fresh B'))).look y).eval _ []
+        rw [Sym.look_set]
+        split
+        · next e => exact ⟨rfl, by rw [hv, e]⟩
+        · next e =>
+          obtain ⟨h1, h2⟩ := hl y hy (by simp only [List.map_cons, List.mem_cons, not_or]; exact ⟨e, hm⟩)
+          exact ⟨h1, by rw [h2, Term.eval_upd (st.look_bound (Nat.lt_of_lt_of_le (hB y hy) hBB))]⟩)
+      (holdAll_append.mpr ⟨fun p hp => by rw [Form.eval_upd (Sym.hyp_bound (st := st) B' hp)]; exact hh p hp,
+        by simpa [holdAll, Form.eval, hv] using ht (x, t) (by simp)⟩)
+      (fun y hy => by
+        have : y ≠ st.fresh B' := by omega
+        simp [put, this, he y hy])
+      (fun d hd => ht d (by simp [hd]))
     refine ⟨α', h1, ?_, fun m hm => ?_⟩
     · refine Nat.le_trans ?_ h0
       simp only [Sym.assume, Sym.fresh]
       omega
     rw [h2 m (by simp only [Sym.assume, Sym.fresh] at hm ⊢; omega)]
     have : m ≠ st.fresh B' := Nat.ne_of_lt hm
-    simp [Troth.put, this]
+    simp [put, this]
 
 theorem mem_dedup {x : Var} : ∀ {xs : List Var}, x ∈ dedup xs ↔ x ∈ xs
   | [] => by simp [dedup]
@@ -429,6 +487,86 @@ theorem Later.trans {st₁ st₂ st₃ : Sym} {α₁ α₂ α₃ : Var → Val} 
     (h' : Later st₂ α₂ st₃ α₃) : Later st₁ α₁ st₃ α₃ :=
   ⟨Nat.le_trans h.1 h'.1, fun m hm => by rw [h'.2 m (Nat.lt_of_lt_of_le hm h.1), h.2 m hm]⟩
 
+theorem Later.eval {st st' : Sym} {α α' : Var → Val} (h : Later st α st' α') {p : Form} (hp : p.bound ≤ st.next) :
+    p.eval α' [] = p.eval α [] :=
+  Form.eval_congr (S := below p.bound) (fun x hx => h.2 x (Nat.lt_of_lt_of_le (of_decide_eq_true hx) hp)) p []
+    (Form.vars_of_bound p (Nat.le_refl _))
+
+theorem Rel.reserve {Γ : TyEnv} {B : Nat} {σ₀ : Store} {st : Sym} {α : Var → Val} {σ : Store}
+    (h : Rel Γ B σ₀ st α σ) (c : Form) :
+    Rel Γ B σ₀ (st.reserve B c) α σ ∧ Later st α (st.reserve B c) α ∧
+      (∀ p ∈ (st.reserve B c).hyps, p.bound ≤ (st.reserve B c).next) ∧ c.bound ≤ (st.reserve B c).next :=
+  ⟨⟨h.look, h.hyps, h.entry⟩, ⟨by simp only [Sym.reserve, Sym.fresh, Sym.assume]; omega, fun _ _ => rfl⟩,
+    fun p hp => Sym.hyp_bound (st := st.assume [c]) B (List.mem_append_left _ hp),
+    Sym.hyp_bound (st := st.assume [c]) B (by simp [Sym.assume])⟩
+
+theorem Ty.same_eval {α : Var → Val} {a b : Term} (h : a.eval α [] = b.eval α []) :
+    ∀ t : Ty, (t.same a b).eval α [] = true
+  | .int _ _ | .arr _ _ => by simp [Ty.same, Form.eval, Cmp.eval, h]
+
+theorem pairs_eval {α : Var → Val} : ∀ {ps : List Form}, holdAll α ps → holdAll α (pairs ps)
+  | [], h | [_], h => h
+  | p :: q :: ps, h => by
+    simp only [holdAll, List.forall_mem_cons, pairs, Form.eval, Bool.and_eq_true] at h ⊢
+    exact ⟨⟨h.1, h.2.1⟩, pairs_eval h.2.2⟩
+
+theorem under_eval {α : Var → Val} {c : Form} {ps : List Form} (h : c.eval α [] = true → holdAll α ps) :
+    holdAll α (under c ps) := by
+  have rep : ∀ n, holdAll α ps → holdAll α (Nat.repeat pairs n ps) := fun n h => by
+    induction n with
+    | zero => exact h
+    | succ n ih => exact pairs_eval ih
+  intro p hp
+  obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
+  cases hc : c.eval α [] <;> simp [Form.eval, hc]
+  exact rep 8 (h hc) q hq
+
+/-- After a branch on `c`, in which `e` is where the side that was taken ends, the joined state describes the store. -/
+theorem join_sound {Γ : TyEnv} {B : Nat} (hB : Γ.under B) {σ₀ σ : Store} {c : Form} {st s t e : Sym}
+    {α : Var → Val} (hr : Rel Γ B σ₀ e α σ) (hσ : σ.wt Γ) (hst : holdAll α st.hyps) (hc : c.bound ≤ e.next)
+    (he : e = s ∧ c.eval α [] = true ∨ e = t ∧ c.eval α [] = false) :
+    ∃ α', Rel Γ B σ₀ (st.join Γ B c s t) α' σ ∧ Later e α (st.join Γ B c s t) α' := by
+  have hes : e = s ∨ e = t := he.imp (·.1) (·.1)
+  have hle : e.next ≤ max s.next t.next ∧ e.fresh B ≤ max (s.fresh B) (t.fresh B) := by
+    rcases hes with rfl | rfl <;> omega
+  have hBB : B ≤ max (s.fresh B) (t.fresh B) := by unfold Sym.fresh; omega
+  obtain ⟨α', h1, h2, h3⟩ := havoc_sound hB hBB (σ₀ := σ₀) (σ := σ)
+    (withTys Γ ((names Γ).reverse.filter fun x => s.look x != t.look x))
+    (st := { s with
+      hyps := st.hyps ++ under c (s.hyps.drop (st.hyps.length + 1)) ++
+        under (.not c) (t.hyps.drop (st.hyps.length + 1))
+      next := max s.next t.next }) (α := α)
+    (fun x hx hn => by
+      have hst : s.look x = t.look x := Decidable.byContradiction fun h =>
+        hn (withTys_mem (List.mem_filter.mpr ⟨List.mem_reverse.mpr (has_iff.mp hx), by simpa using h⟩) hx)
+      show (s.look x).closed 0 = true ∧ _ = (s.look x).eval α []
+      rcases hes with rfl | rfl
+      · exact hr.look x hx
+      · rw [hst]; exact hr.look x hx)
+    (holdAll_append.mpr ⟨holdAll_append.mpr ⟨hst, under_eval fun h p hp => by
+        rcases he with ⟨rfl, _⟩ | ⟨_, h'⟩
+        · exact hr.hyps p (List.mem_of_mem_drop hp)
+        · rw [h'] at h; cases h⟩,
+      under_eval fun h p hp => by
+        rcases he with ⟨_, h'⟩ | ⟨rfl, _⟩
+        · simp [Form.eval, h'] at h
+        · exact hr.hyps p (List.mem_of_mem_drop hp)⟩)
+    hr.entry (fun d hd => hσ d.1 d.2 (withTys_get hd))
+  have hkeep : ∀ m : Nat, m < e.fresh B ∨ m < e.next → α' m = α m := fun m hm => h3 m (by
+    simp only [Sym.fresh] at hm hle ⊢; omega)
+  have hl : Later e α (st.join Γ B c s t) α' := ⟨Nat.le_trans hle.1 h2, fun m hm => hkeep m (.inr hm)⟩
+  refine ⟨α', h1.assume ?_, hl⟩
+  have hc' : c.eval α' [] = c.eval α [] := hl.eval hc
+  intro p hp
+  simp only [List.mem_flatMap, List.mem_cons, List.not_mem_nil, or_false] at hp
+  obtain ⟨d, hd, hp⟩ := hp
+  have hx : Γ.has d.1 = true := by simp [TyEnv.has, withTys_get hd]
+  have hsame := Ty.same_eval (((h1.look d.1 hx).2.symm.trans (hr.look d.1 hx).2).trans
+    (Term.eval_congr (S := below _) (fun x hx' => (hkeep x (.inl (Nat.lt_of_lt_of_le (of_decide_eq_true hx')
+      (e.look_bound (hB d.1 hx))))).symm) (e.look d.1) [] (Term.vars_of_bound _ (Nat.le_refl _)))) d.2
+  rcases hp with rfl | rfl <;> rcases he with ⟨rfl, h⟩ | ⟨rfl, h⟩ <;>
+    simp only [Form.eval, hc', h, Bool.not_true, Bool.not_false, Bool.true_or, Bool.false_or] <;> exact hsame
+
 theorem measure_subst {Γ : TyEnv} {B : Nat} {σ₀ : Store} {st : Sym} {α : Var → Val} {σ : Store}
     (h : Rel Γ B σ₀ st α σ) {t : Term} (ht : t.scoped Γ = true) :
     ((t.subst st.look).eval α []).toInt = t.measure σ := by
@@ -450,37 +588,40 @@ theorem getI_replicate {n v i : Int} (h0 : 0 ≤ i) (hi : i < n) : getI (List.re
   have h2 : i.toNat < n.toNat := by omega
   simp [getI, h1, List.getD, h2]
 
+theorem allValid_elim {r : Option Sym} {k : Sym → List Ob} {st : Sym} (h : allValid (r.elim [] k)) (hr : r = some st) :
+    allValid (k st) := by
+  subst hr; exact h
+
 theorem walk_sound {P : Prog} (hP : P.ok = true) {F : Fn} (hF : F.Ok P) {B : Nat}
     (hB : F.env.under B) {vs₀ : List Val} :
-    ∀ (s : Stmt) {st : Sym} {k : Sym → List Ob} {α : Var → Val} {σ : Store} {Q : Store → Prop},
+    ∀ (s : Stmt) {st : Sym} {α : Var → Val} {σ : Store} {Q : Store → Prop},
       s.ok P F.env (tys F.rets) = true → Rel F.env B (F.entry vs₀) st α σ → σ.wt F.env →
-      allValid (s.walk P F B st k) →
-      (∀ st' α' σ', Rel F.env B (F.entry vs₀) st' α' σ' → σ'.wt F.env → Later st α st' α' →
-        allValid (k st') → Q σ') →
+      allValid (s.walk P F B st).1 →
+      (∀ st' α' σ', (s.walk P F B st).2 = some st' → Rel F.env B (F.entry vs₀) st' α' σ' → σ'.wt F.env →
+        Later st α st' α' → Q σ') →
       wp P F.env (F.claim vs₀) s (fun rs => valsFit rs (tys F.rets) = true ∧ F.post vs₀ rs) Q σ := by
   intro s
   induction s with
-  | skip => intro st k α σ Q _ hr hσ hv hk; exact hk st α σ hr hσ (.refl rfl) hv
+  | skip => intro st α σ Q _ hr hσ hv hk; exact hk st α σ rfl hr hσ (.refl rfl)
   | assign l x e =>
-    intro st k α σ Q hs hr hσ hv hk
-    simp only [Stmt.walk, allValid_append] at hv
-    have hc := obsOf_sound hr.hyps hv.1
+    intro st α σ Q hs hr hσ hv hk
+    have hc := obsOf_sound hr.hyps hv
     simp only [Stmt.ok] at hs
     split at hs
     · next t ht =>
       obtain ⟨h1, h2, h3⟩ := AExp.sym_fits hr.look hσ hs hc
-      refine ⟨_, h1, hk _ α _ (Rel.set (hr.assume (condsHold_map.mp hc)) h2)
-        (Store.wt_set hσ fun u hu => ?_) (.refl rfl) hv.2⟩
+      refine ⟨_, h1, hk _ α _ rfl (Rel.set (hr.assume (condsHold_map.mp hc)) h2)
+        (Store.wt_set hσ fun u hu => ?_) (.refl rfl)⟩
       rw [ht] at hu; cases hu; exact h3
     · simp at hs
   | assignB l x b =>
-    intro st k α σ Q hs hr hσ hv hk
-    simp only [Stmt.walk, allValid_append] at hv
-    have hc := obsOf_sound hr.hyps hv.1
+    intro st α σ Q hs hr hσ hv hk
+    have hc := obsOf_sound hr.hyps hv
     simp only [Stmt.ok, Bool.and_eq_true] at hs
     have hb := BExp.sym_sound hr.look hσ b hs.1 hc
     refine ⟨_, hb, ?_⟩
-    generalize hn : ((st.assumes (b.sym st.look).2).assume [(b.sym st.look).1]).fresh B = n at hv
+    simp only [Stmt.walk] at hk
+    generalize hn : ((st.assumes (b.sym st.look).2).assume [(b.sym st.look).1]).fresh B = n at hk
     generalize hw : (b.sym st.look).1.eval α [] = w
     have hr1 := hr.assume (condsHold_map.mp hc)
     have hle : (st.assumes (b.sym st.look).2).fresh B ≤ n := by
@@ -508,16 +649,15 @@ theorem walk_sound {P : Prog} (hP : P.ok = true) {F : Fn} (hF : F.Ok P) {B : Nat
     rw [hval] at hr4
     have hnext : st.next ≤ n := by
       rw [← hn]; simp only [Sym.fresh, Sym.assume, Sym.assumes]; omega
-    refine hk _ _ _ hr4 (Store.wt_set hσ fun u hu => ?_) ⟨Nat.le_succ_of_le hnext, fun m hm => by
+    refine hk _ _ _ rfl hr4 (Store.wt_set hσ fun u hu => ?_) ⟨Nat.le_succ_of_le hnext, fun m hm => by
       have : m ≠ n := Nat.ne_of_lt (Nat.lt_of_lt_of_le hm hnext)
-      simp [Troth.put, this]⟩ hv.2
+      simp [Troth.put, this]⟩
     have h1 := hs.2
     rw [hu] at h1
     exact Ty.sub_sound h1 (by cases w <;> simp [Val.hasTy, inRange])
   | store l a i e =>
-    intro st k α σ Q hs hr hσ hv hk
-    simp only [Stmt.walk, allValid_append] at hv
-    have hc := obsOf_sound hr.hyps hv.1
+    intro st α σ Q hs hr hσ hv hk
+    have hc := obsOf_sound hr.hyps hv
     have hc' := hc
     simp only [condsHold_append] at hc'
     simp only [Stmt.ok] at hs
@@ -537,15 +677,14 @@ theorem walk_sound {P : Prog} (hP : P.ok = true) {F : Fn} (hF : F.Ok P) {B : Nat
         (t := .upd (st.look a) (i.sym st.look).1 (e.sym st.look).1) (by
           simp [Term.closed, ka, h3, h5])
       simp only [Term.eval, h2, hm, ← ea, hxs, Val.toInt, Val.toArr] at hr1
-      refine hk _ α _ hr1 (Store.wt_set hσ fun u hu => ?_) (.refl rfl) hv.2
+      refine hk _ α _ rfl hr1 (Store.wt_set hσ fun u hu => ?_) (.refl rfl)
       rw [ha] at hu
       cases hu
       simp [Val.hasTy, setI_length, hxl, setI_range hxr hmr]
     · simp at hs
   | fill l a e i =>
-    intro st k α σ Q hs hr hσ hv hk
-    simp only [Stmt.walk, allValid_append] at hv
-    have hc := obsOf_sound hr.hyps hv.1
+    intro st α σ Q hs hr hσ hv hk
+    have hc := obsOf_sound hr.hyps hv
     have hc' := condsHold_append.mp hc
     simp only [Stmt.ok] at hs
     split at hs
@@ -562,12 +701,11 @@ theorem walk_sound {P : Prog} (hP : P.ok = true) {F : Fn} (hF : F.Ok P) {B : Nat
       have hhas : F.env.has a = true := by simp [TyEnv.has, ha]
       obtain ⟨hB1, hB2⟩ := foldr_bound (B := B) (ts := [(e.sym st.look).1, (i.sym st.look).1])
       obtain ⟨α', hr2, hnx, hα⟩ := havoc_sound hB hB1 (withTys F.env [a])
-        (σ' := σ.set a (.arr (List.replicate n.toNat v))) hr1
-        (fun d hd => hwt d.1 d.2 (withTys_get hd)) (fun x hx hn => by
+        (σ := σ.set a (.arr (List.replicate n.toNat v))) (fun x hx hn => by
           rw [Store.get_set]
           split
           · next he => exact absurd (withTys_mem (by simp [he]) hx) hn
-          · rfl)
+          · exact hr1.look x hx) hr1.hyps hr1.entry (fun d hd => hwt d.1 d.2 (withTys_get hd))
       have hkeep : ∀ t ∈ [(e.sym st.look).1, (i.sym st.look).1], t.eval α' [] = t.eval α [] := by
         intro t ht
         refine Term.eval_congr (S := below t.bound) (fun x hx => hα x ?_) t []
@@ -581,7 +719,7 @@ theorem walk_sound {P : Prog} (hP : P.ok = true) {F : Fn} (hF : F.Ok P) {B : Nat
       have hi' := hkeep _ (List.mem_cons_of_mem _ (List.mem_cons_self ..))
       obtain ⟨hcl, hlook⟩ := hr2.look a hhas
       rw [Store.get_set, ite_eq_left rfl] at hlook
-      refine hk _ α' _ (hr2.assume ?_) hwt ⟨hnx, fun m hm => hα m ?_⟩ hv.2
+      refine hk _ α' _ rfl (hr2.assume ?_) hwt ⟨hnx, fun m hm => hα m ?_⟩
       · intro p hp
         simp only [List.mem_cons, List.not_mem_nil, or_false] at hp
         simp only [inRange, Bool.and_eq_true, decide_eq_true_eq] at hnr
@@ -602,25 +740,56 @@ theorem walk_sound {P : Prog} (hP : P.ok = true) {F : Fn} (hF : F.Ok P) {B : Nat
       · simp only [Sym.fresh, Sym.assume]; omega
     · simp at hs
   | seq s t ihs iht =>
-    intro st k α σ Q hs hr hσ hv hk
+    intro st α σ Q hs hr hσ hv hk
     simp only [Stmt.ok, Bool.and_eq_true] at hs
-    exact ihs hs.1 hr hσ hv fun st' α' σ' hr' hσ' hl hv' => iht hs.2 hr' hσ' hv'
-      fun st'' α'' σ'' hr'' hσ'' hl' => hk st'' α'' σ'' hr'' hσ'' (hl.trans hl')
+    simp only [Stmt.walk] at hv hk
+    rcases h : s.walk P F B st with ⟨os, _ | st1⟩ <;> rw [h] at hv hk
+    · exact ihs hs.1 hr hσ (by rw [h]; exact hv) fun st' _ _ he => by rw [h] at he; cases he
+    · simp only [allValid_append] at hv
+      refine ihs hs.1 hr hσ (by rw [h]; exact hv.1) fun st' α' σ' he hr' hσ' hl => ?_
+      rw [h] at he
+      cases he
+      exact iht hs.2 hr' hσ' hv.2 fun st'' α'' σ'' he hr'' hσ'' hl' => hk st'' α'' σ'' he hr'' hσ'' (hl.trans hl')
   | ite l b s t ihs iht =>
-    intro st k α σ Q hs hr hσ hv hk
-    simp only [Stmt.walk, allValid_append] at hv
+    intro st α σ Q hs hr hσ hv hk
+    simp only [Stmt.walk, allValid_append] at hv hk
     simp only [Stmt.ok, Bool.and_eq_true] at hs
     have hc := obsOf_sound hr.hyps hv.1.1
     have hb := BExp.sym_sound hr.look hσ b hs.1.1 hc
-    have hr1 := hr.assume (condsHold_map.mp hc)
-    refine ⟨_, hb, fun h => ihs hs.1.2 (hr1.assume ?_) hσ hv.1.2 hk,
-      fun h => iht hs.2 (hr1.assume ?_) hσ hv.2 hk⟩
-    · simpa [holdAll] using h
-    · simpa [holdAll, Form.eval] using h
+    have hr0 : Rel F.env B (F.entry vs₀) (st.assumes (b.sym st.look).2) α σ := hr.assume (condsHold_map.mp hc)
+    obtain ⟨hr1, hl1, hbh, hbc⟩ := hr0.reserve (b.sym st.look).1
+    replace hl1 : Later st α ((st.assumes (b.sym st.look).2).reserve B (b.sym st.look).1) α := hl1
+    generalize (st.assumes (b.sym st.look).2).reserve B (b.sym st.look).1 = st1 at *
+    generalize (b.sym st.look).1 = c at *
+    refine ⟨_, hb, fun h => ihs hs.1.2 (hr1.assume (Φ := [c]) (by simpa [holdAll] using h)) hσ hv.1.2 ?_, fun h => ?_⟩
+    · intro s1 α' σ' he hr' hσ' hl
+      replace hl : Later st1 α s1 α' := hl
+      rw [he] at hk
+      split at hk
+      · next h1 h2 =>
+        cases h1
+        obtain ⟨α'', h3, h4⟩ := join_sound hB hr' hσ' (fun p hp => by rw [hl.eval (hbh p hp)]; exact hr1.hyps p hp)
+          (Nat.le_trans hbc hl.1) (.inl ⟨rfl, by rw [hl.eval hbc]; exact h⟩)
+        exact hk _ α'' σ' rfl h3 hσ' ((hl1.trans hl).trans h4)
+      · next h1 _ => exact hk s1 α' σ' h1.symm hr' hσ' (hl1.trans hl)
+      · next h1 => cases h1
+    · have hr2 := hr1.assume (Φ := [.not c]) (by simpa [holdAll, Form.eval] using h)
+      refine iht (α := α) hs.2 (by exact ⟨hr2.look, hr2.hyps, hr2.entry⟩) hσ hv.2 ?_
+      intro t1 α' σ' he hr' hσ' hl
+      replace hl : Later st1 α t1 α' := Later.trans ⟨Nat.le_max_left .., fun _ _ => rfl⟩ hl
+      rw [he] at hk
+      split at hk
+      · next h1 h2 =>
+        cases h2
+        obtain ⟨α'', h3, h4⟩ := join_sound hB hr' hσ' (fun p hp => by rw [hl.eval (hbh p hp)]; exact hr1.hyps p hp)
+          (Nat.le_trans hbc hl.1) (.inr ⟨rfl, by rw [hl.eval hbc]; exact h⟩)
+        exact hk _ α'' σ' rfl h3 hσ' ((hl1.trans hl).trans h4)
+      · next h1 => cases h1
+      · exact hk t1 α' σ' rfl hr' hσ' (hl1.trans hl)
   | «while» l b inv dec s ih =>
-    intro st k α σ Q hs hr hσ hv hk
+    intro st α σ Q hs hr hσ hv hk
     simp only [Stmt.walk, allValid_append] at hv
-    obtain ⟨⟨⟨hv1, hv2⟩, hv3⟩, hv4⟩ := hv
+    obtain ⟨⟨hv1, hv2⟩, hv3⟩ := hv
     simp only [Stmt.ok, Bool.and_eq_true] at hs
     have hinv : ∀ {st' α' σ'}, Rel F.env B (F.entry vs₀) st' α' σ' →
         (inv.subst st'.look).eval α' [] = inv.eval σ'.get [] :=
@@ -636,8 +805,9 @@ theorem walk_sound {P : Prog} (hP : P.ok = true) {F : Fn} (hF : F.Ok P) {B : Nat
         ∀ m : Nat, m < st.next → α' m = α m := by
       intro σ' hσ' ha hi
       obtain ⟨α', hr1, hn, hα⟩ := havoc_sound hB (Nat.le_refl B) (withTys F.env (dedup s.mods))
-        (σ' := σ') hr (fun d hd => hσ' d.1 d.2 (withTys_get hd)) (fun x hx hn => ha x fun hm =>
-          hn (withTys_mem (mem_dedup.mpr hm) hx))
+        (σ := σ') (fun x hx hn => by
+          rw [ha x fun hm => hn (withTys_mem (mem_dedup.mpr hm) hx)]
+          exact hr.look x hx) hr.hyps hr.entry (fun d hd => hσ' d.1 d.2 (withTys_get hd))
       have hr2 := hr1.assume (Φ := (inv.subst (st.havoc B (withTys F.env (dedup s.mods))).look).conjs)
         (Form.conjs_eval.mpr (by rw [hinv hr1]; exact hi))
       have hc := obsOf_sound hr2.hyps hv2
@@ -656,29 +826,29 @@ theorem walk_sound {P : Prog} (hP : P.ok = true) {F : Fn} (hF : F.Ok P) {B : Nat
         obtain ⟨α', hr3, _⟩ := head σ hσ (fun _ _ => rfl) hi
         have hd : F.dec.isSome = true := by simpa [Fn.claim] using hcl
         simp only [hd, ite_true, allValid_append] at hv3
-        have := hv3.1 _ (List.mem_singleton.mpr rfl) α' hr3.hyps
+        have := hv3.1.1 _ (List.mem_singleton.mpr rfl) α' hr3.hyps
         simp [Form.eval] at this
     obtain ⟨α', hr3, hb, hn, hα⟩ := head σ' hσ' ha hi
-    refine ⟨_, hb, fun h => ?_, fun h => hk _ α' σ' (hr3.assume ?_) hσ' ⟨hn, hα⟩ hv4⟩
+    refine ⟨_, hb, fun h => ?_, fun h => hk _ α' σ' rfl (hr3.assume ?_) hσ' ⟨hn, hα⟩⟩
     · have hr4 := hr3.assume (Φ := [(b.sym (st.havoc B (withTys F.env (dedup s.mods))).look).1])
         (by simpa [holdAll] using h)
       cases dec with
       | none =>
         simp only [allValid_append] at hv3
-        refine ih hs.2 hr4 hσ' hv3.2 fun st' α'' σ'' hr' _ _ hv' => ⟨?_, fun t ht => by cases ht⟩
-        have := clauses_eval.mp (obsOf_sound hr'.hyps hv')
+        refine ih hs.2 hr4 hσ' hv3.1.2 fun st' α'' σ'' he hr' _ _ => ⟨?_, fun t ht => by cases ht⟩
+        have := clauses_eval.mp (obsOf_sound hr'.hyps (allValid_elim hv3.2 he))
         rwa [hinv hr'] at this
       | some t =>
         simp only [allValid_append] at hv3
         have ht : t.scoped F.env = true := by simpa using hs.1.2
-        have hpos := obsOf_sound hr4.hyps hv3.1 _ (List.mem_singleton.mpr rfl)
+        have hpos := obsOf_sound hr4.hyps hv3.1.1 _ (List.mem_singleton.mpr rfl)
         have hpos' : 0 ≤ t.measure σ' := calc
           (0 : Int) ≤ _ := of_decide_eq_true hpos
           _ = _ := measure_subst hr4 ht
-        refine ih (α := α') hs.2 ?_ hσ' hv3.2 ?_
+        refine ih (α := α') hs.2 ?_ hσ' hv3.1.2 ?_
         · exact ⟨hr4.look, hr4.hyps, hr4.entry⟩
-        intro st' α'' σ'' hr' _ hl hv'
-        have hc := condsHold_append.mp (obsOf_sound hr'.hyps hv')
+        intro st' α'' σ'' he hr' _ hl
+        have hc := condsHold_append.mp (obsOf_sound hr'.hyps (allValid_elim hv3.2 he))
         have hi' := clauses_eval.mp hc.1
         rw [hinv hr'] at hi'
         have hlt := hc.2 _ (List.mem_singleton.mpr rfl)
@@ -699,31 +869,29 @@ theorem walk_sound {P : Prog} (hP : P.ok = true) {F : Fn} (hF : F.Ok P) {B : Nat
       cases List.mem_singleton.mp hp
       exact h'
   | assert l b =>
-    intro st k α σ Q hs hr hσ hv hk
-    simp only [Stmt.walk, allValid_append] at hv
-    have hc := obsOf_sound hr.hyps hv.1
+    intro st α σ Q hs hr hσ hv hk
+    have hc := obsOf_sound hr.hyps hv
     have hc' := condsHold_append.mp hc
     have hb := BExp.sym_sound hr.look hσ b hs hc'.1
     have h := hc'.2 _ (List.mem_singleton.mpr rfl)
     simp only at h
     rw [h] at hb
-    exact ⟨hb, hk _ α σ (hr.assume (condsHold_map.mp hc)) hσ (.refl rfl) hv.2⟩
+    exact ⟨hb, hk _ α σ rfl (hr.assume (condsHold_map.mp hc)) hσ (.refl rfl)⟩
   | prove l p =>
-    intro st k α σ Q hs hr hσ hv hk
-    simp only [Stmt.walk, allValid_append] at hv
-    have hc := obsOf_sound hr.hyps hv.1
+    intro st α σ Q hs hr hσ hv hk
+    have hc := obsOf_sound hr.hyps hv
     have hp := clauses_eval.mp hc
     rw [scoped_subst hr (fun _ h => h) hs] at hp
-    exact ⟨hp, hk _ α σ (hr.assume (condsHold_map.mp hc)) hσ (.refl rfl) hv.2⟩
+    exact ⟨hp, hk _ α σ rfl (hr.assume (condsHold_map.mp hc)) hσ (.refl rfl)⟩
   | call l xs f args =>
-    intro st k α σ Q hs hr hσ hv hk
+    intro st α σ Q hs hr hσ hv hk
     simp only [Stmt.ok] at hs
     split at hs
     · next fd hfd =>
       simp only [Bool.and_eq_true] at hs
       have hfok := Fn.ok_iff (List.all_eq_true.mp hP fd (List.mem_of_getElem? hfd))
-      simp only [Stmt.walk, hfd, allValid_append] at hv
-      have hc := obsOf_sound hr.hyps hv.1
+      simp only [Stmt.walk, hfd] at hv hk
+      have hc := obsOf_sound hr.hyps hv
       have hcl := (condsHold_append.mp hc).2
       have hc' := condsHold_append.mp (condsHold_append.mp hc).1
       obtain ⟨h1, h2, h3⟩ := symArgs_sound hr.look hσ args _ hs.1 hc'.1
@@ -785,11 +953,11 @@ theorem walk_sound {P : Prog} (hP : P.ok = true) {F : Fn} (hF : F.Ok P) {B : Nat
         have hrl : xs.length = rs.length := by rw [retsFit_length hs.2, valsFit_length hrs]
         have hr1 := hr.assume (condsHold_map.mp hc)
         obtain ⟨hB1, hB2⟩ := foldr_bound (B := B) (ts := (symArgs st.look args).1)
-        obtain ⟨α', hr2, hnx, hα⟩ := havoc_sound hB hB1 (xs.zip (tys fd.rets)) (σ' := σ.setMany xs rs) hr1
-          (setMany_typed hdx (retsFit_length hs.2) hrs) (fun x _ hn => by
-            refine Store.get_setMany_of_not_mem fun hm => hn ?_
-            rw [List.map_fst_zip (Nat.le_of_eq (retsFit_length hs.2))]
-            exact hm)
+        obtain ⟨α', hr2, hnx, hα⟩ := havoc_sound hB hB1 (xs.zip (tys fd.rets)) (σ := σ.setMany xs rs)
+          (fun x hx hn => by
+            rw [List.map_fst_zip (Nat.le_of_eq (retsFit_length hs.2))] at hn
+            rw [Store.get_setMany_of_not_mem hn]
+            exact hr1.look x hx) hr1.hyps hr1.entry (setMany_typed hdx (retsFit_length hs.2) hrs)
         have hargs : ∀ t ∈ (symArgs st.look args).1, t.eval α' [] = t.eval α [] := by
           intro t ht
           refine Term.eval_congr (S := below t.bound) (fun x hx => hα x ?_) t []
@@ -806,8 +974,8 @@ theorem walk_sound {P : Prog} (hP : P.ok = true) {F : Fn} (hF : F.Ok P) {B : Nat
             (·.eval α' []) = rs := by
           rw [List.map_map, ← setMany_read (σ := σ) hdx hrl]
           exact List.map_congr_left fun x hx => ((hr2.look x (hhas x hx)).2).symm
-        refine hk _ α' _ (hr2.assume (Form.conjs_eval.mpr ?_)) (Store.wt_setMany hσ hs.2 hrs)
-          ⟨hnx, fun m hm => hα m ?_⟩ hv.2
+        refine hk _ α' _ rfl (hr2.assume (Form.conjs_eval.mpr ?_)) (Store.wt_setMany hσ hs.2 hrs)
+          ⟨hnx, fun m hm => hα m ?_⟩
         rotate_left
         · simp only [Sym.fresh, Sym.assume]; omega
         rw [contract_subst hfok (vs := (symArgs st.look args).1.map (·.eval α [])) ?_ ?_ (hpar α' hargs),
@@ -820,7 +988,7 @@ theorem walk_sound {P : Prog} (hP : P.ok = true) {F : Fn} (hF : F.Ok P) {B : Nat
           exact (hr2.look x (hhas x hx)).1
     · simp at hs
   | ret l es =>
-    intro st k α σ Q hs hr hσ hv hk
+    intro st α σ Q hs hr hσ hv hk
     simp only [Stmt.walk] at hv
     have hc := condsHold_append.mp (obsOf_sound hr.hyps hv)
     obtain ⟨h1, h2, h3⟩ := symArgs_sound hr.look hσ es _ hs hc.1
@@ -855,15 +1023,17 @@ def Fn.initHyps (f : Fn) : List Form :=
 
 /-- The proof obligations of a function. -/
 def Fn.obs (P : Prog) (f : Fn) : List Ob :=
-  f.body.walk P f f.base ⟨[], f.initHyps, 0⟩ fun st => [⟨0, "no-return", st.vars, st.hyps, .lit false⟩]
+  let r := f.body.walk P f f.base ⟨[], f.initHyps, 0⟩
+  r.1 ++ r.2.elim [] fun st => [⟨0, "no-return", st.vars, st.hyps, .lit false⟩]
 
 theorem Fn.obs_sound {P : Prog} (hP : P.ok = true) {f : Fn} (hf : f ∈ P)
     (h : allValid (f.obs P)) : f.verified P := by
   intro vs hv hreq
   have hfok := Fn.ok_iff (List.all_eq_true.mp hP f hf)
   have hwt := Fn.entry_wt hfok hv
+  simp only [Fn.obs, allValid_append] at h
   refine walk_sound hP hfok (under_base f.env) f.body hfok.body (α := (f.entry vs).get)
-    ⟨fun x _ => ⟨rfl, rfl⟩, ?_, fun _ _ => rfl⟩ hwt h ?_
+    ⟨fun x _ => ⟨rfl, rfl⟩, ?_, fun _ _ => rfl⟩ hwt h.1 ?_
   · refine holdAll_append.mpr ⟨?_, Form.conjs_eval.mpr hreq⟩
     intro p hp
     simp only [List.mem_map] at hp
@@ -886,8 +1056,8 @@ theorem Fn.obs_sound {P : Prog} (hP : P.ok = true) {f : Fn} (hf : f ∈ P)
           simp [this, ih hΔ.2 hm]
     have := hget (distinct_append hn).1 hd
     exact hwt d.1 d.2 (by rw [Fn.env, TyEnv.get_append, this, Option.some_or])
-  · intro st' α' σ' hr _ _ hv'
-    have := hv' _ (List.mem_singleton.mpr rfl) α' hr.hyps
+  · intro st' α' σ' he hr _ _
+    have := allValid_elim h.2 he _ (List.mem_singleton.mpr rfl) α' hr.hyps
     simp [Form.eval] at this
 
 end Troth

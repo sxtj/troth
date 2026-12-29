@@ -19,8 +19,12 @@
 - Specifications have no sequences, sets, multisets or recursive definitions. `permutation(a, b)` is built in,
   and proved for swaps. A sort that shifts elements, or a rotation, isn't proved to be one.
 - A goal that can't be proved may take a second or more before the search gives up.
-- The code after an `if` is walked once per branch, so obligations double with each `if` in a row
-  ([BENCHMARKS.md](BENCHMARKS.md)).
+- Obligations grow with the program and not with its paths, but the search for one proof can still need a case for
+  every path. It finds bounds for integers and array lengths across `if`s in a row by itself, but not across long
+  `else if` chains in a row, and not for array elements: a claim about all elements after eight `if`s that each
+  change one isn't found. A `prove` after each `if` that says what holds so far makes both easy again
+  ([BENCHMARKS.md](BENCHMARKS.md)). The search also gives up after very large `if`s: 400 calls in one
+  branch work and 500 don't, a chain of 100 `else if`s works and one of 190 doesn't.
 - Loop invariants and measures must be written by hand.
 - Nothing is cached. Every `prove` starts again.
 

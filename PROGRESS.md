@@ -6,7 +6,7 @@ State after the first milestone, 2026-12-28. What is next: [ROADMAP.md](ROADMAP.
 
 `troth` parses and type checks a program, runs it, lowers it to the core language, searches for proofs of its
 contracts, and has `trothck` check them. `trothck` is compiled from the Lean code that the soundness theorem is
-about. All seven programs in [examples/](examples) verify, with termination: 363 obligations.
+about. All seven programs in [examples/](examples) verify, with termination: 312 obligations.
 
 - **Language**: integers of 8 to 64 bits, `bool`, structs, tuples, arrays with creation and update, functions,
   loops, recursion, early return, `assert`.
@@ -27,7 +27,7 @@ The step from source to core isn't proved. The next section is all there is for 
 
 | Test | Result |
 |---|---|
-| `cargo test` | 57 tests pass, 1 is skipped because it only prints times |
+| `cargo test` | 61 tests pass, 1 is skipped because it only prints times |
 | Programs that must be rejected, with their error codes | 143 of 143 |
 | Runs with a known result (`// run:` lines) | 165 of 165 |
 | Examples with a wrong contract or a broken implementation | 24 of 24 rejected |
@@ -98,6 +98,9 @@ is the proof in Lean. The review found these, all fixed and with regression test
 - File names could imitate a verdict in messages, and nested quantifiers made sample runs take minutes.
 
 These last fixes, commit `20d0d4e`, have been tested, but nobody except their author has reviewed them.
+
+**Joined branches** ([decision 8](docs/decisions/0008-branches-join.md)). Proved and tested, but nobody except the author
+has reviewed the new rule and its proof.
 
 ## Known bugs and gaps
 

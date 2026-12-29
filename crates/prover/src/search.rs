@@ -13,7 +13,7 @@
 use crate::checker::*;
 use crate::simplex::{Farkas, Rat, Simplex, Snapshot, Sum};
 use crate::{Limits, Reason};
-use std::cmp::Ordering;
+use std::cmp::{Ordering, Reverse};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use troth_core::*;
@@ -477,10 +477,11 @@ impl Search {
     }
 
     fn literally(&self, p: &Form) -> Option<bool> {
-        if self.known[0].contains_key(p) {
+        let (side, key) = signed(p);
+        if self.known[side].contains_key(key) {
             return Some(true);
         }
-        self.known[1].contains_key(p).then_some(false)
+        self.known[1 - side].contains_key(key).then_some(false)
     }
 
     fn is_open(&mut self, id: usize) -> Res<bool> {
@@ -489,6 +490,10 @@ impl Search {
             return Ok(false);
         }
         let form = Rc::clone(&fact.form);
+        // The model can miss that a condition is false.
+        if matches!(&*form, Form::Imp(p, _) if self.literally(p) == Some(false)) {
+            return Ok(false);
+        }
         Ok(self.eval(&form)? != Some(true))
     }
 
@@ -589,12 +594,25 @@ impl Search {
             if self.add_lemmas(level)? || self.instantiate(level)? {
                 continue;
             }
+            if self.bound_joins()? {
+                continue;
+            }
             let (rule, [p, q], generation) = if let Some(id) = self.choose()? {
-                let Some((p, q)) = disjuncts(&self.facts[id].form) else {
-                    continue;
-                };
-                self.resolved.push(id as u32);
-                (Rule::Cases(id as u32), [p, q], self.facts[id].generation)
+                let Fact { form, generation, .. } = &self.facts[id];
+                let (form, generation) = (Rc::clone(form), *generation);
+                match &*form {
+                    // Both sides settle every fact with this condition, such as the others from the same `if`.
+                    Form::Imp(p, _) if self.literally(p).is_none() => {
+                        (Rule::Split((**p).clone()), [(**p).clone(), not((**p).clone())], generation)
+                    }
+                    form => {
+                        let Some((p, q)) = disjuncts(form) else {
+                            continue;
+                        };
+                        self.resolved.push(id as u32);
+                        (Rule::Cases(id as u32), [p, q], generation)
+                    }
+                }
             } else if self.connect()? {
                 continue;
             } else if let Some(p) = cut {
@@ -619,16 +637,87 @@ impl Search {
         Ok(self.finish(proof, base))
     }
 
-    /// The disjunction to split.
+    /// `(imp c (eq x a))` followed by `(imp (not c) (eq x b))` says that `x` is one of two values, as after an
+    /// `if`. Compares it with both, where the model gets that wrong, so that a claim about many such steps
+    /// doesn't need a case for every path through them. Of arrays, only the lengths are compared.
+    fn bound_joins(&mut self) -> Res<bool> {
+        for id in 1..self.facts.len() {
+            let [first, second] = [id - 1, id].map(|i| Rc::clone(&self.facts[i].form));
+            let (Form::Imp(c, p), Form::Imp(d, q)) = (&*first, &*second) else { continue };
+            if !matches!(&**d, Form::Not(d) if d == c) || self.literally(c).is_some() {
+                continue;
+            }
+            let (x, sides, lemmas) = match (&**p, &**q) {
+                (Form::Cmp(Cmp::Eq, x, a), Form::Cmp(Cmp::Eq, y, b)) if x == y => {
+                    (x.clone(), [a.clone(), b.clone()], [None, None])
+                }
+                (Form::AEq(x, a), Form::AEq(y, b)) if x == y => {
+                    let lemma = |a: &Term| Some(Lemma::CongArr(x.clone(), a.clone(), Term::Lit(0)));
+                    (len(x), [len(a), len(b)], [lemma(a), lemma(b)])
+                }
+                _ => continue,
+            };
+            let generation = self.facts[id].generation;
+            for bound in sides.iter().flat_map(|to| [le(&x, to), le(to, &x)]) {
+                if self.eval(&bound)? == Some(true) || self.literally(&bound).is_some() {
+                    continue;
+                }
+                let mark = self.mark();
+                self.push(not(bound.clone()), generation)?;
+                let proof = self.refute_join(id, c, &lemmas)?.map(|p| self.finish(p, mark.steps));
+                self.undo(&mark)?;
+                if let Some(proof) = proof {
+                    self.record(Rule::Split(bound.clone()), 1, Some((1, proof)));
+                    self.push(bound, generation)?;
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    /// Refutes the context by a split on `c`, with nothing about it but the facts `id - 1` and `id`.
+    fn refute_join(&mut self, id: usize, c: &Form, lemmas: &[Option<Lemma>; 2]) -> Res<Option<Proof>> {
+        // Before the mark, because `undo` takes everything before it for processed.
+        if let Some(p) = self.settle(0, 0)? {
+            return Ok(Some(p));
+        }
+        let mark = self.mark();
+        self.push(c.clone(), 0)?;
+        let first = self.refute_side(id - 1, &lemmas[0])?.map(|p| self.finish(p, mark.steps));
+        self.undo(&mark)?;
+        let Some(first) = first else { return Ok(None) };
+        self.record(Rule::Split(c.clone()), 1, Some((0, first)));
+        self.push(not(c.clone()), 0)?;
+        self.refute_side(id, &lemmas[1])
+    }
+
+    fn refute_side(&mut self, id: usize, lemma: &Option<Lemma>) -> Res<Option<Proof>> {
+        let from = self.facts.len();
+        if let Some(p) = self.settle(from, 0)? {
+            return Ok(Some(p));
+        }
+        match self.unit(id, 1)? {
+            Unit::Closed(p) => return Ok(Some(p)),
+            Unit::Added => {}
+            Unit::Open => return Ok(None),
+        }
+        if let Some(lemma) = lemma {
+            self.lemma(lemma.clone(), 0)?;
+        }
+        self.settle(from, 1)
+    }
+
+    /// The disjunction to split. Of similar ones the last, which is the nearest to the goal.
     fn choose(&mut self) -> Res<Option<usize>> {
         let mut best = None;
         for id in 0..self.facts.len() {
             if self.is_open(id)? {
-                let cost = (self.facts[id].generation, weight(&self.facts[id].form), id);
+                let cost = (self.facts[id].generation, weight(&self.facts[id].form), Reverse(id));
                 best = best.min(Some(cost)).or(Some(cost));
             }
         }
-        Ok(best.map(|b| b.2))
+        Ok(best.map(|b| b.2.0))
     }
 
     /// Splits on a sum that has a fractional value, if one side is refuted at once. Otherwise leaves
@@ -1253,9 +1342,7 @@ impl Emit {
             }
             Rule::Inst(i, t) => Rule::Inst(fact(i), term(&t)),
             Rule::Elem(i, t) => Rule::Elem(fact(i), term(&t)),
-            // A split is always a comparison.
-            Rule::Split(Form::Cmp(c, a, b)) => Rule::Split(Form::Cmp(c, term(&a), term(&b))),
-            Rule::Split(p) => Rule::Split(p),
+            Rule::Split(p) => Rule::Split(rename_form(&p, &self.vars)),
             Rule::Lem(l) => Rule::Lem(match l {
                 Lemma::SelUpd(a, i, v, j) => Lemma::SelUpd(term(&a), term(&i), term(&v), term(&j)),
                 Lemma::Div(a, d) => Lemma::Div(term(&a), d),
@@ -1273,6 +1360,23 @@ impl Emit {
                 Lemma::PermSwap(a, i, j) => Lemma::PermSwap(term(&a), term(&i), term(&j)),
             }),
         }
+    }
+}
+
+fn rename_form(p: &Form, vars: &BTreeMap<Var, Var>) -> Form {
+    let term = |t: &Term| rename_term(t, vars);
+    let sub = |p: &Form| Box::new(rename_form(p, vars));
+    match p {
+        Form::Lit(_) => p.clone(),
+        Form::Cmp(c, a, b) => Form::Cmp(*c, term(a), term(b)),
+        Form::AEq(a, b) => Form::AEq(term(a), term(b)),
+        Form::Perm(a, b) => Form::Perm(term(a), term(b)),
+        Form::HasTy(t, ty) => Form::HasTy(term(t), *ty),
+        Form::Not(p) => Form::Not(sub(p)),
+        Form::And(p, q) => Form::And(sub(p), sub(q)),
+        Form::Or(p, q) => Form::Or(sub(p), sub(q)),
+        Form::Imp(p, q) => Form::Imp(sub(p), sub(q)),
+        Form::All(lo, hi, p) => Form::All(term(lo), term(hi), sub(p)),
     }
 }
 
