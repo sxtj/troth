@@ -615,6 +615,16 @@ fn messages_name_the_values_of_the_source() {
             &["counterexample: a = true, b = true: returns (), final(a) = true, which breaks"],
             &["?"],
         ),
+        // About an index that the contract doesn't guard.
+        (
+            "fn f(a: [u8], i: u64) requires { a[i] == 0 } { }",
+            &[
+                "error[bounds]: an index in this `requires`",
+                "to prove: i < a.len()\n",
+                "note: this can come from an index",
+            ],
+            &["?"],
+        ),
     ];
     for (src, has, has_not) in programs {
         std::fs::write(dir.join("a"), format!("{types} {src}")).unwrap();
@@ -653,7 +663,9 @@ fn only_proved_functions_are_mutated() {
         fn g(x: i32) -> i32 ensures { result == x } { x }
         fn h(x: i32) -> i32 requires { x > 1, x < 1 } ensures { result == x } { x }
         fn set(x: &mut i32) ensures { final(x) >= 0 } { x = 0; }
-        fn call(mut x: i32) -> i32 ensures { result >= 0 } { set(&mut x); if x > 9 { x } else { 9 } }";
+        fn call(mut x: i32) -> i32 ensures { result >= 0 } { set(&mut x); if x > 9 { x } else { 9 } }
+        fn get(a: [u8]) -> u8 requires { a.len() > 0, a[0] > 3 } ensures { result >= 0 } {
+        a[0] }";
     std::fs::write(dir.join("a"), two).unwrap();
     let (code, text) = troth(&dir, &["mutate", "a"]);
     std::fs::remove_dir_all(dir).unwrap();
@@ -665,4 +677,6 @@ fn only_proved_functions_are_mutated() {
     // One less, one more, no assignment, and an empty body.
     assert!(text.contains("set: 4 mutants, 3 killed by a run, 1 still"), "{text}");
     assert!(text.contains("remove this call"), "{text}");
+    // Not at the `requires`, for which the tree has a `prove`.
+    assert!(text.contains("a:7:9: return zeros at once"), "{text}");
 }

@@ -1008,8 +1008,16 @@ fn indices_in_contracts() {
             if a.len() == 1 { always(p) } else { a[5] == 0 },
         } { }
         fn caller(a: [u8]) requires { a.len() == 3 } { let mut b = a; b[2] = 7; last(b); }
+        fn chain(a: [u64], i: u64) ensures { i < a.len() && a[i] < a.len() && a[a[i]] == 0 ==> a[a[i]] == 0 } { }
+        fn mixed(a: [u8], i: u64) ensures { (i >= a.len() || a[i] < 256) && true } { }
+        fn alternatives(a: [u64], i: u64) ensures { i >= a.len() || a[i] >= a.len() || a[a[i]] >= 0 } { }
     ";
-    let (report, _) = verify(accepted);
+    // The same index 4096 times, which has to be proved once.
+    let twice = |k| format!("spec fn s{k}(a: [u8], i: u64) -> u64 {{ s{0}(a, i) + s{0}(a, i) }}\n", k - 1);
+    let again = "fn again(a: [u8], i: u64) requires { i < a.len() } ensures { s12(a, i) >= 0 } { }";
+    let base = "spec fn s0(a: [u8], i: u64) -> u64 { a[i] }\n";
+    let accepted = format!("{accepted}{base}{}{again}", (1..=12).map(twice).collect::<String>());
+    let (report, _) = verify(&accepted);
     let failed: Vec<_> = report.obs.iter().filter(|c| c.reason.is_some()).map(|c| &c.ob).collect();
     assert!(report.accepted, "{failed:?}");
 
@@ -1025,6 +1033,7 @@ fn indices_in_contracts() {
         "fn assumed(a: [u8], i: u64) requires { a[i] == 0 } { }",
         "fn assumed_call(a: [u8]) requires { first(a) == 0 } { }",
         "fn call(a: [u8]) ensures { first(a) < 256 } { }",
+        "fn call_twice(a: [u8], b: [u8]) requires { a.len() > 0 } ensures { first(a) + first(b) >= 0 } { }",
         "fn call_in_call(a: [u8]) requires { a.len() == 1 } ensures { second(a) < 256 } { }",
         "fn negated(a: [u8]) ensures { -a[0] <= 0 } { }",
         "fn argument(a: [u8]) ensures { positive(a[0]) } { }",
@@ -1037,6 +1046,8 @@ fn indices_in_contracts() {
         "fn condition(a: [u8]) ensures { if a[0] == 0 { true } else { true } } { }",
         "fn implied(a: [u8]) ensures { false ==> true, a[0] == 0 ==> a[0] == 0 } { }",
         "fn or(a: [u8], i: u64) ensures { i < a.len() || a[i] == 0 } { }",
+        "fn later_or(a: [u8], i: u64) ensures { true || i < a.len() || a[i] == 0, i < 0 || a[i] == 0 || true } { }",
+        "fn later_and(a: [u8], i: u64) ensures { !(a[i] == 0 && i < a.len() && false) } { }",
         "fn prove_it(a: [u8]) { prove a[a.len()] == 0; }",
         "fn of_a_reference(a: &mut [u8]) requires { a.len() == 1 } ensures { final(a)[0] >= 0 } { a = [0; 0]; }",
         // Only outside when the loop ends.

@@ -26,6 +26,8 @@ pub struct Tree {
     pub spans: Vec<Span>,
     /// What every core variable of every function is in the source, see `names`.
     pub names: Vec<Vec<String>>,
+    /// Whether the contracts of a function have indices, about which it has to prove more than it says.
+    pub indexed: Vec<bool>,
 }
 
 pub fn tree(p: &Program) -> Res<Tree> {
@@ -38,6 +40,8 @@ pub fn tree(p: &Program) -> Res<Tree> {
         exps: 0,
         visited: 0,
         nodes: 0,
+        plain: vec![false; p.specs.len()],
+        indexed: vec![],
     };
     let mut prog = p.fns.iter().map(|f| m.function(f)).collect::<Res<Prog>>()?;
     if let Some(f) = set_ranks(&mut prog) {
@@ -48,7 +52,7 @@ pub fn tree(p: &Program) -> Res<Tree> {
         );
         return err("unchecked-measure", f.decreases.as_ref().map_or(f.span, |e| e.span), message);
     }
-    Ok(Tree { prog, spans: m.spans, names: m.names })
+    Ok(Tree { prog, spans: m.spans, names: m.names, indexed: m.indexed })
 }
 
 struct Maker<'a> {
@@ -64,6 +68,10 @@ struct Maker<'a> {
     /// How many expressions of specifications were looked at, and how many nodes their formulas have.
     visited: usize,
     nodes: usize,
+    /// The spec functions that are known to have no index.
+    plain: Vec<bool>,
+    /// As in `Tree`. The last one is for the current function.
+    indexed: Vec<bool>,
 }
 
 /// The names in a specification: of the enclosing function, or of the spec function that is being expanded.
@@ -240,6 +248,8 @@ fn both((p, n): (Spec, Size), (q, m): (Spec, Size)) -> (Spec, Size) {
     match (&p, &q) {
         (Spec::Lit(1), _) => (q, m),
         (_, Spec::Lit(1)) => (p, n),
+        // The same index again, for example in two calls of a spec function.
+        _ if p == q => (p, n),
         _ => (Spec::And(p.into(), q.into()), Size::join(&[n.form(), m.form()])),
     }
 }
@@ -350,6 +360,7 @@ fn code(e: &Exp) -> Option<Code> {
 impl<'p> Maker<'p> {
     fn function(&mut self, f: &types::Fn) -> Res<Fn> {
         let p = self.p;
+        self.indexed.push(false);
         self.vars = f.vars.iter().map(|v| ty(p, &v.ty)).collect();
         let body = self.block(&f.body, &f.ret)?;
         // In the order of `Fn.lower`: parameters on entry, results, final values, then all variables.
@@ -371,11 +382,13 @@ impl<'p> Maker<'p> {
             return err("program-too-large", f.span, message);
         }
         self.names.push(all);
+        let req = self.clauses(&f.requires, Self::spec)?;
         // The indices in `requires`, where a function may assume all of it.
         let mut body = self.at(f.span, body);
         for c in f.requires.iter().rev() {
             let (p, size) = self.inside(c, &mut Frame::default())?;
             if p != Spec::Lit(1) {
+                *self.indexed.last_mut().expect("the current function") = true;
                 self.count(c.span, size)?;
                 body = Exp::Seq(self.at(c.span, Exp::Prove(p)).into(), body.into());
             }
@@ -387,7 +400,7 @@ impl<'p> Maker<'p> {
             vals: f.vals,
             locals,
             ret: ty(self.p, &f.ret),
-            req: self.clauses(&f.requires, Self::spec)?,
+            req,
             ens: self.clauses(&f.ensures, Self::claim)?,
             // `set_ranks` completes this.
             dec: f.decreases.as_ref().map(|e| self.measure(e)).transpose()?.map(|d| (0, d)),
@@ -670,7 +683,11 @@ impl<'p> Maker<'p> {
 
     /// A clause that has to be proved: it is true, and no index in it is outside of its array, where it would be 0.
     fn claim(&mut self, e: &Expr, frame: &mut Frame) -> Res<(Spec, Size)> {
-        Ok(both(self.inside(e, frame)?, self.spec(e, frame)?))
+        // First what has a limit.
+        let claim = self.spec(e, frame)?;
+        let inside = self.inside(e, frame)?;
+        *self.indexed.last_mut().expect("the current function") |= inside.0 != Spec::Lit(1);
+        Ok(both(inside, claim))
     }
 
     fn measure(&mut self, e: &Expr) -> Res<Spec> {
@@ -802,13 +819,16 @@ impl<'p> Maker<'p> {
 
     /// The condition that every index in `e` is inside of its array. `&&`, `||`, `==>`, `if` and `match` look only at the
     /// parts that they need, from left to right. A quantifier looks at every value of its variable.
+    /// It looks at an expression as often as `spec`, which counts.
     fn inside(&mut self, e: &Expr, frame: &mut Frame) -> Res<(Spec, Size)> {
-        self.visited += 1;
+        if let Kind::Bin(op @ (BinOp::And | BinOp::Or), ..) = &e.kind {
+            return self.inside_chain(e, *op, frame);
+        }
         let mut out = TRUE;
         // First what is evaluated in any case.
         let always: &[&Expr] = match &e.kind {
             Kind::Neg(a) | Kind::Not(a) | Kind::Len(a) | Kind::Field(a, _) => &[a],
-            Kind::Bin(BinOp::And | BinOp::Or | BinOp::Imp, a, _) => &[a],
+            Kind::Bin(BinOp::Imp, a, _) => &[a],
             Kind::Bin(_, a, b) | Kind::Index(a, b) => &[a, b],
             Kind::Tuple(es) | Kind::Variant(_, es) | Kind::SpecCall(_, es) => &es.iter().collect::<Vec<_>>(),
             Kind::Struct(fields) => &fields.iter().map(|f| &f.1).collect::<Vec<_>>(),
@@ -829,15 +849,9 @@ impl<'p> Maker<'p> {
                 let below = Spec::Cmp(Cmp::Lt, i.into(), Spec::Len(a.into()).into());
                 both((above, Size::join(&[TRUE.1, m])), (below, Size::join(&[m, Size::join(&[n])])))
             }
-            Kind::Bin(op @ (BinOp::And | BinOp::Or | BinOp::Imp), a, b) => {
-                let (q, m) = self.inside(b, frame)?;
-                if q == Spec::Lit(1) {
-                    TRUE
-                } else {
-                    let (p, n) = self.spec(a, frame)?;
-                    let join = if *op == BinOp::Or { Spec::Or } else { Spec::Imp };
-                    (join(p.into(), q.into()), Size::join(&[n.form(), m.form()]))
-                }
+            Kind::Bin(BinOp::Imp, a, b) => {
+                let rest = self.inside(b, frame)?;
+                self.unless(a, false, rest, frame)?
             }
             Kind::If(c, a, Some(b)) => {
                 let ((a, n), (b, m)) = (self.inside(value_of(a), frame)?, self.inside(value_of(b), frame)?);
@@ -864,8 +878,12 @@ impl<'p> Maker<'p> {
                     (Spec::All(lo.into(), hi.into(), p.into()), Size::join(&[n, m, k.form()]))
                 }
             }
+            Kind::SpecCall(f, _) if self.plain[*f] => TRUE,
             Kind::SpecCall(f, args) => match self.spec_call(*f, args, frame, Self::inside)? {
-                (Spec::App(p, _), _) if *p == Spec::Lit(1) => TRUE,
+                (Spec::App(p, _), _) if *p == Spec::Lit(1) => {
+                    self.plain[*f] = true;
+                    TRUE
+                }
                 call => call,
             },
             _ => TRUE,
@@ -873,6 +891,38 @@ impl<'p> Maker<'p> {
         let (p, size) = both(out, rest);
         self.limit(e.span, size)?;
         Ok((p, size))
+    }
+
+    /// As `inside`, for `a && b && c` or `a || b || c`. What `c` needs is inside of what `b` needs, so that nothing is
+    /// there more than twice.
+    fn inside_chain(&mut self, e: &Expr, op: BinOp, frame: &mut Frame) -> Res<(Spec, Size)> {
+        let (mut first, mut parts) = (e, vec![]);
+        while let Kind::Bin(o, a, b) = &first.kind
+            && *o == op
+        {
+            parts.push(&**b);
+            first = a;
+        }
+        parts.push(first);
+        let mut out = TRUE;
+        // From right to left.
+        for part in parts {
+            let rest = self.unless(part, op == BinOp::Or, out, frame)?;
+            out = both(self.inside(part, frame)?, rest);
+            self.limit(e.span, out.1)?;
+        }
+        Ok(out)
+    }
+
+    /// `rest`, unless `e` has this value.
+    fn unless(&mut self, e: &Expr, value: bool, rest: (Spec, Size), frame: &mut Frame) -> Res<(Spec, Size)> {
+        let (q, m) = rest;
+        if q == Spec::Lit(1) {
+            return Ok(TRUE);
+        }
+        let (p, n) = self.spec(e, frame)?;
+        let join = if value { Spec::Or } else { Spec::Imp };
+        Ok((join(p.into(), q.into()), Size::join(&[n.form(), m.form()])))
     }
 
     /// With what `translate` makes of the body of `f`.
