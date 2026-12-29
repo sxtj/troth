@@ -37,7 +37,8 @@ All are in `formal/Troth/`. The first five are about the **source tree** that `t
 The others are about **core**, and the first three above rest on them.
 
 - **`verified_sound`**, **`verified_claims`**, **`verified_total`** (`Check.lean`). What `source_sound`, `source_claims`
-  and `source_total` say, for a core program and its steps.
+  and `source_total` say, for a core program and its steps. `verified_claims` says less than `source_claims`: it covers `prove`,
+  invariants, and the types and `requires` of a call, but not the types and `ensures` of what a call returns.
 - **`type_safety`** (`Typing.lean`). A well-typed program never reaches the fault `stuck`, and its results have the
   declared types. This needs no contracts and no certificates.
 - **`erasure`** (`Erasure.lean`). A program without its ghost statements, invariants, measures and contracts takes

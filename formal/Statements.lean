@@ -1,9 +1,14 @@
 import Troth
 /-!
 What the headline theorems say, written out a second time. `audit.sh` compiles this file, so it fails if a
-theorem in `Troth/` starts to say something else. What the words mean is still defined elsewhere: those about source
-programs (`Src.runFn`, `Src.Fn.pre`, ...) in `Troth/Source.lean`, and those about core programs (`runN`,
-`Form.holds`, ...) in `Troth/Semantics.lean` and `Troth/Typing.lean`.
+theorem in `Troth/` starts to say something else. What the words mean is still defined elsewhere, in `Troth/`:
+- Source programs (`Src.runFn`, `Src.Fn.pre`, ...) in `Source.lean`, with arithmetic and arrays from `Semantics.lean`.
+- Core programs in `Syntax.lean`, their runs and formulas (`runN`, `Form.holds`, ...) in `Semantics.lean`, and their types
+  (`Prog.ok`, `valsFit`, `Fn.start`, ...) in `Typing.lean`.
+- `Fn.post`, `Fn.verified` and `Config.broken` in `Hoare.lean`, `holdAll` and `allValid` in `VCGen.lean`, `Fn.obs` in
+  `SymExec.lean`, and `erase` in `Erasure.lean`.
+- How source and core values correspond (`Src.Prog.lower`, `leaves`, `Src.tupleTy`) in `Lower.lean` and `LowerExp.lean`.
+- The checker: `Cert.check` and `Prog.check` in `Check.lean`, and `Src.Prog.check` in `LowerSound.lean`.
 -/
 
 open Troth
@@ -93,7 +98,7 @@ example : ∀ {P : Prog}, P.ok = true → (∀ f ∈ P, f.verified P) → ∀ {f
 /-! ## What an audit finds
 
 `source_claims` would say nothing if an audited run were never `broken`. Each of these functions comes to a contract that
-is false, while the program itself returns. -/
+is false, while the program itself returns or, in one example, never ends. -/
 
 namespace Examples
 open Troth.Src

@@ -162,7 +162,8 @@ def Place.write (env : Env) : Place → Val → Env
 
 /-! ## Specifications
 
-They are total. An index outside an array gives 0, and so does a division by zero.
+They are total. An index outside an array gives 0, `a / 0` is 0, and `a % 0` is `a`. The front end refuses a divisor that
+isn't a literal above zero.
 -/
 
 inductive Spec where
@@ -285,12 +286,12 @@ inductive Exp where
   | assign (p : Place) (a : Exp)
   /-- The value of `a` is `(i, v)`. Then element `i` of the array at `p` becomes `v`. -/
   | store (p : Place) (a : Exp)
-  /-- The invariant and the measure have no effect on a run. -/
+  /-- The program ignores the invariant and the measure. An audited run (`runWith true`) evaluates the invariant. -/
   | loop (c : Exp) (inv : Spec) (dec : Option Spec) (body : Exp)
   /-- Leaves the function. `t` is the type that this expression has where it stands. -/
   | ret (t : Ty) (a : Exp)
   | assert (c : Exp)
-  /-- No effect on a run. -/
+  /-- The program ignores it. An audited run evaluates `p`. -/
   | prove (p : Spec)
   /-- The value of `a` is the tuple of the arguments by value. `p` is the tuple of the places for the `&mut`
   parameters. They are read after `a` is evaluated, and get the final values when the call returns. -/

@@ -179,8 +179,14 @@ afterwards). No soundness bug. In Lean, the merged `source_run` implies the vers
   Giving up on products takes up to 8 times as long.
 - Open: `troth` can leave `trothck` running if it is killed in the moment after it started it.
 
+**The definitions and statements once more** (`Source.lean` and `Statements.lean` at `f9aceb7`), by another AI agent, which compared
+them with the documents and with about 45 small cases. No error in a definition or a theorem. Four comments and one sentence
+were wrong, and are corrected: `a % 0` is `a` and not 0 in specifications, audited runs do evaluate invariants and `prove`, one example of
+an audit never returns, some terms are defined in other files than the header said, and `verified_claims` says less than
+`source_claims`. That report isn't in the repository.
+
 Each reviewer also fixed some of what they found. Only the author of the rest has read those fixes. All have tests, except that
-obligations are read one at a time. What the author changed after this last review, a message and documents, nobody else has read.
+obligations are read one at a time. What the author changed after the review of all of it together, a message, comments and documents, nobody else has read.
 
 ## Known bugs and gaps
 
