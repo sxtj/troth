@@ -93,7 +93,7 @@ reference.
 | [ring_buffer](examples/ring_buffer.troth) | 81 | 56 | 156 ms |
 
 These programs are small, and nobody has written and verified a longer one. Some things grow badly: a claim about all
-elements of an array after eight `if`s that each change one needs a `prove` in between. There is no compiled code to
+elements of an array after nine `if`s that each change one needs a `prove` in between. There is no compiled code to
 measure, and no comparison with other verifiers. [BENCHMARKS.md](BENCHMARKS.md) has the details and how to repeat them.
 
 ## What is proved

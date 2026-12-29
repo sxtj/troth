@@ -146,7 +146,7 @@ Programs where a time in ms differs by more than a quarter and 1.5 ms. The oblig
 | two-chains-5 | 5.6 → 3.7 | 5.5 → 5.7 | 5.1 → 5.3 | 24 → 22 |
 
 The gain in vcgen comes from reading the obligations, where every list was first formatted into an error message that nobody saw.
-Obligations of functions with enums are also smaller. `limit-each-8` still gives up.
+Obligations of functions with enums are also smaller. `limit-each-8` still gives up, but no longer with the later step limit, see [Growth](#growth).
 
 ## A against B
 
@@ -189,7 +189,9 @@ certificates on B are those of a failure.
 
 Each family grows until a step takes over 5 s or 1 GB, the compiler rejects it, or two sizes in a row don't verify. "Time"
 is front end, vcgen, search and check, with `troth prove` in parentheses, at the largest size that verified. The ratios are
-between that time and the ones at the sizes before. "Gave up" means that the search ran out of steps.
+between that time and the ones at the sizes before. "Gave up" means that the search ran out of steps. All tables here are from before
+the limit went from 20 to 100 million steps. With that, `limit-each-8`, 96 `if`s and 96 `match`es verify in about a second, and with a
+billion steps also `limit-each-10` (6.5 s, 100 MB) and `largest-24` (2.7 s, 190 MB).
 
 Memory here, and in the growth results files, is that of a whole round: the `bench` process, which still holds the
 obligations and certificates, together with `troth prove` and its `trothck`. `troth prove` alone was measured once for
@@ -259,5 +261,4 @@ programs, not measured again: with a `prove` after each `if` that says what hold
 - Other verifiers. Nothing here says that Troth is faster or slower than any of them.
 - A computer with nothing else running, and another computer or operating system.
 - The memory of `troth prove` alone, apart from the six programs above.
-- Why the search gives up, or how far a larger step limit would get.
 - `troth mutate`, and failing programs apart from the near misses, which differ in one claim.

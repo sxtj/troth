@@ -898,7 +898,7 @@ fn fuzz_part(seed: u64, count: usize, kind: Kind) -> (usize, Vec<(Ob, Cert)>) {
             let hyps: Vec<_> = ob.hyps.iter().map(|p| p.to_string()).collect();
             format!("{} |- {}", hyps.join(" "), ob.goal)
         };
-        match prove(&ob, &Limits::default()) {
+        match prove(&ob, &Limits { steps: 20_000_000 }) {
             Outcome::Proved(cert) => {
                 assert!(is_valid, "proved an invalid obligation: {}", text());
                 proofs.push((ob, cert));
@@ -1081,7 +1081,7 @@ fn forged_certificates_prove_nothing_invalid() {
     let mut rng = Rng(3);
     let mut proofs = vec![];
     for (_, ob) in valid() {
-        if let Outcome::Proved(cert) = prove(&ob, &Limits::default()) {
+        if let Outcome::Proved(cert) = prove(&ob, &Limits { steps: 20_000_000 }) {
             proofs.push(cert);
         }
     }
