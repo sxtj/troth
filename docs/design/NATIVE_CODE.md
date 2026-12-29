@@ -96,10 +96,10 @@ so this looks feasible (inference).
 | **Translation validation** | A checker, proved in Lean | A model of the target as well | Fits how Troth works: search is untrusted, a proved checker accepts `Emits` for this one program. seL4 did it from C to binary for gcc 4.5.1 (`sewell2013sel4tv`) |
 
 **Why Rust text before Cranelift.** The first version can only be tested in both cases. Then what counts is how few mistakes
-an emitter can make. Safe Rust has defined results for overflow, and a wrong index panics. Its reference has integer
-overflow under "Behavior not considered unsafe" (`web_rustsafe`). With Cranelift we also write the memory management, the calling convention and the
-loads and stores, and a mistake there corrupts memory. The price: `rustc` has to be installed, and it compiles slowly. I
-didn't measure either compiler.
+an emitter can make. Safe Rust has defined results for overflow, and a wrong index panics. Its reference has integer overflow
+under "Behavior not considered unsafe" (`web_rustsafe`). With Cranelift we also write the memory management, the calling
+convention and the loads and stores, and a mistake there corrupts memory. The price: `rustc` has to be installed, and it
+compiles slowly. I didn't measure either compiler.
 
 **Why not CompCert or CakeML first.** Their theorems start at C or CakeML. The step before, from core, would still be only
 tested. They pay off after the emitter itself is proved.

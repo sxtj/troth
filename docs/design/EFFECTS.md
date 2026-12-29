@@ -105,14 +105,15 @@ another way to write it. `fails` is a result `enum`. This rests on
 
 `write` faults, or needs a `requires`, when the array gets longer than `maxLen`; the example leaves this out. What has to
 change: source and core get an operation that appends, the lowering and its proof a case for it, and the logic a term with
-lemmas for length and elements. The type of `runFn` and the form of the theorems stay. What is missing: the value of `out` exists only when the run ends. A native
-program would write at once, so somebody has to prove that this looks the same, and nothing is said about a run that doesn't
-end. Step 3 has both.
+lemmas for length and elements. The type of `runFn` and the form of the theorems stay. What is missing: the value of `out`
+exists only when the run ends. A native program would write at once, so somebody has to prove that this looks the same, and
+nothing is said about a run that doesn't end. Step 3 has both.
 
 ## Step 3: a trace in the semantics
 
 `Exp` gets `read` and `write`, and a run carries the events so far. The outside world is a function of these events, and the
-theorems hold for every such function whose answers have the type that is read (`W.fits S` below). CakeML's semantics does this with an oracle in its FFI state (`tan2019cakeml`).
+theorems hold for every such function whose answers have the type that is read (`W.fits S` below). CakeML's semantics does
+this with an oracle in its FFI state (`tan2019cakeml`).
 
 ```lean
 inductive Event | read (v : Val) | write (v : Val)
@@ -123,7 +124,8 @@ runIO : Bool → World → Prog → Nat → Nat → List Val → Trace → End �
 ```
 
 The trace stands **beside** `End` and not inside `.done`. So a fault and a run without fuel have one too, and this doesn't
-collide with the `.done v outs` that `&mut` needs. The theorems become (these statements elaborate without `W.fits`; nothing about them is proved):
+collide with the `.done v outs` that `&mut` needs. The theorems become (these statements elaborate without `W.fits`; nothing
+about them is proved):
 
 ```lean
 -- runFn_mono: with more fuel, the trace can only grow, and a run that ended stays the same.
