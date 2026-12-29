@@ -1,7 +1,7 @@
 import Troth
 /-!
 A proposal, from research/reviews/FOUNDATIONS_AUDIT.md: what `prove`, `invariant`, `decreases` and the contracts of
-called functions mean in a source program. Not part of the build and not imported by anything. To check it:
+called functions mean in a source program. Written for commit `558b6c4`. Not part of the build and not imported by anything. To check it:
 
     cd formal && lake env lean ../research/reviews/foundations/Claims.lean
 -/

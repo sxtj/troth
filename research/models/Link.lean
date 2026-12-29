@@ -1,7 +1,8 @@
 import Troth
 
 /-! Why the loop in Effects.lean may skip the check of `requires`, see docs/design/EFFECTS.md. One step only. To check, in
-`formal/`: `lake env lean ../research/models/Link.lean`. Compiles with the commit that last changed it. -/
+`formal/`: `lake env lean ../research/models/Link.lean`. Compiles at commit `8bedcd4`,
+before `&mut` parameters gave runs final values. -/
 
 namespace Troth.Src
 

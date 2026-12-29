@@ -1,5 +1,6 @@
 import Troth
-/-! What `source_run` leaves out: the shape and the type of the result, without which two results may have the same leaves. -/
+/-! What `source_run` leaves out: the shape and the type of the result, without which two results may have the same leaves.
+For commit `558b6c4`. `source_run` has said it since. -/
 namespace Troth.Src
 
 /-- `source_run` also says this of ill-typed results: here `v` has the leaves of `.inl .unit`. -/

@@ -1,7 +1,8 @@
 import Troth
 
 /-! What a proved emitter would give, see docs/design/NATIVE_CODE.md. `Emits` is an assumption: there is no emitter.
-To check, in `formal/`: `lake env lean ../research/models/Native.lean`. Compiles with the commit that last changed it. -/
+To check, in `formal/`: `lake env lean ../research/models/Native.lean`. Compiles at commit `8bedcd4`,
+before `&mut` parameters gave runs final values. -/
 
 open Troth
 namespace Scratch

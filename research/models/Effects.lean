@@ -1,7 +1,8 @@
 import Troth
 
 /-! A verified step function in a loop, see docs/design/EFFECTS.md. To check, in `formal/`:
-`lake env lean ../research/models/Effects.lean`. Compiles with the commit that last changed it. -/
+`lake env lean ../research/models/Effects.lean`. Compiles at commit `8bedcd4`,
+before `&mut` parameters gave runs final values. -/
 
 namespace Troth.Src
 
