@@ -35,7 +35,7 @@ If you changed anything in `formal/`, also run
 
 ```sh
 formal/audit.sh                # builds from scratch, checks the axioms and the statements of the theorems
-formal/audit_test.sh           # only if you changed audit.sh
+formal/audit_test.sh           # plants faults in copies, so it depends on the text of audit.sh, Lower.lean and LowerSound.lean
 ```
 
 The random tests take more programs if you ask: `PROGRAMS=60000 cargo test --release --test differential`.
