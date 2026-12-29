@@ -145,4 +145,37 @@ fn core_variables_have_source_names() {
     let locals = program[0].list().unwrap()[1].list().unwrap()[3].list().unwrap();
     let last = locals.last().unwrap().list().unwrap()[0].num::<usize>().unwrap();
     assert!(last + 1 >= c.names[0].len());
+
+    // More fields, and variants of which there are three on one side.
+    let src = "enum E { A(i64, bool, [i64], u8), B, C, D(i64, bool, u8) } fn f(e: E) { }";
+    let c = troth::compile(src).unwrap();
+    let e =
+        ["e is A or B", "e is A", "e.A.0", "e.A.1", "e.A.2", "e.A.3", "e is C", "e.D.0", "e.D.1", "e.D.2"];
+    assert_eq!(c.names[0], [e, e].concat());
+}
+
+/// Enums of every small size: each variant needs an arm, in code and in specifications, and none can have two.
+#[test]
+fn arms_for_every_variant() {
+    let code = |src: &str| troth::compile(src).err().map(|d| d.iter().map(|d| d.code).collect::<Vec<_>>());
+    for n in 1..=8 {
+        let variants: String = (0..n).map(|i| format!("V{i}(i64), ")).collect();
+        let check = |arms: String, want: Option<&str>| {
+            let of = format!("match e {{ {arms} }}");
+            let in_code = format!("enum E {{ {variants} }} fn f(e: E) -> bool {{ {of} }}");
+            let in_spec = format!("enum E {{ {variants} }} fn f(e: E) requires {{ {of} }} {{ }}");
+            for src in [in_code, in_spec] {
+                assert_eq!(code(&src), want.map(|c| vec![c]), "{src}");
+            }
+        };
+        let arm = |i: usize| format!("E::V{i}(x) => x == {i}, ");
+        let all = |keep: &dyn Fn(usize) -> bool| (0..n).filter(|i| keep(*i)).map(arm).collect::<String>();
+        check(all(&|_| true), None);
+        check(all(&|_| true) + "_ => true", Some("unreachable-arm"));
+        for i in 0..n {
+            check(all(&|j| j != i), Some("missing-arm"));
+            check(all(&|j| j != i) + "_ => true", None);
+            check(all(&|_| true) + &arm(i), Some("unreachable-arm"));
+        }
+    }
 }

@@ -1,0 +1,18 @@
+the parser reverses lists of 4 or more in the parentheses of variants: declarations, patterns and values
+
+diff --git a/crates/troth/src/parser.rs b/crates/troth/src/parser.rs
+index 71c3c18..182e978 100644
+--- a/crates/troth/src/parser.rs
++++ b/crates/troth/src/parser.rs
+@@ -128,7 +128,10 @@ impl Parser<'_> {
+         if !self.eat("(") {
+             return Ok(vec![]);
+         }
+-        let items = self.with_no_struct(false, |p| p.list(")", item))?;
++        let mut items = self.with_no_struct(false, |p| p.list(")", item))?;
++        if items.len() > 3 {
++            items.reverse();
++        }
+         if items.is_empty() {
+             return err("syntax", self.since(start), "a variant without fields has no parentheses");
+         }

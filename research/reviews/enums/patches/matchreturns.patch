@@ -1,0 +1,15 @@
+a `match` counts as returning if its first two arms do
+
+diff --git a/crates/troth/src/types.rs b/crates/troth/src/types.rs
+index 8f5d33f..83850ae 100644
+--- a/crates/troth/src/types.rs
++++ b/crates/troth/src/types.rs
+@@ -157,7 +157,7 @@ impl Expr {
+     fn returns(&self) -> bool {
+         match &self.kind {
+             Kind::If(_, a, Some(b)) => a.ty.is_none() && b.ty.is_none(),
+-            Kind::Match(_, arms) => arms.iter().all(|a| a.body.ty.is_none()),
++            Kind::Match(_, arms) => arms.iter().take(2).all(|a| a.body.ty.is_none()),
+             _ => false,
+         }
+     }

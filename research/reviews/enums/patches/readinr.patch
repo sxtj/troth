@@ -1,0 +1,14 @@
+the reader takes an `inr` directly inside another one in a specification for an `inl`
+
+diff --git a/formal/Main.lean b/formal/Main.lean
+index 9059bb9..679c85c 100644
+--- a/formal/Main.lean
++++ b/formal/Main.lean
+@@ -138,6 +138,7 @@ partial def readSpec : Sexpr → Read Src.Spec
+   | .list [.atom "fst", a] => return .fst (← readSpec a)
+   | .list [.atom "snd", a] => return .snd (← readSpec a)
+   | .list [.atom "inl", a] => return .inl (← readSpec a)
++  | .list [.atom "inr", .list [.atom "inr", a]] => return .inr (.inl (← readSpec a))
+   | .list [.atom "inr", a] => return .inr (← readSpec a)
+   | .list [.atom "case", a, p, q] => return .case (← readSpec a) (← readSpec p) (← readSpec q)
+   | .list [.atom "len", a] => return .len (← readSpec a)

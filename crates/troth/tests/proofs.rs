@@ -589,7 +589,9 @@ fn proofs_that_joins_lost() {
         let path = format!("{}/../../research/reviews/joins/{name}.troth", env!("CARGO_MANIFEST_DIR"));
         let src = std::fs::read_to_string(path).unwrap();
         assert!(verify(&src).0.accepted, "{name}");
-        for (from, to) in [("result == x * x ", "result == x * x + 1 "), ("result == w * h ", "result == w * w ")] {
+        for (from, to) in
+            [("result == x * x ", "result == x * x + 1 "), ("result == w * h ", "result == w * w ")]
+        {
             if name == "products" {
                 assert!(src.contains(from));
                 assert!(!verify(&src.replace(from, to)).0.accepted, "{name} is accepted with `{to}`");
@@ -601,4 +603,108 @@ fn proofs_that_joins_lost() {
         requires { on ==> a == x, !on ==> a == 0 - x, on } { prove a * a == x * x; }";
     assert!(verify(src).0.accepted);
     assert!(!verify(&src.replace("prove a * a", "prove a * a + 1")).0.accepted);
+}
+
+/// The fields of a variant keep their order in values and patterns, in code and in specifications. The differential
+/// test can't see a mistake that the parser or the type checker makes, or one in a `prove`.
+#[test]
+fn order_of_fields() {
+    let holds = |src: &str| verify(src).0.accepted;
+    for n in 3..=5 {
+        let list = |name: &str| (0..n).map(|i| format!("{name}{i}")).collect::<Vec<_>>().join(", ");
+        let types = vec!["i64"; n].join(", ");
+        let params = (0..n).map(|i| format!("p{i}: i64")).collect::<Vec<_>>().join(", ");
+        let program = |body: &str| format!("enum E {{ A, V({types}) }} fn f(e: E, {params}) {body}");
+        let (new, pattern) = (format!("E::V({})", list("p")), format!("E::V({})", list("x")));
+        let places = [
+            // A value and a pattern in code, a pattern in a specification, and a value there.
+            format!("{{ match {new} {{ {pattern} => {{ prove CLAIM; }} _ => {{}} }} }}"),
+            format!("{{ let v = {new}; prove match v {{ {pattern} => CLAIM, _ => false }}; }}"),
+            format!(
+                "requires {{ e == {new} }} {{ match e {{ {pattern} => {{ prove CLAIM; }} _ => {{}} }} }}"
+            ),
+            format!("{{ prove match {new} {{ {pattern} => CLAIM, _ => false }}; }}"),
+        ];
+        for place in places.map(|p| program(&p)) {
+            let all: Vec<_> = (0..n).map(|i| format!("x{i} == p{i}")).collect();
+            let right = place.replace("CLAIM", &all.join(" && "));
+            assert!(holds(&right), "{right}");
+            for (i, j) in (0..n).flat_map(|i| (0..n).map(move |j| (i, j))).filter(|(i, j)| i != j) {
+                let wrong = place.replace("CLAIM", &format!("x{i} == p{j}"));
+                assert!(!holds(&wrong), "{wrong}");
+            }
+        }
+        // `_` has a place too.
+        for i in 0..n {
+            let names: Vec<_> = (0..n).map(|j| if i == j { "_".into() } else { format!("x{j}") }).collect();
+            let claim: Vec<_> = (0..n).filter(|j| i != *j).map(|j| format!("x{j} == p{j}")).collect();
+            let (names, claim) = (names.join(", "), claim.join(" && "));
+            let code = format!("{{ match {new} {{ E::V({names}) => {{ prove {claim}; }} _ => {{}} }} }}");
+            let spec = format!("{{ prove match {new} {{ E::V({names}) => {claim}, _ => false }}; }}");
+            for body in [code, spec] {
+                assert!(holds(&program(&body)), "{body}");
+            }
+        }
+    }
+}
+
+/// Which variable a name in a specification is, with several `match` and quantifiers around it.
+#[test]
+fn names_in_nested_matches() {
+    let holds = |body: &str| {
+        let src = format!("enum E {{ A(i64), B(i64), C(i64) }} fn f(a: [E1], b: E, c: E, d: E, e: E) {body}");
+        verify(&src.replace("[E1]", "[i64]")).0.accepted
+    };
+    let known = "requires { b == E::A(1), c == E::B(2), d == E::C(3), e == E::B(4) }";
+    let nested = |claim: &str| {
+        let arms = |variant, x, inner: String| format!("{{ E::{variant}({x}) => {inner}, _ => false }}");
+        let e = format!("match e {}", arms("B", "s", claim.into()));
+        let d = format!("match d {}", arms("C", "r", format!("forall k in 5..6: {e}")));
+        let c = format!("match c {}", arms("B", "q", d));
+        format!("{known} {{ prove match b {}; }}", arms("A", "p", c))
+    };
+    assert!(holds(&nested("p == 1 && q == 2 && r == 3 && s == 4 && k == 5")));
+    for (i, x) in ["p", "q", "r", "s", "k"].iter().enumerate() {
+        for j in (1..=5).filter(|j| *j != i + 1) {
+            assert!(!holds(&nested(&format!("{x} == {j}"))), "{x} == {j}");
+        }
+    }
+    // The variable of an arm is gone after it, so the next arm and the next clause can use the name again.
+    let again = |claim: &str| {
+        format!(
+            "requires {{ match b {{ E::A(x) => x > 0, E::B(x) => x > 1, E::C(x) => x > 2 }},
+                 match b {{ E::B(x) => x < 3, _ => true }} }}
+             {{ match b {{ E::B(x) => {{ prove {claim}; }} _ => {{}} }} }}"
+        )
+    };
+    assert!(holds(&again("x == 2")));
+    assert!(!holds(&again("x == 3")));
+    // Changing the variable of an arm changes neither the variable that it hides nor the enum.
+    let hidden = |claim: &str| {
+        format!(
+            "{known} {{ let mut x = 9; match b {{ E::A(mut x) => {{ x = x + 1; prove x == 2 && b == E::A(1); }} _ => {{}} }}
+             prove {claim}; }}"
+        )
+    };
+    assert!(holds(&hidden("x == 9")));
+    assert!(!holds(&hidden("x == 2")));
+}
+
+/// Calls and loops in every arm count for termination.
+#[test]
+fn totality_of_matches() {
+    let arms = |call: &str, at: usize| -> String {
+        (0..5).map(|i| format!("E::V{i} => {{ {} }} ", if i == at { call } else { "" })).collect()
+    };
+    for at in 0..5 {
+        for (call, total) in [("forever();", false), ("while true { }", false), ("", true)] {
+            let src = format!(
+                "enum E {{ V0, V1, V2, V3, V4 }} fn f(e: E) {{ match e {{ {} }} }} fn forever() {{ while true {{ }} }}",
+                arms(call, at)
+            );
+            let c = troth::compile(&src).unwrap_or_else(|d| panic!("{d:?}"));
+            assert_eq!(c.is_total(0), total, "{src}");
+            assert!(verify(&src).0.accepted, "{src}");
+        }
+    }
 }

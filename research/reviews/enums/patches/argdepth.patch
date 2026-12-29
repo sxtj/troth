@@ -1,0 +1,15 @@
+what a specification binds 3 levels further out is taken from 2 levels out
+
+diff --git a/crates/troth/src/tree.rs b/crates/troth/src/tree.rs
+index 5cf7a70..ec873c4 100644
+--- a/crates/troth/src/tree.rs
++++ b/crates/troth/src/tree.rs
+@@ -664,7 +664,7 @@ impl Maker<'_> {
+                 let mut binders = frame.args.iter().rev().enumerate();
+                 let found = binders.find_map(|(k, vars)| {
+                     let i = vars.iter().position(|v| v.0 == *x)?;
+-                    Some((component(Spec::Arg(k), i, Spec::Fst, Spec::Snd), vars[i].1))
++                    Some((component(Spec::Arg(if k == 3 { 2 } else { k }), i, Spec::Fst, Spec::Snd), vars[i].1))
+                 });
+                 match found {
+                     None => return leaf(Spec::Var(*x)),

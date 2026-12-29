@@ -1,0 +1,20 @@
+as scopeleak, but only for `mut` variables
+
+diff --git a/crates/troth/src/types.rs b/crates/troth/src/types.rs
+index 8f5d33f..68c348f 100644
+--- a/crates/troth/src/types.rs
++++ b/crates/troth/src/types.rs
+@@ -1172,7 +1172,12 @@ impl Checker<'_> {
+                 );
+             }
+             let body = self.block(&arm.body, want.or(ty.as_ref()))?;
+-            self.scope.truncate(visible);
++            let vars_ = &self.vars;
++            let mut at = 0;
++            self.scope.retain(|v| {
++                at += 1;
++                at <= visible || vars_[*v].mutable
++            });
+             if let Some(ty) = &ty {
+                 self.expect_block(&body, &arm.body, ty)?;
+             } else {

@@ -510,10 +510,9 @@ impl Search {
         // which the model says nothing.
         if let Form::Imp(p, _) = &*form
             && let Some(holds) = self.literally(p)
+            && (!holds || !self.products.is_empty())
         {
-            if !holds || !self.products.is_empty() {
-                return Ok(holds);
-            }
+            return Ok(holds);
         }
         Ok(self.eval(&form)? != Some(true))
     }

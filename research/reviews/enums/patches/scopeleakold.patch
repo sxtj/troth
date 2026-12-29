@@ -1,0 +1,21 @@
+as scopeleak, but only for a name that also means something outside
+
+diff --git a/crates/troth/src/types.rs b/crates/troth/src/types.rs
+index 8f5d33f..cfb3185 100644
+--- a/crates/troth/src/types.rs
++++ b/crates/troth/src/types.rs
+@@ -1172,7 +1172,13 @@ impl Checker<'_> {
+                 );
+             }
+             let body = self.block(&arm.body, want.or(ty.as_ref()))?;
+-            self.scope.truncate(visible);
++            let outside = self.scope[..visible].to_vec();
++            let vars_ = &self.vars;
++            let mut at = 0;
++            self.scope.retain(|v| {
++                at += 1;
++                at <= visible || outside.iter().any(|o| vars_[*o].name == vars_[*v].name)
++            });
+             if let Some(ty) = &ty {
+                 self.expect_block(&body, &arm.body, ty)?;
+             } else {

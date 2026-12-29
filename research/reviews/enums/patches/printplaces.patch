@@ -1,0 +1,15 @@
+the two places of a `case` are printed in the wrong order
+
+diff --git a/crates/core/src/source.rs b/crates/core/src/source.rs
+index 29ac6b5..8040305 100644
+--- a/crates/core/src/source.rs
++++ b/crates/core/src/source.rs
+@@ -245,7 +245,7 @@ impl Display for Exp {
+             Exp::Snd(a) => node(f, &"snd", &[a]),
+             Exp::Inl(t, a) => node(f, &"inl", &[t, a]),
+             Exp::Inr(t, a) => node(f, &"inr", &[t, a]),
+-            Exp::Case(t, e, p, q, a, b) => write!(f, "(case {t} {e} {p} {q}\n{a}\n{b})"),
++            Exp::Case(t, e, p, q, a, b) => write!(f, "(case {t} {e} {q} {p}\n{a}\n{b})"),
+             Exp::Prim(p, a) => match p {
+                 Prim::Bin(op, lo, hi) => node(f, op, &[lo, hi, a]),
+                 Prim::Cast(lo, hi) => node(f, &"cast", &[lo, hi, a]),

@@ -1,0 +1,17 @@
+the types of the fields of a new variant are checked for the first two only
+
+diff --git a/crates/troth/src/types.rs b/crates/troth/src/types.rs
+index 8f5d33f..70f3ca9 100644
+--- a/crates/troth/src/types.rs
++++ b/crates/troth/src/types.rs
+@@ -975,7 +975,9 @@ impl Checker<'_> {
+                 let (id, i) = self.variant(of, name)?;
+                 let tys = &self.env.enums[id].variants[i].1;
+                 fields(name, args.len(), tys.len(), e.span)?;
+-                let args = args.iter().zip(tys).map(|(a, ty)| self.check(a, &math(ty)));
++                let args = args.iter().zip(tys).enumerate().map(|(i, (a, ty))| {
++                    if i < 2 { self.check(a, &math(ty)) } else { self.expr(a, Some(&math(ty))) }
++                });
+                 (Kind::Variant(i, args.collect::<Res<_>>()?), Ty::Enum(id))
+             }
+             A::If(cond, then, other) => self.if_expr(cond, then, other.as_ref(), want, e.span)?,

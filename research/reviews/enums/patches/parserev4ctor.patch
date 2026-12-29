@@ -1,0 +1,20 @@
+the parser reverses the fields of a new variant from 4 on
+
+diff --git a/crates/troth/src/parser.rs b/crates/troth/src/parser.rs
+index 71c3c18..8e62f3f 100644
+--- a/crates/troth/src/parser.rs
++++ b/crates/troth/src/parser.rs
+@@ -438,7 +438,12 @@ impl Parser<'_> {
+                     };
+                     E::Struct(name, self.with_no_struct(false, |p| p.list("}", field))?)
+                 } else if self.eat("::") {
+-                    E::Variant(name, self.ident()?, self.payload(Self::expr)?)
++                    let variant = self.ident()?;
++                    let mut fields = self.payload(Self::expr)?;
++                    if fields.len() > 3 {
++                        fields.reverse();
++                    }
++                    E::Variant(name, variant, fields)
+                 } else {
+                     E::Name(name.name)
+                 }

@@ -1,0 +1,15 @@
+a name that is twice in a pattern is only noticed among the first two
+
+diff --git a/crates/troth/src/types.rs b/crates/troth/src/types.rs
+index 8f5d33f..651d7e1 100644
+--- a/crates/troth/src/types.rs
++++ b/crates/troth/src/types.rs
+@@ -1191,7 +1191,7 @@ impl Checker<'_> {
+     fn pattern(&mut self, names: &[(bool, Ident)], tys: &[Ty]) -> Res<Vec<VarId>> {
+         let spec = self.mode != Mode::Code;
+         let named = || names.iter().filter(|n| n.1.name != "_");
+-        unique(named().map(|n| &n.1))?;
++        unique(named().take(2).map(|n| &n.1))?;
+         for (mutable, name) in named() {
+             // It looks like a pattern for that variant, but would take every value.
+             if self.env.enums.iter().any(|e| e.variants.iter().any(|v| v.0 == name.name)) {

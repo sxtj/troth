@@ -1,0 +1,15 @@
+more names or values than fields are accepted, if there are fields
+
+diff --git a/crates/troth/src/types.rs b/crates/troth/src/types.rs
+index 8f5d33f..b19a0d5 100644
+--- a/crates/troth/src/types.rs
++++ b/crates/troth/src/types.rs
+@@ -591,7 +591,7 @@ fn flexible(e: &ast::Expr) -> bool {
+ 
+ /// The variant `name` has `want` fields.
+ fn fields(name: &Ident, found: usize, want: usize, span: Span) -> Res<()> {
+-    if found != want {
++    if found < want || (found > want && want == 0) {
+         let message = format!("`{}` has {want} fields, not {found}", name.name);
+         return err("wrong-arg-count", span, message);
+     }

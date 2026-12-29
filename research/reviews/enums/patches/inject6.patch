@@ -1,0 +1,14 @@
+variant 5 of an enum with 6 or more becomes variant 4
+
+diff --git a/crates/troth/src/tree.rs b/crates/troth/src/tree.rs
+index 5cf7a70..ecc66d0 100644
+--- a/crates/troth/src/tree.rs
++++ b/crates/troth/src/tree.rs
+@@ -565,6 +565,7 @@ impl Maker<'_> {
+         side: &dyn std::ops::Fn(bool, Ty, Box<T>) -> T,
+     ) -> T {
+         let (e, all) = self.variants(t);
++        let i = if i == 5 { 4 } else { i };
+         inject(self.p, (e, i), all, fields, side)
+     }
+ 

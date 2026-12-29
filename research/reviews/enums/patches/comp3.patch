@@ -1,0 +1,16 @@
+components 1 and 2 of what a specification binds are swapped from 3 on, also for spec functions
+
+diff --git a/crates/troth/src/tree.rs b/crates/troth/src/tree.rs
+index 5cf7a70..c7bff12 100644
+--- a/crates/troth/src/tree.rs
++++ b/crates/troth/src/tree.rs
+@@ -664,7 +664,8 @@ impl Maker<'_> {
+                 let mut binders = frame.args.iter().rev().enumerate();
+                 let found = binders.find_map(|(k, vars)| {
+                     let i = vars.iter().position(|v| v.0 == *x)?;
+-                    Some((component(Spec::Arg(k), i, Spec::Fst, Spec::Snd), vars[i].1))
++                    let j = if vars.len() > 2 && i > 0 && i < 3 { 3 - i } else { i };
++                    Some((component(Spec::Arg(k), j, Spec::Fst, Spec::Snd), vars[i].1))
+                 });
+                 match found {
+                     None => return leaf(Spec::Var(*x)),
