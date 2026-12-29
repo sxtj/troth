@@ -77,15 +77,28 @@ The checker has taken down the owner's computer by filling its memory. So every 
   entry in [research/LOG.md](../research/LOG.md), also if the answer was no.
 - For a package of its own, a review as above, and its findings fixed or listed.
 
-### Ask the owner first
+### What needs a yes
 
-- Before pushing a branch to GitHub, and before merging anything to `main`. A yes for one doesn't cover the next.
-- To change one of the seven rules, or what a program that verifies today means.
-- To add a dependency, or to trust something that isn't trusted today.
-- To use the name Troth for a release. It is provisional.
+**Always ask the owner** before pushing a branch to GitHub, and before merging anything to `main`. A yes for one doesn't cover the next.
 
-Everything else is yours to decide. Write down what you chose. CONTRIBUTING.md asks for a discussion before a new feature or a change to
-`formal/`. For packages A to G, the roadmap is that agreement.
+**The roadmap already covers this**, on a branch and without asking again:
+
+- A: calls with `&mut` elements, as long as every program that verifies today keeps its meaning.
+- B: the emitter and `rustc`, as an experiment that says "tested, not proved".
+- C: the small runner, as a command of its own that the documents call trusted.
+- E and F, and the design document of D.
+- G, if the meaning of programs stays the same. It is under "Later" in the roadmap, so A to E come first.
+
+**Ask first** for anything else of this kind:
+
+- Building D or anything from H. Show the design first.
+- Changing one of the seven rules, or what a program that verifies today means.
+- Trusting anything that isn't trusted today, beyond the emitter and the runner above.
+- Adding a dependency.
+- Using the name Troth for a release. It is provisional.
+
+Everything else is yours to decide. Write down what you chose. The discussion that CONTRIBUTING.md asks for before a new feature is for
+people who come from outside.
 
 ### Git
 
