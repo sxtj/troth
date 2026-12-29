@@ -14,7 +14,7 @@ check again. One rule stays the same throughout: anything may propose, and only 
 | 3 Verification | Contracts, obligations, certificates and termination measures work. No abstract interpretation and no solver |
 | 4 Incremental | Measured, and not worth it yet. Every run checks everything again |
 | 5 Native code | Not started. Programs are interpreted |
-| 6 Specification validation | Started: vacuity warnings, sample runs, mutation tests |
+| 6 Specification validation | Started: vacuity warnings, sample runs, mutation tests, no index out of bounds in contracts |
 | 7 Simulation, 8 Applications, 9 Advanced guarantees, 10 Ecosystem | Not started, except termination from phase 9 |
 
 ## Next, in this order

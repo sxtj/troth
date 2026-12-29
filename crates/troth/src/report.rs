@@ -90,13 +90,28 @@ impl Proof<'_> {
         (own.clone().count(), own.filter(|c| c.verdict == Verdict::Ok).count())
     }
 
-    fn unproved(&self, c: &Checked) -> String {
-        let (code, message) = kind(&c.ob.kind);
-        let message = format!("{message} ({})", reason(c));
+    /// The code and the message if it isn't proved.
+    fn kind(&self, c: &Checked) -> (&'static str, &'static str) {
         let span = self.compiled.spans[c.ob.label as usize];
+        let requires = &self.compiled.program.fns[c.ob.func as usize].requires;
+        // `tree.rs` adds these to the body.
+        if c.ob.kind == "prove" && requires.iter().any(|r| r.span == span) {
+            return ("bounds", "an index in this `requires` might be out of bounds");
+        }
+        kind(&c.ob.kind)
+    }
+
+    fn unproved(&self, c: &Checked) -> String {
+        let span = self.compiled.spans[c.ob.label as usize];
+        let (code, message) = self.kind(c);
+        let message = format!("{message} ({})", reason(c));
         let mut out = render(self.file, self.src, &Diag { code, message, span });
         let show = self.show(c);
         out += &format!("    to prove: {}\n", show.form(&c.ob.goal, 0));
+        let claims = ["prove", "inv-entry", "inv-step", "postcondition"].contains(&c.ob.kind.as_str());
+        if claims && self.compiled.indexed[c.ob.func as usize] && is_index(&c.ob.goal) {
+            out += "    note: this can come from an index in the contract, which must not be out of bounds\n";
+        }
         let known: Vec<_> = related(&c.ob);
         let shown = &known[known.len().saturating_sub(SHOWN)..];
         let hidden = c.ob.hyps.len() - shown.len();
@@ -185,7 +200,7 @@ impl Proof<'_> {
         let mut out = format!(
             "{{\"id\":{},\"kind\":{},\"line\":{line},\"col\":{col},\"end_line\":{end_line},\"end_col\":{end_col},\"proved\":{}",
             quote(&id(&c.ob)),
-            quote(&c.ob.kind),
+            quote(self.kind(c).0),
             c.verdict == Verdict::Ok
         );
         if c.verdict != Verdict::Ok {
@@ -349,6 +364,17 @@ fn related(ob: &Ob) -> Vec<&Form> {
             };
             return hyps.iter().filter(keep).map(|(p, _)| *p).collect();
         }
+    }
+}
+
+/// Whether this says that something is an index of an array, or a part of that.
+fn is_index(p: &Form) -> bool {
+    match p {
+        Form::Imp(_, q) | Form::Or(_, q) | Form::All(_, _, q) => is_index(q),
+        Form::And(p, q) => is_index(p) && is_index(q),
+        Form::Cmp(Cmp::Lt, _, n) => matches!(n, Term::Len(_)),
+        Form::Cmp(Cmp::Le, n, _) => *n == Term::Lit(0),
+        _ => false,
     }
 }
 

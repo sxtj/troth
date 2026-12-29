@@ -62,7 +62,10 @@ the core program, computes the obligations and checks the certificates.
   that passes pointers needs a proof of it.
 - Nothing about the **text** of a program directly. They are about the source tree that the compiler printed for it.
 - Nothing about running out of memory or stack, time, or information leaks.
-- Nothing about whether a contract says what its author meant.
+- Nothing about whether a contract says what its author meant. One trap is closed by the front end, which is tested and not
+  proved: in the tree, an index out of bounds is 0, and the front end adds the condition that there is none. A mistake
+  there could miss such an index, but not make a false claim about the tree pass
+  ([decision 13](docs/decisions/0013-indices-in-contracts.md)).
 - For a function that is reported as `partial`, nothing about termination.
 - The theorems are about a whole program. If a program is rejected, `prove` makes a smaller one from the functions
   whose own obligations and callees are fine, and has `trothck` check that. `proved` for a single function means

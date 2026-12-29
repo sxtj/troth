@@ -155,7 +155,9 @@ holds also helps the search, as an intermediate step.
 - After `f(&mut s)`, nothing is known about `s` but what `f` ensures. If `f` leaves a field alone, its `ensures` has to say so:
   `final(s).id == old(s).id`. Passing only the field that changes, as in `f(&mut s.count)`, avoids that.
 - Integers in contracts have no limit, so `a + b` can't overflow there. In code, it can.
-- `a[k]` out of bounds in a contract is 0, not an error. Guard it, as in `forall k in 0..a.len(): a[k] > 0`.
+- An index in a contract must not be out of bounds either. If nothing else rules it out, the contract has to:
+  `result < a.len(), a[result] == 0`, or `result < a.len() ==> a[result] == 0`. An error whose goal looks like
+  `result < a.len()`, though you never wrote that, comes from such an index.
 
 **6. Maybe the search can't do it.** `gave up after too much work` and `a number was too large for the search` mean that the
 search stopped, not that the claim is false. It is linear once products are multiplied out, so it doesn't find

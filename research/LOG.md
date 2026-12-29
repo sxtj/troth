@@ -137,3 +137,21 @@ entry says otherwise. "Commit" is where the change or the measurement can be rep
   product are proved by the first attempt, which doesn't look at factors: 44 of them in 0.5 s. Without that attempt the late variant
   gave up from 36 on. Late was kept.
 - **Repeat.** `cargo test -p troth --test proofs bounds_of_factors`, `research/reviews/fixes/rows.py`. Branch `next`.
+
+## 10. What does it cost to demand that no index in a contract is out of bounds?
+
+- **Question.** An index out of bounds is 0 in a contract, so `ensures { a[result] == 0 }` held for a function that returns
+  `a.len()`. If every index has to be inside, does the search still prove the programs that we have?
+- **Hypothesis.** Some proofs are lost, because every quantified fact gets a second part. Better searches had lost proofs before.
+- **Result.** Wrong. All 16 examples and benchmark programs verify without a change to a contract, and so do the scaling
+  programs that did before. The numbers are in BENCHMARKS.md, E.
+- **Do the tests notice mistakes in it?** Of 24 planted bugs, one was missed at first by everything, an index below a unary minus. The
+  random comparison with the interpreter finds 17 of them, and the one of claims of proved functions almost none, because
+  few random functions with an invariant or a `prove` are proved. After the review, 34 were planted in the changed code. The regression test
+  noticed 32, and all since it has cases for `&&` after `||` and for two calls of the same spec function.
+- **What the measurements missed.** None of our programs uses an index often, so the memory that one index used 4096 times takes was
+  found only by the reviewer, who asked how the conditions grow.
+- **Were proofs lost?** In 3,332 random functions, four that the version before proves are refused, and no random input shows why. By hand or
+  with more inputs, each has an input with an index outside.
+- **Repeat.** `cargo test -p troth --test proofs indices`, `research/reviews/indices/oracle.py` with seeds 5000 to 5700 and 6000 to 6700.
+  Branch `index-check`.

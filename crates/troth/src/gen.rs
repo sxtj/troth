@@ -109,6 +109,8 @@ struct Gen {
     no_call: bool,
     /// Whether the `weigh` functions exist.
     specs_ready: bool,
+    /// What makes the indices in the terms of the current comparison stay inside of their arrays.
+    guards: Vec<String>,
     /// In a loop condition, which has to be a pure expression.
     pure: bool,
 }
@@ -381,8 +383,11 @@ impl Gen {
             && let Ty::Enum(e) = v.ty
             && self.chance(70)
         {
+            let guards = self.guards.len();
             let text =
                 self.arms(&v.name, e, true, |g, new| format!("{},", value(g, &[vars, &new].concat(), depth)));
+            // They may use variables of the arms.
+            self.guards.truncate(guards);
             return format!("({text})");
         }
         let c = self.formula(vars, depth);
@@ -731,7 +736,11 @@ impl Gen {
             },
             2 | 3 => match self.pick(&arrays) {
                 Some(a) if a.ty != Ty::Arr(Ty::Bool.into()) => {
-                    format!("{}[{}]", a.name, self.term(vars, depth - 1))
+                    let i = self.term(vars, depth - 1);
+                    if self.chance(80) {
+                        self.guards.push(format!("0 <= {i} && {i} < {}.len()", a.name));
+                    }
+                    format!("{}[{i}]", a.name)
                 }
                 _ => format!("-{small}"),
             },
@@ -818,7 +827,7 @@ impl Gen {
                     let i64s = Ty::Arr(INTS[3].1.clone().into());
                     let arrays: Vec<_> = vars.iter().filter(|p| p.ty == i64s).collect();
                     if let Some(a) = self.pick(&arrays) {
-                        return format!("below({}, {})", a.name, self.term(vars, depth - 1));
+                        return self.guarded(|g| format!("below({}, {})", a.name, g.term(vars, depth - 1)));
                     }
                 }
                 _ => {}
@@ -831,7 +840,17 @@ impl Gen {
             return p.name.clone();
         }
         let op = ["==", "!=", "<", "<=", ">", ">="][self.below(6)];
-        format!("({} {op} {})", self.term(vars, depth), self.term(vars, depth))
+        self.guarded(|g| format!("({} {op} {})", g.term(vars, depth), g.term(vars, depth)))
+    }
+
+    fn guarded(&mut self, formula: impl FnOnce(&mut Self) -> String) -> String {
+        let outer = std::mem::take(&mut self.guards);
+        let text = formula(self);
+        let guards = std::mem::replace(&mut self.guards, outer);
+        if guards.is_empty() {
+            return text;
+        }
+        format!("({} {} {text})", guards.join(" && "), ["&&", "==>"][self.below(2)])
     }
 
     fn function(&mut self, f: usize) -> String {

@@ -182,7 +182,9 @@ fn run_function(file: &str, args: &[&str]) -> Result<(), ExitCode> {
     if result.requires == Ok(false) {
         eprintln!("note: these arguments don't satisfy `requires`");
     } else if result.ensures == Some(Ok(false)) {
-        eprintln!("note: `ensures` doesn't hold for this result");
+        eprintln!("note: `ensures` doesn't hold for this result, or has an index out of bounds");
+    } else if matches!(result.ensures, Some(Err(_))) {
+        eprintln!("note: couldn't check `ensures` within the limits of the interpreter");
     }
     match result.outcome {
         Outcome::Done(value, finals) => {

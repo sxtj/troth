@@ -4,6 +4,8 @@ Measured on 2026-12-28 on an Apple M3 Pro (11 cores, 18 GB) with macOS 26.6.2, R
 4.37.1. Other jobs ran on the computer the whole time, with a load average between 4 and 16, so compare numbers only
 within one job. Every line of [benchmarks/results/](benchmarks/results/) says what it was measured with.
 
+- **E**, measured on 2026-12-29 at commit 9a5cdc5, is D with the condition that no index in a contract is out of bounds. It is compared
+  with D [below](#from-d-to-e).
 - **D**, measured on 2026-12-29 at commit fa07c1d, is C with what the reviews changed. Every program that C has takes within 8 % of the time
   that it took in C, except `limit-each-8`, which gave up there and verifies now. So the tables weren't made again.
 - **C** is commit 03f8d35: also without variables that nothing reads, with a changed search, `&mut` parameters, and a faster
@@ -149,6 +151,34 @@ Programs where a time in ms differs by more than a quarter and 1.5 ms. The oblig
 
 The gain in vcgen comes from reading the obligations, where every list was first formatted into an error message that nobody saw.
 Obligations of functions with enums are also smaller. `limit-each-8` still gives up, but no longer with the later step limit, see [Growth](#growth).
+
+## From D to E
+
+What it costs that every index in a contract has to be inside of its array ([decision 13](docs/decisions/0013-indices-in-contracts.md)). The
+search for D was measured again with 5 rounds, a minute before E but in another job. `troth prove` for D is from its results file. No contract was changed, and all verify.
+
+| Program | Obligations | Search | `troth prove` |
+|---|---|---|---|
+| array_ops | 72 → 100 | 7.8 → 12 | 37 → 42 |
+| binary_search | 30 → 39 | 4.3 → 5.9 | 23 → 24 |
+| bounded | 39 → 39 | 1.5 → 1.5 | 27 → 27 |
+| buffer | 58 → 70 | 2.5 → 4.5 | 25 → 28 |
+| ledger | 31 → 60 | 3.4 → 5.1 | 24 → 28 |
+| orders | 63 → 69 | 41 → 45 | 76 → 78 |
+| prefix_sums | 39 → 58 | 6.8 → 8.3 | 24 → 27 |
+| ring_buffer | 56 → 66 | 137 → 147 | 156 → 165 |
+| sort | 45 → 53 | 6.8 → 12 | 25 → 29 |
+| compact | 50 → 75 | 226 → 424 | 121 → 244 |
+| connection | 59 → 76 | 46 → 73 | 59 → 81 |
+| fletcher | 39 → 45 | 6.2 → 7.1 | 24 → 24 |
+| insertion_sort | 42 → 48 | 6.2 → 15 | 24 → 31 |
+| integers | 57 → 57 | 6.2 → 6.2 | 37 → 37 |
+| records | 45 → 65 | 2.2 → 3.5 | 22 → 25 |
+| stack | 61 → 73 | 4.4 → 6.9 | 32 → 35 |
+
+Together 786 → 993 obligations. The search takes 1.0 to 2.5 times as long, 1.5 times in the middle case. The peak memory stays at 11 MB or less.
+14 scaling programs, one round each, have the same outcomes as before, among them `largest-24`, which gives up. The
+largest differences of the search are 0.3 → 0.6 ms for `quantifiers-4` and 4.8 → 5.7 ms for `partition-1`.
 
 ## A against B
 

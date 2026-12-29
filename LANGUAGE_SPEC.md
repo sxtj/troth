@@ -161,7 +161,11 @@ has its new value. In the function, `balance` is a variable like any other, with
   of arrays still have to be the same: `[u8]` isn't `[i64]`. `as` isn't allowed. `/` and `%` need a literal divisor
   above zero, and truncate toward zero as in code.
 - A specification can't contain statements or create arrays, and its `if` always has an `else`. `match` works as in code.
-- In a specification, `a[i]` out of bounds is 0. It isn't an error, so guard it.
+- In a specification, `a[i]` out of bounds is 0, but no contract can be proved that depends on it. In `ensures`, `invariant`
+  and `prove`, a clause with such an index counts as false. In `requires`, the function has to prove that there is none, for
+  which it may use everything that its `requires` says. `&&`, `||`, `==>`, `if` and `match` look only at the parts that
+  they need, from left to right, so `i < a.len() && a[i] == 0` is fine. A quantifier looks at every value of its variable:
+  `exists k in 0..9: a[k] == 0` needs nine elements. Measures are left out: there, such an index is just 0.
 - `==` and `!=` on arrays, structs, enums and tuples compare the contents, only in specifications.
 - `permutation(a, b)` says that two arrays of the same type have the same elements, each equally often, in any order.
 - `requires` can mention parameters. `ensures` can also mention `result`. A parameter there means its

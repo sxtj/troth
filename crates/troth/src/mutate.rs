@@ -183,6 +183,8 @@ fn is_value(c: &Exp) -> bool {
 
 fn first_label(e: &Exp) -> Label {
     match e {
+        // Not a `prove`, which `tree.rs` also adds for `requires`.
+        Exp::Seq(a, b) if matches!(&**a, Exp::At(_, p) if matches!(**p, Exp::Prove(_))) => first_label(b),
         Exp::Seq(a, _) => first_label(a),
         Exp::At(l, a) if !matches!(**a, Exp::Seq(..)) => *l,
         _ => e.parts().first().map_or(0, |a| first_label(a)),

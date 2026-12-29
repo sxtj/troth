@@ -145,8 +145,14 @@ def main():
     if not args.command:
         sys.exit("limit.py: no command")
 
+    starting, early = False, None
+
     def stopped(number, _):
-        raise SystemExit(f"signal {number}")
+        nonlocal early
+        if starting:
+            early = number
+        else:
+            raise SystemExit(f"signal {number}")
 
     for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
         signal.signal(s, stopped)
@@ -176,9 +182,14 @@ def main():
 
     start, first_swap = time.time(), swap()
     peak, reason, code = 0.0, "exit", None
+    # A signal has to wait until the command can be stopped, or it would go on without a limit.
+    starting = True
     child = subprocess.Popen(args.command, start_new_session=True, env=os.environ | {"TROTH_LIMIT": "1"})
     group = Group(child.pid)
     try:
+        starting = False
+        if early:
+            raise SystemExit(f"signal {early}")
         while True:
             tell.write(json.dumps([child.pid, group.known]) + "\n")
             try:

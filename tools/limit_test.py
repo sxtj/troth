@@ -8,8 +8,8 @@ LOCK, LOG = os.path.join(dir.name, "lock"), os.path.join(dir.name, "log")
 ENV = {k: v for k, v in os.environ.items() if k != "TROTH_LIMIT"} | {"TROTH_LIMIT_LOCK": LOCK}
 
 
-def start(*args):
-    return subprocess.Popen([sys.executable, f"{HERE}/limit.py", "--log", LOG, *args], env=ENV, stderr=subprocess.PIPE)
+def start(*args, program=(f"{HERE}/limit.py",)):
+    return subprocess.Popen([sys.executable, *program, "--log", LOG, *args], env=ENV, stderr=subprocess.PIPE)
 
 
 def last():
@@ -77,6 +77,26 @@ def signals():
         assert last()["reason"] == f"signal {number.value}", last()
 
 
+# limit.py with a pause after it has started the command, before it can clean up.
+SLOW = f"""import sys, time
+sys.path.insert(0, {HERE!r})
+import limit
+class Group(limit.Group):
+    def __init__(self, pid):
+        time.sleep(1)
+        super().__init__(pid)
+limit.Group = Group
+sys.exit(limit.main())"""
+
+
+def early_signal():
+    p = start("1", "sleep", "1010", program=("-c", SLOW))
+    wait_until(lambda: sleepers(1010))
+    p.terminate()
+    assert p.wait(10) == 124 and not sleepers(1010)
+    assert last()["reason"] == "signal 15", last()
+
+
 def killed():
     p = start("1", sys.executable, "-c", STRAY.format(1007, 60))
     wait_until(lambda: sleepers(1007))
@@ -107,7 +127,7 @@ def too_large_for_the_computer():
     assert start("100000", "sh", "-c", "exit 0").wait(10) == 1
 
 
-for test in (exit_codes, memory, memory_of_several_processes, seconds, left_over, stray, signals, killed, one_at_a_time,
+for test in (exit_codes, memory, memory_of_several_processes, seconds, left_over, stray, signals, early_signal, killed, one_at_a_time,
              nested, too_large_for_the_computer):
     test()
     print(f"{test.__name__}: ok", flush=True)

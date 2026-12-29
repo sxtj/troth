@@ -26,6 +26,8 @@ pub struct Compiled {
     pub spans: Vec<Span>,
     /// `names[i][x]` is what core variable `x` of function `i` is in the source.
     pub names: Vec<Vec<String>>,
+    /// Whether a contract of function `i` has an index, about which it has to prove more than it says.
+    pub indexed: Vec<bool>,
 }
 
 impl Compiled {
@@ -39,8 +41,8 @@ pub fn compile(src: &str) -> Result<Compiled, Vec<Diag>> {
     on_big_stack(|| {
         let file = parser::parse(src).map_err(|d| vec![d])?;
         let program = types::check(&file)?;
-        let tree::Tree { prog, spans, names } = tree::tree(&program).map_err(|d| vec![d])?;
-        Ok(Compiled { program, tree: prog, spans, names })
+        let tree::Tree { prog, spans, names, indexed } = tree::tree(&program).map_err(|d| vec![d])?;
+        Ok(Compiled { program, tree: prog, spans, names, indexed })
     })
 }
 

@@ -19,7 +19,14 @@
 - Running out of memory or stack is outside every theorem. A "total" function returns after finitely many steps of
   the semantics, which has unlimited memory and stack.
 - For a function reported as `partial`, "verified" doesn't mean that it returns.
-- In a specification, `a[i]` out of bounds is 0. A clause without a guard can be true for the wrong reason.
+- An index out of bounds is an error in every contract except `decreases`, where it is 0. A function with such a measure
+  still returns if it is verified.
+- Every use of an index in a contract is something to prove, and each of these lists the ones before it. The same use again counts
+  once, but `s(a, i) + s(a, i + 1)`, nested in 10 spec functions, makes 1024 of them, which take 9 s. With 11, `trothck` needs more than 1.5 GB
+  and there is no answer. Without the check that indices are inside, both took under 0.3 s.
+- That every index is inside is one claim for each clause. For a long chain of `&&` it can be too much for the search: 60 calls of a
+  spec function with 26 parts work, 120 don't. As separate clauses they do. `troth run` doesn't say that an index in
+  `requires` is out of bounds; `troth prove` does.
 - Arithmetic proofs are linear after products are multiplied out. Something like `2*a*b <= a*a + b*b` isn't found.
   Specifications can divide only by a literal above zero.
 - Specifications have no sequences, sets, multisets or recursive definitions. `permutation(a, b)` is built in,
