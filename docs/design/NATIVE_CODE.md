@@ -18,7 +18,7 @@ the roadmap names, stays the candidate for the real backend. Decide on it when c
 | In the semantics | In native code |
 |---|---|
 | Exact integers. Each operation in core carries a range and faults with `.overflow` outside of it | Compute in 128 bits with an overflow check, then compare with the range. The check is needed: two `u64` can have a product above 2^127 |
-| Division by zero is tested before overflow, `idx` tests the index | The same order, because the kind of fault is part of `End` |
+| Division by zero is tested before overflow. `mod` faults with `.overflow` if the *quotient* is out of range, as in `MIN % -1` | The same order, because the kind of fault is part of `End`. A plain `%` on `i128` would return 0 here |
 | Arrays are values with up to `maxLen` = 2^63 - 1 elements | An array that the machine can't hold is `resource`, not a fault |
 | Fuel, and `.timeout` if it runs out | No fuel. A native run that doesn't end corresponds to `.timeout` for every fuel |
 | Contracts don't run (`runFn`) | The same. `assert` runs, `requires` of `main` is evaluated before the start |
@@ -64,7 +64,8 @@ didn't prove this.
 
 ## Out of memory and stack
 
-No source I read promises more than "the same behaviour, or it stops":
+The usual promise is "the same behaviour, or it stops". CakeML and Quantitative CompCert get further, with a separate analysis
+of space:
 
 - **CakeML** relates the behaviours of the compiled program to those of the source *extended with* runs that stop early because
   of a resource limit (`tan2019cakeml`). Liveness doesn't carry over. A separate analysis of space gives equality

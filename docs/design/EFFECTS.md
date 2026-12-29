@@ -76,9 +76,10 @@ file isn't in this branch, and nobody else has looked at it. Definitions and pro
 - **Servers.** The statement is about every finite list of inputs, so it covers each moment of a run that never ends.
 - **Dialogue.** An input may depend on earlier outputs. Whatever the outside world answers, the inputs so far are some list, and
   the theorem holds for all of them (inference).
-- **`step_link`** makes the check of `requires` at run time unnecessary, if the inputs are unrestricted. I proved this too,
-  from `source_claims`, for a body with exactly these two calls (`link_sound`, about 40 lines): a missing `requires` would
-  make the audited run `broken`.
+- **`step_link`** should make the check of `requires` at run time unnecessary. I proved a single step of this from
+  `source_claims` (`link_sound`, about 40 lines): after a call, `requires` holds for the next one. This is for a simplified
+  body, without the extra `seq`, `unit` and positions that the real tree has. Not proved: the induction to "`serve` never
+  refuses", which also needs that `requires` of `step` implies that of `step_link`, for every input.
 
 **What it doesn't say.** `Allowed` relates one state to the next. A claim about the whole history, such as "the sum of all
 payments equals the sum of all receipts", holds only if the state carries the sum. The runner itself is trusted: that it
@@ -102,15 +103,16 @@ fn report(out: &mut Out, line: [u8])
 another way to write it. `fails` is a result `enum`. This rests on
 `MUTABLE_REFERENCES.md` (branch `design-mutref`, not merged here): `Out` is an array that is copied in and out.
 
-What has to change: core gets an operation that appends, and the logic a term for it with lemmas for length and elements.
-`runFn` stays as it is, and its theorems with it. What is missing: the value of `out` exists only when the run ends. A native
+`write` faults, or needs a `requires`, when the array gets longer than `maxLen`; the example leaves this out. What has to
+change: source and core get an operation that appends, the lowering and its proof a case for it, and the logic a term with
+lemmas for length and elements. The type of `runFn` and the form of the theorems stay. What is missing: the value of `out` exists only when the run ends. A native
 program would write at once, so somebody has to prove that this looks the same, and nothing is said about a run that doesn't
 end. Step 3 has both.
 
 ## Step 3: a trace in the semantics
 
-`Exp` gets `read` and `write`, and a run carries the events so far. The outside world is a function of these events, and all
-theorems hold for every such function. CakeML's semantics does this with an oracle in its FFI state (`tan2019cakeml`).
+`Exp` gets `read` and `write`, and a run carries the events so far. The outside world is a function of these events, and the
+theorems hold for every such function whose answers have the type that is read (`W.fits S` below). CakeML's semantics does this with an oracle in its FFI state (`tan2019cakeml`).
 
 ```lean
 inductive Event | read (v : Val) | write (v : Val)
@@ -121,14 +123,15 @@ runIO : Bool → World → Prog → Nat → Nat → List Val → Trace → End �
 ```
 
 The trace stands **beside** `End` and not inside `.done`. So a fault and a run without fuel have one too, and this doesn't
-collide with the `.done v outs` that `&mut` needs. The theorems become (these statements elaborate; nothing about them is proved):
+collide with the `.done v outs` that `&mut` needs. The theorems become (these statements elaborate without `W.fits`; nothing about them is proved):
 
 ```lean
 -- runFn_mono: with more fuel, the trace can only grow, and a run that ended stays the same.
 n ≤ m → (runIO false W S n i args t).2 <+: (runIO false W S m i args t).2 ∧
   ((runIO false W S n i args t).1 = .timeout ∨ runIO false W S m i args t = runIO false W S n i args t)
 
--- source_sound, for all W and n. `during` is new: what the function promises about the trace at any moment.
+-- source_sound, for all n and all W with `W.fits S`, or a wrong answer to `read` would be a fault.
+-- `during` is new: what the function promises about the trace at any moment.
 t <+: (runIO false W S n i args t).2 ∧ during f args t (runIO false W S n i args t).2 ∧
   match (runIO false W S n i args t).1 with
   | .done v => v.hasTy f.ret = true ∧ post f args v t (runIO false W S n i args t).2
@@ -138,7 +141,7 @@ t <+: (runIO false W S n i args t).2 ∧ during f args t (runIO false W S n i ar
 (runIO true W S n i args t).1 ≠ .broken ∧ runIO true W S n i args t = runIO false W S n i args t
 
 -- source_total: the fuel may depend on the world.
-∀ W, ∃ n v, (runIO false W S n i args t).1 = .done v ∧ post f args v t (runIO false W S n i args t).2
+∀ W, W.fits S → ∃ n v, (runIO false W S n i args t).1 = .done v ∧ post f args v t (runIO false W S n i args t).2
 ```
 
 Without `during`, `source_sound` says nothing about the output of a program that is still running, and so nothing about a server.
@@ -150,7 +153,7 @@ Core changes everywhere: `Config`, `step`, `wp`, `Kont.safe`, `SymExec`, `Erasur
 
 | System | What it does | For us |
 |---|---|---|
-| **F\*, Low\*** | An effect is part of a computation's type. Low\* has an effect `Stack` for code that leaves the heap as it was. The paper says that allocation "may cause a (fatal) error as it runs out of memory" (`protzenko2017lowstar`) | Even there, memory exhaustion is outside of the model. We don't have the higher-order logic that user-defined effects need |
+| **F\*, Low\*** | An effect is part of a computation's type. Low\* has an effect `Stack` for code that frees everything it allocated. The paper says that allocation "may cause a (fatal) error as it runs out of memory" (`protzenko2017lowstar`) | Even there, memory exhaustion is outside of the model. We don't have the higher-order logic that user-defined effects need |
 | **Dafny** | `print` isn't tracked unless `--track-print-effects` is on. `decreases *` admits a loop that may not end. Input comes through `{:extern}` methods, whose contracts are assumed (`web_dafnyeffects`) | An assumed contract for each outside function is a hole of its own. One runner is a single one |
 | **Verus** | Outside functions get assumed contracts with `external_body`. `--no-cheating` rejects them outside of code that is marked as trusted. Executable loops need `decreases` unless an attribute turns that off, which the guide calls a lint and no guarantee (`web_verusexec`) | As for Dafny. A way to demand `total` is worth copying. Ours is a theorem, `source_total` |
 | **Koka** | Rows such as `<div,exn,ndet>` in function types (`web_kokabook`) | Rows pay off with higher-order functions. Troth has none, so a parameter says as much (inference) |
@@ -164,9 +167,9 @@ Lines, not days, because I have no basis for days. The measure is what earlier c
 
 | Step | Guess | Why |
 |---|---|---|
-| 1, theorems | 120 lines | Counted in the scratch files, with `link_sound` |
+| 1, theorems | 120 lines, and more for the rest of `step_link` | Counted in the scratch files |
 | 1, runner | 60–120 lines in `Main.lean`, 100 in `troth`, a few tests | The loop around `drive` and `fd.req.tryEval` that `trothck run` already has |
-| 2, after `&mut` | 200–400 lines in `formal/` | One operation in core, one term and a few lemmas. Similar to `permutation`, which I didn't measure |
+| 2, after `&mut` | 200–400 lines in `formal/` | One operation in source and core, one term and a few lemmas. Similar to `permutation`, which I didn't measure |
 | 3 | 1,500–3,000 lines in `formal/` | Two to four times the largest commit above, because core and its logic change and not only the lowering. A weak guess |
 
 ## Risks

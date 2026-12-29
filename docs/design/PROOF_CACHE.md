@@ -73,9 +73,11 @@ of the checker then decided whether it fits.
 
 - Obligations of other functions don't change, because a call only uses the contract. So a store for each obligation
   contains what a store for each function would give, and more.
-- A hash of the plain text misses just where it matters: 129 of 132 ms of search remain after an edit in `main` of `ring_buffer`.
+- A hash of the plain text misses just where it matters: 129 of 132 ms of search, on one thread, remain after an edit in
+  `main` of `ring_buffer`.
 - A new hypothesis defeats every hash of the whole obligation. Old certificates as *suggestions* still work: in all edits of
   all functions, every obligation was covered except the new `assert` itself.
+- The column on numbering compares texts only. I never moved a certificate through such a numbering.
 - These two edits are easy, because they add nothing that a proof needs. I didn't measure changed invariants or contracts.
 
 ## If it is needed later
@@ -86,10 +88,12 @@ and names don't matter. The version of the checker matters only for whether the 
 **Key.** SHA-256 (`sha256.rs` exists) of the hypotheses and the goal, with variables numbered by first use, and a version of the
 certificate format. **Entry.** The certificate with the same numbering. **Lookup.**
 
-1. The key is there: rename the variables back, and try the certificate with the Rust copy of the checker.
+1. The key is there: rename the variables back, and try the certificate with the Rust copy of the checker. Certificates also
+   use fresh variables that the obligation doesn't have. These need a numbering too.
 2. It isn't, or the certificate fails: try the certificates of the same function from last time, moved as above.
 3. Otherwise search, as today.
-4. Always: `trothck check` on the whole program, and its exit code decides.
+4. Always: `trothck check` on the whole program, and its exit code decides. If it rejects a certificate from the cache, which
+   means that the Rust copy has a bug, drop it, search again and check again.
 
 | Danger | What happens |
 |---|---|
