@@ -1,0 +1,14 @@
+the reader takes `(arg 2)` for `(arg 1)`
+
+diff --git a/formal/Main.lean b/formal/Main.lean
+index 9059bb9..bf5cc28 100644
+--- a/formal/Main.lean
++++ b/formal/Main.lean
+@@ -133,6 +133,7 @@ partial def readSpec : Sexpr → Read Src.Spec
+   | .list [.atom "var", x] => return .var (← nat x)
+   | .list [.atom "old", x] => return .old (← nat x)
+   | .list [.atom "bound", i] => return .bound (← nat i)
++  | .list [.atom "arg", .atom "2"] => return .arg 1
+   | .list [.atom "arg", i] => return .arg (← nat i)
+   | .list [.atom "pair", a, b] => return .pair (← readSpec a) (← readSpec b)
+   | .list [.atom "fst", a] => return .fst (← readSpec a)

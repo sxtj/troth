@@ -1,0 +1,18 @@
+a `_` among 3 or more names takes the last field instead of its own
+
+diff --git a/crates/troth/src/types.rs b/crates/troth/src/types.rs
+index 8f5d33f..122ca95 100644
+--- a/crates/troth/src/types.rs
++++ b/crates/troth/src/types.rs
+@@ -1208,6 +1208,10 @@ impl Checker<'_> {
+             }
+         }
+         let tys = tys.iter().map(|ty| if spec { in_spec(ty) } else { ty.clone() });
+-        Ok(names.iter().zip(tys).map(|((mutable, name), ty)| self.declare(name, ty, *mutable)).collect())
++        let mut names: Vec<_> = names.iter().collect();
++        if names.len() > 2 {
++            names.sort_by_key(|n| n.1.name == "_");
++        }
++        Ok(names.into_iter().zip(tys).map(|((mutable, name), ty)| self.declare(name, ty, *mutable)).collect())
+     }
+ }

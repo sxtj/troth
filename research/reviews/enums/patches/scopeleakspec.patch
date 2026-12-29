@@ -1,0 +1,17 @@
+as scopeleak, but only in specifications
+
+diff --git a/crates/troth/src/types.rs b/crates/troth/src/types.rs
+index 8f5d33f..33a1db8 100644
+--- a/crates/troth/src/types.rs
++++ b/crates/troth/src/types.rs
+@@ -1172,7 +1172,9 @@ impl Checker<'_> {
+                 );
+             }
+             let body = self.block(&arm.body, want.or(ty.as_ref()))?;
+-            self.scope.truncate(visible);
++            if self.mode == Mode::Code {
++                self.scope.truncate(visible);
++            }
+             if let Some(ty) = &ty {
+                 self.expect_block(&body, &arm.body, ty)?;
+             } else {

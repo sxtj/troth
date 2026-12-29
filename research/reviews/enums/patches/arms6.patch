@@ -1,0 +1,15 @@
+the arms of variants 4 and 5 are swapped, if they bind equally many
+
+diff --git a/crates/troth/src/tree.rs b/crates/troth/src/tree.rs
+index 5cf7a70..9df85d3 100644
+--- a/crates/troth/src/tree.rs
++++ b/crates/troth/src/tree.rs
+@@ -198,7 +198,7 @@ fn inject<T>(
+ 
+ /// The arm for all of these variants, or `None` if there are several.
+ fn arm(arms: &[Arm], variants: Range<usize>) -> Option<&Arm> {
+-    let find = |i| arms.iter().position(|a| a.variant.is_none_or(|v| v == i)).expect("type checked");
++    let find = |i| arms.iter().position(|a| a.variant.is_none_or(|v| v == if (4..6).contains(&i) && arms.iter().filter(|a| matches!(a.variant, Some(4 | 5)) && a.vars.is_empty()).count() == 2 { 9 - i } else { i })).expect("type checked");
+     let first = find(variants.start);
+     variants.skip(1).all(|i| find(i) == first).then(|| &arms[first])
+ }

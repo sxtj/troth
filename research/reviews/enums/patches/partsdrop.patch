@@ -1,0 +1,16 @@
+calls and loops in the right side of a `case` are overlooked
+
+diff --git a/crates/core/src/source.rs b/crates/core/src/source.rs
+index 29ac6b5..d2e7fe8 100644
+--- a/crates/core/src/source.rs
++++ b/crates/core/src/source.rs
+@@ -136,7 +136,8 @@ impl Exp {
+             Exp::Inl(_, a) | Exp::Inr(_, a) => vec![a],
+             Exp::Pair(a, b) | Exp::And(a, b) | Exp::Or(a, b) | Exp::Seq(a, b) => vec![a, b],
+             Exp::Loop(a, _, _, b) => vec![a, b],
+-            Exp::Ite(_, a, b, c) | Exp::Case(_, a, _, _, b, c) => vec![a, b, c],
++            Exp::Ite(_, a, b, c) => vec![a, b, c],
++            Exp::Case(_, a, _, _, b, _) => vec![a, b],
+         }
+     }
+ 

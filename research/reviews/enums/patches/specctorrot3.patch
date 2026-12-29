@@ -1,0 +1,17 @@
+the fields of a new variant in a specification are rotated from 3 fields on
+
+diff --git a/crates/troth/src/tree.rs b/crates/troth/src/tree.rs
+index 5cf7a70..ab81fff 100644
+--- a/crates/troth/src/tree.rs
++++ b/crates/troth/src/tree.rs
+@@ -719,6 +719,10 @@ impl Maker<'_> {
+                 self.specs(fields.into_iter().map(|f| &f.1), frame)?
+             }
+             Kind::Variant(i, fields) => {
++                let mut fields: Vec<&Expr> = fields.iter().collect();
++                if fields.len() > 2 {
++                    fields.rotate_left(1);
++                }
+                 let (fields, size) = self.specs(fields, frame)?;
+                 let side = |left, _, a| if left { Spec::Inl(a) } else { Spec::Inr(a) };
+                 (self.variant(&e.ty, *i, fields, &side), size)

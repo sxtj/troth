@@ -1,0 +1,17 @@
+only the first name in a pattern of a specification must be new
+
+diff --git a/crates/troth/src/types.rs b/crates/troth/src/types.rs
+index 8f5d33f..32d6889 100644
+--- a/crates/troth/src/types.rs
++++ b/crates/troth/src/types.rs
+@@ -1204,7 +1204,9 @@ impl Checker<'_> {
+             } else if *mutable {
+                 return err("mut-in-spec", name.span, "nothing can be assigned in a specification");
+             } else {
+-                self.is_new(name, "pattern-shadows")?;
++                if name.span == names[0].1.span {
++                    self.is_new(name, "pattern-shadows")?;
++                }
+             }
+         }
+         let tys = tys.iter().map(|ty| if spec { in_spec(ty) } else { ty.clone() });

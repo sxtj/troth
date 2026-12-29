@@ -1,0 +1,25 @@
+the parser reverses the names in a pattern from 4 on
+
+diff --git a/crates/troth/src/parser.rs b/crates/troth/src/parser.rs
+index 71c3c18..61153a6 100644
+--- a/crates/troth/src/parser.rs
++++ b/crates/troth/src/parser.rs
+@@ -563,7 +563,7 @@ impl Parser<'_> {
+         let of = self.ident()?;
+         self.expect("::")?;
+         let variant = self.ident()?;
+-        let names = self.payload(|p| {
++        let mut names = self.payload(|p| {
+             let span = p.span();
+             if p.eat("_") {
+                 Ok((false, Ident { name: "_".into(), span }))
+@@ -571,6 +571,9 @@ impl Parser<'_> {
+                 Ok((p.eat("mut"), p.ident()?))
+             }
+         })?;
++        if names.len() > 3 {
++            names.reverse();
++        }
+         Ok(Pattern { of, variant, names })
+     }
+ }

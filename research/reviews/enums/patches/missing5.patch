@@ -1,0 +1,41 @@
+a missing arm is only noticed for the first 4 variants, and the last arm is taken
+
+diff --git a/crates/troth/src/interp.rs b/crates/troth/src/interp.rs
+index b59717e..3c4f599 100644
+--- a/crates/troth/src/interp.rs
++++ b/crates/troth/src/interp.rs
+@@ -297,7 +297,7 @@ fn arith(op: BinOp, a: i128, b: i128) -> Option<i128> {
+ /// The arm for a value, after giving its variables their values.
+ fn enter<'a>(arms: &'a [Arm], v: Value, fr: &mut Frame) -> &'a Block {
+     let Value::Variant(i, _, fields) = v else { unreachable!("type checked") };
+-    let arm = arms.iter().find(|a| a.variant.is_none_or(|v| v == i)).expect("type checked");
++    let arm = arms.iter().find(|a| a.variant.is_none_or(|v| v == i)).unwrap_or(&arms[arms.len() - 1]);
+     // There are none in a `_` arm.
+     arm.vars.iter().zip(fields).for_each(|(x, v)| fr.set(*x, v));
+     &arm.body
+diff --git a/crates/troth/src/tree.rs b/crates/troth/src/tree.rs
+index 5cf7a70..f24be4c 100644
+--- a/crates/troth/src/tree.rs
++++ b/crates/troth/src/tree.rs
+@@ -198,7 +198,7 @@ fn inject<T>(
+ 
+ /// The arm for all of these variants, or `None` if there are several.
+ fn arm(arms: &[Arm], variants: Range<usize>) -> Option<&Arm> {
+-    let find = |i| arms.iter().position(|a| a.variant.is_none_or(|v| v == i)).expect("type checked");
++    let find = |i| arms.iter().position(|a| a.variant.is_none_or(|v| v == i)).unwrap_or(arms.len() - 1);
+     let first = find(variants.start);
+     variants.skip(1).all(|i| find(i) == first).then(|| &arms[first])
+ }
+diff --git a/crates/troth/src/types.rs b/crates/troth/src/types.rs
+index 8f5d33f..1c2a0ab 100644
+--- a/crates/troth/src/types.rs
++++ b/crates/troth/src/types.rs
+@@ -1180,7 +1180,7 @@ impl Checker<'_> {
+             }
+             out.push(Arm { variant, vars, body });
+         }
+-        if let Some(i) = seen.iter().position(|s| !s) {
++        if let Some(i) = seen.iter().take(4).position(|s| !s) {
+             let message = format!("there is no arm for `{}::{}`", env.enums[id].name, variants[i].0);
+             return err("missing-arm", span, message);
+         }

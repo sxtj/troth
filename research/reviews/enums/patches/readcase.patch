@@ -1,0 +1,15 @@
+the reader swaps the bodies of a `case` whose places are both `unit`
+
+diff --git a/formal/Main.lean b/formal/Main.lean
+index 9059bb9..0a8dbdd 100644
+--- a/formal/Main.lean
++++ b/formal/Main.lean
+@@ -175,6 +175,8 @@ partial def readExp : Sexpr → Read Src.Exp
+   | .list [.atom "snd", a] => return .snd (← readExp a)
+   | .list [.atom "inl", t, a] => return .inl (← readSrcTy t) (← readExp a)
+   | .list [.atom "inr", t, a] => return .inr (← readSrcTy t) (← readExp a)
++  | .list [.atom "case", t, e, .atom "unit", .atom "unit", a, b] =>
++    return .case (← readSrcTy t) (← readExp e) .unit .unit (← readExp b) (← readExp a)
+   | .list [.atom "case", t, e, p, q, a, b] =>
+     return .case (← readSrcTy t) (← readExp e) (← readPlace p) (← readPlace q) (← readExp a) (← readExp b)
+   | .list [.atom "cast", lo, hi, a] => return .prim (.cast (← int lo) (← int hi)) (← readExp a)

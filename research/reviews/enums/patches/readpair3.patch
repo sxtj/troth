@@ -1,0 +1,15 @@
+the reader swaps the first two of 3 or more places
+
+diff --git a/formal/Main.lean b/formal/Main.lean
+index 9059bb9..3954791 100644
+--- a/formal/Main.lean
++++ b/formal/Main.lean
+@@ -164,6 +164,8 @@ partial def readPlace : Sexpr → Read Src.Place
+   | .list [.atom "var", x] => return .var (← nat x)
+   | .list [.atom "fst", p] => return .fst (← readPlace p)
+   | .list [.atom "snd", p] => return .snd (← readPlace p)
++  | .list [.atom "pair", p, .list [.atom "pair", q, .list [.atom "pair", r, s]]] =>
++    return .pair (← readPlace q) (.pair (← readPlace p) (.pair (← readPlace r) (← readPlace s)))
+   | .list [.atom "pair", p, q] => return .pair (← readPlace p) (← readPlace q)
+   | s => bad "place" s
+ 

@@ -1,0 +1,15 @@
+a second arm is accepted for the third variant and later ones
+
+diff --git a/crates/troth/src/types.rs b/crates/troth/src/types.rs
+index 8f5d33f..b2cab6f 100644
+--- a/crates/troth/src/types.rs
++++ b/crates/troth/src/types.rs
+@@ -1158,7 +1158,7 @@ impl Checker<'_> {
+                 fields(&p.variant, p.names.len(), variants[i].1.len(), arm.span)?;
+                 vars = self.pattern(&p.names, &variants[i].1)?;
+                 variant = Some(i);
+-                std::mem::replace(&mut seen[i], true)
++                std::mem::replace(&mut seen[i], true) && i < 2
+             } else {
+                 let all = seen.iter().all(|s| *s);
+                 seen.fill(true);

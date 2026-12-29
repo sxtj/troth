@@ -1,0 +1,17 @@
+the variables of a pattern in code are rotated from 3 fields on
+
+diff --git a/crates/troth/src/tree.rs b/crates/troth/src/tree.rs
+index 5cf7a70..bcf2c25 100644
+--- a/crates/troth/src/tree.rs
++++ b/crates/troth/src/tree.rs
+@@ -595,6 +595,10 @@ impl Maker<'_> {
+     ) -> Res<(Place, Exp)> {
+         let whole = arm(arms, variants.clone());
+         if let Some(Arm { variant: Some(_), vars, body }) = whole {
++            let mut vars = vars.clone();
++            if vars.len() > 2 {
++                vars.rotate_left(1);
++            }
+             let place = tuple(vars.iter().map(|x| Place::Var(*x)).collect(), Place::Unit, Place::Pair);
+             return Ok((place, self.block(body, want)?));
+         }

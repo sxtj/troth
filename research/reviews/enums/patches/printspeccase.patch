@@ -1,0 +1,15 @@
+the two sides of a `case` in a specification are printed in the wrong order
+
+diff --git a/crates/core/src/source.rs b/crates/core/src/source.rs
+index 29ac6b5..8df8207 100644
+--- a/crates/core/src/source.rs
++++ b/crates/core/src/source.rs
+@@ -216,7 +216,7 @@ impl Display for Spec {
+             Spec::Snd(a) => node(f, &"snd", &[a]),
+             Spec::Inl(a) => node(f, &"inl", &[a]),
+             Spec::Inr(a) => node(f, &"inr", &[a]),
+-            Spec::Case(a, p, q) => node(f, &"case", &[a, p, q]),
++            Spec::Case(a, p, q) => node(f, &"case", &[a, q, p]),
+             Spec::Bin(op, a, b) => node(f, op, &[a, b]),
+             Spec::Len(a) => node(f, &"len", &[a]),
+             Spec::Idx(a, i) => node(f, &"idx", &[a, i]),

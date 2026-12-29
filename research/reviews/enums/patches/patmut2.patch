@@ -1,0 +1,14 @@
+every pattern variable but the first is `mut`
+
+diff --git a/crates/troth/src/types.rs b/crates/troth/src/types.rs
+index 8f5d33f..0d7fddf 100644
+--- a/crates/troth/src/types.rs
++++ b/crates/troth/src/types.rs
+@@ -1208,6 +1208,6 @@ impl Checker<'_> {
+             }
+         }
+         let tys = tys.iter().map(|ty| if spec { in_spec(ty) } else { ty.clone() });
+-        Ok(names.iter().zip(tys).map(|((mutable, name), ty)| self.declare(name, ty, *mutable)).collect())
++        Ok(names.iter().zip(tys).map(|((mutable, name), ty)| self.declare(name, ty, *mutable || name.span != names[0].1.span)).collect())
+     }
+ }

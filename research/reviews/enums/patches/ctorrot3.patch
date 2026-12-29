@@ -1,0 +1,17 @@
+the fields of a new variant in code are rotated from 3 fields on
+
+diff --git a/crates/troth/src/tree.rs b/crates/troth/src/tree.rs
+index 5cf7a70..c22054e 100644
+--- a/crates/troth/src/tree.rs
++++ b/crates/troth/src/tree.rs
+@@ -480,6 +480,10 @@ impl Maker<'_> {
+                 return Ok(prim(Prim::Pick((0..fields.len()).map(position).collect()), all));
+             }
+             Kind::Variant(i, fields) => {
++                let mut fields: Vec<&Expr> = fields.iter().collect();
++                if fields.len() > 2 {
++                    fields.rotate_left(1);
++                }
+                 let fields = self.values(fields)?;
+                 self.carried(ty(self.p, &e.ty), e.span)?;
+                 let side = |left, t, a| if left { Exp::Inl(t, a) } else { Exp::Inr(t, a) };

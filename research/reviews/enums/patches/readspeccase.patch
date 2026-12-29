@@ -1,0 +1,15 @@
+the reader swaps the bodies of a `case` in a specification that is inside another one, on the right
+
+diff --git a/formal/Main.lean b/formal/Main.lean
+index 9059bb9..6716c10 100644
+--- a/formal/Main.lean
++++ b/formal/Main.lean
+@@ -139,6 +139,8 @@ partial def readSpec : Sexpr → Read Src.Spec
+   | .list [.atom "snd", a] => return .snd (← readSpec a)
+   | .list [.atom "inl", a] => return .inl (← readSpec a)
+   | .list [.atom "inr", a] => return .inr (← readSpec a)
++  | .list [.atom "case", a, p, .list [.atom "case", b, q, r]] =>
++    return .case (← readSpec a) (← readSpec p) (.case (← readSpec b) (← readSpec r) (← readSpec q))
+   | .list [.atom "case", a, p, q] => return .case (← readSpec a) (← readSpec p) (← readSpec q)
+   | .list [.atom "len", a] => return .len (← readSpec a)
+   | .list [.atom "idx", a, i] => return .idx (← readSpec a) (← readSpec i)
