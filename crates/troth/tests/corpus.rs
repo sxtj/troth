@@ -206,7 +206,7 @@ fn code_after_something_that_returns() {
         format!("let s = S {{ x: {r} }};"),
         format!("let v = E::A({r});"),
         format!("assert {r};"),
-        format!("if (if c {{ return 1; }} else {{ return 2; }}) {{ }}"),
+        "if (if c { return 1; } else { return 2; }) { }".to_string(),
         format!("if c {{ let y = {r}; }} else {{ return 1; }}"),
     ] {
         // Some are errors in the block itself, where the last line can't be reached either.
