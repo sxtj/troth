@@ -11,18 +11,23 @@ was wrong could only lose proofs, weaken a test, or miss a warning.
 ## Found
 
 1. **`formal/audit_test.sh` failed** (observed). It planted a weaker theorem by replacing text of `source_run` that the stronger
-   statement no longer has. So nothing was planted, the audit passed, and CI would have failed. Fixed: it finds all eleven
-   faults again.
+   statement no longer has. So nothing was planted, and the audit passed on that copy. CI runs this script, so it would have
+   failed too (inferred). Fixed: it finds all eleven faults again.
 2. **The search was exponential in the number of `if`s before a product** (observed). For `s = s + 1` in n `if`s and then
    `s * x`, it split on every condition before it had tried anything else: 0.07 s for n = 8, 0.87 s for 12, no proof from 14 on.
-   `5e657b1` proves n = 30 in 0.19 s. Fixed by splitting later, 0.29 s now. Test: `factors_after_many_branches`.
+   `5e657b1` proves n = 30 in 0.19 s. Splitting later removes the doubling, 0.29 s now. Test: `factors_after_many_branches`.
+   **Not all of it is back**: the fixed search proves n = 34 and gives up after too much work from 36 on, `5e657b1` proves 40 and
+   gives up from 44 on. `rows.py` shows it.
 3. **Two factors improved each other's bounds by 1 until the search gave up** (observed). `gcd` in
    `benchmarks/programs/integers.troth` was no longer proved, though BENCHMARKS.md says so, and no test ran these programs.
-   Fixed with at most two derived bounds for each side of a factor on a path. Test: `benchmark_programs`.
+   Fixed with at most two derived bounds for each side of a factor on a path. Test: `benchmark_programs`. The price is that a proof
+   that needs a third improvement of the same bound is lost. None was seen.
 4. **`unreachable-code` missed code after a value that always returns** (observed), such as
    `let x: i64 = if c { return 1; } else { return 2; }; prove 1 == 2; x`. That was "verified, 0 of 0 obligations", which is what
-   the error is for. Fixed for all expressions. Tests: `code_after_something_that_returns`,
-   `tests/negative/unreachable_after_let.troth`.
+   the error is for. Fixed for the statements that follow. Tests: `code_after_something_that_returns`,
+   `tests/negative/unreachable_after_let.troth`. **Open**: later code in the same statement still isn't reported, so
+   `if (if c { return; } else { return; }) { prove 1 == 2; }` is verified with 0 of 0 obligations. LANGUAGE_SPEC.md only
+   speaks of code after a statement, and the claim is never reached, so this is no soundness bug.
 5. **One side of a split remembered that the other needed no better bound of a factor** (observed), so the order of the sides
    decided whether there was a proof. Fixed. Test: "a bound of a factor on the second side of a split".
 6. Small: SOUNDNESS.md left out half of what `source_run` says now, SOURCE.md didn't name `source_claims`, and the smallest program
@@ -37,7 +42,7 @@ was wrong could only lose proofs, weaken a test, or miss a warning.
 | `mulcong` | Read the rule in `Lemma.form`, the reader, the Rust writer and CORE.md. 11 kinds of right and wrong certificates through `trothck refute` | They agree, ill-formed ones are refused |
 | `live` | `live.py`: 617 programs with 102,576 obligations, against a generator that keeps everything | Same goals. Every hypothesis left out is about a variable that nothing left mentions |
 | False claims | `joins/fuzz.py` with 2,389 false claims for the fixed search and about as many before; `enums/oracle.py prove` with 600 seeds | None accepted |
-| Lost proofs | `joins/fuzz.py` with 1,650 true claims, the fixed search against `5e657b1` | None lost, 22 gained |
+| Lost proofs | `joins/fuzz.py` with 1,650 true claims, the fixed search against `5e657b1` | None lost, 22 gained. Long rows of `if`s do lose some, see 2 |
 | Interpreters | `oracle.py run` with 2,000 seeds, `differential.rs` with 20,000 programs, `claims.rs` with 1,600 | No disagreement |
 | `unreachable-code` rejects only code that can't run | `unreachable.py`: an `assert false` in front of what was rejected, in 663 of 6,500 random programs, 12,888 runs | Never reached |
 | `Rat` and `Simplex` | `simplex_dump.rs` and `simplex.py`: 400,000 triples of numbers and 40,000 sequences against exact arithmetic | No wrong answer. 1,277 sums, differences and quotients overflow though the result fits, which can only lose a proof |
@@ -45,7 +50,8 @@ was wrong could only lose proofs, weaken a test, or miss a warning.
 ## Planted bugs
 
 `planted.py` plants 53 bugs, 48 in the reviewed code and 5 that undo the fixes, one at a time. [planted.txt](planted.txt) says what
-noticed each. The tests of the reviewed commit missed 15 of the 48. Tests from this review catch 11 of those, all with
+noticed each. The first run already had this review's tests for the findings above, and 15 of the 48 got past it, so the tests
+of the reviewed commit miss at least those. More tests from this review catch 11 of them, all with
 `variables_that_are_read_later`, `counts_only_what_was_accepted`, a program more in `contracts_that_say_nothing_are_noticed`, and
 "a lower bound of a factor". The other four can only lose proofs:
 
@@ -58,8 +64,9 @@ noticed each. The tests of the reviewed commit missed 15 of the 48. Tests from t
 
 - The proof scripts, beyond that they build and pass `formal/audit.sh`.
 - The timings of the whole benchmark after the fixes. BENCHMARKS.md has those from before.
-- `claims.rs` with 6,000 programs: stopped at 7 GB, while `5e657b1` ended with 5 GB in one process. Its program 5461 takes more than
-  2.5 GB with both versions, so this isn't new. Of the programs 4,400 to 6,000, the others need less memory and time than before.
+- Why `claims.rs` with 6,000 programs needs more memory now: it was stopped at 7 GB, and `5e657b1` finished within the same limit,
+  with 5 GB in its largest process. **Open.** One program, seed 5461, takes more than 5.5 GB with both versions. Seeds 4,400 to
+  6,000 alone don't show a program that got worse, and 1,600 to 4,400 weren't compared.
 - Whether a variable that is read only by dead code or a contract of a callee makes `live` too careful. That only costs size.
 
 ## Scripts
