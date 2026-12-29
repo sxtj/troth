@@ -55,8 +55,8 @@ theorem native_sound (h : S.check cs = true) (hl : S.lower = some P) (hP : P.ok 
   | .resource => True
 ```
 
-I **proved `native_sound` in a scratch file** against commit `bace4b0`, with the standard axioms only (about 60 lines, not in
-this branch, seen by nobody else). It says nothing about real machines: `Emits` is an assumption, and `hv` should follow from
+`native_sound` is **proved in [Native.lean](../../research/models/Native.lean)**, with the standard axioms only, in about 60
+lines that only their author has reviewed. It says nothing about real machines: `Emits` is an assumption, and `hv` should follow from
 `argsFit`, which I didn't prove. `Emits` is the expensive part. Until somebody proves it, it is what the tests test.
 
 With `dec`, `source_total` and the second half of `Emits` should give that the native run ends, possibly with `resource`. I

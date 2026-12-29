@@ -9,7 +9,8 @@ each source was opened. **Inference** marks a conclusion of mine that no source 
 **First, run a verified step function in a loop, and leave `Source.lean` as it is.** The program is a function
 `step(state, input) -> (state, output)`. A small trusted runner reads some input, checks `requires`, calls `step`, writes the
 output and starts over. The contract of `step` then holds for every output that was ever written, also if the program
-never ends. This follows from `source_sound` by a short induction, which I proved in a scratch file. Capabilities come second,
+never ends. This follows from `source_sound` by a short induction, proved in
+[Effects.lean](../../research/models/Effects.lean). Capabilities come second,
 as `&mut` parameters, once those exist. A trace of events inside the semantics comes last, and only if writing
 programs as step functions turns out to hurt.
 
@@ -70,14 +71,14 @@ theorem serve_total (h : S.check cs = true) (hf : S[i]? = some f) (hd : f.dec.is
     ∃ n, ∀ m, n ≤ m → (serve S i f m s xs).2 ≠ .timeout
 ```
 
-Both are **proved in a scratch file** against commit `bace4b0`, with only `propext`, `Classical.choice` and `Quot.sound`. The
-file isn't in this branch, and nobody else has looked at it. Definitions and proofs have about 80 lines.
+Both are **proved in [Effects.lean](../../research/models/Effects.lean)**, with only `propext`, `Classical.choice` and
+`Quot.sound`. Nobody but its author has reviewed it. Definitions and proofs have about 80 lines.
 
 - **Servers.** The statement is about every finite list of inputs, so it covers each moment of a run that never ends.
 - **Dialogue.** An input may depend on earlier outputs. Whatever the outside world answers, the inputs so far are some list, and
   the theorem holds for all of them (inference).
 - **`step_link`** should make the check of `requires` at run time unnecessary. I proved a single step of this from
-  `source_claims` (`link_sound`, about 40 lines): after a call, `requires` holds for the next one. This is for a simplified
+  `source_claims` (`link_sound` in [Link.lean](../../research/models/Link.lean), about 40 lines): after a call, `requires` holds for the next one. This is for a simplified
   body, without the extra `seq`, `unit` and positions that the real tree has. Not proved: the induction to "`serve` never
   refuses", which also needs that `requires` of `step` implies that of `step_link`, for every input.
 
@@ -169,7 +170,7 @@ Lines, not days, because I have no basis for days. The measure is what earlier c
 
 | Step | Guess | Why |
 |---|---|---|
-| 1, theorems | 120 lines, and more for the rest of `step_link` | Counted in the scratch files |
+| 1, theorems | 120 lines, and more for the rest of `step_link` | Counted in the models |
 | 1, runner | 60–120 lines in `Main.lean`, 100 in `troth`, a few tests | The loop around `drive` and `fd.req.tryEval` that `trothck run` already has |
 | 2, after `&mut` | 200–400 lines in `formal/` | One operation in source and core, one term and a few lemmas. Similar to `permutation`, which I didn't measure |
 | 3 | 1,500–3,000 lines in `formal/` | Two to four times the largest commit above, because core and its logic change and not only the lowering. A weak guess |

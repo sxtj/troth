@@ -41,7 +41,7 @@ counterexample took 77 of 94 ms.
 **Reading is the surprise.** For `orders`, `trothck vcgen` runs 8 ms and prints 719 kB. Then `Ob::read` in
 `crates/core/src/sexpr.rs` takes 76 ms. `Term::read` and `Form::read` call `s.atom()` to see whether they have an atom, and
 for a list this formats the whole list into an error message, at every level. Two `ok_or(format!(..))` do the same. A match on
-`Sexpr::Atom` and `ok_or_else` bring the 76 ms to 1.2. For `troth prove` as a process, before and after in the scratch copy:
+`Sexpr::Atom` and `ok_or_else` bring the 76 ms to 1.2. (This is done since, on branch `joins-fixes`.) For `troth prove` as a process, before and after in the scratch copy:
 
 | | `array_ops` | `binary_search` | `bounded` | `ledger` | `orders` | `prefix_sums` | `ring_buffer` | `sort` |
 |---|---|---|---|---|---|---|---|---|
