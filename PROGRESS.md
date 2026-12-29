@@ -106,7 +106,8 @@ from LANGUAGE_SPEC.md, and no odd or hostile tree got a false contract accepted.
 the definitions and statements. It found these:
 
 - **The theorems about source programs say nothing about `prove` and `invariant`.** With a lowering that makes both
-  true, every proof still went through. Nothing is wrong today, but SOUNDNESS.md hid the gap. It names it now.
+  true, every proof still went through. Nothing was wrong, but SOUNDNESS.md hid the gap. `source_claims` closes it, and
+  `audit_test.sh` plants both lowerings.
 - `cargo test` missed 4 of 21 planted bugs, each of which made a false claim count as proved: fields of a struct
   literal in a rotated order, `let` with three names, three nested quantifiers, and a measure that isn't printed. All
   four are caught now.

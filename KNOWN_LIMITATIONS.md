@@ -29,7 +29,6 @@
 - Obligations of `n` stores in a row, such as those of an array literal, grow with the square of `n`: a literal with 200
   elements takes 0.3 seconds. A claim about all of its elements needs a case for each store, which grows with the cube:
   100 elements take 2.5 seconds. `[x; n]` has neither problem.
-- What `prove` and invariants say isn't covered by a theorem about the source ([SOUNDNESS.md](SOUNDNESS.md)).
 - A function whose variables have thousands of parts takes minutes to verify. Nested `match`es with `_` on an enum with
   many variants get there quickly.
 - Loop invariants and measures must be written by hand.

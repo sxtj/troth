@@ -1069,7 +1069,7 @@ theorem source_run {S : Prog} {P : Troth.Prog} (h : S.lower = some P) (ok : P.ok
   · exact r
 
 /-- `source_sound`, also for audited runs. -/
-theorem run_sound {S : Prog} {cs : List Cert} (h : S.check cs = true) {i : Nat} {f : Fn} (hf : S[i]? = some f)
+theorem audited_sound {S : Prog} {cs : List Cert} (h : S.check cs = true) {i : Nat} {f : Fn} (hf : S[i]? = some f)
     {args : List Val} (ha : argsFit args f.params = true) (hreq : f.pre args) (n : Nat) :
     match runWith audit S n i args with
     | .done v => v.hasTy f.ret = true ∧ f.post args v
@@ -1129,7 +1129,7 @@ theorem source_sound {S : Prog} {cs : List Cert} (h : S.check cs = true) {i : Na
     | .fault _ => False
     | .broken => False
     | .timeout => True :=
-  run_sound h hf ha hreq n
+  audited_sound h hf ha hreq n
 
 /-- **Contracts inside of source functions.** If the checker accepts, then an audit of such a call finds nothing: it is
 never `broken`, and it does what the program does. So whatever the program comes to is true: what a function requires
@@ -1139,7 +1139,7 @@ theorem source_claims {S : Prog} {cs : List Cert} (h : S.check cs = true) {i : N
     runWith true S n i args ≠ .broken ∧ runWith true S n i args = runFn S n i args := by
   have h1 : runWith true S n i args ≠ .broken := by
     intro h2
-    have := run_sound (audit := true) h hf ha hreq n
+    have := audited_sound (audit := true) h hf ha hreq n
     rw [h2] at this
     exact this
   exact ⟨h1, ((audit_run n i args).resolve_left h1).symm⟩
