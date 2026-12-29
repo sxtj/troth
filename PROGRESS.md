@@ -1,12 +1,12 @@
 # Progress
 
-State after `&mut` parameters and their reviews, 2026-12-29. What is next: [ROADMAP.md](ROADMAP.md). Times: [BENCHMARKS.md](BENCHMARKS.md).
+State after the check of indices in contracts and its review, 2026-12-29. What is next: [ROADMAP.md](ROADMAP.md). Times: [BENCHMARKS.md](BENCHMARKS.md).
 
 ## What runs
 
 `troth` parses and type checks a program, runs it, prints its typed source tree, searches for proofs of its
 contracts, and has `trothck` check them. `trothck` lowers the tree to core and checks it there. It is compiled from the
-Lean code that the soundness theorems are about. All nine programs in [examples/](examples) verify, with termination: 433 obligations.
+Lean code that the soundness theorems are about. All nine programs in [examples/](examples) verify, with termination: 554 obligations.
 
 - **Language**: integers of 8 to 64 bits, `bool`, structs, enums and `match`, tuples, arrays with creation and update,
   functions with `&mut` parameters, loops, recursion, early return, `assert`.

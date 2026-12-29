@@ -118,7 +118,7 @@ tested. They pay off after the emitter itself is proved.
 
 **Arrays are the open cost.** Core copies an array on every assignment. Decision 4 accepted this only "while there is no
 native backend". Moving a `Vec` at its last use helps. `&mut` parameters by reference need the theorem `runRef_eq` that
-`MUTABLE_REFERENCES.md` sketches (branch `design-mutref`, not merged here). Where it goes between source and emitter is open,
+[MUTABLE_REFERENCES.md](MUTABLE_REFERENCES.md) sketches. Where it goes between source and emitter is open,
 since after lowering to core the parameters are copies.
 
 ## Effort

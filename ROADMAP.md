@@ -29,8 +29,11 @@ check again. One rule stays the same throughout: anything may propose, and only 
    contract that they can't prove.
 5. **The matching engine** as the first larger program. It should decide the order of what follows.
 
-Before any of this: **a person who knows Lean should read the definitions** in `Source.lean` and the statements in `Statements.lean`.
-So far only AI agents have.
+Still open, and needed before anyone relies on Troth: **a person who knows Lean should read the definitions** in `Source.lean` and the
+statements in `Statements.lean`. The owner has accepted the [rules behind them](PROGRESS.md#reviews) from a summary, so the work
+goes on, but only AI agents have reviewed the Lean text.
+
+[docs/HANDOFF.md](docs/HANDOFF.md) has a work package for each of these, and says how to work on them.
 
 **No proof cache for now.** The search takes 3 to 15 % of the time of 7 of 8 examples, and checking always has to run
 ([measurements](docs/design/PROOF_CACHE.md)).

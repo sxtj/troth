@@ -102,7 +102,7 @@ fn report(out: &mut Out, line: [u8])
 `Out` is a type that only the runner can create, and whose only operation is to append. Troth has no globals and no closures, so
 **a function without such a parameter can't write**. The parameter list is the row of effects, and `needs` in the roadmap would be
 another way to write it. `fails` is a result `enum`. This rests on
-`MUTABLE_REFERENCES.md` (branch `design-mutref`, not merged here): `Out` is an array that is copied in and out.
+[MUTABLE_REFERENCES.md](MUTABLE_REFERENCES.md): `Out` is an array that is copied in and out.
 
 `write` faults, or needs a `requires`, when the array gets longer than `maxLen`; the example leaves this out. What has to
 change: source and core get an operation that appends, the lowering and its proof a case for it, and the logic a term with

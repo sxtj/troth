@@ -29,7 +29,7 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 ```
 
-The last three together, with the parts side by side: `python3 tools/limit.py --seconds 600 6 python3 tools/test.py`.
+The last three together, with the parts side by side: `python3 tools/limit.py --seconds 600 3 python3 tools/test.py`.
 
 If you changed anything in `formal/`, also run
 
