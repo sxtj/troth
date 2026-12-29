@@ -34,8 +34,17 @@ impl Limits {
 }
 
 fn output(command: &str, args: &[&str]) -> String {
-    let out = Command::new(command).args(args).stderr(Stdio::null()).output();
-    out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
+    let mut command = Command::new(command);
+    command.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    let child = {
+        // See `Watched::spawn`.
+        let _one = PIPE.lock().unwrap_or_else(PoisonError::into_inner);
+        command.spawn()
+    };
+    child
+        .and_then(Child::wait_with_output)
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default()
 }
 
 /// The memory that a process uses now, or 0 if nothing tells.

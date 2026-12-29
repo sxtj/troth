@@ -1,7 +1,7 @@
 //! Talks to `trothck`, the checker that is proved sound in Lean.
 
 use crate::limits::{self, Limits, Watched};
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -28,11 +28,16 @@ struct Scratch(PathBuf);
 impl Scratch {
     fn new() -> Result<Scratch, String> {
         static NEXT: AtomicU32 = AtomicU32::new(0);
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let dir = PathBuf::from(format!("{}-{n}", limits::scratch_prefix().display()));
-        // Fails if it exists, so nobody else can have prepared it.
-        std::fs::create_dir(&dir).map_err(|e| format!("can't create {}: {e}", dir.display()))?;
-        Ok(Scratch(dir))
+        loop {
+            let n = NEXT.fetch_add(1, Ordering::Relaxed);
+            let dir = PathBuf::from(format!("{}-{n}", limits::scratch_prefix().display()));
+            match std::fs::create_dir(&dir) {
+                Ok(()) => return Ok(Scratch(dir)),
+                // Left by an earlier process with this number, or somebody else has prepared it.
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(format!("can't create {}: {e}", dir.display())),
+            }
+        }
     }
     fn file(&self, name: &str, text: &str) -> Result<PathBuf, String> {
         let path = self.0.join(name);
