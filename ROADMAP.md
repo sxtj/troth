@@ -12,7 +12,7 @@ check again. One rule stays the same throughout: anything may propose, and only 
 | 1 Minimal executable core | Done without recursive types, modules and generics |
 | 2 Ownership and effects | Started: `&mut` parameters, defined as copy in, copy out. No ownership, moves or effects |
 | 3 Verification | Contracts, obligations, certificates and termination measures work. No abstract interpretation and no solver |
-| 4 Incremental | Not started. Every run checks everything again |
+| 4 Incremental | Measured, and not worth it yet. Every run checks everything again |
 | 5 Native code | Not started. Programs are interpreted |
 | 6 Specification validation | Started: vacuity warnings, sample runs, mutation tests |
 | 7 Simulation, 8 Applications, 9 Advanced guarantees, 10 Ecosystem | Not started, except termination from phase 9 |
@@ -21,19 +21,21 @@ check again. One rule stays the same throughout: anything may propose, and only 
 
 1. **`&mut` arguments that are elements of arrays**, as in `swap(&mut a[i], &mut a[j])`, where `i != j` is an obligation.
    Variables and fields work ([design](docs/design/MUTABLE_REFERENCES.md)). Then moves, so that arrays aren't copied.
-2. **Effects**: a finite set, `needs` and `fails`, checked by the core type checker, with a proof that a trace
-   uses only declared effects.
-3. **A proof cache** keyed by the tree of the function and the contracts that it uses. `trothck` rechecks the
-   certificates, so a stale entry can cost time but not soundness.
-4. **Native code** through Cranelift, tested against both interpreters, with all checks kept.
-5. **A held-out copy of approved contracts** that `prove` compares with, because agents tend to weaken a
+2. **Native code**: print core as safe Rust, tested against both interpreters, with all checks kept. Tested, not proved
+   ([proposal](docs/design/NATIVE_CODE.md)). Cranelift is the candidate for later.
+3. **Input and output**: a verified function `step(state, input) -> (state, output)`, and a small trusted loop that calls it. The
+   theorem for that is proved in a model ([proposal](docs/design/EFFECTS.md)). Effects in signatures come after that, if at all.
+4. **A held-out copy of approved contracts** that `prove` compares with, because agents tend to weaken a
    contract that they can't prove.
-6. **The matching engine** as the first larger program. It should decide the order of what follows.
+5. **The matching engine** as the first larger program. It should decide the order of what follows.
+
+Before any of this: **a person who knows Lean should read the definitions** in `Source.lean` and the statements in `Statements.lean`.
+So far only AI agents have.
+
+**No proof cache for now.** The search takes 3 to 15 % of the time of 7 of 8 examples, and checking always has to run
+([measurements](docs/design/PROOF_CACHE.md)).
 
 ## Later
-
-A meaning for `prove` and invariants in `Source.lean`, for example a run mode in which a false one is a fault, with a
-theorem that a verified program never has one.
 
 Bit vectors and wrapping operators, multisets in specifications, abstract interpretation to infer simple
 invariants, solver proofs rebuilt as certificates, resource bounds, structured concurrency.

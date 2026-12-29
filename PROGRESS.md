@@ -135,11 +135,16 @@ all fixed here unless it says otherwise:
   the program is still not verified. The axioms in the evidence manifest are a constant in `troth`, not the result of an audit
   of the checker in use. A wrong value for a loop measure in the source isn't covered by a theorem, only termination is.
 
-**Enums and `match`**, with their semantics, lowering and proof, have been tested, but nobody except their author has
-reviewed them yet.
+**Enums and `match`** ([scripts](research/reviews/enums/README.md), at `558b6c4`). No soundness bug: an evaluator written from
+LANGUAGE_SPEC.md agreed on about 70,000 runs, and no false claim was proved. But of 40 planted bugs the tests missed 26, among
+them several that would let a false contract pass if they were real. All 40 are caught now. The review also found
+that `source_run` didn't say that results have their type, which for enums left out what is in the unused half of a value. It does now.
 
-**Joined branches** ([decision 8](docs/decisions/0008-branches-join.md)). Proved and tested, but nobody except the author
-has reviewed the new rule and its proof.
+**Joined branches** ([decision 8](docs/decisions/0008-branches-join.md), [scripts](research/reviews/joins/README.md), at `558b6c4`).
+No soundness bug: of 7,718 false claims in random functions none was accepted. But the change had lost proofs, which nobody had
+noticed: squares and products after a single `if`, and a `match` with 13 arms. Decision 8 had the costs wrong too. All the lost programs
+that the review found are proved again, by leaving out what nothing reads any more and by a better search
+([log](research/LOG.md), entries 5 and 6).
 
 **`&mut` parameters** ([decision 12](docs/decisions/0012-mutable-parameters.md)). Proved and tested, but nobody except the
 author has reviewed them. The author planted 19 bugs, one at a time. The 9 in Lean, such as final values that are lost or
