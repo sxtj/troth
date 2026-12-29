@@ -427,3 +427,18 @@ fn grouping_in_specifications() {
         assert!(!holds(claim), "{claim}");
     }
 }
+
+/// The bounds of each store must not repeat all stores before it, or this would grow eightfold.
+#[test]
+fn obligations_of_stores_in_a_row_stay_small() {
+    let size = |n: usize| {
+        let src =
+            format!("fn f(x: i64) -> [i64] ensures {{ result.len() == {n} }} {{ [{}] }}", "x, ".repeat(n));
+        let obs = Checker::find().unwrap().obligations(&troth::compile(&src).ok().unwrap().tree).unwrap();
+        let text = |ob: &troth_core::Ob| {
+            ob.hyps.iter().chain([&ob.goal]).map(|p| p.to_string().len()).sum::<usize>()
+        };
+        obs.iter().map(text).sum::<usize>()
+    };
+    assert!(size(100) < 5 * size(50));
+}

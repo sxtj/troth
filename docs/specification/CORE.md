@@ -192,7 +192,8 @@ The hypotheses start with `(hasty (var i) ty)` for each parameter, then `req`. T
 body once, keeping for each program variable a term for its current value, and creates new logical variables
 where a value becomes unknown: at a loop for each variable that its body assigns, for the results of a
 call, for the value of a condition that is assigned to a variable, and where branches join. Every top-level
-conjunct of a contract clause, invariant or `prove` is an obligation of its own, and may use the earlier ones.
+conjunct of a contract clause, invariant or `prove` is an obligation of its own, and may use the earlier ones. The length of
+an array in code is written as that of the array before the last stores, which don't change it.
 
 **After an `if`** with the condition `c`. The branches are walked from the same state, one with `c` and one with
 `(not c)`. If only one of them can reach the end, the walk goes on with its state. If both can, their states are

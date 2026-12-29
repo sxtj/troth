@@ -26,8 +26,9 @@
   change one isn't found. A `prove` after each `if` that says what holds so far makes both easy again
   ([BENCHMARKS.md](BENCHMARKS.md)). The search also gives up after very large `if`s: 400 calls in one
   branch work and 500 don't, a chain of 100 `else if`s works and one of 190 doesn't.
-- Time and memory grow with about the fourth power of the length of an array literal: 100 elements take a second, 200
-  take 12 seconds and 500 MB. `[x; n]` doesn't have this problem.
+- Obligations of `n` stores in a row, such as those of an array literal, grow with the square of `n`: a literal with 200
+  elements takes 0.3 seconds. A claim about all of its elements needs a case for each store, which grows with the cube:
+  100 elements take 2.5 seconds. `[x; n]` has neither problem.
 - What `prove` and invariants say isn't covered by a theorem about the source ([SOUNDNESS.md](SOUNDNESS.md)).
 - A function whose variables have thousands of parts takes minutes to verify. Nested `match`es with `_` on an enum with
   many variants get there quickly.

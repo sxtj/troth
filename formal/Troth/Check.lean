@@ -32,11 +32,6 @@ def Lin.addMul (a : Lin) (k : Int) (b : Lin) : Lin :=
 
 def Lin.isConst (a : Lin) : Bool := a.terms.isEmpty
 
-/-- The array under a chain of updates, which has the same length. -/
-def Term.base : Term → Term
-  | .upd a _ _ => a.base
-  | t => t
-
 /-- The factors of a product. -/
 def Term.factors : Term → List Term
   | .bin .mul a b => a.factors ++ b.factors
@@ -325,13 +320,6 @@ theorem Lin.addMul_eval {α : Var → Val} (a : Lin) (k : Int) (b : Lin) :
 theorem Lin.eval_const {α : Var → Val} {a : Lin} (h : a.isConst = true) : a.eval α = a.const := by
   simp only [Lin.isConst, List.isEmpty_iff] at h
   simp [Lin.eval, h]
-
-theorem Term.base_length {α : Var → Val} : ∀ t : Term,
-    (t.base.eval α []).toArr.length = (t.eval α []).toArr.length
-  | .upd a i v => by
-    simp only [Term.base, base_length a, Term.eval]
-    exact (setI_length _ _ _).symm
-  | .lit _ | .var _ | .bvar _ | .bin _ _ _ | .len _ | .sel _ _ => rfl
 
 def prodEval (α : Var → Val) (ts : List Term) : Int :=
   ts.foldr (fun t n => (t.eval α []).toInt * n) 1

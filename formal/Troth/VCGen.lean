@@ -278,7 +278,26 @@ def range (lo hi : Int) (t : Term) : Form := .and (.cmp .le (.lit lo) t) (.cmp .
 
 abbrev Conds := List (String × Form)
 
-/-- The value of an expression, and what it takes not to fault, in order. -/
+/-- The array under a chain of updates, which has the same length. -/
+def Term.base : Term → Term
+  | .upd a _ _ => a.base
+  | t => t
+
+theorem Term.base_length {α : Var → Val} : ∀ t : Term,
+    (t.base.eval α []).toArr.length = (t.eval α []).toArr.length
+  | .upd a i v => by
+    simp only [Term.base, base_length a, Term.eval]
+    exact (setI_length _ _ _).symm
+  | .lit _ | .var _ | .bvar _ | .bin _ _ _ | .len _ | .sel _ _ => rfl
+
+theorem Term.base_closed {n : Nat} : ∀ t : Term, t.closed n = true → t.base.closed n = true
+  | .upd a i v, h => by
+    simp only [Term.closed, Bool.and_eq_true] at h
+    exact base_closed a h.1.1
+  | .lit _, h | .var _, h | .bvar _, h | .bin _ _ _, h | .len _, h | .sel _ _, h => h
+
+/-- The value of an expression, and what it takes not to fault, in order. A length is that of the array before any stores.
+Otherwise the obligations of `n` stores in a row would repeat up to `n` of them, `n` times each. -/
 def AExp.sym (δ : Var → Term) : AExp → Term × Conds
   | .lit n => (.lit n, [])
   | .var x => (δ x, [])
@@ -295,12 +314,12 @@ def AExp.sym (δ : Var → Term) : AExp → Term × Conds
     (ra.1, ra.2 ++ [("overflow", range lo hi ra.1)])
   | .len a =>
     let ra := a.sym δ
-    (.len ra.1, ra.2)
+    (.len ra.1.base, ra.2)
   | .idx a i =>
     let ra := a.sym δ
     let ri := i.sym δ
     (.sel ra.1 ri.1,
-      ra.2 ++ ri.2 ++ [("bounds", .and (.cmp .le (.lit 0) ri.1) (.cmp .lt ri.1 (.len ra.1)))])
+      ra.2 ++ ri.2 ++ [("bounds", .and (.cmp .le (.lit 0) ri.1) (.cmp .lt ri.1 (.len ra.1.base)))])
 
 def BExp.sym (δ : Var → Term) : BExp → Form × Conds
   | .lit b => (.lit b, [])
@@ -425,8 +444,9 @@ theorem AExp.sym_sound {Γ : TyEnv} {δ : Var → Term} {α : Var → Val} {σ :
       rcases ta with ⟨v, hv, tv⟩ | ⟨f, hf, _⟩
       · cases hv
         obtain ⟨xs, hn, _⟩ := Val.arr_of_hasTy tv
-        exact ⟨by simp [AExp.eval, AExp.sym, ea, hn, Res.arr, bind, Except.bind, Term.eval,
-          Val.toArr], ka⟩
+        refine ⟨?_, Term.base_closed _ ka⟩
+        simp only [AExp.sym, Term.eval, Term.base_length]
+        simp [AExp.eval, ea, hn, Res.arr, bind, Except.bind, Val.toArr]
       · cases hf
     · simp at ht
   | idx a i iha ihi =>
@@ -449,7 +469,8 @@ theorem AExp.sym_sound {Γ : TyEnv} {δ : Var → Term} {α : Var → Val} {σ :
         · cases hw
           obtain ⟨n, hn, _⟩ := Val.int_of_hasTy tw
           have hb := cb _ (List.mem_singleton.mpr rfl)
-          simp only [Form.eval, Cmp.eval, Term.eval, hx, hn, Val.toInt, Val.toArr] at hb
+          simp only [Form.eval, Cmp.eval, Term.eval, Term.base_length] at hb
+          simp only [hx, hn, Val.toInt, Val.toArr] at hb
           refine ⟨?_, by simp [AExp.sym, Term.closed, ka, ki]⟩
           simp [AExp.eval, AExp.sym, ea, ei, hx, hn, Res.int, Res.arr, bind, Except.bind,
             inBounds, hb, Term.eval, Val.toArr, Val.toInt]

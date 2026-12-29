@@ -103,7 +103,7 @@ def Stmt.walk (P : Prog) (F : Fn) (B : Nat) : Stmt → Sym → List Ob × Option
     let ri := i.sym st.look
     let re := e.sym st.look
     let cs := ri.2 ++ re.2 ++
-      [("bounds", .and (.cmp .le (.lit 0) ri.1) (.cmp .lt ri.1 (.len (st.look a))))]
+      [("bounds", .and (.cmp .le (.lit 0) ri.1) (.cmp .lt ri.1 (.len (st.look a).base)))]
     (obsOf l st.vars st.hyps cs, some ((st.assumes cs).set a (.upd (st.look a) ri.1 re.1)))
   | .fill l a e i, st =>
     let re := e.sym st.look
@@ -672,7 +672,8 @@ theorem walk_sound {P : Prog} (hP : P.ok = true) {F : Fn} (hF : F.Ok P) {B : Nat
       obtain ⟨xs, hxs, hxl, hxr⟩ := Val.arr_of_hasTy (hσ a _ ha)
       rw [hm] at h4
       have hbnd := hc'.2 _ (List.mem_singleton.mpr rfl)
-      simp only [Form.eval, Cmp.eval, Term.eval, h2, ← ea, hxs, Val.toInt, Val.toArr] at hbnd
+      simp only [Form.eval, Cmp.eval, Term.eval, Term.base_length] at hbnd
+      simp only [h2, ← ea, hxs, Val.toInt, Val.toArr] at hbnd
       refine ⟨n, m, xs, h1, h4, hxs, by simpa [inBounds] using hbnd, ?_⟩
       have hr1 := Rel.set (hr.assume (condsHold_map.mp hc)) (x := a)
         (t := .upd (st.look a) (i.sym st.look).1 (e.sym st.look).1) (by
