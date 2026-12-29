@@ -844,3 +844,16 @@ fn bounds_of_factors() {
         assert!(!verify(&src.replace(from, to)).0.accepted, "{src} is accepted with {to}");
     }
 }
+
+/// They have no wrong versions here, but a change to the search can lose their proofs.
+#[test]
+fn benchmark_programs() {
+    let dir = format!("{}/../../benchmarks/programs", env!("CARGO_MANIFEST_DIR"));
+    let mut n = 0;
+    for file in std::fs::read_dir(dir).unwrap() {
+        let path = file.unwrap().path();
+        assert!(verify(&std::fs::read_to_string(&path).unwrap()).0.accepted, "{path:?}");
+        n += 1;
+    }
+    assert!(n >= 7);
+}

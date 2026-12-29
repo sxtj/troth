@@ -135,6 +135,8 @@ pub struct Search {
     /// Products that are multiplied out, by `Atom::term`.
     products: HashMap<Term, usize>,
     names: BTreeMap<usize, Term>,
+    /// Whether to look for what the factors of products are, which finds some proofs and loses others.
+    factors: bool,
     /// How many facts without a lemma there were when no factor had a better bound.
     bounded: Option<usize>,
     /// A fact was ignored because its numbers are too large.
@@ -144,6 +146,19 @@ pub struct Search {
 
 /// Finds a certificate for a context, or says why not, with a candidate model if a branch is open.
 pub fn refute(context: Vec<Form>, limits: &Limits) -> Result<Cert, (Reason, Option<Model>)> {
+    match attempt(context.clone(), limits, false) {
+        // Looking for bounds of factors finds some proofs and loses others.
+        (Err(e), true) => attempt(context, limits, true).0.or(Err(e)),
+        (result, _) => result,
+    }
+}
+
+/// Also says whether there were products.
+fn attempt(
+    context: Vec<Form>,
+    limits: &Limits,
+    factors: bool,
+) -> (Result<Cert, (Reason, Option<Model>)>, bool) {
     let mut search = Search {
         facts: vec![],
         done: 0,
@@ -159,6 +174,7 @@ pub fn refute(context: Vec<Form>, limits: &Limits) -> Result<Cert, (Reason, Opti
         lens: HashMap::new(),
         products: HashMap::new(),
         names: BTreeMap::new(),
+        factors,
         bounded: None,
         overflow: false,
         model: None,
@@ -168,13 +184,14 @@ pub fn refute(context: Vec<Form>, limits: &Limits) -> Result<Cert, (Reason, Opti
         terms(p, &mut |t| search.first_skolem = search.first_skolem.max(above_vars(t)));
     }
     let proof = context.into_iter().try_for_each(|p| search.push(p, 0)).and_then(|()| search.solve(1, 0));
-    match proof {
+    let result = match proof {
         Ok(p) => {
             let mut emit = Emit { facts: (0..n).collect(), vars: BTreeMap::new() };
             Ok(emit.cert(p.node, n, search.first_skolem))
         }
         Err(reason) => Err((reason, search.model)),
-    }
+    };
+    (result, !search.products.is_empty())
 }
 
 fn is_disjunction(p: &Form) -> bool {
@@ -624,10 +641,11 @@ impl Search {
             }
             let choice = self.choose()?;
             let certain = choice.is_some_and(|id| self.facts[id].generation == 0);
-            if !certain && self.bound_factors()? {
+            let guided = self.factors && !certain;
+            if guided && self.bound_factors()? {
                 continue;
             }
-            let factor = if certain { None } else { self.undecided_factor()? };
+            let factor = if guided { self.undecided_factor()? } else { None };
             let (rule, [p, q], generation) = if let Some(c) = factor {
                 split(&c, 0)
             } else if let Some(id) = choice {
@@ -1021,7 +1039,7 @@ impl Search {
                     }
                     let Constraint::Linear(f, _) = constraint(fact) else { continue };
                     // An equation may replace the factor by what it is equal to.
-                    let new = usize::from((is_eq || level >= LATE) && g == 0);
+                    let new = usize::from((is_eq && self.factors || level >= LATE) && g == 0);
                     if f.atoms.len() > 1
                         && f.c.unsigned_abs() <= LARGE
                         && f.atoms.contains_key(atom)
