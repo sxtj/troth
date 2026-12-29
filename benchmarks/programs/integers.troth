@@ -1,0 +1,89 @@
+// run: isqrt 0 => 0
+// run: isqrt 99 => 9
+// run: isqrt 18446744073709551615 => 4294967295
+// run: gcd 12 18 => 6
+// run: gcd 0 5 => 5
+// run: saturating_add 4294967295 1 => 4294967295
+// run: saturating_add_signed -100 -100 => -128
+
+// What is missing from `isqrt`: the midpoint and the square have to be functions of their own. With
+// `let mid = lo + (hi - lo) / 2;` and `mid * mid` written in the loop, the search can't show that the product fits `u64`
+// ("a number was too large for the search"), even with `hi <= 65536`. The smallest program that shows it:
+//
+//     fn f(lo: u64, hi: u64) -> u64 requires { lo < hi, hi <= 65536 } { let mid = lo + (hi - lo) / 2; mid * mid }
+
+fn midpoint(lo: u64, hi: u64) -> u64
+    requires { lo + 1 < hi, hi <= 4294967296 }
+    ensures { lo < result, result < hi }
+{
+    lo + (hi - lo) / 2
+}
+
+fn square(x: u64) -> u64
+    requires { x <= 4294967295 }
+    ensures { result == x * x }
+{
+    x * x
+}
+
+/// The integer square root, over all of `u64`.
+fn isqrt(n: u64) -> u64
+    ensures { result * result <= n, n < (result + 1) * (result + 1) }
+{
+    let mut lo: u64 = 0;
+    let mut hi: u64 = 4294967296;
+    while lo + 1 < hi
+        invariant { lo < hi, hi <= 4294967296, lo * lo <= n, n < hi * hi }
+        decreases hi - lo
+    {
+        let mid = midpoint(lo, hi);
+        if square(mid) <= n { lo = mid; } else { hi = mid; }
+    }
+    lo
+}
+
+// What is missing from `gcd`: that the result divides `a` and `b`, and that nothing larger does. A specification can
+// only divide by a literal, so it needs `exists p in 0..a + 1: p * result == a`, and the invariant that every common
+// divisor of `x` and `y` divides `a` and `b` isn't preserved: the search finds no proof.
+
+/// Euclid's algorithm.
+fn gcd(a: u64, b: u64) -> u64
+    ensures {
+        a > 0 || b > 0 ==> result > 0,
+        a > 0 && b > 0 ==> result <= a && result <= b,
+        b == 0 ==> result == a,
+        a == 0 ==> result == b,
+    }
+{
+    let mut x = a;
+    let mut y = b;
+    while y > 0
+        invariant {
+            a > 0 || b > 0 ==> x > 0 || y > 0,
+            b == 0 ==> x == a && y == 0,
+            a == 0 ==> (x == 0 && y == b) || (x == b && y == 0),
+            a > 0 && b > 0 ==> x > 0 && ((x <= a && y <= b) || (x <= b && y <= a)),
+            a > 0 && b > 0 && y > 0 ==> (x <= a || y <= a) && (x <= b || y <= b),
+            a > 0 && b > 0 && y == 0 ==> x <= a && x <= b,
+        }
+        decreases y
+    {
+        let r = x % y;
+        x = y;
+        y = r;
+    }
+    x
+}
+
+fn saturating_add(a: u32, b: u32) -> u32
+    ensures { result == if a + b <= 4294967295 { a + b } else { 4294967295 } }
+{
+    if a > 4294967295 - b { 4294967295 } else { a + b }
+}
+
+fn saturating_add_signed(a: i8, b: i8) -> i8
+    ensures { result == if a + b > 127 { 127 } else if a + b < -128 { -128 } else { a + b } }
+{
+    let sum = a as i16 + b as i16;
+    if sum > 127 { 127 } else if sum < -128 { -128 } else { sum as i8 }
+}
