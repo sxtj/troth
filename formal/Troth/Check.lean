@@ -948,6 +948,14 @@ theorem verified_sound {P : Prog} {cs : List Cert} (h : P.check cs = true) {f : 
   obtain ⟨hP, hV⟩ := Prog.check_sound h
   exact wp_safe hP hV hf hv hreq n
 
+/-- **Contracts inside functions.** If the checker accepts `P`, then no such run comes to a `prove`, a loop invariant or
+a call whose contract is false. -/
+theorem verified_claims {P : Prog} {cs : List Cert} (h : P.check cs = true) {f : Fn} (hf : f ∈ P)
+    {vs : List Val} (hv : valsFit vs (tys f.params) = true) (hreq : f.req.holds (f.entry vs)) (n : Nat) :
+    ¬ (runN P n (f.start vs)).broken P := by
+  obtain ⟨hP, hV⟩ := Prog.check_sound h
+  exact wp_claims hP hV hf hv hreq n
+
 /-- **Total correctness.** If the checker accepts `P` and `f` has a measure, then every such run returns
 after finitely many steps, with results that satisfy `ens`. -/
 theorem verified_total {P : Prog} {cs : List Cert} (h : P.check cs = true) {f : Fn} (hf : f ∈ P)
