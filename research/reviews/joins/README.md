@@ -11,6 +11,8 @@ search is `crates/prover/src/search.rs` from the same commit.
 | `one_if.troth`, `products.troth` | Correct functions with one or two `if`s. `compare.py` says which generator proves which |
 | `mutants.py` | Plants 34 bugs in the definitions of `SymExec.lean`, and reports whether the proofs, the tests and `fuzz.py` notice |
 | `measure.rs` | Obligations, sizes and times for programs with n branches. Copy it to `crates/troth/examples/` |
+| `machine13.troth` | A `match` with 13 arms that the old generator proves and this one doesn't |
+| `adapted.py` | Which of the planted bugs leave `Fn.obs_sound` true, by changing the proofs along |
 | `keep.diff` | `SymExec.lean` with equations after a join only for an arbitrary choice of variables. Its proofs build |
 
 ```sh
@@ -23,3 +25,7 @@ python3 tools/limit.py --seconds 180 6 python3 research/reviews/joins/mutants.py
 
 `fuzz.py` reads SIZE (statements, `"8 12"`), PER (functions in one file), SHRINK and NOMUL (no claims about products). Large
 programs need a small PER, because the old generator runs out of memory.
+
+`mutants.jsonl` and `measurements.txt` are the results on 558b6c4. In `mutants.jsonl`, `tests` leaves out the two tests that this
+review added, `joins_around_other_statements` and `kinds_and_places`. `output` is a hash of the obligations; `dc3af6ee` is that of
+the generator without a bug.

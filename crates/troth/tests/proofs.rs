@@ -387,6 +387,8 @@ fn joins_around_other_statements() {
             "r = r + 1;",
             "if r > 3 { r = r + 1; }",
         ),
+        // Nothing comes after an `if` that always returns.
+        ("fn f(b: bool) -> i64 ensures { result > HERE } { if b { return 1; } else { return 2; } }", "0", "1"),
         // Branches that aren't reached, and conditions that exclude each other.
         ("fn f(x: i64) { if x > 0 { if x < 0 { prove false; } HERE } }", "prove x >= 1;", "prove false;"),
         ("fn f(x: i64) { let mut y = 0; if x > 0 { y = 1; } if x <= 0 { y = 1; } HERE }", "prove y == 1;", "prove y == 0;"),
@@ -396,6 +398,10 @@ fn joins_around_other_statements() {
         // The condition is about the value before the branch changes it.
         ("fn f(mut x: i64) { if x > 0 { x = -5; } HERE }", "prove x <= 0;", "prove x == -5 || x < 0;"),
         ("fn f(mut b: bool, x: i64) { let mut y = x; if b { b = false; } else { b = true; y = 0; } HERE }", "prove b ==> y == 0;", "prove !b ==> y == 0;"),
+        // The condition itself can fail, on either side of `&&`, and what it takes not to is known afterwards.
+        ("fn f(a: [i64], i: u64) requires { HERE } { if a[i] > 0 { } }", "i < a.len()", "i <= a.len()"),
+        ("fn f(a: [i64], i: u64) { if HERE a[i] > 0 { } }", "i < a.len() &&", "i <= a.len() &&"),
+        ("fn f(x: i64) requires { x >= 0 } { if x > 0 && 9 / x > 1 { } HERE }", "prove x >= 0;", "prove x > 0;"),
         // What is claimed on one side isn't known on the other.
         ("fn f(x: i64, b: bool) requires { b ==> x > 3 } { if b { prove x > 2; } else { } HERE }", "prove b ==> x > 2;", "prove x > 2;"),
         ("fn f(x: i64) { if x > 3 { assert x > 2; } else { assert x < 4; } HERE }", "prove x > 2 || x < 4 && x <= 3;", "prove x > 2;"),
@@ -428,6 +434,39 @@ fn joins_around_other_statements() {
         let with = |code: &str| verify(&format!("{before}\n{}", src.replace("HERE", code))).0.accepted;
         assert!(with(holds), "{src} {holds}");
         assert!(!with(fails), "{src} {fails}");
+    }
+}
+
+/// The kind and the place of each obligation that fails. No theorem is about them, only messages use them.
+#[test]
+fn kinds_and_places() {
+    let cases = [
+        ("fn f(a: [i64]) { if «a[0] > 0» { } }", "bounds"),
+        ("fn f(x: i64) { if «x > 0 && 1 / (x - 1) > 0» { } else { } }", "div-zero"),
+        ("fn f(x: i64) { if x > 0 { } else { «assert x < 0;» } }", "assert"),
+        ("fn f(x: i64) { if x > 0 { «prove x > 1;» } }", "prove"),
+        ("fn f(x: i64) { «while x > 0 invariant { x > 5 }» { return; } }", "inv-entry"),
+        (
+            "fn f(b: bool) { let mut x = 9; «while b invariant { x > 5 }» { if x > 7 { x = x - 3; } } }",
+            "inv-step",
+        ),
+        ("fn f(n: u64) { «while n > 0 decreases n» { } }", "decreases"),
+        ("fn g(x: i64) requires { x > 0 } { } fn f(x: i64) { if x >= 0 { «g(x)»; } }", "precondition"),
+        ("fn f(x: i64) -> i64 ensures { result > 0 } { if x >= 0 { «return x;» } 1 }", "postcondition"),
+    ];
+    for (marked, kind) in cases {
+        let (start, end) = (marked.find('«').unwrap(), marked.find('»').unwrap() - '«'.len_utf8());
+        let src = marked.replace(['«', '»'], "");
+        let spans = troth::compile(&src).unwrap_or_else(|d| panic!("{d:?}\n{src}")).spans;
+        let failed: Vec<_> = verify(&src).0.obs.into_iter().filter(|o| o.reason.is_some()).collect();
+        let found: Vec<_> = failed
+            .iter()
+            .map(|o| {
+                let span = &spans[o.ob.label as usize];
+                (o.ob.kind.as_str(), &src[span.start..span.end])
+            })
+            .collect();
+        assert_eq!(found, [(kind, &src[start..end])], "{src}");
     }
 }
 
