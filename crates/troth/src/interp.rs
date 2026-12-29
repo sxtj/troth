@@ -57,7 +57,8 @@ pub struct Run {
     pub requires: Result<bool, SpecErr>,
     /// `None` if the function didn't return.
     pub ensures: Option<Result<bool, SpecErr>>,
-    /// Specifications that were false, in any function, if the run was asked to check them.
+    /// Specifications that were false or had an index outside of its array, in any function, if the run was asked to
+    /// check them.
     pub violations: Vec<Span>,
     /// How many calls with `&mut` arguments returned.
     pub borrows: usize,
@@ -191,19 +192,31 @@ pub fn parse_args(f: &Fn, args: &[&str]) -> Result<Vec<Value>, String> {
 /// creating, copying or comparing an array costs its length, which also bounds the memory.
 pub fn run(p: &Program, f: usize, mut args: Vec<Value>, fuel: u64, check_specs: bool) -> Run {
     crate::on_big_stack(|| {
-        let mut m =
-            Machine { p, fuel, depth: 0, check_specs, violations: vec![], borrows: 0, frames: vec![] };
+        let mut m = Machine {
+            p,
+            fuel,
+            depth: 0,
+            check_specs,
+            violations: vec![],
+            borrows: 0,
+            frames: vec![],
+            outside: false,
+        };
         let f = &p.fns[f];
         // The variables that the `&mut` parameters refer to are in a frame of their own.
         let outside = m.frame(args.split_off(f.vals), vec![]);
         let refs = (0..f.params - f.vals).map(|var| Addr { frame: outside, var, path: vec![] });
         let frame = m.frame(args, refs.collect());
-        let requires = m.all(&f.requires, frame);
+        let requires = m.all(&f.requires, frame, false);
+        if requires == Ok(true) {
+            // They are true, so this is about their indices.
+            m.check(&f.requires, frame);
+        }
         let (outcome, ensures) = match m.body(f, frame) {
             Ok(v) => {
                 // Contracts of the outermost call have their own budget.
                 m.fuel = fuel;
-                let ensures = m.all(&f.ensures, frame);
+                let ensures = m.all(&f.ensures, frame, true);
                 let finals = (0..f.params - f.vals).map(|var| m.load(outside, var)).collect();
                 (Outcome::Done(v, finals), Some(ensures))
             }
@@ -261,6 +274,8 @@ struct Machine<'a> {
     fuel: u64,
     depth: usize,
     check_specs: bool,
+    /// Whether a specification had an index outside of its array since this was last reset.
+    outside: bool,
     violations: Vec<Span>,
     borrows: usize,
 }
@@ -583,20 +598,22 @@ impl Machine<'_> {
         })
     }
 
-    /// Records the clauses that are false, if the run was asked to check them.
+    /// Records the clauses that are false or have an index outside of its array, if the run was asked to check them.
     fn check(&mut self, clauses: &[Expr], fr: usize) {
         if self.check_specs {
             for c in clauses {
-                if self.spec(c, fr) == Ok(Value::Bool(false)) {
+                if self.all(std::slice::from_ref(c), fr, true) == Ok(false) {
                     self.violations.push(c.span);
                 }
             }
         }
     }
 
-    fn all(&mut self, clauses: &[Expr], fr: usize) -> Result<bool, SpecErr> {
+    /// Whether all are true, and, if `inside`, have no index outside of its array.
+    fn all(&mut self, clauses: &[Expr], fr: usize, inside: bool) -> Result<bool, SpecErr> {
         for c in clauses {
-            if !truth(self.spec(c, fr)?) {
+            self.outside = false;
+            if !truth(self.spec(c, fr)?) || inside && self.outside {
                 return Ok(false);
             }
         }
@@ -646,7 +663,9 @@ impl Machine<'_> {
                 let vs = array(self.spec(a, fr)?);
                 let i = int(self.spec(i, fr)?);
                 let outside = if e.ty == Ty::Bool { Value::Bool(false) } else { Value::Int(0) };
-                usize::try_from(i).ok().and_then(|i| vs.get(i).cloned()).unwrap_or(outside)
+                let element = usize::try_from(i).ok().and_then(|i| vs.get(i).cloned());
+                self.outside |= element.is_none();
+                element.unwrap_or(outside)
             }
             Kind::Len(a) => Value::Int(array(self.spec(a, fr)?).len() as i128),
             Kind::SpecCall(f, args) => {
@@ -679,13 +698,15 @@ impl Machine<'_> {
             }
             Kind::Quant { forall, var, lo, hi, body } => {
                 let (lo, hi) = (int(self.spec(lo, fr)?), int(self.spec(hi, fr)?));
+                let mut value = *forall;
+                // Goes on after the value is certain, because an index may be outside later.
                 for k in lo..hi {
                     self.frames[fr].set(*var, Value::Int(k));
                     if truth(self.spec(body, fr)?) != *forall {
-                        return Ok(Value::Bool(!forall));
+                        value = !forall;
                     }
                 }
-                Value::Bool(*forall)
+                Value::Bool(value)
             }
             Kind::Cast(_) | Kind::Call(..) | Kind::Array(_) | Kind::Fill(..) => {
                 unreachable!("only in code")

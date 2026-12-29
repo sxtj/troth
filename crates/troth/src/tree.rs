@@ -76,6 +76,10 @@ struct Frame {
     args: Vec<Vec<(VarId, Size)>>,
 }
 
+/// Translates an expression of a specification: to its value (`spec`), or to the condition that every index in it is
+/// inside of its array (`inside`).
+type Translate<'p> = fn(&mut Maker<'p>, &Expr, &mut Frame) -> Res<(Spec, Size)>;
+
 /// At least the size of what `Spec.lower` makes of a specification.
 #[derive(Clone, Copy)]
 struct Size {
@@ -230,6 +234,25 @@ fn value_of(b: &Block) -> &Expr {
     b.tail.as_deref().expect("type checked")
 }
 
+const TRUE: (Spec, Size) = (Spec::Lit(1), Size { nodes: 1, largest: 1, depth: 1, cases: 1, guard: 0 });
+
+fn both((p, n): (Spec, Size), (q, m): (Spec, Size)) -> (Spec, Size) {
+    match (&p, &q) {
+        (Spec::Lit(1), _) => (q, m),
+        (_, Spec::Lit(1)) => (p, n),
+        _ => (Spec::And(p.into(), q.into()), Size::join(&[n.form(), m.form()])),
+    }
+}
+
+/// Whether a `match` has the condition `true` in every arm. With one variant, there is a `unit` on the right.
+fn trivial(p: &Spec) -> bool {
+    match p {
+        Spec::Lit(1) | Spec::Unit => true,
+        Spec::Case(_, p, q) => trivial(p) && trivial(q),
+        _ => false,
+    }
+}
+
 fn not(p: Spec) -> Spec {
     Spec::Not(p.into())
 }
@@ -324,7 +347,7 @@ fn code(e: &Exp) -> Option<Code> {
     }
 }
 
-impl Maker<'_> {
+impl<'p> Maker<'p> {
     fn function(&mut self, f: &types::Fn) -> Res<Fn> {
         let p = self.p;
         self.vars = f.vars.iter().map(|v| ty(p, &v.ty)).collect();
@@ -348,6 +371,15 @@ impl Maker<'_> {
             return err("program-too-large", f.span, message);
         }
         self.names.push(all);
+        // The indices in `requires`, where a function may assume all of it.
+        let mut body = self.at(f.span, body);
+        for c in f.requires.iter().rev() {
+            let (p, size) = self.inside(c, &mut Frame::default())?;
+            if p != Spec::Lit(1) {
+                self.count(c.span, size)?;
+                body = Exp::Seq(self.at(c.span, Exp::Prove(p)).into(), body.into());
+            }
+        }
         let locals = self.vars.split_off(f.params);
         Ok(Fn {
             name: f.name.clone(),
@@ -355,11 +387,11 @@ impl Maker<'_> {
             vals: f.vals,
             locals,
             ret: ty(self.p, &f.ret),
-            req: self.clauses(&f.requires)?,
-            ens: self.clauses(&f.ensures)?,
+            req: self.clauses(&f.requires, Self::spec)?,
+            ens: self.clauses(&f.ensures, Self::claim)?,
             // `set_ranks` completes this.
             dec: f.decreases.as_ref().map(|e| self.measure(e)).transpose()?.map(|d| (0, d)),
-            body: self.at(f.span, body),
+            body,
         })
     }
 
@@ -439,7 +471,7 @@ impl Maker<'_> {
                     let message = "this condition is too complex for a loop; compute it in the body";
                     return err("complex-loop-condition", cond.span, message);
                 }
-                let inv = self.clauses(invariants)?;
+                let inv = self.clauses(invariants, Self::claim)?;
                 let measure = decreases.as_ref().map(|e| self.measure(e)).transpose()?;
                 (s.span, Exp::Loop(c.into(), inv, measure, self.block(body, &UNIT)?.into()))
             }
@@ -448,7 +480,7 @@ impl Maker<'_> {
                 (s.span, Exp::Ret(self.carried(ty(self.p, want), s.span)?, e.into()))
             }
             Do::Assert(e) => (s.span, Exp::Assert(self.value(e)?.into())),
-            Do::Prove(e) => (s.span, Exp::Prove(self.clauses(std::slice::from_ref(e))?)),
+            Do::Prove(e) => (s.span, Exp::Prove(self.clauses(std::slice::from_ref(e), Self::claim)?)),
         };
         Ok(self.at(span, e))
     }
@@ -626,15 +658,19 @@ impl Maker<'_> {
 
     // Specifications
 
-    fn clauses(&mut self, clauses: &[Expr]) -> Res<Spec> {
+    fn clauses(&mut self, clauses: &[Expr], translate: Translate<'p>) -> Res<Spec> {
         let mut out = vec![];
         for e in clauses {
-            let (p, size) = self.spec(e, &mut Frame::default())?;
-            self.nodes = self.nodes.saturating_add(size.form().nodes);
-            self.limit(e.span, size)?;
+            let (p, size) = translate(self, e, &mut Frame::default())?;
+            self.count(e.span, size)?;
             out.push(p);
         }
         Ok(balanced(out, Spec::And).unwrap_or(Spec::Lit(1)))
+    }
+
+    /// A clause that has to be proved: it is true, and no index in it is outside of its array, where it would be 0.
+    fn claim(&mut self, e: &Expr, frame: &mut Frame) -> Res<(Spec, Size)> {
+        Ok(both(self.inside(e, frame)?, self.spec(e, frame)?))
     }
 
     fn measure(&mut self, e: &Expr) -> Res<Spec> {
@@ -643,6 +679,11 @@ impl Maker<'_> {
             return err("if-in-measure", e.span, "a measure can't contain `if` or `match`");
         }
         Ok(d)
+    }
+
+    fn count(&mut self, span: Span, size: Size) -> Res<()> {
+        self.nodes = self.nodes.saturating_add(size.form().nodes);
+        self.limit(span, size)
     }
 
     fn limit(&self, span: Span, size: Size) -> Res<()> {
@@ -736,19 +777,7 @@ impl Maker<'_> {
                 let ((a, n), (b, m)) = (self.spec(value_of(a), frame)?, self.spec(value_of(b), frame)?);
                 (Spec::Ite(c.into(), a.into(), b.into()), Size::either(k, n, m))
             }
-            Kind::Match(value, arms) => {
-                let (x, n) = self.spec(value, frame)?;
-                let (_, all) = self.variants(&value.ty);
-                let inside = n.case();
-                let (p, m) = if arm(arms, all.clone()).is_some() {
-                    // Only binds the fields.
-                    let (p, m) = self.spec_side(inside, arms, all, frame)?;
-                    (Spec::Case(Spec::Inl(x.into()).into(), p.into(), Spec::Unit.into()), m)
-                } else {
-                    self.spec_choose(x, inside, arms, all, frame)?
-                };
-                (p, m.with(n))
-            }
+            Kind::Match(value, arms) => self.spec_match(value, arms, frame, Self::spec)?,
             Kind::Quant { forall, var, lo, hi, body } => {
                 let ((lo, n), (hi, m)) = (self.spec(lo, frame)?, self.spec(hi, frame)?);
                 frame.bound.push(*var);
@@ -762,20 +791,7 @@ impl Maker<'_> {
                     (not(Spec::All(lo.into(), hi.into(), not(p).into())), size.form())
                 }
             }
-            Kind::SpecCall(f, args) => {
-                let mut sizes = vec![];
-                let mut items = vec![];
-                for a in args {
-                    let (a, n) = self.spec(a, frame)?;
-                    items.push(a);
-                    sizes.push(n);
-                }
-                let all = Size::join(&sizes);
-                let args = sizes.into_iter().map(Size::case).enumerate().collect();
-                let mut inner = Frame { bound: vec![], args: vec![args] };
-                let (body, n) = self.spec(&self.p.specs[*f].body, &mut inner)?;
-                (Spec::App(body.into(), tuple(items, Spec::Unit, Spec::Pair).into()), n.with(all))
-            }
+            Kind::SpecCall(f, args) => self.spec_call(*f, args, frame, Self::spec)?,
             Kind::If(_, _, None) | Kind::Cast(_) | Kind::Call(..) | Kind::Array(_) | Kind::Fill(..) => {
                 unreachable!("not in specifications")
             }
@@ -784,18 +800,132 @@ impl Maker<'_> {
         Ok((p, size))
     }
 
-    /// As `choose`. `inside` is the size of every field.
+    /// The condition that every index in `e` is inside of its array. `&&`, `||`, `==>`, `if` and `match` look only at the
+    /// parts that they need, from left to right. A quantifier looks at every value of its variable.
+    fn inside(&mut self, e: &Expr, frame: &mut Frame) -> Res<(Spec, Size)> {
+        self.visited += 1;
+        let mut out = TRUE;
+        // First what is evaluated in any case.
+        let always: &[&Expr] = match &e.kind {
+            Kind::Neg(a) | Kind::Not(a) | Kind::Len(a) | Kind::Field(a, _) => &[a],
+            Kind::Bin(BinOp::And | BinOp::Or | BinOp::Imp, a, _) => &[a],
+            Kind::Bin(_, a, b) | Kind::Index(a, b) => &[a, b],
+            Kind::Tuple(es) | Kind::Variant(_, es) | Kind::SpecCall(_, es) => &es.iter().collect::<Vec<_>>(),
+            Kind::Struct(fields) => &fields.iter().map(|f| &f.1).collect::<Vec<_>>(),
+            Kind::If(a, ..) | Kind::Match(a, _) => &[a],
+            Kind::Quant { lo, hi, .. } => &[lo, hi],
+            Kind::Int(_) | Kind::Bool(_) | Kind::Var(_) | Kind::Old(_) | Kind::Final(_) | Kind::Result => &[],
+            Kind::Cast(_) | Kind::Call(..) | Kind::Array(_) | Kind::Fill(..) => {
+                unreachable!("not in specifications")
+            }
+        };
+        for a in always {
+            out = both(out, self.inside(a, frame)?);
+        }
+        let rest = match &e.kind {
+            Kind::Index(a, i) => {
+                let ((a, n), (i, m)) = (self.spec(a, frame)?, self.spec(i, frame)?);
+                let above = Spec::Cmp(Cmp::Le, Spec::Lit(0).into(), i.clone().into());
+                let below = Spec::Cmp(Cmp::Lt, i.into(), Spec::Len(a.into()).into());
+                both((above, Size::join(&[TRUE.1, m])), (below, Size::join(&[m, Size::join(&[n])])))
+            }
+            Kind::Bin(op @ (BinOp::And | BinOp::Or | BinOp::Imp), a, b) => {
+                let (q, m) = self.inside(b, frame)?;
+                if q == Spec::Lit(1) {
+                    TRUE
+                } else {
+                    let (p, n) = self.spec(a, frame)?;
+                    let join = if *op == BinOp::Or { Spec::Or } else { Spec::Imp };
+                    (join(p.into(), q.into()), Size::join(&[n.form(), m.form()]))
+                }
+            }
+            Kind::If(c, a, Some(b)) => {
+                let ((a, n), (b, m)) = (self.inside(value_of(a), frame)?, self.inside(value_of(b), frame)?);
+                if (&a, &b) == (&Spec::Lit(1), &Spec::Lit(1)) {
+                    TRUE
+                } else {
+                    let (c, k) = self.spec(c, frame)?;
+                    (Spec::Ite(c.into(), a.into(), b.into()), Size::either(k, n, m))
+                }
+            }
+            Kind::Match(value, arms) => {
+                let (p, n) = self.spec_match(value, arms, frame, Self::inside)?;
+                if trivial(&p) { TRUE } else { (p, n) }
+            }
+            Kind::Quant { var, lo, hi, body, .. } => {
+                frame.bound.push(*var);
+                let inner = self.inside(body, frame);
+                frame.bound.pop();
+                let (p, k) = inner?;
+                if p == Spec::Lit(1) {
+                    TRUE
+                } else {
+                    let ((lo, n), (hi, m)) = (self.spec(lo, frame)?, self.spec(hi, frame)?);
+                    (Spec::All(lo.into(), hi.into(), p.into()), Size::join(&[n, m, k.form()]))
+                }
+            }
+            Kind::SpecCall(f, args) => match self.spec_call(*f, args, frame, Self::inside)? {
+                (Spec::App(p, _), _) if *p == Spec::Lit(1) => TRUE,
+                call => call,
+            },
+            _ => TRUE,
+        };
+        let (p, size) = both(out, rest);
+        self.limit(e.span, size)?;
+        Ok((p, size))
+    }
+
+    /// With what `translate` makes of the body of `f`.
+    fn spec_call(
+        &mut self,
+        f: usize,
+        args: &[Expr],
+        frame: &mut Frame,
+        translate: Translate<'p>,
+    ) -> Res<(Spec, Size)> {
+        let args: Vec<(Spec, Size)> = args.iter().map(|a| self.spec(a, frame)).collect::<Res<_>>()?;
+        let (items, sizes): (Vec<Spec>, Vec<Size>) = args.into_iter().unzip();
+        let all = Size::join(&sizes);
+        let args = sizes.into_iter().map(Size::case).enumerate().collect();
+        let mut inner = Frame { bound: vec![], args: vec![args] };
+        let (body, n) = translate(self, &self.p.specs[f].body, &mut inner)?;
+        Ok((Spec::App(body.into(), tuple(items, Spec::Unit, Spec::Pair).into()), n.with(all)))
+    }
+
+    /// With what `translate` makes of the arms.
+    fn spec_match(
+        &mut self,
+        value: &Expr,
+        arms: &[Arm],
+        frame: &mut Frame,
+        translate: Translate<'p>,
+    ) -> Res<(Spec, Size)> {
+        let (x, n) = self.spec(value, frame)?;
+        let (_, all) = self.variants(&value.ty);
+        let field = n.case();
+        let (p, m) = if arm(arms, all.clone()).is_some() {
+            // Only binds the fields.
+            let (p, m) = self.spec_side(field, arms, all, frame, translate)?;
+            (Spec::Case(Spec::Inl(x.into()).into(), p.into(), Spec::Unit.into()), m)
+        } else {
+            self.spec_choose(x, field, arms, all, frame, translate)?
+        };
+        Ok((p, m.with(n)))
+    }
+
+    /// As `choose`. `field` is the size of every field.
     fn spec_choose(
         &mut self,
         x: Spec,
-        inside: Size,
+        field: Size,
         arms: &[Arm],
         variants: Range<usize>,
         frame: &mut Frame,
+        translate: Translate<'p>,
     ) -> Res<(Spec, Size)> {
         let [a, b] = halves(variants);
-        let (p, n) = self.spec_side(inside, arms, a, frame)?;
-        let (q, m) = self.spec_side(inside, arms, b, frame)?;
+        let (p, n) = self.spec_side(field, arms, a, frame, translate)?;
+        let (q, m) = self.spec_side(field, arms, b, frame, translate)?;
         // Compares the tag with 0.
         let tag = Size { nodes: 3, largest: 3, depth: 2, cases: 1, guard: 0 };
         Ok((Spec::Case(x.into(), p.into(), q.into()), Size::either(tag, n, m)))
@@ -803,16 +933,17 @@ impl Maker<'_> {
 
     fn spec_side(
         &mut self,
-        inside: Size,
+        field: Size,
         arms: &[Arm],
         variants: Range<usize>,
         frame: &mut Frame,
+        translate: Translate<'p>,
     ) -> Res<(Spec, Size)> {
         let whole = arm(arms, variants.clone());
-        frame.args.push(whole.map_or(vec![], |a| a.vars.iter().map(|x| (*x, inside)).collect()));
+        frame.args.push(whole.map_or(vec![], |a| a.vars.iter().map(|x| (*x, field)).collect()));
         let out = match whole {
-            Some(arm) => self.spec(value_of(&arm.body), frame),
-            None => self.spec_choose(Spec::Arg(0), inside, arms, variants, frame),
+            Some(arm) => translate(self, value_of(&arm.body), frame),
+            None => self.spec_choose(Spec::Arg(0), field, arms, variants, frame, translate),
         };
         frame.args.pop();
         out

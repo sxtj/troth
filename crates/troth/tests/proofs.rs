@@ -984,3 +984,65 @@ fn variables_that_are_read_later() {
         report.obs.iter().filter(|c| c.reason.is_some()).map(|c| (c.ob.func, &c.ob.kind)).collect();
     assert!(report.accepted, "{failed:?}");
 }
+
+/// An index outside of an array gives 0 in a contract, so such a contract would say something else than it seems to.
+#[test]
+fn indices_in_contracts() {
+    let accepted = "
+        enum At { Here(u64), Nowhere }
+        spec fn first(a: [u8]) -> u8 { a[0] }
+        spec fn nested(a: [u8], i: u64) -> bool { i < a.len() ==> first(a) == a[i] }
+        fn last(a: [u8]) -> u8 requires { a.len() > 0, a[a.len() - 1] == 7 } ensures { result == a[a.len() - 1] } { 7 }
+        // The clause that guards may come after.
+        fn guard_after(a: [u8], i: u64) requires { a[i] == 0, i < a.len() } { }
+        fn implied(a: [u8], i: u64) ensures { i < a.len() ==> a[i] < 256 } { }
+        fn either(a: [u8], i: u64) ensures { i >= a.len() || a[i] < 256 } { }
+        fn chosen(a: [u8], i: u64) ensures { if i < a.len() { a[i] < 256 } else { true } } { }
+        fn twice(a: [u64], i: u64) requires { i < a.len() && a[i] < a.len(), a[a[i]] == 0 } { }
+        fn through(a: [u8]) requires { a.len() == 1 } ensures { nested(a, 0) } { }
+        fn matched(a: [u8], p: At) requires { match p { At::Here(k) => k < a.len() && a[k] == 0, _ => true } } { }
+        fn all(a: [u8]) ensures { forall i in 0..a.len(): forall j in i..a.len(): a[i] + a[j] >= 0 } { }
+        spec fn always(p: At) -> bool { match p { At::Here(_) => true, At::Nowhere => true } }
+        fn without_index(a: [u8], p: At) requires { a.len() == 1 } ensures {
+            if a.len() == 1 { forall i in 0..2: match p { At::Here(k) => k + i >= 0, _ => true } } else { a[5] == 0 },
+            if a.len() == 1 { always(p) } else { a[5] == 0 },
+        } { }
+        fn caller(a: [u8]) requires { a.len() == 3 } { let mut b = a; b[2] = 7; last(b); }
+    ";
+    let (report, _) = verify(accepted);
+    let failed: Vec<_> = report.obs.iter().filter(|c| c.reason.is_some()).map(|c| &c.ob).collect();
+    assert!(report.accepted, "{failed:?}");
+
+    let prelude = "enum At { Here(u64), Nowhere }
+        spec fn first(a: [u8]) -> u8 { a[0] }
+        spec fn positive(x: i64) -> bool { x > 0 || x <= 0 }
+        spec fn second(a: [u8]) -> u8 { if first(a) == 0 { first(a) } else { a[1] } }\n";
+    for wrong in [
+        // Returns an index that doesn't exist.
+        "fn find_zero(a: [u8]) -> u64 ensures { a[result] == 0 } { a.len() }",
+        "fn negative(a: [u8]) ensures { a[-1] == 0 } { }",
+        "fn denied(a: [u8]) ensures { !(a[a.len()] != 0) } { }",
+        "fn assumed(a: [u8], i: u64) requires { a[i] == 0 } { }",
+        "fn assumed_call(a: [u8]) requires { first(a) == 0 } { }",
+        "fn call(a: [u8]) ensures { first(a) < 256 } { }",
+        "fn call_in_call(a: [u8]) requires { a.len() == 1 } ensures { second(a) < 256 } { }",
+        "fn negated(a: [u8]) ensures { -a[0] <= 0 } { }",
+        "fn argument(a: [u8]) ensures { positive(a[0]) } { }",
+        "fn index_in_index(a: [u8], b: [u8]) requires { b.len() > 0 } ensures { first(b) == b[0 * a[0]] } { }",
+        "fn some(a: [u8]) requires { a.len() > 0 } ensures { exists i in 0..a.len() + 1: a[i] >= 0 } { }",
+        "fn every(a: [u8]) ensures { forall i in 0..a.len() + 1: a[i] >= 0 } { }",
+        "fn bound(a: [u8]) ensures { forall i in 0..a[0]: i >= 0 } { }",
+        "fn arm(a: [u8], p: At) ensures { match p { At::Here(k) => a[k] >= 0, _ => true } } { }",
+        "fn value(a: [u64]) ensures { match At::Here(a[0]) { At::Here(k) => k >= 0, _ => true } } { }",
+        "fn condition(a: [u8]) ensures { if a[0] == 0 { true } else { true } } { }",
+        "fn implied(a: [u8]) ensures { false ==> true, a[0] == 0 ==> a[0] == 0 } { }",
+        "fn or(a: [u8], i: u64) ensures { i < a.len() || a[i] == 0 } { }",
+        "fn prove_it(a: [u8]) { prove a[a.len()] == 0; }",
+        "fn of_a_reference(a: &mut [u8]) requires { a.len() == 1 } ensures { final(a)[0] >= 0 } { a = [0; 0]; }",
+        // Only outside when the loop ends.
+        "fn in_a_loop(a: [u8]) { let mut i: u64 = 0;
+            while i < a.len() invariant { i <= a.len(), a[i] >= 0 } { i = i + 1; } }",
+    ] {
+        assert!(!verify(&format!("{prelude}{wrong}")).0.accepted, "{wrong}");
+    }
+}
