@@ -297,8 +297,8 @@ def falsify(troth, files):
 
 
 def grow(bench, folder, out, families):
-    print("| Family | n | Outcome | Obligations | Steps, ms | Ratio | `troth prove`, ms | Peak, MB | Ratio per n |")
-    print("|---|---|---|---|---|---|---|---|---|", flush=True)
+    print("| Family | n | Outcome | Obligations | Steps, ms | Ratio | `troth prove`, ms | Peak, MB |")
+    print("|---|---|---|---|---|---|---|---|", flush=True)
     for family in families or FAMILIES:
         last, unproved = None, 0
         for n in FAMILIES[family][1]:
@@ -313,14 +313,13 @@ def grow(bench, folder, out, families):
             prove = r.get("prove_ms", {}).get("median")
             peak = max(r.get(k, 0) for k in ("vcgen_peak_mb", "search_peak_mb", "check_peak_mb", "worker_peak_mb"))
             done = r["outcome"] in ("verified", "unproved")
-            ratio = f"{ms / last[1]:.2f}" if last and done else "-"
-            per_n = f"{(ms / last[1]) ** (1 / (n / last[0])):.2f}" if last and done else "-"
+            ratio = f"{ms / last:.2f}" if last and done else "-"
             why = r["outcome"] + (f" ({r['detail']})" if r.get("detail") else "")
             why += f", prove stopped for {r['prove_stopped']}" if "prove_stopped" in r else ""
-            print(f"| {family} | {n} | {why[:80]} | {r.get('obligations', '-')} | {ms:.0f} | {ratio} | "
-                  f"{'-' if prove is None else round(prove)} | {peak} | {per_n} |", flush=True)
+            print(f"| {family} | {n} | {why[:80]} | {r.get('obligations', '-')} | {f'{ms:.0f}' if done else '-'} | "
+                  f"{ratio} | {'-' if prove is None else round(prove)} | {peak} |", flush=True)
             unproved = unproved + 1 if r["outcome"] == "unproved" else 0
-            last = (n, ms)
+            last = ms
             slow = max(ms, prove or 0) > STEP_SECONDS * 1000
             if not done or "prove_stopped" in r or slow or peak > STEP_MB or unproved == 2:
                 break
