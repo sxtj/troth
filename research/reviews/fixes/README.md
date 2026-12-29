@@ -58,7 +58,8 @@ noticed each. The tests of the reviewed commit missed 15 of the 48. Tests from t
 
 - The proof scripts, beyond that they build and pass `formal/audit.sh`.
 - The timings of the whole benchmark after the fixes. BENCHMARKS.md has those from before.
-- `claims.rs` with 6,000 programs: stopped at the limit of 6 GB. See below.
+- `claims.rs` with 6,000 programs: stopped at 7 GB, while `5e657b1` ended with 5 GB in one process. Its program 5461 takes more than
+  2.5 GB with both versions, so this isn't new. Of the programs 4,400 to 6,000, the others need less memory and time than before.
 - Whether a variable that is read only by dead code or a contract of a callee makes `live` too careful. That only costs size.
 
 ## Scripts
