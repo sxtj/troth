@@ -211,8 +211,8 @@ the largest cases, with `python3 tools/limit.py --log FILE 3 target/release/trot
 The vcgen step is both `trothck` and reading what it prints. At size 10 of `ifs` on A, `trothck` takes 8 MB and the
 `bench` process, which reads the obligations and searches, 241 MB. Which one fills the memory at size 16 wasn't measured.
 
-Where a program has many functions, `troth prove` takes far longer than the steps together. It does more than they do
-(sample runs, the check for contracts that say nothing); which part costs what wasn't measured.
+Where many functions call each other, `troth prove` takes far longer than the steps together. Measured later for the chain of
+256 calls: 6.2 of 6.3 s are the sample runs. 300 runs of each of 256 functions make about 10 million calls.
 
 Two chains of 30 `else if`s verify here, and did not before with a program that wasn't committed. Also from those earlier
 programs, not measured again: with a `prove` after each `if` that says what holds so far, 30 limits verify.

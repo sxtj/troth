@@ -349,7 +349,7 @@ fn oversized_samples_do_not_count() {
         fn g() ensures { forall i in 0..90: forall j in 0..90: i + j >= 0 } { }";
     let tree = troth::compile(nested).unwrap().tree;
     let samples = troth::sample::sample(&tree, &Checker::find().unwrap(), 300, 20_000).unwrap();
-    assert_eq!([samples[0].ran, samples[1].ran], [0, 300]);
+    assert_eq!([samples[0].ran, samples[1].ran], [0, 1]);
 }
 
 /// Runs `troth` in `dir` and returns its exit code and everything that it printed.
@@ -481,7 +481,7 @@ fn contracts_that_say_nothing_are_noticed() {
         ("fn f(x: i64) requires { x * x == 2 } { }".into(), "warning: no sample satisfies `requires`"),
         (
             format!("{spin} fn f() {{ spin(); prove 1 == 2; }}"),
-            "300 didn't finish\n    warning: no sample finished",
+            "1 didn't finish\n    warning: no sample finished",
         ),
         ("fn f(x: i64) { while x > 0 { } }".into(), "didn't finish\nf.troth: verified"),
         ("fn f(x: i64) requires { x > 0 } { }".into(), "samples satisfy `requires`\nf.troth: verified"),

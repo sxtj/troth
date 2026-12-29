@@ -36,11 +36,14 @@ impl std::fmt::Display for Value {
     }
 }
 
-/// `count` inputs for every function, the same ones each time.
+/// `count` inputs for every function, the same ones each time. One if it has no parameters: every run would be the same.
 pub fn sample(tree: &Prog, checker: &Checker, count: usize, fuel: u64) -> Result<Vec<Samples>, String> {
     let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
     let inputs: Vec<(usize, Vec<Value>)> = (0..tree.len())
-        .flat_map(|f| std::iter::repeat_n(f, count))
+        .flat_map(|f| {
+            let same = tree[f].params.iter().all(|t| t.leaves().is_empty());
+            std::iter::repeat_n(f, if same { count.min(1) } else { count })
+        })
         .map(|f| {
             let params = &tree[f].params;
             let mut args = rng.args(params.iter().flat_map(|t| t.leaves()));

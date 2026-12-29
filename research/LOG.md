@@ -97,3 +97,15 @@ entry says otherwise. "Commit" is where the change or the measurement can be rep
 - **Cost.** The test with 4,000 random products takes 10 seconds instead of 7, because failing searches look for bounds first.
   They are looked for again only when a condition or a certain fact is new; without that it took 31.
 - **Repeat.** `cargo test -p troth --test proofs bounds_of_factors`. Branch `joins-fixes`.
+
+## 7. Why do some programs take long although search and checker are fast?
+
+- **Question.** `troth prove` took 6.3 s for a chain of 256 functions that call each other, and 24 s for one random program of
+  4.6 kB (`oracle.py show-proof 441`), while search and checker took well under a second.
+- **Method.** A script in place of `trothck` that writes down how long each call takes.
+- **Result.** `trothck run`, the 300 sample runs per function, took 6.2 of 6.3 s and 10.8 of 12.1 s. The random program's
+  only function has no parameters, so all 300 runs were the same. A function without parameters now runs once: 12.1 → 1.3 s.
+  (The 24 s came from a busy computer.)
+- **Not solved.** The chain: 300 runs of 256 functions, each up to 256 calls deep, are 10 million calls. Fewer samples would help,
+  but would also find fewer counterexamples in ordinary programs, which don't look like this.
+- **Repeat.** `python3 tools/scaling.py gen DIR calls:256`, and `time troth prove` on it. Branch `joins-fixes`.

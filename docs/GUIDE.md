@@ -96,7 +96,7 @@ zeros  proved       total    14/14 obligations  300/300 samples satisfy `require
 |---|---|
 | `troth check FILE` | Parses the file and checks its types. Doesn't look at contracts |
 | `troth run FILE [FUNCTION] [ARG..]` | Runs `main` or another function. Arguments are integers, `true`, `false`, or arrays like `'[1,2,3]'`, in quotes because of the shell |
-| `troth prove FILE` | Verifies all contracts of the file, and runs each function on 300 sample inputs |
+| `troth prove FILE` | Verifies all contracts of the file, and runs each function on 300 sample inputs, or once without parameters |
 | `troth mutate FILE` | Changes the program in small ways and reports which changes the contracts allow |
 | `troth tree FILE` | Prints the typed source tree, which is what the proof is about |
 | `troth core FILE` | Prints the core program that `trothck` makes of it |
