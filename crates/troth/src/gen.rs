@@ -263,21 +263,48 @@ impl Gen {
     /// `None` if there is no place for a `&mut` parameter.
     fn call_of(&mut self, f: usize) -> Option<String> {
         let (params, ret) = self.fns[f].clone();
-        let mut places: Vec<String> = vec![];
+        // An index follows if the flag is set.
+        let mut places: Vec<(String, bool)> = vec![];
         // A place with the type of the result.
         let mut like = None;
         for (_, ty) in params.iter().filter(|p| p.0) {
-            let p = self.path(|p| p.mutable && p.ty == *ty && places.iter().all(|q| apart(q, &p.name)))?;
+            let array = Ty::Arr(ty.clone().into());
+            let free = |p: &Var| p.mutable && places.iter().all(|q| apart(&q.0, &p.name));
+            let another = |p: &Var| p.ty == array && places.contains(&(p.name.clone(), true));
+            let element = match self.path(another) {
+                Some(p) if self.chance(60) => Some(p),
+                _ if self.chance(60) => self.path(|p| p.ty == array && (free(p) || another(p))),
+                _ => None,
+            };
+            if let Some(p) = element {
+                places.push((p.name, true));
+                continue;
+            }
+            let p = self.path(|p| p.ty == *ty && free(p))?;
             if *ty == ret {
                 like = Some(p.name.clone());
             }
-            places.push(p.name);
+            places.push((p.name, false));
         }
-        let outer = std::mem::replace(&mut self.hot, places.clone());
+        let hot = places.iter().map(|p| p.0.clone()).collect();
+        let outer = std::mem::replace(&mut self.hot, hot);
         let mut places = places.into_iter();
+        // Arrays and indices of the elements so far.
+        let mut taken: Vec<(String, String)> = vec![];
         let args = self.list(&params, |g, (by_ref, t)| {
             if *by_ref {
-                return format!("&mut {}", places.next().expect("one for each"));
+                let (place, element) = places.next().expect("one for each");
+                if !element {
+                    return format!("&mut {place}");
+                }
+                let before = taken.iter().find(|t| t.0 == place).map(|t| t.1.clone());
+                let index = before.filter(|_| g.chance(30)).unwrap_or_else(|| g.index());
+                let new = (place, index);
+                // The same literal twice is an error.
+                let cast = if new.1.parse::<u8>().is_ok() && taken.contains(&new) { " as u8" } else { "" };
+                let text = format!("&mut {}[{}{cast}]", new.0, new.1);
+                taken.push(new);
+                return text;
             }
             // Another call, which often changes the same places.
             g.budget = g.budget.saturating_sub(1);
@@ -292,7 +319,7 @@ impl Gen {
         })
     }
 
-    /// A call as a statement, after new variables for `&mut` parameters that have no place yet.
+    /// A call as a statement, after new variables for `&mut` parameters, at least for those that have no place yet.
     fn call_stmt(&mut self) -> String {
         if self.fns.is_empty() || self.no_call || self.pure {
             return String::new();
@@ -300,7 +327,13 @@ impl Gen {
         let f = self.below(self.fns.len());
         let mut text = String::new();
         for (by_ref, ty) in self.fns[f].0.clone() {
-            if by_ref && (self.chance(20) || self.path(|p| p.mutable && p.ty == ty).is_none()) {
+            if by_ref && matches!(ty, Ty::Int(..) | Ty::Bool) && self.chance(40) {
+                // For elements, of which the literals among the indices exist.
+                let (items, name) = (self.list(&[(); 3], |g, _| g.rigid(&ty)), self.fresh());
+                let ty = Ty::Arr(ty.into());
+                text += &format!("let mut {name}: {} = [{items}];\n", show(&ty));
+                self.vars.push(Var { name, ty, mutable: true });
+            } else if by_ref && (self.chance(20) || self.path(|p| p.mutable && p.ty == ty).is_none()) {
                 // Often a field.
                 let around: Vec<Ty> = (0..self.structs.len())
                     .filter(|s| self.structs[*s].iter().any(|field| field.1 == ty))

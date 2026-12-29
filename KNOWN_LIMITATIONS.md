@@ -2,8 +2,10 @@
 
 ## Language
 
-- `&mut` exists only for parameters. The argument is a variable or a field, not an element of an array: `swap(&mut a[i],
-  &mut a[j])` doesn't work yet. No stored or returned references, no shared ones, and no slices.
+- `&mut` exists only for parameters. The argument is a variable, a field or an element of an array. No stored or returned
+  references, no shared ones, and no slices.
+- `swap(&mut a[i], &mut a[j])` needs a proof that `i != j`, also if a swap of an element with itself would do no harm. Put
+  `if i != j { .. }` around it, or pass the whole array.
 - No borrowing beyond that, moves, recursive types, generics, modules, closures, effects, error handling, strings,
   floating point or concurrency. Arrays hold only integers and booleans, and assigning one copies it.
 - Patterns can't be nested, and enums can't be compared with `==` in code. Use `match`.

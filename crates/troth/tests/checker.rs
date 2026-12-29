@@ -226,7 +226,7 @@ fn check_fn(name: &str, req: &str, ens: &str, measure: &str, body: &str) -> i32 
         "(program (fn f (params (arr 0 9) (int 0 9)) (muts) (locals (int 0 9) (pair (int 0 9) unit) (sum (int 0 9) (arr 0 9))) (ret (arr 0 9))
             (req {req}) (ens {ens}) (dec 0 {measure}) {body})
             {})",
-        ["(int 0 9) (int 0 9)", "(pair (int 0 9) unit) (int 0 9)", "(int 0 10)", "(int 0 8)"].map(|muts| format!(
+        ["(int 0 9) (int 0 9)", "(pair (int 0 9) unit) (int 0 9)", "(int 0 10)", "(int 0 8)", "(arr 0 9) (int 0 9)"].map(|muts| format!(
             "(fn g (params (int 0 9)) (muts {muts}) (locals) (ret unit) (req 1) (ens 1) unit)"
         )).concat()
     );
@@ -304,6 +304,10 @@ fn ill_typed_code_is_rejected() {
         "(call 0 (pair (var 0) (pair 1 unit)) unit)",
         "(call 1 (pair (var 1) unit) (pair (var 1) (pair (fst (var 3)) unit)))",
         "(call 2 (pair 5 unit) (pair (var 3) (pair (var 2) unit)))",
+        "(call 1 (pair 5 unit) (pair (elem (var 0) 1) (pair (elem (var 0) 2) unit)))",
+        "(call 1 (pair (div 0 9 (pair 1 (var 1))) unit) (pair (elem (var 0) 1) (pair (var 2) unit)))",
+        // Always a fault, but not one of types.
+        "(call 1 (pair 5 unit) (pair (elem (var 0) 1) (pair (elem (var 0) 1) unit)))",
     ]
     .iter()
     .enumerate()
@@ -348,7 +352,7 @@ fn ill_typed_code_is_rejected() {
         "(ite unit 1 2 unit)",
         "(ret unit unit)",
         "(ret (arr 0 9) (var 1))",
-        "(call 5 unit unit)",
+        "(call 6 unit unit)",
         "(call 0 (pair (var 0) unit) unit)",
         "(call 0 (pair (var 1) (pair (var 0) unit)) unit)",
         "(call 0 (pair (var 0) (pair 1 unit)) (pair (var 2) unit))",
@@ -361,7 +365,28 @@ fn ill_typed_code_is_rejected() {
         "(call 1 (pair 5 unit) (pair (var 1) (pair (var 1) unit)))",
         "(call 1 (pair 5 unit) (pair (fst (var 3)) (pair (fst (var 3)) unit)))",
         "(call 2 (pair 5 unit) (pair (var 3) (pair (fst (var 3)) unit)))",
+        "(call 5 (pair 5 unit) (pair (var 0) (pair (elem (var 0) 1) unit)))",
+        // A place that holds the index of another one.
+        "(call 1 (pair 5 unit) (pair (elem (var 0) 1) (pair (var 1) unit)))",
+        "(call 1 (pair 5 unit) (pair (var 1) (pair (elem (var 0) 1) unit)))",
+        "(call 2 (pair 5 unit) (pair (var 3) (pair (elem (var 0) 3) unit)))",
+        // Elements of other things, or with other indices.
+        "(call 1 (pair 5 unit) (pair (elem (var 1) 2) (pair (var 2) unit)))",
+        "(call 1 (pair 5 unit) (pair (elem (var 0) 0) (pair (var 2) unit)))",
+        "(call 1 (pair 5 unit) (pair (elem (var 0) 3) (pair (var 2) unit)))",
+        "(call 1 (pair 5 unit) (pair (elem (var 0) 9) (pair (var 2) unit)))",
+        "(call 1 (pair 5 unit) (pair (elem (var 9) 1) (pair (var 2) unit)))",
+        "(call 1 (pair 5 unit) (pair (elem (elem (var 0) 1) 1) (pair (var 2) unit)))",
+        "(call 1 (pair 5 unit) (pair (elem (pair (var 0) unit) 1) (pair (var 2) unit)))",
+        "(call 1 (pair 5 unit) (pair (fst (elem (var 0) 1)) (pair (var 2) unit)))",
+        // Only a call can have elements.
+        "(assign (elem (var 0) 1) 5)",
+        "(assign (pair (elem (var 0) 1) unit) (pair 5 unit))",
+        "(store (elem (var 0) 1) (pair 0 1))",
+        "(case unit (var 4) (elem (var 0) 1) (var 0) unit unit)",
         // The parameter is wider and narrower than the variable.
+        "(call 3 (pair 5 unit) (pair (elem (var 0) 1) unit))",
+        "(call 4 (pair 5 unit) (pair (elem (var 0) 1) unit))",
         "(call 3 (pair 5 unit) (pair (var 1) unit))",
         "(call 4 (pair 5 unit) (pair (var 1) unit))",
         "(loop (var 0) 1 unit)",
@@ -615,6 +640,19 @@ fn messages_name_the_values_of_the_source() {
             &["counterexample: a = true, b = true: returns (), final(a) = true, which breaks"],
             &["?"],
         ),
+        // The index is also in a variable that nobody wrote.
+        (
+            "fn swap(x: &mut i64, y: &mut i64) { let t = x; x = y; y = t; }
+             fn f(a: &mut [i64], i: u64, j: u64) requires { i < a.len(), j < a.len() } {
+                swap(&mut a[i], &mut a[j]); }",
+            &[
+                "error[mut-overlap]: two `&mut` arguments might be the same element",
+                "to prove: i != j\n",
+                "known: j < a.len()\n",
+                "fault: assert\n",
+            ],
+            &["?", "index"],
+        ),
         // About an index that the contract doesn't guard.
         (
             "fn f(a: [u8], i: u64) requires { a[i] == 0 } { }",
@@ -669,7 +707,8 @@ fn only_proved_functions_are_mutated() {
         fn set(x: &mut i32) ensures { final(x) >= 0 } { x = 0; }
         fn call(mut x: i32) -> i32 ensures { result >= 0 } { set(&mut x); if x > 9 { x } else { 9 } }
         fn get(a: [u8]) -> u8 requires { a.len() > 0, a[0] > 3 } ensures { result >= 0 } {
-        a[0] }";
+        a[0] }
+        fn first(a: &mut [i32]) requires { a.len() > 0 } ensures { final(a)[0] >= 0 } { set(&mut a[0]); }";
     std::fs::write(dir.join("a"), two).unwrap();
     let (code, text) = troth(&dir, &["mutate", "a"]);
     std::fs::remove_dir_all(dir).unwrap();
@@ -681,6 +720,8 @@ fn only_proved_functions_are_mutated() {
     // One less, one more, no assignment, and an empty body.
     assert!(text.contains("set: 4 mutants, 3 killed by a run, 1 still"), "{text}");
     assert!(text.contains("remove this call"), "{text}");
+    // The tree also assigns the index of `a[0]` to a variable.
+    assert!(text.contains("first: ") && text.matches("remove this assignment").count() <= 1, "{text}");
     // Not at the `requires`, for which the tree has a `prove`.
     assert!(text.contains("a:7:9: return zeros at once"), "{text}");
 }

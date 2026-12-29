@@ -54,8 +54,11 @@ fn ledger() {
 fn array_ops() {
     let wrong_contract = ("forall k in 0..a.len(): a[k] <= result", "forall k in 0..a.len(): a[k] < result");
     let finds_the_smallest = ("if a[i] > a[best]", "if a[i] < a[best]");
-    let swaps_too_little = ("    a[j] = t;\n", "");
-    example("array_ops", &[wrong_contract, finds_the_smallest, swaps_too_little]);
+    let swaps_too_little = ("    y = t;\n", "");
+    let swaps_an_element_with_itself =
+        ("if i != j { exchange(&mut a[i], &mut a[j]); }", "exchange(&mut a[i], &mut a[j]);");
+    let wrong = [wrong_contract, finds_the_smallest, swaps_too_little, swaps_an_element_with_itself];
+    example("array_ops", &wrong);
 }
 
 #[test]
@@ -235,6 +238,70 @@ fn mutable_parameters() {
     assert!(report.accepted && total);
     let (report, _) = verify(&measure.replace("n = n - 1; ", ""));
     assert!(!report.accepted);
+}
+
+/// Elements of arrays as `&mut` arguments. Each program holds with the first text, and not with the second.
+#[test]
+fn elements_as_arguments() {
+    let functions = "fn swap(x: &mut i64, y: &mut i64) ensures { final(x) == old(y), final(y) == old(x) }
+            { let t = x; x = y; y = t; }
+        fn silent(x: &mut i64) { }
+        fn byte(x: &mut u8) { }
+        fn next(i: &mut u64) -> i64 requires { i < 9 } ensures { final(i) == old(i) + 1, result == 5 } { i = i + 1; 5 }
+        fn set(x: &mut i64, n: i64) ensures { final(x) == n } { x = n; }";
+    let cases = [
+        // They have to exist, and to be different.
+        (
+            "fn f(a: &mut [i64], i: u64, j: u64) requires { i < a.len(), j < a.len(), HERE } { swap(&mut a[i], &mut a[j]); }",
+            "i != j",
+            "true",
+        ),
+        ("fn f(a: &mut [i64], i: u64) requires { HERE } { silent(&mut a[i]); }", "i < a.len()", "i <= a.len()"),
+        ("fn f(a: &mut [i64], i: i64) requires { i < a.len(), HERE } { silent(&mut a[i]); }", "i >= 0", "true"),
+        (
+            "fn f(a: &mut [i64], i: u64, j: u64) requires { i < a.len(), j < a.len(), i != j } ensures { HERE }
+             { swap(&mut a[i], &mut a[j]); }",
+            "final(a).len() == old(a).len() && final(a)[i] == old(a)[j] && final(a)[j] == old(a)[i]
+             && (forall k in 0..old(a).len(): k != i && k != j ==> final(a)[k] == old(a)[k])",
+            "final(a)[i] == old(a)[i]",
+        ),
+        (
+            "fn f(a: &mut [i64]) requires { a.len() == 2 } { let b = a; swap(&mut a[1], &mut a[0]); prove HERE; }",
+            "permutation(a, b) && a[0] == b[1]",
+            "a == b",
+        ),
+        // Only what `ensures` and the type say is known about the element, and everything about the others.
+        (
+            "fn f(a: &mut [i64], i: u64) requires { i < a.len() } { silent(&mut a[i]); prove HERE; }",
+            "forall k in 0..a.len(): k != i ==> a[k] == old(a)[k]",
+            "a[i] == old(a)[i]",
+        ),
+        (
+            "fn f(a: &mut [u8]) requires { a.len() > 0 } { byte(&mut a[0]); prove HERE; }",
+            "a[0] <= 255",
+            "a[0] <= 254",
+        ),
+        // The index is that of before `next`, and the array has the element after it.
+        (
+            "fn f(a: &mut [i64], mut i: u64) requires { i < 9, i + 1 < a.len() } {
+                set(&mut a[i], next(&mut i)); prove HERE; }",
+            "i == old(i) + 1 && a[i - 1] == 5",
+            "a[i] == 5",
+        ),
+    ];
+    for (src, holds, fails) in cases {
+        let with = |text: &str| verify(&format!("{functions}\n{}", src.replace("HERE", text)));
+        let (report, total) = with(holds);
+        assert!(report.accepted && total, "{src} {holds}");
+        assert!(!with(fails).0.accepted, "{src} {fails}");
+    }
+    let path = format!("{}/../../examples/sort.troth", env!("CARGO_MANIFEST_DIR"));
+    let by_hand = "        let t = a[i];\n        a[i] = a[m];\n        a[m] = t;\n";
+    let src = std::fs::read_to_string(path).unwrap() + functions;
+    assert_eq!(src.matches(by_hand).count(), 1);
+    let call = "if m != i { swap(&mut a[i], &mut a[m]); }";
+    assert!(verify(&src.replace(by_hand, call)).0.accepted);
+    assert!(!verify(&src.replace(by_hand, "swap(&mut a[i], &mut a[m]);")).0.accepted);
 }
 
 #[test]

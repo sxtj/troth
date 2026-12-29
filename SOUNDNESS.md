@@ -57,7 +57,7 @@ the core program, computes the obligations and checks the certificates.
 - A contract that no run comes to can say anything: a `prove` in a branch that is never taken, or after a call or a loop
   that never ends. So `verified` for a function that is reported as `partial` may mean only that it never returns.
 - Nothing about **passing by reference**. In `Source.lean`, a call copies its `&mut` arguments in and copies them out when it
-  returns. That a pointer to the variable of the caller would do the same, because the places of a call don't overlap, is
+  returns. That a pointer to the variable or element of the caller would do the same, because the places of a call don't overlap, is
   tested: `interp.rs` passes references, and the differential test compares it with `trothck`. Native code
   that passes pointers needs a proof of it.
 - Nothing about the **text** of a program directly. They are about the source tree that the compiler printed for it.

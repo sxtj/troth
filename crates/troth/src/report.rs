@@ -5,14 +5,15 @@ use crate::checker::{Checker, Outcome, Verdict, certs_text};
 use crate::diag::{Diag, line_col, quote, render};
 use crate::sample::{Samples, Value};
 use crate::sha256;
-use crate::tree::halves;
+use crate::tree::{INDEX, halves};
 use crate::types::{self, Program};
 use crate::verify::{Checked, Report, Status};
 use std::collections::BTreeSet;
 use std::ops::Range;
 use std::path::Path;
 use troth_core::sexpr::{self, Sexpr};
-use troth_core::{Cmp, Form, Ob, Op, Term, Ty, Var, source};
+use troth_core::source::Exp;
+use troth_core::{Cmp, Form, Label, Ob, Op, Term, Ty, Var, source};
 use troth_prover::Reason;
 
 pub struct Proof<'a> {
@@ -97,6 +98,9 @@ impl Proof<'_> {
         // `tree.rs` adds these to the body.
         if c.ob.kind == "prove" && requires.iter().any(|r| r.span == span) {
             return ("bounds", "an index in this `requires` might be out of bounds");
+        }
+        if c.ob.kind == "assert" && is_call(&self.compiled.tree[c.ob.func as usize].body, c.ob.label) {
+            return ("mut-overlap", "two `&mut` arguments might be the same element of an array");
         }
         kind(&c.ob.kind)
     }
@@ -395,6 +399,12 @@ fn reason(c: &Checked) -> &'static str {
     }
 }
 
+/// Whether the code at `label` is a call.
+fn is_call(e: &Exp, label: Label) -> bool {
+    matches!(e, Exp::At(l, a) if *l == label && matches!(**a, Exp::Call(..)))
+        || e.parts().into_iter().any(|e| is_call(e, label))
+}
+
 fn kind(kind: &str) -> (&'static str, &'static str) {
     match kind {
         "overflow" => ("overflow", "the result might not fit its type"),
@@ -480,7 +490,8 @@ impl Show<'_> {
                 // Where the function returns, `x` and `final(x)` are the same.
                 let last = names.clone().find(|name| name.starts_with("final("));
                 let param = self.names[..self.params].get(*x as usize);
-                last.or(names.clone().next()).or(param).cloned().unwrap_or(format!("?{x}"))
+                let written = names.clone().find(|name| *name != INDEX);
+                last.or(written).or(param).or(names.clone().next()).cloned().unwrap_or(format!("?{x}"))
             }
             Term::BVar(n) => depth.checked_sub(n + 1).map_or("?".into(), |level| self.bound(level)),
             Term::Bin(op, a, b) => {

@@ -7,6 +7,7 @@
 // run: max_element [] => bounds
 // run: reverse [1,2,3,4] => [4, 3, 2, 1]
 // run: swap [1,2,3] 0 2 => [3, 2, 1]
+// run: swap [1,2,3] 1 1 => [1, 2, 3]
 
 fn fill(mut a: [i64], value: i64) -> [i64]
     ensures {
@@ -74,6 +75,14 @@ fn max_element(a: [i64]) -> i64
     a[best]
 }
 
+fn exchange(x: &mut i64, y: &mut i64)
+    ensures { final(x) == old(y), final(y) == old(x) }
+{
+    let t = x;
+    x = y;
+    y = t;
+}
+
 fn swap(mut a: [i64], i: u64, j: u64) -> [i64]
     requires { i < a.len(), j < a.len() }
     ensures {
@@ -82,9 +91,8 @@ fn swap(mut a: [i64], i: u64, j: u64) -> [i64]
         forall k in 0..result.len(): k != i && k != j ==> result[k] == old(a)[k],
     }
 {
-    let t = a[i];
-    a[i] = a[j];
-    a[j] = t;
+    // Two `&mut` arguments of a call can't be the same element.
+    if i != j { exchange(&mut a[i], &mut a[j]); }
     a
 }
 

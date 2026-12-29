@@ -16,7 +16,8 @@ are by value. The theorems about runs now speak about the result and the final v
 **Who refuses overlapping places?** The front end does, with `mut-overlap`. It isn't trusted with it: the lowering turns two
 places into lists of core variables, and the type checker of core refuses a call that assigns one variable twice. So
 the lowering needs no check of its own, and `trothck` rejects such a tree too. The exception is a place without any core
-variables, such as an empty struct, for which nothing can go wrong.
+variables, such as an empty struct, for which nothing can go wrong. Since [decision 14](0014-elements-as-mutable-arguments.md), the
+source semantics itself says which places are apart, the lowering checks it, and there is no exception.
 
 **Where it differs from the design.** `Fn` stores the number of parameters by value and not of `&mut` ones, because then no
 number is wrong and nothing is subtracted. There is no `distinct` in the lowering, for the reason above. There are two more
@@ -34,7 +35,7 @@ rewrites `&mut` to such functions would have kept the Lean side as it was, but t
 - The caller knows only what `ensures` says about `final(x)`, also about fields that the function never touches.
 - Both interpreters still copy. Until native code passes pointers, `&mut` saves no time.
 
-**Not covered.** Elements of arrays, slices, fields of enum variants, and references that are stored or returned. An
+**Not covered.** Elements of arrays (now [decision 14](0014-elements-as-mutable-arguments.md)), slices, fields of enum variants, and references that are stored or returned. An
 [AI reviewer](../../research/reviews/mut/README.md) who wasn't the author found no soundness bug, and nobody independent has looked.
 
 **Revisit** before native code passes pointers. That needs a theorem that both ways to pass agree, for `Source.lean` and

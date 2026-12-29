@@ -184,6 +184,9 @@ theorem Kinds.take {σ : Store} : ∀ {ts us : List Troth.Ty} {es : List AExp}, 
 
 def reads (σ : Store) (xs : List Var) : List Troth.Val := xs.map σ.get
 
+theorem reads_append (σ : Store) (xs ys : List Var) : reads σ (xs ++ ys) = reads σ xs ++ reads σ ys := by
+  simp [reads]
+
 theorem evalArgs_vars (σ : Store) : ∀ xs : List Var, evalArgs σ (xs.map .var) = .ok (reads σ xs)
   | [] => rfl
   | x :: xs => by
@@ -925,6 +928,7 @@ theorem Place.slots_read {C : Ctx} {env : Env} {σ : Store} (R : C.Rel E env σ)
       rcases List.mem_append.mp hx with hx | hx
       · exact h3 x hx
       · exact h6 x hx
+  | elem p i => intro xs t h; simp [Place.slots] at h
 
 /-- Writing to a place is writing to its slots. -/
 theorem Place.slots_write {C : Ctx} : ∀ {p : Place} {xs : List Var} {t : Ty} {env : Env} {σ : Store} {v : Val},
@@ -1020,5 +1024,6 @@ theorem Place.slots_write {C : Ctx} : ∀ {p : Place} {xs : List Var} {t : Ty} {
       rw [this, Val.width h1.1, Val.width hx]
     simp only [Place.write, Val.fst, Val.snd, Val.leaves, setMany_append hl]
     exact ihq (ihp R hp hx) hq hy
+  | elem p i => intro xs t env σ v R h; simp [Place.slots] at h
 
 end Troth.Src

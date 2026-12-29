@@ -133,6 +133,7 @@ even if it is obvious from the code. Ask which fact is missing, and then where i
 |---|---|
 | `overflow` | A bound in `requires`, or in the invariant for a variable that a loop changes |
 | `bounds` | `i < a.len()`. After a loop that changes `a`, the invariant must repeat `a.len() == old(a).len()` |
+| `mut-overlap` | `i != j` for the elements `a[i]` and `a[j]` that a call changes |
 | `div-zero` | A `requires`, or an `if` around the division |
 | `inv-entry` | The invariant is false before the first round, often because of an empty array |
 | `inv-step` | The invariant is too weak to prove itself. Add what the body relies on |
@@ -153,7 +154,10 @@ holds also helps the search, as an intermediate step.
 - Write `old(p)` in `ensures` for the value of a `mut` parameter on entry. For a `&mut` parameter, `final(p)` is the value
   that the caller gets back.
 - After `f(&mut s)`, nothing is known about `s` but what `f` ensures. If `f` leaves a field alone, its `ensures` has to say so:
-  `final(s).id == old(s).id`. Passing only the field that changes, as in `f(&mut s.count)`, avoids that.
+  `final(s).id == old(s).id`. Passing only the field or the element that changes, as in `f(&mut s.count)` or `f(&mut a[i])`,
+  avoids that.
+- `swap(&mut a[i], &mut a[j])` needs `i != j`, or the error is `mut-overlap`. If they can be equal, write
+  `if i != j { swap(&mut a[i], &mut a[j]); }`.
 - Integers in contracts have no limit, so `a + b` can't overflow there. In code, it can.
 - An index in a contract must not be out of bounds either. If nothing else rules it out, the contract has to:
   `result < a.len(), a[result] == 0`, or `result < a.len() ==> a[result] == 0`. An error whose goal looks like

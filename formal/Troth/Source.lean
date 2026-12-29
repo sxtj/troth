@@ -80,6 +80,14 @@ def tuple : List Val → Val
   | [] => .unit
   | v :: vs => .pair v (tuple vs)
 
+def Val.toInt : Val → Int
+  | .int n => n
+  | _ => 0
+
+def Val.toArr : Val → List Int
+  | .arr xs => xs
+  | _ => []
+
 /-- The components of a tuple of integers. -/
 def Val.ints? : Val → Option (List Int)
   | .unit => some []
@@ -144,6 +152,8 @@ inductive Place where
   | fst (p : Place)
   | snd (p : Place)
   | pair (p q : Place)
+  /-- The element of the array at `p` whose index is in variable `i`. Only a call can have it, see `Place.check`. -/
+  | elem (p : Place) (i : Nat)
   deriving Repr, DecidableEq, Inhabited
 
 def Place.read (env : Env) : Place → Val
@@ -152,6 +162,7 @@ def Place.read (env : Env) : Place → Val
   | .fst p => (p.read env).fst
   | .snd p => (p.read env).snd
   | .pair p q => .pair (p.read env) (q.read env)
+  | .elem p i => .int (getI (p.read env).toArr (env.get i).toInt)
 
 def Place.write (env : Env) : Place → Val → Env
   | .unit, _ => env
@@ -159,6 +170,67 @@ def Place.write (env : Env) : Place → Val → Env
   | .fst p, v => p.write env (.pair v (p.read env).snd)
   | .snd p, v => p.write env (.pair (p.read env).fst v)
   | .pair p q, v => q.write (p.write env v.fst) v.snd
+  | .elem p i, v => p.write env (.arr (setI (p.read env).toArr (env.get i).toInt v.toInt))
+
+/-! ### The places of a call
+
+A call that changes several places needs them to be apart. For variables and their components, that depends only on the
+program. For two elements of one array, it depends on the indices.
+-/
+
+/-- The places in a tuple of places. -/
+def Place.parts : Place → List Place
+  | .unit => []
+  | .pair p q => p.parts ++ q.parts
+  | p => [p]
+
+/-- The variable where a place is, and the way from there: `false` is `fst` and `true` is `snd`. -/
+def Place.path : Place → Option (Nat × List Bool)
+  | .var x => some (x, [])
+  | .fst p => p.path.map fun (x, way) => (x, way ++ [false])
+  | .snd p => p.path.map fun (x, way) => (x, way ++ [true])
+  | _ => none
+
+/-- Whether one place is the other or a part of it. Also true if one of them has no path. -/
+def Place.meets (p q : Place) : Bool :=
+  match p.path, q.path with
+  | some (x, s), some (y, t) => x == y && (s.isPrefixOf t || t.isPrefixOf s)
+  | _, _ => true
+
+/-- The array of an element, and any other place itself. -/
+def Place.whole : Place → Place
+  | .elem p _ => p
+  | p => p
+
+/-- Whether two places of a call overlap, except for two elements of one array. The variable with the index of an element
+can't be the other place either. -/
+def Place.overlap : Place → Place → Bool
+  | .elem p _, .elem q _ => p != q && p.meets q
+  | .elem p i, q | q, .elem p i => p.meets q || (Place.var i).meets q
+  | p, q => p.meets q
+
+/-- Whether a call can have these places, as far as that doesn't depend on indices. -/
+def apart : List Place → Bool
+  | [] => true
+  | p :: ps => p.whole.path.isSome && ps.all (!p.overlap ·) && apart ps
+
+/-- The variables whose values have to differ, because they are indices of the same array. -/
+def clashes : List Place → List (Nat × Nat)
+  | [] => []
+  | p :: ps => ps.filterMap (fun q => match p, q with
+      | .elem p i, .elem q j => if p == q then some (i, j) else none
+      | _, _ => none) ++ clashes ps
+
+def Place.inside (env : Env) : Place → Bool
+  | .elem p i => inBounds (p.read env).toArr (env.get i).toInt
+  | _ => true
+
+/-- Why a call can't start with the places in `p`, if it can't. `Exp.lower` refuses a program in which this is `stuck`. -/
+def Place.check (env : Env) (p : Place) : Option Fault :=
+  if !apart p.parts then some .stuck
+  else if !p.parts.all (·.inside env) then some .bounds
+  else if (clashes p.parts).any fun (i, j) => (env.get i).toInt == (env.get j).toInt then some .assert
+  else none
 
 /-! ## Specifications
 
@@ -211,14 +283,6 @@ structure View where
   result : Val := .unit
   bound : List Int := []
   args : List Val := []
-
-def Val.toInt : Val → Int
-  | .int n => n
-  | _ => 0
-
-def Val.toArr : Val → List Int
-  | .arr xs => xs
-  | _ => []
 
 def Val.truth (v : Val) : Bool := v.toInt != 0
 
@@ -294,7 +358,7 @@ inductive Exp where
   /-- The program ignores it. An audited run evaluates `p`. -/
   | prove (p : Spec)
   /-- The value of `a` is the tuple of the arguments by value. `p` is the tuple of the places for the `&mut`
-  parameters. They are read after `a` is evaluated, and get the final values when the call returns. -/
+  parameters. They are checked and read after `a` is evaluated, and get the final values when the call returns. -/
   | call (f : Nat) (a : Exp) (p : Place)
   /-- `a` is at source position `l`. This only matters for messages. -/
   | at (l : Nat) (a : Exp)
@@ -418,11 +482,14 @@ def Exp.run (call : Nat → List Val → End) (holds : Spec → Env → Bool) (n
   | .assert c, env => (c.run call holds n env).test fun x env => if x then .ok .unit env else .fault .assert
   | .prove p, env => if holds p env then .ok .unit env else .broken
   | .call f a p, env => (a.run call holds n env).andThen fun v env =>
-    match call f (v.comps ++ (p.read env).comps) with
-    | .done w outs => .ok w (p.write env (tuple outs))
-    | .fault f => .fault f
-    | .broken => .broken
-    | .timeout => .timeout
+    match p.check env with
+    | some e => .fault e
+    | none =>
+      match call f (v.comps ++ (p.read env).comps) with
+      | .done w outs => .ok w (p.write env (tuple outs))
+      | .fault f => .fault f
+      | .broken => .broken
+      | .timeout => .timeout
   | .at _ a, env => a.run call holds n env
 
 /-- The variables on entry. -/

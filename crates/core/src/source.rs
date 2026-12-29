@@ -36,6 +36,8 @@ pub enum Place {
     Fst(Box<Place>),
     Snd(Box<Place>),
     Pair(Box<Place>, Box<Place>),
+    /// The element of an array whose index is in this variable. Only in a call.
+    Elem(Box<Place>, usize),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -201,6 +203,7 @@ impl Display for Place {
             Place::Fst(p) => node(f, &"fst", &[p]),
             Place::Snd(p) => node(f, &"snd", &[p]),
             Place::Pair(p, q) => node(f, &"pair", &[p, q]),
+            Place::Elem(p, i) => node(f, &"elem", &[p, i]),
         }
     }
 }

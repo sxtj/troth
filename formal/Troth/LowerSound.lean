@@ -1,4 +1,4 @@
-import Troth.LowerRun
+import Troth.LowerCall
 import Troth.Check
 import Troth.Fuel
 
@@ -48,9 +48,6 @@ theorem Keeps.place {C : Ctx} {m : Nat} {σ σ' : Store} {env : Env} {p : Place}
   have := ((Place.slots_read rel hp).2.2 y hy).2
   simp only [Ctx.limit] at h1
   omega
-
-theorem reads_append (σ : Store) (xs ys : List Var) : reads σ (xs ++ ys) = reads σ xs ++ reads σ ys := by
-  simp [reads]
 
 theorem reads_split (σ : Store) (n : Nat) (xs : List Var) :
     reads σ xs = reads σ (xs.take n) ++ reads σ (xs.drop n) := by rw [← reads_append, List.take_append_drop]
@@ -593,38 +590,126 @@ theorem Exp.lower_run (calls : CallOk audit C.P P call n)
     dsimp only at h
     simp only [bind, Option.bind_eq_some_iff, Option.ite_none_right_eq_some, Bool.and_eq_true, beq_iff_eq,
       Option.some.injEq, Prod.mk.injEq] at h
-    obtain ⟨fd, hf, ⟨s₁, es, ta, m₁⟩, h1, ⟨ys, tp⟩, hp, ⟨⟨hl, rfl⟩, hr⟩, rfl, rfl⟩ := h
-    obtain ⟨g1, r1⟩ := operand_run (iha l) h1 hm
-    refine ⟨g1, ?_⟩
+    obtain ⟨fd, hf, ⟨s₁, es, ta, m₁⟩, h1, ⟨ys, tp, us, m₂⟩, hp, ⟨⟨⟨⟨⟨hl, rfl⟩, hr⟩, hd⟩, ha⟩, hs⟩, rfl, rfl⟩ := h
+    simp only [List.all_eq_true, Bool.and_eq_true, Bool.not_eq_true', List.contains_eq_mem, decide_eq_false_iff_not] at ha
+    obtain ⟨g1, r1⟩ := arguments_run (iha l) h1 hm
+    have g2 := Place.lend_next hp
+    have hm₁ := Nat.le_trans hm g1
+    refine ⟨Nat.le_trans g1 g2, ?_⟩
     intro env σ rel
     refine r1 rel ?_ ?_
-    · intro v env₁ σ₁ v1 v2 v3 v4 k
-      obtain ⟨p1, p2, _⟩ := Place.slots_read v3 hp
-      -- `u` is the tuple of all arguments.
-      obtain ⟨u, u1, u2, u3⟩ := tuple_append (Val.like_like v1 hl) p1
+    · intro v env₁ σ₁ v1 v2 v3 v4
+      have L := Place.lend_spec v3 hp hm₁
+      -- The steps before the call.
+      let checked : Out := if (clashes p.parts).any fun (i, j) => (env₁.get i).toInt == (env₁.get j).toInt then .fault .assert
+        else .ok .unit env₁
+      let called : Out := match call f (v.comps ++ (p.read env₁).comps) with
+        | .done w outs => .ok (.pair w (tuple outs)) env₁
+        | .fault f => .fault f
+        | .broken => .broken
+        | .timeout => .timeout
+      have ho : (match p.check env₁ with
+          | some e => .fault e
+          | none =>
+            match call f (v.comps ++ (p.read env₁).comps) with
+            | .done w outs => .ok w (p.write env₁ (tuple outs))
+            | .fault f => .fault f
+            | .broken => .broken
+            | .timeout => .timeout : Out) =
+          (if us.all (·.inside σ₁) then .ok .unit env₁ else .fault .bounds : Out).andThen fun _ _ =>
+            checked.andThen fun _ _ => called.andThen fun v env => .ok v.fst (p.write env v.snd) := by
+        simp only [Place.check, hd, L.inside, checked, called]
+        cases us.all (·.inside σ₁)
+        · rfl
+        · cases (clashes p.parts).any fun (i, j) => (env₁.get i).toInt == (env₁.get j).toInt
+          · cases call f (v.comps ++ (p.read env₁).comps) <;> rfl
+          · rfl
+      refine Eq.mpr (congrArg (fun o => Sim audit P C.Returns n o _ _ _) ho) ?_
+      refine (takeOut_run (C := C) L.new fun u hu => ?_).when.then ?_
+      · obtain ⟨⟨u1, u2, u3, _⟩, u4⟩ := L.lent u hu
+        exact ⟨⟨u1, u2, Nat.le_trans hm₁ u3⟩, u4⟩
+      rintro _ env₁ σ₂ ⟨inside, rfl, w1, w2, w3⟩
+      have old : ∀ y : Nat, y < m₁.next → σ₂.get y = σ₁.get y := by
+        intro y hy
+        refine w2 y fun h => ?_
+        obtain ⟨u, hu, rfl⟩ := List.mem_map.mp h
+        exact absurd hy (Nat.not_lt_of_le (L.lent u hu).1.2.2.1)
+      have rel₂ := Rel.agree (fun y hy => old y (Nat.lt_of_lt_of_le hy hm₁)) v3
+      have v2' : evalArgs σ₂ es = .ok (v.leaves ta) := by
+        rcases Bool.or_eq_true_iff.mp hs with h | h
+        · rw [w1 (List.isEmpty_iff.mp h), v2]
+        · rw [(evalArgs_before old h).1, v2]
+      refine (differ_run fun i j hij => ?_).then ?_
+      · obtain ⟨q, h3, h4⟩ := mem_clashes hij
+        exact ⟨Place.lend_idx rel₂ hp q i h3, Place.lend_idx rel₂ hp q j h4⟩
+      rintro _ env₁ σ₂ ⟨rfl, rfl⟩
+      -- The call assigns `xs` and `ys`.
+      have p2 := L.reads σ₂ (fun y hy => old y (Nat.lt_of_lt_of_le hy hm₁)) w3
+      obtain ⟨u, u1, u2, u3⟩ := tuple_append (Val.like_like v1 hl) L.like
       rw [fd.split] at u2 u3
-      have he : evalArgs σ₁ (es ++ ys.map .var) = .ok (u.leaves (tupleTy fd.params)) := by
-        rw [evalArgs_append, v2, evalArgs_vars, p2, u3, Val.leaves_like v1 hl]
+      have he : evalArgs σ₂ (es ++ ys.map .var) = .ok (u.leaves (tupleTy fd.params)) := by
+        rw [evalArgs_append, v2', evalArgs_vars, p2, u3, Val.leaves_like v1 hl]
         rfl
       have h2 := calls f fd u hf u2
       rw [u1] at h2
-      cases ho : call f (v.comps ++ (p.read env₁).comps) with
-      | done w outs =>
-        rw [ho] at h2
-        obtain ⟨⟨w1, w2⟩, h2⟩ := h2
-        have h3 := Val.like_like w1 hr
-        have hx : xs.length = (w.leaves fd.ret).length := by rw [D.length, ← Val.width h3, Val.leaves_like w1 hr]
-        have hy : ys.length = ((tuple outs).leaves (tupleTy fd.refs)).length := by
-          rw [Val.width w2, ← Val.width p1, ← p2, reads, List.length_map]
-        have h4 := h2 l (xs ++ ys) _ σ₁ k he (by rw [Fn.leaves, List.length_append, List.length_append, hx, hy])
-        rw [Fn.leaves, setMany_append hx] at h4
-        exact ⟨_, (Done.of_setMany D h3 v3 v4 fun _ => by rw [Val.leaves_like w1 hr]).place
-          (fun x h => (D.range x h).1) hp w2, h4⟩
-      | fault e => rw [ho] at h2; exact h2 l _ _ σ₁ k he
-      | broken => rw [ho] at h2; exact ⟨h2.1, h2.2 l _ _ σ₁ k he⟩
-      | timeout => rw [ho] at h2; exact h2 l _ _ σ₁ k he
-    · intro σ' e _ he k
-      exact .step (by simp only [Troth.step, evalArgs_error he]) .refl
+      have r2 : Sim audit P C.Returns n called (fun v env' σ' => env' = env₁ ∧ ∃ w o, v = .pair w o ∧ w.like fd.ret = true ∧
+          o.like (tupleTy fd.refs) = true ∧ σ' = (σ₂.setMany xs (w.leaves t)).setMany ys (o.leaves (tupleTy fd.refs)))
+          (.call l (xs ++ ys) f (es ++ ys.map .var)) σ₂ := by
+        intro k
+        simp only [called]
+        cases ho : call f (v.comps ++ (p.read env₁).comps) with
+        | done w outs =>
+          rw [ho] at h2
+          obtain ⟨⟨w1, w2⟩, h2⟩ := h2
+          have h3 := Val.like_like w1 hr
+          have hx : xs.length = (w.leaves fd.ret).length := by rw [D.length, ← Val.width h3, Val.leaves_like w1 hr]
+          have hy : ys.length = ((tuple outs).leaves (tupleTy fd.refs)).length := by rw [Val.width w2, L.length]
+          have h4 := h2 l (xs ++ ys) _ σ₂ k he (by rw [Fn.leaves, List.length_append, List.length_append, hx, hy])
+          rw [Fn.leaves, setMany_append hx, Val.leaves_like w1 hr] at h4
+          exact ⟨_, ⟨rfl, w, tuple outs, rfl, w1, w2, rfl⟩, h4⟩
+        | fault e => rw [ho] at h2; exact h2 l _ _ σ₂ k he
+        | broken => rw [ho] at h2; exact ⟨h2.1, h2.2 l _ _ σ₂ k he⟩
+        | timeout => rw [ho] at h2; exact h2 l _ _ σ₂ k he
+      refine r2.then ?_
+      rintro _ env₁ σ₃ ⟨rfl, w, o, rfl, o1, o2, rfl⟩ k
+      have xl : ∀ x : Nat, x ∈ xs → C.limit ≤ x ∧ x < m₁.next := fun x hx =>
+        ⟨(D.range x hx).1, Nat.lt_of_lt_of_le (D.range x hx).2 g1⟩
+      have yx : ∀ x : Nat, C.limit ≤ x → x < m₁.next → x ∉ ys := fun x h h' hy =>
+        (L.vars x hy).elim (Nat.not_lt_of_le h) fun hy => absurd h' (Nat.not_lt_of_le hy.1)
+      have ya : ∀ x : Nat, C.limit ≤ x → ∀ u ∈ us, x ≠ u.arr := fun x h u hu e =>
+        absurd (L.lent u hu).1.1 (Nat.not_lt_of_le (e ▸ h))
+      have rel₃ : C.Rel E env₁ (σ₂.setMany xs (w.leaves t)) := Rel.setMany (fun x hx => (xl x hx).1) rel₂
+      refine ⟨_, ?_, putBack_run (fun u hu => ?_) k⟩
+      · refine ⟨Val.like_like o1 hr, ?_, Place.lend_write rel₃ hp hm₁ o2 ha, ?_⟩
+        · refine .trans (List.map_congr_left fun x hx => ?_)
+            (reads_setMany (σ := σ₂) (vs := w.leaves t) D.distinct (by rw [D.length, Val.width (Val.like_like o1 hr)]))
+          rw [back_get (ya x (xl x hx).1), Store.get_setMany_of_not_mem (yx x (xl x hx).1 (xl x hx).2)]
+        · intro y y1 y2 y3
+          have y2' := Nat.lt_of_lt_of_le y2 g1
+          rw [back_get (ya y y1), Store.get_setMany_of_not_mem (yx y y1 y2'), Store.get_setMany_of_not_mem y3, old y y2']
+          exact v4 y y1 y2 (by simp)
+      · obtain ⟨⟨u1, u2, _⟩, ns, i, u3, u4⟩ := L.lent u hu
+        obtain ⟨e, he⟩ := Place.lend_tmp v3 hp hm₁ (σ' := σ₂.setMany xs (w.leaves t)) o2 u hu
+        have kept : ∀ x : Nat, x < C.limit → x ∉ ys →
+            ((σ₂.setMany xs (w.leaves t)).setMany ys (o.leaves (tupleTy fd.refs))).get x = σ₁.get x := by
+          intro x h h'
+          rw [Store.get_setMany_of_not_mem h', Store.get_setMany_of_not_mem fun hx => absurd h (Nat.not_lt_of_le (xl x hx).1),
+            old x (Nat.lt_of_lt_of_le h hm₁)]
+        refine ⟨ns, i, e, by rw [kept _ u1 (ha u hu).1, u3], by rw [kept _ u2 (ha u hu).2, u4], he, ?_⟩
+        have := List.all_eq_true.mp inside u hu
+        simpa only [Lent.inside, u3, u4, Troth.Val.toArr, Troth.Val.toInt] using this
+    · intro σ' e hk he k
+      -- Only without elements can an argument still be a fault.
+      rcases Bool.or_eq_true_iff.mp hs with h | h
+      · obtain rfl := List.isEmpty_iff.mp h
+        have hc : clashes p.parts = [] := List.eq_nil_iff_forall_not_mem.mpr fun ⟨i, j⟩ hij => by
+          obtain ⟨q, h, _⟩ := mem_clashes hij
+          exact Place.lend_none hp q i h
+        rw [hc]
+        exact .step (by simp only [takeOut, differ, putBack, Stmt.then, Troth.step, evalArgs_error he]) .refl
+      · obtain ⟨_, vs, h⟩ := evalArgs_before (σ := σ') (σ' := σ') (fun _ _ => rfl) h
+        rw [h] at he
+        simp at he
 
 /-! ## Tuples of values -/
 

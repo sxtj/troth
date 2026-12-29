@@ -8,11 +8,11 @@ If this file and the code disagree, the code is right. Fix the file in the same 
 ## Where things stand
 
 - `troth prove` works from the text of a program to a verdict by a checker that is proved sound in Lean. All nine
-  [examples](../examples) verify, 554 obligations. [PROGRESS.md](../PROGRESS.md) has the tests, reviews and known gaps.
-- The last three things that were added: `&mut` parameters, the check that no index in a contract is out of bounds
-  ([decision 13](decisions/0013-indices-in-contracts.md)), and the logo. Run `gh pr list` to see whether something still waits.
-- There is no native code, no input or output except the arguments and the result of a function, no `&mut` to an element of an
-  array, no modules, generics or strings.
+  [examples](../examples) verify, 557 obligations. [PROGRESS.md](../PROGRESS.md) has the tests, reviews and known gaps.
+- The last three things that were added: the check that no index in a contract is out of bounds
+  ([decision 13](decisions/0013-indices-in-contracts.md)), the logo, and `&mut` arguments that are elements of arrays
+  ([decision 14](decisions/0014-elements-as-mutable-arguments.md)). Run `gh pr list` to see whether something still waits.
+- There is no native code, no input or output except the arguments and the result of a function, no modules, generics or strings.
 - Nobody independent has reviewed Troth. The owner has accepted the [seven rules](../PROGRESS.md#reviews) that say what a verified
   program means, from a summary. That lets the work go on. It isn't a review.
 
@@ -83,7 +83,6 @@ The checker has taken down the owner's computer by filling its memory. So every 
 
 **The roadmap already covers this**, on a branch and without asking again:
 
-- A: calls with `&mut` elements, as long as every program that verifies today keeps its meaning.
 - B: the emitter and `rustc`, as an experiment that says "tested, not proved".
 - C: the small runner, as a command of its own that the documents call trusted.
 - E and F, and the design document of D.
@@ -115,36 +114,21 @@ people who come from outside.
 
 ## Work packages
 
-A to E are in the order of the roadmap. **If the owner hasn't said otherwise, start with A.** B can run beside it, because it changes nothing
-in `formal/`. C proves something about `Source.lean`, so it should wait for A.
+A to E are in the order of the roadmap. A is done. **If the owner hasn't said otherwise, go on with B.**
 F needs nobody and is a good way to get to know the code. Two packages that both change `formal/` shouldn't run at the same time.
 
-### A. `&mut` to elements of arrays
+### A. `&mut` to elements of arrays: done
 
-**Goal.** `swap(&mut a[i], &mut a[j])`, where `i != j` is something to prove.
+`swap(&mut a[i], &mut a[j])` works, and `i != j` is an obligation. [Decision 14](decisions/0014-elements-as-mutable-arguments.md) says how, and
+[PROGRESS.md](../PROGRESS.md) what was tested. What this entry didn't say, in case you do something similar:
 
-- **Read first:** [MUTABLE_REFERENCES.md](design/MUTABLE_REFERENCES.md), section 6 "Stage 2" and the cases R3, R4 and R15 in section 10.
-  [Decision 12](decisions/0012-mutable-parameters.md) says what was built and how it differs from the design.
-- **Do:** evaluate each index once, in textual order with the arguments by value. Then check the bounds, then `i != j` for each pair that
-  literals don't decide. Copy the elements in, call, and copy them back. `Place` in `Source.lean` gets a case for an element whose
-  index is in a variable, and the lowering reads the element to a temporary and stores it after the call.
-- **Files, in one commit, as CLAUDE.md demands:** `formal/Troth/Source.lean`, `Lower*.lean`, the reader in `formal/Main.lean`, SOURCE.md,
-  `crates/core/src/source.rs`, `crates/troth/src/tree.rs`. Then `types.rs`, `interp.rs`, and `gen.rs` for random programs.
-  Core shouldn't change. If it seems to have to, stop and write down why.
-- **Settle first, in the design document:**
-  - *Where does `i != j` fail?* `source_run` says that source and core end with the same fault. So the check has to be part of what a call means,
-    in `Exp.run`, and the lowering prints the `assert` that does the same. The lowering alone can't add it. If the front end adds it to
-    the tree instead, `trothck` can't tell when it is missing.
-  - *Who refuses overlaps?* Today core does, because the same variable would get two results (see the comment in `Exp.lower`, case `.call`).
-    Elements that are copied to temporaries are different variables, so **`f(&mut a, &mut a[0])` would get past `trothck`**. It needs a check of its own
-    in Lean. The check in `types.rs` isn't enough: it is outside of what is proved, and `trothck` doesn't rely on it today.
-- **Done when:** the theorems in `formal/Statements.lean` hold for the larger language, with the same axioms. R3 and R4 are errors, R15
-  runs and is only verified with `i != j`. The differential test makes such calls, and counts them. `sort.troth` or `array_ops.troth` uses one.
-- **Traps:** `interp.rs` and `tree.rs` get this separately, from the text of the design and not from each other. Two indices that are
-  equal at run time have to stop an unverified program before the call. The fault of `assert` will do, so no new kind is needed. A
-  place without any integer inside has no core variables, and `trothck` can't see its overlaps. `tests/negative/mut_place_element.troth` expects
-  today's error `mut-place`.
-- **After it:** moves, so that arrays aren't copied. That has no design yet.
+- The arguments by value have to be in variables before the bounds checks (`arguments` in `Lower.lean`). Otherwise
+  `f(1 / d, &mut a[i])` has another fault in core than in the source.
+- A place that holds the index of another place overlaps with it too, because the store after the call reads the index again.
+- The typed tree kept the values and the places of a call apart, and so lost their order. Now it keeps the arguments as written.
+- `mutate.rs`, `report.rs` and `Expr::leaves` in `types.rs` also look at the arguments of a call.
+
+**After it:** moves, so that arrays aren't copied. That has no design yet. Write one first, and ask the owner before building it.
 
 ### B. Native code
 
@@ -232,7 +216,7 @@ Until there is an answer, do what the last column says.
 
 | Question | Until then |
 |---|---|
-| Native code (B) before `&mut` to elements (A)? B makes Troth useful sooner, A makes programs nicer | The order of the roadmap |
+| Moves, which come after A, or native code (B) first? Moves have no design yet | B |
 | May `troth build` need `rustc`? | Yes, as an experiment with a label |
 | Should the runner of C be in `trothck` first? | Yes |
 | Who that knows Lean, and isn't an AI, can read `Source.lean` and `Statements.lean`? | The documents say that nobody has |

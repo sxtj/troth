@@ -19,8 +19,8 @@ check again. One rule stays the same throughout: anything may propose, and only 
 
 ## Next, in this order
 
-1. **`&mut` arguments that are elements of arrays**, as in `swap(&mut a[i], &mut a[j])`, where `i != j` is an obligation.
-   Variables and fields work ([design](docs/design/MUTABLE_REFERENCES.md)). Then moves, so that arrays aren't copied.
+1. **Moves**, so that arrays aren't copied. This has no design yet. `&mut` arguments work for variables, fields and elements of arrays, as in
+   `swap(&mut a[i], &mut a[j])`, where `i != j` is an obligation ([decision 14](docs/decisions/0014-elements-as-mutable-arguments.md)).
 2. **Native code**: print core as safe Rust, tested against both interpreters, with all checks kept. Tested, not proved
    ([proposal](docs/design/NATIVE_CODE.md)). Cranelift is the candidate for later.
 3. **Input and output**: a verified function `step(state, input) -> (state, output)`, and a small trusted loop that calls it. The

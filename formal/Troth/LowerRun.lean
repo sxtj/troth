@@ -543,6 +543,27 @@ theorem operand_run {C : Ctx} {call : Nat → List Val → End} {a : Exp} {low :
     rintro v env' σ' ⟨h3, h4, h5, h6⟩
     exact ok' v env' σ' h3 (by rw [evalArgs_vars, h4]) h5 h6
 
+theorem arguments_run {C : Ctx} {call : Nat → List Val → End} {a : Exp} {low : Low} {p : Place} {m m' : Temps} {s : Stmt}
+    {es : List AExp} {t : Ty} (ok : low.Ok audit C E P n (a.run call holds n)) (h : arguments C a low p m = some (s, es, t, m'))
+    (hm : C.limit ≤ m.next) :
+    m.next ≤ m'.next ∧ ∀ {env : Env} {σ : Store} {f : Val → Env → Out} {R : Val → Env → Store → Prop} {u : Stmt},
+      C.Rel E env σ →
+      (∀ v env' σ', v.like t = true → evalArgs σ' es = .ok (v.leaves t) → C.Rel E env' σ' → Keeps C m.next [] σ σ' →
+        Sim audit P C.Returns n (f v env') R u σ') →
+      (∀ σ' e, Kinds σ' es t.leaves → evalArgs σ' es = .error e → ∀ k, Reaches P (.run u k σ') (.fault e)) →
+      Sim audit P C.Returns n ((a.run call holds n env).andThen f) R (s.then u) σ := by
+  unfold arguments at h
+  split at h
+  · simp only [bind, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨⟨s', xs, t', m₁⟩, h, rfl, rfl, rfl, rfl⟩ := h
+    obtain ⟨h1, h2⟩ := atoms_run ok h hm
+    refine ⟨h1, ?_⟩
+    intro env σ f R u rel ok' _
+    refine (h2 rel).then ?_
+    rintro v env' σ' ⟨h3, h4, h5, h6⟩
+    exact ok' v env' σ' h3 (by rw [evalArgs_vars, h4]) h5 h6
+  · exact operand_run ok h hm
+
 theorem condition_run {C : Ctx} {call : Nat → List Val → End} {a : Exp} {low : Low} {m m' : Temps} {s : Stmt}
     {b : BExp} (ok : low.Ok audit C E P n (a.run call holds n)) (h : condition C a low m = some (s, b, m'))
     (hm : C.limit ≤ m.next) :

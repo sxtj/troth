@@ -177,6 +177,7 @@ search for D was measured again with 5 rounds, a minute before E but in another 
 | stack | 61 → 73 | 4.4 → 6.9 | 32 → 35 |
 
 Together 786 → 993 obligations. The search takes 1.0 to 2.5 times as long, 1.5 times in the middle case. The peak memory stays at 11 MB or less.
+Since [decision 14](docs/decisions/0014-elements-as-mutable-arguments.md), `array_ops` swaps with `&mut a[i]` and has 103 obligations.
 14 scaling programs, one round each, have the same outcomes as before, among them `largest-24`, which gives up. The
 largest differences of the search are 0.3 → 0.6 ms for `quantifiers-4` and 4.8 → 5.7 ms for `partition-1`.
 
