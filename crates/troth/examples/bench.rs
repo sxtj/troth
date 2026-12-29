@@ -445,6 +445,8 @@ fn one(file: &str, dir: &Path, first: bool) {
     }
 
     // The command that a user runs: all cores, sample runs and the check for contracts that say nothing.
+    // shortcut: this process still holds the obligations, so the memory of a round is that of both. To measure `troth
+    // prove` alone, run it under `tools/limit.py --log`; do that here when its memory should be in the results.
     let troth =
         std::env::current_exe().ok().and_then(|p| Some(PathBuf::from(p.parent()?.parent()?).join("troth")));
     let Some(troth) = troth.filter(|p| p.is_file()) else { return };

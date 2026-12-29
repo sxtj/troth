@@ -21,6 +21,9 @@ fn next(s: State, e: Event) -> State
             },
             _ => true,
         },
+        // The other states are only reached in order.
+        result == State::Listening ==> s == State::Listening || (s == State::Closed && e == Event::Listen),
+        result == State::Opening ==> s == State::Opening || (s == State::Listening && e == Event::Syn),
         // Only `Close` leads back.
         result == State::Closed ==> s == State::Closed || e == Event::Close,
         e == Event::Close ==> result == State::Closed,
@@ -37,7 +40,12 @@ fn next(s: State, e: Event) -> State
 }
 
 fn event(code: u8) -> Event
-    ensures { code == 2 ==> result == Event::Ack, result == Event::Ack ==> code == 2 }
+    ensures {
+        code == 2 ==> result == Event::Ack,
+        result == Event::Listen ==> code == 0,
+        result == Event::Syn ==> code == 1,
+        result == Event::Ack ==> code == 2,
+    }
 {
     if code == 0 {
         Event::Listen
@@ -52,8 +60,8 @@ fn event(code: u8) -> Event
     }
 }
 
-// What is missing: that a connection exists only after `Listen`, `Syn` and `Ack` in this order. That is a claim about
-// the history, which specifications can't state without a ghost record.
+// What is missing: that no `Close` came between these three events or after them, so that they made this connection and
+// not an earlier one. It can be written with a `forall` inside the `exists`; it wasn't tried.
 
 /// Runs a log of events. Without an `Ack` there is never a connection, so nothing is received.
 fn replay(codes: [u8]) -> State
@@ -62,6 +70,13 @@ fn replay(codes: [u8]) -> State
         received(result) <= codes.len(),
         (forall k in 0..codes.len(): codes[k] != 2) ==> received(result) == 0,
         codes.len() > 0 && codes[codes.len() - 1] == 4 ==> result == State::Closed,
+        // A connection only after `Listen`, `Syn` and `Ack`, in this order.
+        match result {
+            State::Established(_) =>
+                exists i in 0..codes.len(): exists j in i + 1..codes.len(): exists k in j + 1..codes.len():
+                    codes[i] == 0 && codes[j] == 1 && codes[k] == 2,
+            _ => true,
+        },
     }
 {
     let mut s = State::Closed;
@@ -71,6 +86,14 @@ fn replay(codes: [u8]) -> State
             i <= codes.len(), received(s) <= i,
             (forall k in 0..codes.len(): codes[k] != 2) ==> match s { State::Established(_) => false, _ => true },
             i > 0 && codes[i - 1] == 4 ==> s == State::Closed,
+            match s {
+                State::Closed => true,
+                State::Listening => exists a in 0..i: codes[a] == 0,
+                State::Opening => exists a in 0..i: exists b in a + 1..i: codes[a] == 0 && codes[b] == 1,
+                State::Established(_) =>
+                    exists a in 0..i: exists b in a + 1..i: exists c in b + 1..i:
+                        codes[a] == 0 && codes[b] == 1 && codes[c] == 2,
+            },
         }
         decreases codes.len() - i
     {
