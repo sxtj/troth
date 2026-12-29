@@ -8,7 +8,7 @@ You, a search procedure or a language model may propose programs, invariants and
 checker with a machine-checked soundness theorem, decides what counts as verified.
 
 > **Status: a research prototype.** Don't use it for anything that matters yet. Programs are interpreted, everything is a
-> value, and there are no references, generics or effects. The syntax will change, and "Troth" is a working name.
+> value, and there are no references except `&mut` parameters, no generics and no effects. The syntax will change, and "Troth" is a working name.
 > See [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md).
 
 [Example](#an-example) · [Install](#install) · [Use](#use) · [Performance](#performance-so-far) ·

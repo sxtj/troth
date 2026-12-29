@@ -2,7 +2,9 @@
 
 ## Language
 
-- No references, borrowing, moves, recursive types, generics, modules, closures, effects, error handling, strings,
+- `&mut` exists only for parameters. The argument is a variable or a field, not an element of an array: `swap(&mut a[i],
+  &mut a[j])` doesn't work yet. No stored or returned references, no shared ones, and no slices.
+- No borrowing beyond that, moves, recursive types, generics, modules, closures, effects, error handling, strings,
   floating point or concurrency. Arrays hold only integers and booleans, and assigning one copies it.
 - Patterns can't be nested, and enums can't be compared with `==` in code. Use `match`.
 - No native code. Both interpreters are for reference, not speed.
@@ -10,6 +12,10 @@
 
 ## Verification
 
+- That copying `&mut` arguments in and out does the same as passing a reference is tested, not proved. No one but the author
+  has reviewed `&mut` parameters.
+- After a call, only `ensures` is known about a `&mut` argument, even about parts that the function doesn't touch. Say
+  that they stay the same.
 - **The front end isn't proved**, only tested. The theorems are about the typed source tree that it prints.
 - Running out of memory or stack is outside every theorem. A "total" function returns after finitely many steps of
   the semantics, which has unlimited memory and stack.

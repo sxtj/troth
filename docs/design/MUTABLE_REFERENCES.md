@@ -1,6 +1,8 @@
 # Mutable references
 
-Status: a proposal, 2026-12-28. Nothing here is implemented. No one but the author has reviewed it or its model.
+Status: a proposal, 2026-12-28. Stage 1 is implemented
+([decision 12](../decisions/0012-mutable-parameters.md) says where it differs). No one but the author has reviewed this, its
+model or the implementation.
 Keys such as `racordon2022mvs` refer to [REFERENCES.bib](../../research/REFERENCES.bib). [What was read](#what-was-read)
 says how much of each source was opened.
 

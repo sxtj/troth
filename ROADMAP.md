@@ -10,7 +10,7 @@ check again. One rule stays the same throughout: anything may propose, and only 
 |---|---|
 | 0 Research and decisions | Done for the first milestone: pinned references, analyses, decisions, threat model |
 | 1 Minimal executable core | Done without recursive types, modules and generics |
-| 2 Ownership and effects | Not started. Everything is a value, so there is no aliasing yet |
+| 2 Ownership and effects | Started: `&mut` parameters, defined as copy in, copy out. No ownership, moves or effects |
 | 3 Verification | Contracts, obligations, certificates and termination measures work. No abstract interpretation and no solver |
 | 4 Incremental | Not started. Every run checks everything again |
 | 5 Native code | Not started. Programs are interpreted |
@@ -19,8 +19,8 @@ check again. One rule stays the same throughout: anything may propose, and only 
 
 ## Next, in this order
 
-1. **`&mut` parameters as value in, value out.** Accept a borrow only when its translation to the value semantics is
-   proved. Then moves, so that arrays aren't copied.
+1. **`&mut` arguments that are elements of arrays**, as in `swap(&mut a[i], &mut a[j])`, where `i != j` is an obligation.
+   Variables and fields work ([design](docs/design/MUTABLE_REFERENCES.md)). Then moves, so that arrays aren't copied.
 2. **Effects**: a finite set, `needs` and `fails`, checked by the core type checker, with a proof that a trace
    uses only declared effects.
 3. **A proof cache** keyed by the tree of the function and the contracts that it uses. `trothck` rechecks the

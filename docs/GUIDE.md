@@ -95,7 +95,7 @@ zeros  proved       total    14/14 obligations  300/300 samples satisfy `require
 | Command | What it does |
 |---|---|
 | `troth check FILE` | Parses the file and checks its types. Doesn't look at contracts |
-| `troth run FILE [FUNCTION] [ARG..]` | Runs `main` or another function. Arguments are integers, `true`, `false`, or arrays like `'[1,2,3]'`, in quotes because of the shell |
+| `troth run FILE [FUNCTION] [ARG..]` | Runs `main` or another function. Arguments are integers, `true`, `false`, or arrays like `'[1,2,3]'`, in quotes because of the shell. Prints the result, then the final values of `&mut` parameters |
 | `troth prove FILE` | Verifies all contracts of the file, and runs each function on 300 sample inputs |
 | `troth mutate FILE` | Changes the program in small ways and reports which changes the contracts allow |
 | `troth tree FILE` | Prints the typed source tree, which is what the proof is about |
@@ -150,7 +150,10 @@ holds also helps the search, as an intermediate step.
 
 **5. Look for common traps.**
 
-- Write `old(p)` in `ensures` for the value of a `mut` parameter on entry.
+- Write `old(p)` in `ensures` for the value of a `mut` parameter on entry. For a `&mut` parameter, `final(p)` is the value
+  that the caller gets back.
+- After `f(&mut s)`, nothing is known about `s` but what `f` ensures. If `f` leaves a field alone, its `ensures` has to say so:
+  `final(s).id == old(s).id`. Passing only the field that changes, as in `f(&mut s.count)`, avoids that.
 - Integers in contracts have no limit, so `a + b` can't overflow there. In code, it can.
 - `a[k]` out of bounds in a contract is 0, not an error. Guard it, as in `forall k in 0..a.len(): a[k] > 0`.
 
