@@ -129,10 +129,12 @@ example : let S (k : Int) := [fn [] (.lit 1) (.call 1 (.pair (.lit k) .unit) .un
     audit (S 8) = .done (.int 8) [] ∧ audit (S 9) = .broken ∧ audit (S 10) = .broken ∧ audit (S (-300)) = .broken ∧
       runFn (S 10) 9 0 [.int 7] = .done (.int 10) [] := by decide +kernel
 
-/-- `g(&mut x); x`, where `g` does `x = k` and ensures `final(x) <= 8`. The type of `x` excludes -300. -/
-example : let S (k : Int) := [fn [] (.lit 1) (.seq (.call 1 .unit (.pair (.var 0) .unit)) (.var 0)),
+/-- `g(&mut x); e`, where `g` does `x = k` and ensures `final(x) <= 8`. The type of `x` excludes -300, also if nobody reads
+`x` after the call. -/
+example : let S (k : Int) (e : Exp) := [fn [] (.lit 1) (.seq (.call 1 .unit (.pair (.var 0) .unit)) e),
       { fn [] (.lit 1) (.seq (.assign (.var 0) (.lit k)) (.lit 0)) with vals := 0, ens := .cmp .le (.var 0) (.lit 8) }]
-    audit (S 8) = .done (.int 8) [] ∧ audit (S 9) = .broken ∧ audit (S (-300)) = .broken ∧
-      runFn (S 9) 9 0 [.int 7] = .done (.int 9) [] := by decide +kernel
+    audit (S 8 (.var 0)) = .done (.int 8) [] ∧ audit (S 9 (.var 0)) = .broken ∧
+      runFn (S 9 (.var 0)) 9 0 [.int 7] = .done (.int 9) [] ∧ audit (S (-300) (.lit 0)) = .broken ∧
+      runFn (S (-300) (.lit 0)) 9 0 [.int 7] = .done (.int 0) [] := by decide +kernel
 
 end Examples

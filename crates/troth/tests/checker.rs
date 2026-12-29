@@ -565,6 +565,12 @@ fn messages_name_the_values_of_the_source() {
             ],
             &["?"],
         ),
+        // Arguments in the order of the source, as `troth run` takes them.
+        (
+            "fn f(a: &mut bool, b: bool) ensures { !final(a) || !b } { }",
+            &["counterexample: a = true, b = true: returns (), final(a) = true, which breaks"],
+            &["?"],
+        ),
     ];
     for (src, has, has_not) in programs {
         std::fs::write(dir.join("a"), format!("{types} {src}")).unwrap();

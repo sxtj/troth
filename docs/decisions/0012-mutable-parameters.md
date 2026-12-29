@@ -15,7 +15,8 @@ are by value. The theorems about runs now speak about the result and the final v
 
 **Who refuses overlapping places?** The front end does, with `mut-overlap`. It isn't trusted with it: the lowering turns two
 places into lists of core variables, and the type checker of core refuses a call that assigns one variable twice. So
-the lowering needs no check of its own, and `trothck` rejects such a tree too.
+the lowering needs no check of its own, and `trothck` rejects such a tree too. The exception is a place without any core
+variables, such as an empty struct, for which nothing can go wrong.
 
 **Where it differs from the design.** `Fn` stores the number of parameters by value and not of `&mut` ones, because then no
 number is wrong and nothing is subtracted. There is no `distinct` in the lowering, for the reason above. There are two more

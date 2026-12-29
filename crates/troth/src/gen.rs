@@ -862,7 +862,9 @@ impl Gen {
         }
         let ensures = self.formula(&after, 3);
 
-        self.budget = 25 + self.below(40);
+        // Long ones mostly fault. A call returns more often if the function is short, and is reached if it comes first.
+        let short = self.chance(40);
+        self.budget = if short { 6 } else { 25 + self.below(40) };
         let mut body = String::new();
         if !params[0].0 && matches!(params[0].1.ty, Ty::Int(..)) && self.chance(30) {
             // Recursion that ends, on the first parameter.
@@ -875,7 +877,10 @@ impl Gen {
                 self.leaf(&Ty::Bool)
             );
         }
-        for _ in 0..1 + self.below(6) {
+        if self.chance(50) {
+            body += &self.call_stmt();
+        }
+        for _ in 0..1 + self.below(if short { 2 } else { 6 }) {
             body += &self.stmt();
         }
         body += &self.expr(&ret);

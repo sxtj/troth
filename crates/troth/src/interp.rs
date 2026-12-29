@@ -59,6 +59,8 @@ pub struct Run {
     pub ensures: Option<Result<bool, SpecErr>>,
     /// Specifications that were false, in any function, if the run was asked to check them.
     pub violations: Vec<Span>,
+    /// How many calls with `&mut` arguments returned.
+    pub borrows: usize,
 }
 
 impl Display for Value {
@@ -189,7 +191,8 @@ pub fn parse_args(f: &Fn, args: &[&str]) -> Result<Vec<Value>, String> {
 /// creating, copying or comparing an array costs its length, which also bounds the memory.
 pub fn run(p: &Program, f: usize, mut args: Vec<Value>, fuel: u64, check_specs: bool) -> Run {
     crate::on_big_stack(|| {
-        let mut m = Machine { p, fuel, depth: 0, check_specs, violations: vec![], frames: vec![] };
+        let mut m =
+            Machine { p, fuel, depth: 0, check_specs, violations: vec![], borrows: 0, frames: vec![] };
         let f = &p.fns[f];
         // The variables that the `&mut` parameters refer to are in a frame of their own.
         let outside = m.frame(args.split_off(f.vals), vec![]);
@@ -208,7 +211,7 @@ pub fn run(p: &Program, f: usize, mut args: Vec<Value>, fuel: u64, check_specs: 
             Err(Stop::Limit) => (Outcome::Limit, None),
             Err(Stop::Fuel | Stop::Return(_)) => (Outcome::Fuel, None),
         };
-        Run { outcome, requires, ensures, violations: m.violations }
+        Run { outcome, requires, ensures, violations: m.violations, borrows: m.borrows }
     })
 }
 
@@ -259,6 +262,7 @@ struct Machine<'a> {
     depth: usize,
     check_specs: bool,
     violations: Vec<Span>,
+    borrows: usize,
 }
 
 fn unit() -> Value {
@@ -532,6 +536,7 @@ impl Machine<'_> {
                 let v = self.body(f, callee)?;
                 self.check(&f.ensures, callee);
                 self.frames.pop();
+                self.borrows += !places.is_empty() as usize;
                 v
             }
             Kind::Tuple(es) => Value::Tuple(self.eval_all(es, fr)?),

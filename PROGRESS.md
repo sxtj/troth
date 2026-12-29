@@ -33,7 +33,7 @@ The step from the text of a program to its tree isn't proved. The next section i
 | Runs with a known result (`// run:` lines) | 227 of 227 |
 | Examples with a wrong contract or a broken implementation | 34 of 34 rejected |
 | Source interpreter against the Lean semantics of the source tree, 60,000 random programs, 60% of them with enums | no difference |
-| The same with `&mut` parameters, by reference against copied in and out, 30,000 random programs, 11,847 runs that changed one | no difference |
+| The same with `&mut` parameters, by reference against copied in and out, 30,000 random programs, 15,890 calls with `&mut` arguments inside of runs that returned | no difference |
 | Search against brute force on small values | proved nothing invalid |
 | Rust certificate check against the one in Lean, about 105,000 certificates | they agree, except for one harmless case below |
 | Broken, missing, lying or too hungry `trothck`, 11 kinds | never reported as verified |

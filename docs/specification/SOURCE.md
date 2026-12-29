@@ -55,7 +55,8 @@ prog  ::= (program fn*)
 - **`(call f e p)`** evaluates `e`, the tuple of the arguments by value, and then reads the place `p`, a tuple with one
   place for each `&mut` parameter. When the call returns, their final values are written to `p`, and the result is the
   value of the whole expression. The types in `p` must be those of the parameters, with the same ranges. No two places
-  in `p` may overlap: `trothck` refuses the program.
+  in `p` may overlap: `trothck` refuses the program. It doesn't notice for places without any integer or array inside,
+  such as an empty struct, where it makes no difference.
 - **A function returns** its result and the final values of its `&mut` parameters, which are what their variables hold
   at that time, also after a `ret`.
 - **`(at N e)`** says that `e` is at source position `N`. It has no other meaning.

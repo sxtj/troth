@@ -118,10 +118,10 @@ impl Proof<'_> {
     /// Sample arguments with their names, in source notation.
     fn args(&self, i: usize, args: &[Value]) -> String {
         let p = &self.compiled.program;
-        let mut parts = args.iter();
-        let params = p.fns[i].vars[..p.fns[i].params].iter();
+        let (f, mut parts) = (&p.fns[i], args.iter());
         let show = |v: &types::Var| format!("{} = {}", v.name, value(p, &v.ty, &mut parts));
-        params.map(show).collect::<Vec<_>>().join(", ")
+        let params: Vec<String> = f.vars[..f.params].iter().map(show).collect();
+        f.order.iter().map(|&x| params[x].as_str()).collect::<Vec<_>>().join(", ")
     }
 
     fn outcome(&self, i: usize, o: &Outcome) -> String {

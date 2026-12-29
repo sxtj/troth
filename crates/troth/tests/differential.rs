@@ -10,8 +10,8 @@ const FUEL: u64 = 20_000;
 #[derive(Default, Debug)]
 struct Counts {
     done: usize,
-    /// Of these, the ones that changed a `&mut` parameter.
-    changed: usize,
+    /// Calls with `&mut` arguments that returned inside of these.
+    borrows: usize,
     faults: usize,
     /// Lean refused to create an array, because it is too large.
     limits: usize,
@@ -56,6 +56,7 @@ fn compare(
                 return Err(format!("result: {ours_text} here, {text} in Lean"));
             }
             n.done += 1;
+            n.borrows += ours.borrows;
             same(ours.ensures.expect("it returned"), *ens, n)
         }
         (Outcome::Fault(fault, _), checker::Outcome::Fault(name)) if fault.to_string() == *name => {
@@ -87,8 +88,6 @@ fn check_seed(lean: &Checker, seed: u64, n: &mut Counts) {
     for ((f, args), run) in calls.into_iter().zip(runs) {
         let run = run.expect("the arguments have the right types");
         let ours = interp::run(p, f, args.clone(), FUEL, false);
-        n.changed +=
-            matches!(&ours.outcome, Outcome::Done(_, finals) if *finals != args[p.fns[f].vals..]) as usize;
         if let Err(difference) = compare(p, &p.fns[f], &ours, &run, n) {
             panic!("seed {seed}, f{f}({args:?})\n{difference}\n{src}");
         }
@@ -116,14 +115,14 @@ fn interpreter_agrees_with_lean() {
     let (done, faults) = (sum(|n| n.done), sum(|n| n.faults));
     let (inconclusive, contracts) = (sum(|n| n.inconclusive), sum(|n| n.contracts));
     let limits = sum(|n| n.limits);
-    let changed = sum(|n| n.changed);
+    let borrows = sum(|n| n.borrows);
     println!(
-        "{done} returned, {changed} changed a `&mut` parameter, {faults} faulted, {limits} too large, {inconclusive} inconclusive"
+        "{done} returned, with {borrows} calls with `&mut` arguments inside, {faults} faulted, {limits} too large, {inconclusive} inconclusive"
     );
     let too_large = sum(|n| n.too_large);
     println!("{contracts} contracts, {too_large} programs too large");
     // Otherwise the generator has stopped testing anything.
     assert!(done > 1000 && faults > 1000 && limits > 10 && inconclusive < (done + faults) / 10);
-    assert!(changed > 300);
+    assert!(borrows > 300);
     assert!((too_large as u64) < programs / 100);
 }
