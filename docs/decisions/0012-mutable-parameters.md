@@ -10,7 +10,8 @@ as simple as for values: there is no heap, no lifetime and no frame condition fo
 
 **How.** Core didn't change. The final values are more results of a core function, and the places are more variables that a
 core call assigns. In the source tree, parameters by value come first and `&mut` ones last, and `vals` says how many
-are by value. The theorems about runs now speak about the result and the final values together.
+are by value. The theorems about runs now speak about the result and the final values together, and an
+[audited run](0011-audited-runs.md) judges both when a call returns.
 
 **Who refuses overlapping places?** The front end does, with `mut-overlap`. It isn't trusted with it: the lowering turns two
 places into lists of core variables, and the type checker of core refuses a call that assigns one variable twice. So

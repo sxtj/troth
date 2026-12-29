@@ -73,8 +73,8 @@ fn compare(
 fn check_seed(lean: &Checker, seed: u64, n: &mut Counts) {
     let (src, calls) = troth::r#gen::generate(seed);
     let compiled = match troth::compile(&src) {
-        // Several calls inside each other can be too much.
-        Err(d) if d[0].code == "spec-too-large" => return n.too_large += 1,
+        // Several calls inside each other can be too much, or a tuple of several large structs.
+        Err(d) if ["spec-too-large", "type-too-large"].contains(&d[0].code) => return n.too_large += 1,
         compiled => compiled.unwrap_or_else(|d| panic!("seed {seed}: {d:?}\n{src}")),
     };
     assert_eq!(lean.well_typed(&compiled.tree), Ok(true), "seed {seed}\n{src}");
