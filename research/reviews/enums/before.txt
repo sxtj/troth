@@ -1,0 +1,40 @@
+patrot3        NOT NOTICED
+ctorrot3       NOT NOTICED
+caserot3       NOT NOTICED
+comp3          proofs::sort, differential::interpreter_agrees_with_lean, corpus::permutations
+comp3match     NOT NOTICED
+specctorrot3   NOT NOTICED
+ctororder3     NOT NOTICED
+parserev4      NOT NOTICED
+parserev4pat   NOT NOTICED
+parserev4ctor  NOT NOTICED
+scopeleak      proofs::orders, corpus::rejected_programs, corpus::expected_results
+scopeleakold   corpus::expected_results
+scopeleakmut   NOT NOTICED
+scopeleakspec  proofs::orders, corpus::expected_results
+shadowmut      NOT NOTICED
+shadowmut2     NOT NOTICED
+missing5       NOT NOTICED
+duplicate3     NOT NOTICED
+wildcardend    proofs::enums, proofs::orders, differential::interpreter_agrees_with_lean, corpus::core_variables_have_source_names, corpus::rejected_programs, corpus::expected_results, checker::messages_name_the_values_of_the_source, hostile::large_programs
+inject6        NOT NOTICED
+arms6          NOT NOTICED
+underscore3    NOT NOTICED
+argdepth       differential::interpreter_agrees_with_lean
+toomany        NOT NOTICED
+argtype3       NOT NOTICED
+shadowparam2   NOT NOTICED
+shadowspec2    NOT NOTICED
+twice3         NOT NOTICED
+patmut2        differential::interpreter_agrees_with_lean
+armtype3       NOT NOTICED
+matchreturns   NOT NOTICED
+partsdrop      NOT NOTICED
+printplaces    proofs::enums, proofs::orders, differential::interpreter_agrees_with_lean, checker::messages_name_the_values_of_the_source, corpus::core_variables_have_source_names, corpus::expected_results, hostile::nesting_that_is_allowed, hostile::large_programs, hostile::damaged_programs
+printspeccase  proofs::enums, proofs::orders, differential::interpreter_agrees_with_lean, hostile::large_programs, hostile::damaged_programs, corpus::expected_results, checker::messages_name_the_values_of_the_source
+namerot3       NOT NOTICED
+readpair3      proofs::order_of_names, differential::interpreter_agrees_with_lean
+readinr        hostile::damaged_programs, corpus::expected_results, proofs::orders, differential::interpreter_agrees_with_lean
+readarg2       proofs::orders, corpus::expected_results, hostile::damaged_programs, differential::interpreter_agrees_with_lean
+readcase       differential::interpreter_agrees_with_lean, corpus::expected_results
+readspeccase   differential::interpreter_agrees_with_lean, proofs::enums, proofs::orders, hostile::damaged_programs, corpus::expected_results
