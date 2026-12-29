@@ -482,6 +482,10 @@ impl Parser<'_> {
                 self.advance();
                 let first = self.with_no_struct(false, Self::expr)?;
                 if self.eat(")") {
+                    if let E::Borrow(_) = first.kind {
+                        let message = "`&mut` can't stand in parentheses, only directly before the place";
+                        return err("mut-position", first.span, message);
+                    }
                     return Ok(Expr { span: self.since(start), ..first });
                 }
                 self.expect(",")?;

@@ -911,7 +911,7 @@ impl Checker<'_> {
                     return err("bare-final", e.span, message);
                 }
                 if matches!(self.mode, Mode::Ensures | Mode::Measure) && self.vars[v].mutable {
-                    let message = format!("write `old({name})` for the value of a `mut` parameter on entry");
+                    let message = format!("write `old({name})` for the value of this parameter on entry");
                     return err("bare-mut-param", e.span, message);
                 }
                 (Kind::Var(v), math(&self.vars[v].ty))
@@ -1165,7 +1165,7 @@ impl Checker<'_> {
                 A::Borrow(p) if *by_ref => places.push(self.borrow(p, ty, &places)?),
                 _ if *by_ref => {
                     let message =
-                        format!("`{}` may change this argument, so write `&mut` before it", name.name);
+                        format!("`{}` may change this argument, so it must be `&mut` and a place", name.name);
                     return err("mut-missing", arg.span, message);
                 }
                 _ => xs.push(self.check(arg, &convert(ty))?),

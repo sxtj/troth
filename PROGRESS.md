@@ -28,9 +28,9 @@ The step from the text of a program to its tree isn't proved. The next section i
 
 | Test | Result |
 |---|---|
-| `cargo test` | 78 tests pass, 1 is skipped because it only prints times |
-| Programs that must be rejected, with their error codes | 251 of 251 |
-| Runs with a known result (`// run:` lines) | 227 of 227 |
+| `cargo test` | 87 tests pass, 1 is skipped because it only prints times |
+| Programs that must be rejected, with their error codes | 267 of 267 |
+| Runs with a known result (`// run:` lines) | 255 of 255 |
 | Examples with a wrong contract or a broken implementation | 34 of 34 rejected |
 | Source interpreter against the Lean semantics of the source tree, 60,000 random programs, 60% of them with enums | no difference |
 | The same with `&mut` parameters, by reference against copied in and out, 30,000 random programs, 15,890 calls with `&mut` arguments inside of runs that returned | no difference |
@@ -146,8 +146,13 @@ noticed: squares and products after a single `if`, and a `match` with 13 arms. D
 that the review found are proved again, by leaving out what nothing reads any more and by a better search
 ([log](research/LOG.md), entries 5 and 6).
 
-**`&mut` parameters** ([decision 12](docs/decisions/0012-mutable-parameters.md)). Proved and tested, but nobody except the
-author has reviewed them. The author planted 19 bugs, one at a time. The 9 in Lean, such as final values that are lost or
+**`&mut` parameters** ([decision 12](docs/decisions/0012-mutable-parameters.md),
+[review](research/reviews/mut/README.md) at `b9f1caf`). No soundness bug: a second evaluator, written from LANGUAGE_SPEC.md, agreed on 55,568
+runs with 68,589 values written back, and none of 3,428 false claims was proved. Of 29 bugs that the reviewer planted, the tests missed 6.
+One of them would have mattered: with `&mut x` taking an outer `x` of the same type, a false claim was reported as verified, because
+both of our evaluators use the names that the type checker resolved. All are caught now. The review also saw a test hang, because
+a process that watches `trothck` could inherit its pipes. That is fixed, but it couldn't be repeated on purpose.
+The author had planted 19 more, one at a time. The 9 in Lean, such as final values that are lost or
 swapped at a `return`, or an `old` that is the final value, each stopped the proofs from building. The 10 in the front end and
 the interpreter each failed a test. Places that overlap are refused twice: with `mut-overlap`, and by `trothck` if the front
 end lets them through. That passing by reference does the same as copying is tested, not proved.

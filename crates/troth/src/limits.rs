@@ -2,7 +2,7 @@
 //! killed.
 
 use std::io::{self, Write};
-use std::process::{ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
@@ -93,8 +93,21 @@ pub fn scratch_prefix() -> std::path::PathBuf {
 pub struct Watched(u32);
 
 impl Watched {
-    pub fn new(pid: u32) -> io::Result<Watched> {
+    /// Starts the command. One process at a time: macOS can't create a pipe that new processes don't inherit in one step,
+    /// so a watcher that another thread starts in between would keep the pipe open, and reading from it would never end.
+    pub fn spawn(command: &mut Command) -> io::Result<(Child, Watched)> {
         let mut pipe = PIPE.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut child = command.spawn()?;
+        match Self::register(&mut pipe, child.id()) {
+            Ok(watched) => Ok((child, watched)),
+            Err(e) => {
+                let _ = child.kill().and_then(|()| child.wait());
+                Err(e)
+            }
+        }
+    }
+
+    fn register(pipe: &mut Option<ChildStdin>, pid: u32) -> io::Result<Watched> {
         if pipe.is_none() {
             let mut sh = Command::new("sh");
             sh.args(["-c", WATCHER, "sh"]).arg(scratch_prefix());

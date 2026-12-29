@@ -1,0 +1,2 @@
+// error: shadowed-param
+fn f(n: i64, x: &mut i64) ensures { final(x) == 1 } { x = 1; let x = n; }

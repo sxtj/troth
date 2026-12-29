@@ -171,6 +171,14 @@ fn large_programs() {
     assert_eq!(codes(&variants(256)), ["type-too-large"]);
     let enums = numbered(|i| format!("enum E{} {{ A, B(E{i}) }} ", i - 1));
     assert_eq!(codes(&format!("{enums} enum E{} {{ A }}", n - 1)), ["type-too-large"]);
+    // 100 parts, which count three times for a `&mut` parameter: 9,900 and 10,200.
+    let refs = |n: usize| {
+        let params: String = (0..n).map(|i| format!("p{i}: &mut S, ")).collect();
+        let fields: String = (0..100).map(|i| format!("x{i}: bool, ")).collect();
+        format!("struct S {{ {fields} }} fn f({params}) {{ }}")
+    };
+    assert_eq!(codes(&refs(33)), [""; 0]);
+    assert_eq!(codes(&refs(34)), ["program-too-large"]);
     let equal = (0..60).fold("b".to_string(), |e, _| format!("({e} == b)"));
     assert_eq!(codes(&format!("fn f(b: bool) requires {{ {equal} }} {{ }}")), ["spec-too-large"]);
     let ifs = "(if b { 1 } else { 2 }) + ".repeat(60);

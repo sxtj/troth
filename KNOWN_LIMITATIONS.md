@@ -12,8 +12,7 @@
 
 ## Verification
 
-- That copying `&mut` arguments in and out does the same as passing a reference is tested, not proved. No one but the author
-  has reviewed `&mut` parameters.
+- That copying `&mut` arguments in and out does the same as passing a reference is tested, not proved.
 - After a call, only `ensures` is known about a `&mut` argument, even about parts that the function doesn't touch. Say
   that they stay the same.
 - **The front end isn't proved**, only tested. The theorems are about the typed source tree that it prints.

@@ -93,19 +93,11 @@ impl Checker {
 
     fn call(&self, command: &str, files: &[&Path], input: &str) -> Result<Output, String> {
         let fail = |e: std::io::Error| format!("can't run {}: {e}", self.path.display());
-        let mut child = Command::new(&self.path)
-            .arg(command)
-            .args(files)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(fail)?;
+        let mut trothck = Command::new(&self.path);
+        trothck.arg(command).args(files);
+        trothck.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let (mut child, watched) = Watched::spawn(&mut trothck).map_err(fail)?;
         let start = Instant::now();
-        let watched = Watched::new(child.id()).map_err(|e| {
-            let _ = child.kill().and_then(|()| child.wait());
-            format!("can't watch {}: {e}", self.path.display())
-        })?;
         let mut stdin = child.stdin.take().unwrap();
         let (stdout, stderr) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
         let (send, done) = mpsc::channel();

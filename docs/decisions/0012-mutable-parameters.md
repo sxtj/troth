@@ -34,8 +34,8 @@ rewrites `&mut` to such functions would have kept the Lean side as it was, but t
 - The caller knows only what `ensures` says about `final(x)`, also about fields that the function never touches.
 - Both interpreters still copy. Until native code passes pointers, `&mut` saves no time.
 
-**Not covered.** Elements of arrays, slices, fields of enum variants, and references that are stored or returned. No one but the author
-has reviewed this.
+**Not covered.** Elements of arrays, slices, fields of enum variants, and references that are stored or returned. An
+[AI reviewer](../../research/reviews/mut/README.md) who wasn't the author found no soundness bug, and no person has looked.
 
 **Revisit** before native code passes pointers. That needs a theorem that both ways to pass agree, for `Source.lean` and
 not only for the model in `research/models/MutRef.lean`.
