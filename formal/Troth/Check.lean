@@ -32,11 +32,6 @@ def Lin.addMul (a : Lin) (k : Int) (b : Lin) : Lin :=
 
 def Lin.isConst (a : Lin) : Bool := a.terms.isEmpty
 
-/-- The array under a chain of updates, which has the same length. -/
-def Term.base : Term → Term
-  | .upd a _ _ => a.base
-  | t => t
-
 /-- The factors of a product. -/
 def Term.factors : Term → List Term
   | .bin .mul a b => a.factors ++ b.factors
@@ -104,6 +99,7 @@ inductive Lemma where
   | congSel (a i j : Term)
   | congArr (a b i : Term)
   | mulMono (a b c : Term)
+  | mulCong (a b c : Term)
   | aeqRefl (a : Term)
   | divVar (a d : Term)
   | selOut (a i : Term)
@@ -135,6 +131,7 @@ def Lemma.form : Lemma → Option Form
     some (.imp (.aeq a b) (.and (.cmp .eq (.sel a i) (.sel b i)) (.cmp .eq (.len a) (.len b))))
   | .mulMono a b c =>
     some (.imp (.and (.cmp .le a b) (.cmp .le (.lit 0) c)) (.cmp .le (.bin .mul a c) (.bin .mul b c)))
+  | .mulCong a b c => some (.imp (.cmp .eq a b) (.cmp .eq (.bin .mul a c) (.bin .mul b c)))
   | .aeqRefl a => some (.aeq a a)
   | .divVar a d =>
     let q := Term.bin .div a d
@@ -325,13 +322,6 @@ theorem Lin.addMul_eval {α : Var → Val} (a : Lin) (k : Int) (b : Lin) :
 theorem Lin.eval_const {α : Var → Val} {a : Lin} (h : a.isConst = true) : a.eval α = a.const := by
   simp only [Lin.isConst, List.isEmpty_iff] at h
   simp [Lin.eval, h]
-
-theorem Term.base_length {α : Var → Val} : ∀ t : Term,
-    (t.base.eval α []).toArr.length = (t.eval α []).toArr.length
-  | .upd a i v => by
-    simp only [Term.base, base_length a, Term.eval]
-    exact (setI_length _ _ _).symm
-  | .lit _ | .var _ | .bvar _ | .bin _ _ _ | .len _ | .sel _ _ => rfl
 
 def prodEval (α : Var → Val) (ts : List Term) : Int :=
   ts.foldr (fun t n => (t.eval α []).toInt * n) 1
@@ -715,6 +705,11 @@ theorem Lemma.form_sound {α : Var → Val} {l : Lemma} {p : Form} (h : l.form =
     subst h
     simp only [Form.eval_imp, Form.eval_and, Form.eval_cmp, Term.eval, Val.toInt_int, Op.eval]
     exact fun h => Int.mul_le_mul_of_nonneg_right h.1 h.2
+  | mulCong a b c =>
+    simp only [Lemma.form, Option.some.injEq] at h
+    subst h
+    simp only [Form.eval_imp, Form.eval_cmp, Term.eval, Val.toInt_int, Op.eval]
+    intro e; rw [e]
   | aeqRefl a =>
     simp only [Lemma.form, Option.some.injEq] at h
     subst h
@@ -959,6 +954,14 @@ theorem verified_sound {P : Prog} {cs : List Cert} (h : P.check cs = true) {f : 
     | .fault _ => False := by
   obtain ⟨hP, hV⟩ := Prog.check_sound h
   exact wp_safe hP hV hf hv hreq n
+
+/-- **Contracts inside functions.** If the checker accepts `P`, then no such run comes to a `prove`, a loop invariant or
+a call whose contract is false. -/
+theorem verified_claims {P : Prog} {cs : List Cert} (h : P.check cs = true) {f : Fn} (hf : f ∈ P)
+    {vs : List Val} (hv : valsFit vs (tys f.params) = true) (hreq : f.req.holds (f.entry vs)) (n : Nat) :
+    ¬ (runN P n (f.start vs)).broken P := by
+  obtain ⟨hP, hV⟩ := Prog.check_sound h
+  exact wp_claims hP hV hf hv hreq n
 
 /-- **Total correctness.** If the checker accepts `P` and `f` has a measure, then every such run returns
 after finitely many steps, with results that satisfy `ens`. -/

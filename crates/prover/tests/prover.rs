@@ -24,6 +24,23 @@ fn valid() -> Vec<(&'static str, Ob)> {
         "(hasty (var 0) (arr 0 255)) (hasty (var 1) (int 0 255)) (le 0 (var 2)) (lt (var 2) (len (var 0)))";
     vec![
         ("transitivity", ob("(le (var 0) (var 1)) (le (var 1) (var 2))", "(le (var 0) (var 2))")),
+        // The first side needs no bound of a factor. The other one does, and it has as many facts.
+        (
+            "a bound of a factor on the second side of a split",
+            ob(
+                "(perm (var 1) (var 0)) (eq (var 2) (add (var 3) (var 6))) (le (var 6) (var 7)) (le 0 (var 5))
+                 (le 0 (var 2)) (imp (le (var 8) 0) (not (perm (var 0) (var 1))))
+                 (imp (not (le (var 8) 0)) (le (add (var 3) (var 7)) 10))",
+                "(le (mul (var 2) (var 5)) (mul 10 (var 5)))",
+            ),
+        ),
+        (
+            "a lower bound of a factor",
+            ob(
+                "(eq (var 0) (add (var 1) (var 2))) (le 1 (var 1)) (le 1 (var 2)) (le 0 (var 3))",
+                "(le (mul 2 (var 3)) (mul (var 0) (var 3)))",
+            ),
+        ),
         ("strict", ob("(lt (var 0) (var 1)) (lt (var 1) (var 2))", "(le (add (var 0) 2) (var 2))")),
         ("parity", ob("", "(not (eq (mul 2 (var 0)) (add (mul 2 (var 1)) 1)))")),
         (
@@ -875,6 +892,18 @@ fn closed_branches_leave_no_trace() {
 
 /// Returns how many obligations should have been proved but weren't, and those that were.
 fn fuzz(seed: u64, count: usize, kind: Kind) -> (usize, Vec<(Ob, Cert)>) {
+    const THREADS: usize = 4;
+    std::thread::scope(|s| {
+        let part = |i| s.spawn(move || fuzz_part(seed + ((i as u64) << 32), count / THREADS, kind));
+        let parts: Vec<_> = (0..THREADS).map(part).collect();
+        parts
+            .into_iter()
+            .map(|p| p.join().unwrap())
+            .fold((0, vec![]), |(m, a), (n, b)| (m + n, [a, b].concat()))
+    })
+}
+
+fn fuzz_part(seed: u64, count: usize, kind: Kind) -> (usize, Vec<(Ob, Cert)>) {
     let mut random = Gen { rng: Rng(seed), kind };
     let domain = domain(kind);
     let (mut valid, mut proofs, mut missed, mut hopeless) = (0, vec![], 0, 0);
@@ -886,7 +915,7 @@ fn fuzz(seed: u64, count: usize, kind: Kind) -> (usize, Vec<(Ob, Cert)>) {
             let hyps: Vec<_> = ob.hyps.iter().map(|p| p.to_string()).collect();
             format!("{} |- {}", hyps.join(" "), ob.goal)
         };
-        match prove(&ob, &Limits::default()) {
+        match prove(&ob, &Limits { steps: 20_000_000 }) {
             Outcome::Proved(cert) => {
                 assert!(is_valid, "proved an invalid obligation: {}", text());
                 proofs.push((ob, cert));
@@ -1017,6 +1046,7 @@ fn perturb(cert: &mut Cert, rng: &mut Rng) {
                 Lemma::CongSel(a, b, d)
                 | Lemma::CongArr(a, b, d)
                 | Lemma::MulMono(a, b, d)
+                | Lemma::MulCong(a, b, d)
                 | Lemma::AEqTrans(a, b, d)
                 | Lemma::PermTrans(a, b, d)
                 | Lemma::PermSwap(a, b, d),
@@ -1068,7 +1098,7 @@ fn forged_certificates_prove_nothing_invalid() {
     let mut rng = Rng(3);
     let mut proofs = vec![];
     for (_, ob) in valid() {
-        if let Outcome::Proved(cert) = prove(&ob, &Limits::default()) {
+        if let Outcome::Proved(cert) = prove(&ob, &Limits { steps: 20_000_000 }) {
             proofs.push(cert);
         }
     }
@@ -1082,35 +1112,57 @@ fn forged_certificates_prove_nothing_invalid() {
             }
         }
     }
-    // On random obligations, whatever is accepted has to be valid.
-    for kind in [Kind::Linear, Kind::Products, Kind::Arrays, Kind::Perms] {
-        let (domain, mut accepted, mut rejected, mut invalid) = (domain(kind), 0, 0, 0);
-        for (ob, cert) in fuzz(4, 300, kind).1 {
-            for n in 0..12 {
-                let mut ob = ob.clone();
-                for _ in 0..if n % 3 == 0 { 0 } else { 8 } {
-                    if is_valid(&ob, &domain) {
-                        ob = perturb_ob(&ob, &mut rng);
-                    }
-                }
-                let mut cert = cert.clone();
-                if n % 3 != 1 {
-                    perturb(&mut cert, &mut rng);
-                }
-                let is_valid = is_valid(&ob, &domain);
-                invalid += usize::from(!is_valid);
-                if check(&ob, &cert) {
-                    accepted += 1;
-                    assert!(is_valid, "{ob:?} {cert}");
-                } else {
-                    rejected += 1;
+}
+
+/// On random obligations, whatever is accepted has to be valid.
+fn forge(kind: Kind) {
+    let mut rng = Rng(3);
+    let (domain, mut accepted, mut rejected, mut invalid) = (domain(kind), 0, 0, 0);
+    for (ob, cert) in fuzz(4, 300, kind).1 {
+        for n in 0..12 {
+            let mut ob = ob.clone();
+            for _ in 0..if n % 3 == 0 { 0 } else { 8 } {
+                if is_valid(&ob, &domain) {
+                    ob = perturb_ob(&ob, &mut rng);
                 }
             }
+            let mut cert = cert.clone();
+            if n % 3 != 1 {
+                perturb(&mut cert, &mut rng);
+            }
+            let is_valid = is_valid(&ob, &domain);
+            invalid += usize::from(!is_valid);
+            if check(&ob, &cert) {
+                accepted += 1;
+                assert!(is_valid, "{ob:?} {cert}");
+            } else {
+                rejected += 1;
+            }
         }
-        println!(
-            "{kind:?}: {accepted} forged certificates accepted, all for valid obligations; {rejected} rejected; {invalid} of the obligations were invalid"
-        );
     }
+    println!(
+        "{kind:?}: {accepted} forged certificates accepted, all for valid obligations; {rejected} rejected; {invalid} of the obligations were invalid"
+    );
+}
+
+#[test]
+fn forged_certificates_for_linear_goals() {
+    forge(Kind::Linear);
+}
+
+#[test]
+fn forged_certificates_for_products() {
+    forge(Kind::Products);
+}
+
+#[test]
+fn forged_certificates_for_arrays() {
+    forge(Kind::Arrays);
+}
+
+#[test]
+fn forged_certificates_for_permutations() {
+    forge(Kind::Perms);
 }
 
 #[test]
@@ -1394,6 +1446,7 @@ fn agrees_with_trothck() {
         "congsel",
         "congarr",
         "mulmono",
+        "mulcong",
         "aeqrefl",
         "divvar",
         "selout",

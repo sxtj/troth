@@ -4,7 +4,7 @@ use crate::ast::{self, BinOp, ExprKind as A, Ident, StmtKind, TypeKind};
 use crate::diag::{Diag, Res, Span, err};
 use std::collections::HashMap;
 
-/// Limit on the number of parts of a type, counting nested structs and tuples.
+/// Limit on the number of parts of a type, counting nested structs, enums and tuples.
 const MAX_PARTS: usize = 256;
 /// Limit on the elements of an array literal and the parameters of a function. They are a nested tuple in the tree, so
 /// everything that walks it recurses once for each of them.
@@ -19,6 +19,7 @@ pub enum Ty {
     Math,
     Arr(Box<Ty>),
     Struct(usize),
+    Enum(usize),
     Tuple(Vec<Ty>),
 }
 
@@ -36,7 +37,7 @@ const I64: Ty = Ty::Int(i64::MIN as i128, i64::MAX as i128);
 const U64: Ty = Ty::Int(0, u64::MAX as i128);
 const UNIT: Ty = Ty::Tuple(vec![]);
 
-/// Variables are numbered per function, parameters first.
+/// Variables are numbered per function: first the parameters by value, then the `&mut` ones, then all others.
 pub type VarId = usize;
 
 #[derive(Clone, Debug)]
@@ -60,6 +61,8 @@ pub enum Kind {
     Var(VarId),
     /// The value of a parameter on entry.
     Old(VarId),
+    /// The value of a `&mut` parameter when the function returns.
+    Final(VarId),
     Result,
     Neg(Box<Expr>),
     Not(Box<Expr>),
@@ -69,7 +72,8 @@ pub enum Kind {
     Field(Box<Expr>, usize),
     Index(Box<Expr>, Box<Expr>),
     Len(Box<Expr>),
-    Call(usize, Vec<Expr>),
+    /// The function, the arguments by value, and the places for the `&mut` parameters.
+    Call(usize, Vec<Expr>, Vec<Place>),
     SpecCall(usize, Vec<Expr>),
     Tuple(Vec<Expr>),
     /// At least one element.
@@ -78,7 +82,11 @@ pub enum Kind {
     Fill(Box<Expr>, Box<Expr>),
     /// Field positions and values, in the order they were written.
     Struct(Vec<(usize, Expr)>),
+    /// The number of the variant, and its fields.
+    Variant(usize, Vec<Expr>),
     If(Box<Expr>, Box<Block>, Option<Box<Block>>),
+    /// The first arm that takes the variant counts. There is one for every variant.
+    Match(Box<Expr>, Vec<Arm>),
     Quant {
         forall: bool,
         var: VarId,
@@ -86,6 +94,15 @@ pub enum Kind {
         hi: Box<Expr>,
         body: Box<Expr>,
     },
+}
+
+#[derive(Clone, Debug)]
+pub struct Arm {
+    /// `None` takes every variant.
+    pub variant: Option<usize>,
+    /// One for each field of the variant.
+    pub vars: Vec<VarId>,
+    pub body: Block,
 }
 
 #[derive(Clone, Debug)]
@@ -119,7 +136,7 @@ pub enum Do {
     Prove(Expr),
 }
 
-/// `var.path[index]`
+/// `var.path[index]`, without an index if it is an argument.
 #[derive(Clone, Debug)]
 pub struct Place {
     pub var: VarId,
@@ -137,11 +154,48 @@ impl Stmt {
             _ => false,
         }
     }
+
+    /// Whether nothing after the statement can run. Also if it only needs the value of something that always returns.
+    fn leaves(&self) -> bool {
+        match &self.kind {
+            Do::Return(_) => true,
+            Do::Let(_, e) | Do::Expr(e) | Do::Assert(e) => e.leaves(),
+            Do::Assign(place, e) => place.index.as_ref().is_some_and(Expr::leaves) || e.leaves(),
+            Do::While { cond, .. } => cond.leaves(),
+            Do::Prove(_) => false,
+        }
+    }
 }
 
 impl Expr {
     fn returns(&self) -> bool {
-        matches!(&self.kind, Kind::If(_, a, Some(b)) if a.ty.is_none() && b.ty.is_none())
+        match &self.kind {
+            Kind::If(_, a, Some(b)) => a.ty.is_none() && b.ty.is_none(),
+            Kind::Match(_, arms) => arms.iter().all(|a| a.body.ty.is_none()),
+            _ => false,
+        }
+    }
+
+    /// Whether evaluating this always returns from the function, on the way or at the end.
+    fn leaves(&self) -> bool {
+        let block = |b: &Block| {
+            b.ty.is_none()
+                || b.stmts.last().is_some_and(Stmt::leaves)
+                || b.tail.as_ref().is_some_and(|e| e.leaves())
+        };
+        match &self.kind {
+            Kind::Neg(a) | Kind::Not(a) | Kind::Cast(a) | Kind::Field(a, _) | Kind::Len(a) => a.leaves(),
+            Kind::Bin(BinOp::And | BinOp::Or, a, _) => a.leaves(),
+            Kind::Bin(_, a, b) | Kind::Index(a, b) | Kind::Fill(a, b) => a.leaves() || b.leaves(),
+            Kind::Call(_, es, _) | Kind::Tuple(es) | Kind::Array(es) | Kind::Variant(_, es) => {
+                es.iter().any(Expr::leaves)
+            }
+            Kind::Struct(fields) => fields.iter().any(|f| f.1.leaves()),
+            Kind::If(c, a, b) => c.leaves() || b.as_ref().is_some_and(|b| block(a) && block(b)),
+            Kind::Match(e, arms) => e.leaves() || arms.iter().all(|a| block(&a.body)),
+            Kind::Int(_) | Kind::Bool(_) | Kind::Var(_) => false,
+            Kind::Old(_) | Kind::Final(_) | Kind::Result | Kind::SpecCall(..) | Kind::Quant { .. } => false,
+        }
     }
 }
 
@@ -152,11 +206,22 @@ pub struct Struct {
 }
 
 #[derive(Clone, Debug)]
+pub struct Enum {
+    pub name: String,
+    /// Each with the types of its fields.
+    pub variants: Vec<(String, Vec<Ty>)>,
+}
+
+#[derive(Clone, Debug)]
 pub struct Fn {
     pub name: String,
     pub span: Span,
     /// The first variables are parameters.
     pub params: usize,
+    /// So many of them are by value. The rest are `&mut`.
+    pub vals: usize,
+    /// The parameters in the order of the source.
+    pub order: Vec<VarId>,
     pub vars: Vec<Var>,
     pub ret: Ty,
     pub requires: Vec<Expr>,
@@ -176,6 +241,7 @@ pub struct SpecFn {
 #[derive(Clone, Debug, Default)]
 pub struct Program {
     pub structs: Vec<Struct>,
+    pub enums: Vec<Enum>,
     pub fns: Vec<Fn>,
     pub specs: Vec<SpecFn>,
 }
@@ -183,12 +249,14 @@ pub struct Program {
 #[derive(Clone, Copy)]
 enum Item {
     Struct(usize),
+    Enum(usize),
     Fn(usize),
     Spec(usize),
 }
 
 struct Sig {
-    params: Vec<Ty>,
+    /// In the order of the source. The flag is `&mut`.
+    params: Vec<(bool, Ty)>,
     ret: Ty,
 }
 
@@ -196,7 +264,8 @@ struct Sig {
 struct Env {
     items: HashMap<String, Item>,
     structs: Vec<Struct>,
-    /// Parts of each struct type.
+    enums: Vec<Enum>,
+    /// Parts of each struct type, and then of each enum.
     parts: Vec<usize>,
     fns: Vec<Sig>,
     specs: Vec<Sig>,
@@ -219,7 +288,11 @@ pub fn check(file: &ast::File) -> Result<Program, Vec<Diag>> {
         diags.push(Diag { code: "recursive-spec-fn", message, span: name.span });
     }
     diags.sort_by_key(|d| d.span.start);
-    if diags.is_empty() { Ok(Program { structs: env.structs, fns, specs }) } else { Err(diags) }
+    if diags.is_empty() {
+        Ok(Program { structs: env.structs, enums: env.enums, fns, specs })
+    } else {
+        Err(diags)
+    }
 }
 
 /// Orders items after the items they use, or finds one that uses itself.
@@ -267,11 +340,12 @@ fn unique<'a>(names: impl Iterator<Item = &'a Ident>) -> Res<()> {
     Ok(())
 }
 
-/// The structs that a type contains directly.
-fn structs_in(ty: &Ty, out: &mut Vec<usize>) {
+/// The structs that a type contains directly, and the enums, whose numbers start after the `structs` structs.
+fn types_in(ty: &Ty, structs: usize, out: &mut Vec<usize>) {
     match ty {
         Ty::Struct(s) => out.push(*s),
-        Ty::Tuple(tys) => tys.iter().for_each(|t| structs_in(t, out)),
+        Ty::Enum(e) => out.push(structs + e),
+        Ty::Tuple(tys) => tys.iter().for_each(|t| types_in(t, structs, out)),
         _ => {}
     }
 }
@@ -290,9 +364,10 @@ impl Env {
         let mut env = Env::default();
         let mut diags = vec![];
         let structs = file.structs.iter().enumerate().map(|(i, s)| (&s.name, Item::Struct(i)));
+        let enums = file.enums.iter().enumerate().map(|(i, e)| (&e.name, Item::Enum(i)));
         let fns = file.fns.iter().enumerate().map(|(i, f)| (&f.name, Item::Fn(i)));
         let specs = file.specs.iter().enumerate().map(|(i, f)| (&f.name, Item::Spec(i)));
-        for (name, item) in structs.chain(fns).chain(specs) {
+        for (name, item) in structs.chain(enums).chain(fns).chain(specs) {
             let builtin = name.name == "bool" || INTS.iter().any(|(n, _)| *n == name.name);
             if builtin || env.items.insert(name.name.clone(), item).is_some() {
                 let message = format!("`{}` is already defined", name.name);
@@ -308,38 +383,55 @@ impl Env {
     }
 
     fn signatures(&mut self, file: &ast::File) -> Res<()> {
-        let mut uses = vec![];
+        let (mut uses, structs) = (vec![], file.structs.len());
         for s in &file.structs {
             unique(s.fields.iter().map(|f| &f.0))?;
-            let (mut fields, mut used) = (vec![], vec![]);
-            for (name, t) in &s.fields {
-                let ty = self.unsized_ty(t)?;
-                if ty == UNIT {
-                    return err("unit-field", t.span, "a field can't have type `()`");
-                }
-                structs_in(&ty, &mut used);
-                fields.push((name.name.clone(), ty));
-            }
+            let mut used = vec![];
+            let tys = self.field_types(s.fields.iter().map(|f| &f.1), structs, &mut used)?;
+            let fields = s.fields.iter().map(|f| f.0.name.clone()).zip(tys).collect();
             self.structs.push(Struct { name: s.name.name.clone(), fields });
             uses.push(used);
         }
+        for e in &file.enums {
+            unique(e.variants.iter().map(|v| &v.0))?;
+            if e.variants.is_empty() {
+                return err("empty-enum", e.name.span, format!("`{}` needs a variant", e.name.name));
+            }
+            let (mut variants, mut used) = (vec![], vec![]);
+            for (name, tys) in &e.variants {
+                variants.push((name.name.clone(), self.field_types(tys, structs, &mut used)?));
+            }
+            self.enums.push(Enum { name: e.name.name.clone(), variants });
+            uses.push(used);
+        }
+        let names: Vec<_> =
+            file.structs.iter().map(|s| &s.name).chain(file.enums.iter().map(|e| &e.name)).collect();
         let order = order(&uses).or_else(|i| {
-            let name = &file.structs[i].name;
-            err("recursive-struct", name.span, format!("`{}` contains itself", name.name))
+            let code = if i < structs { "recursive-struct" } else { "recursive-enum" };
+            err(code, names[i].span, format!("`{}` contains itself", names[i].name))
         })?;
         self.parts = vec![0; uses.len()];
         for i in order {
-            let fields = self.structs[i].fields.iter().map(|f| f.1.clone()).collect();
-            self.parts[i] = self.parts(&Ty::Tuple(fields));
-            self.sized(&Ty::Struct(i), file.structs[i].name.span)?;
+            let ty = if i < structs { Ty::Struct(i) } else { Ty::Enum(i - structs) };
+            self.parts[i] = if i < structs {
+                self.parts_of(self.structs[i].fields.iter().map(|f| &f.1))
+            } else {
+                // This also counts the tags, of which there are fewer than variants.
+                let variants = self.enums[i - structs].variants.iter();
+                variants.fold(1, |n, v| n.saturating_add(self.parts_of(&v.1)))
+            };
+            self.sized(&ty, names[i].span)?;
         }
         for f in &file.fns {
             few(f.params.len(), f.name.span)?;
-            let params: Vec<Ty> = f.params.iter().map(|p| self.ty(&p.ty)).collect::<Res<_>>()?;
+            let params = self.params(&f.params)?;
             if f.name.name == "main"
-                && let Some(i) = params.iter().position(|t| matches!(t, Ty::Struct(_) | Ty::Tuple(_)))
+                && let Some(i) = params.iter().position(|(by_ref, t)| {
+                    *by_ref || matches!(t, Ty::Struct(_) | Ty::Enum(_) | Ty::Tuple(_))
+                })
             {
-                let message = "`main` takes integers, booleans and arrays, from the command line";
+                let message =
+                    "`main` takes the values of integers, booleans and arrays, from the command line";
                 return err("main-params", f.params[i].ty.span, message);
             }
             let ret = f.ret.as_ref().map_or(Ok(UNIT), |t| self.ty(t))?;
@@ -347,18 +439,47 @@ impl Env {
         }
         for f in &file.specs {
             few(f.params.len(), f.name.span)?;
-            let params = f.params.iter().map(|p| self.ty(&p.ty)).collect::<Res<_>>()?;
+            let params = self.params(&f.params)?;
             self.specs.push(Sig { params, ret: self.ty(&f.ret)? });
         }
         Ok(())
     }
 
+    fn params(&self, params: &[ast::Param]) -> Res<Vec<(bool, Ty)>> {
+        params.iter().map(|p| Ok((p.by_ref, self.ty(&p.ty)?))).collect()
+    }
+
+    /// Types of fields. Adds the structs and enums among them to `used`.
+    fn field_types<'t>(
+        &self,
+        tys: impl IntoIterator<Item = &'t ast::Type>,
+        structs: usize,
+        used: &mut Vec<usize>,
+    ) -> Res<Vec<Ty>> {
+        let mut out = vec![];
+        for t in tys {
+            let ty = self.unsized_ty(t)?;
+            if ty == UNIT {
+                return err("unit-field", t.span, "a field can't have type `()`");
+            }
+            types_in(&ty, structs, used);
+            out.push(ty);
+        }
+        Ok(out)
+    }
+
     fn parts(&self, ty: &Ty) -> usize {
         match ty {
             Ty::Struct(s) => self.parts[*s],
-            Ty::Tuple(tys) => tys.iter().fold(1, |n, t| n.saturating_add(self.parts(t))),
+            Ty::Enum(e) => self.parts[self.structs.len() + e],
+            Ty::Tuple(tys) => self.parts_of(tys),
             _ => 1,
         }
+    }
+
+    /// Of a tuple.
+    fn parts_of<'t>(&self, tys: impl IntoIterator<Item = &'t Ty>) -> usize {
+        tys.into_iter().fold(1, |n, t| n.saturating_add(self.parts(t)))
     }
 
     fn sized(&self, ty: &Ty, span: Span) -> Res<()> {
@@ -382,6 +503,8 @@ impl Env {
                     ty.clone()
                 } else if let Some(Item::Struct(s)) = self.items.get(name) {
                     Ty::Struct(*s)
+                } else if let Some(Item::Enum(e)) = self.items.get(name) {
+                    Ty::Enum(*e)
                 } else {
                     return err("undefined-type", t.span, format!("there is no type `{name}`"));
                 }
@@ -406,6 +529,7 @@ impl Env {
             Ty::Math => "integer".into(),
             Ty::Arr(t) => format!("[{}]", self.show(t)),
             Ty::Struct(s) => self.structs[*s].name.clone(),
+            Ty::Enum(e) => self.enums[*e].name.clone(),
             Ty::Tuple(tys) => {
                 format!("({})", tys.iter().map(|t| self.show(t)).collect::<Vec<_>>().join(", "))
             }
@@ -432,6 +556,8 @@ struct Checker<'a> {
     /// Visible variables, innermost last.
     scope: Vec<VarId>,
     params: usize,
+    /// How many of them are by value.
+    vals: usize,
     has_ensures: bool,
     ret: Ty,
     /// The error for a call here, if calls aren't allowed.
@@ -442,10 +568,11 @@ struct Checker<'a> {
 
 fn checker<'a>(env: &'a Env, params: &[ast::Param], sig: &Sig, mode: Mode) -> Res<Checker<'a>> {
     unique(params.iter().map(|p| &p.name))?;
-    let vars = params.iter().zip(&sig.params).map(|(p, ty)| Var {
+    let (refs, vals): (Vec<_>, Vec<_>) = params.iter().zip(&sig.params).partition(|(p, _)| p.by_ref);
+    let vars = vals.iter().chain(&refs).map(|(p, (by_ref, ty))| Var {
         name: p.name.name.clone(),
         ty: ty.clone(),
-        mutable: p.mutable,
+        mutable: p.mutable || *by_ref,
     });
     Ok(Checker {
         env,
@@ -453,6 +580,7 @@ fn checker<'a>(env: &'a Env, params: &[ast::Param], sig: &Sig, mode: Mode) -> Re
         vars: vars.collect(),
         scope: (0..params.len()).collect(),
         params: params.len(),
+        vals: vals.len(),
         has_ensures: false,
         ret: sig.ret.clone(),
         no_call: None,
@@ -475,10 +603,13 @@ fn function(env: &Env, f: &ast::Fn, sig: &Sig) -> Res<Fn> {
         return err("missing-return", f.name.span, message);
     }
     c.expect_block(&body, &f.body, &sig.ret)?;
+    let number = |p: &ast::Param| c.vars[..c.params].iter().position(|v| v.name == p.name.name);
     Ok(Fn {
+        order: f.params.iter().filter_map(number).collect(),
         name: f.name.name.clone(),
         span: f.name.span,
         params: c.params,
+        vals: c.vals,
         vars: c.vars,
         ret: sig.ret.clone(),
         requires,
@@ -507,8 +638,18 @@ fn flexible(e: &ast::Expr) -> bool {
         A::Bin(op, a, b) => is_arith(*op) && flexible(a) && flexible(b),
         A::Tuple(es) => es.iter().any(flexible),
         A::If(_, a, Some(b)) => tail(a) && tail(b),
+        A::Match(_, arms) => arms.iter().all(|a| tail(&a.body)),
         _ => false,
     }
+}
+
+/// The variant `name` has `want` fields.
+fn fields(name: &Ident, found: usize, want: usize, span: Span) -> Res<()> {
+    if found != want {
+        let message = format!("`{}` has {want} fields, not {found}", name.name);
+        return err("wrong-arg-count", span, message);
+    }
+    Ok(())
 }
 
 impl Checker<'_> {
@@ -520,6 +661,24 @@ impl Checker<'_> {
         self.vars.push(Var { name: name.name.clone(), ty, mutable });
         self.scope.push(self.vars.len() - 1);
         self.vars.len() - 1
+    }
+
+    /// Whether a new variable of a function can have this name.
+    fn may_shadow(&self, name: &Ident) -> Res<()> {
+        if self.has_ensures && self.vars[..self.params].iter().any(|p| p.name == name.name) {
+            let message = format!("`{}` would shadow a parameter, in a function with `ensures`", name.name);
+            return err("shadowed-param", name.span, message);
+        }
+        Ok(())
+    }
+
+    /// Whether a new variable of a specification can have this name. `code` is the error if not.
+    fn is_new(&self, name: &Ident, code: &'static str) -> Res<()> {
+        if self.lookup(&name.name).is_some() || self.env.items.contains_key(&name.name) {
+            let message = format!("`{}` is already the name of something else", name.name);
+            return err(code, name.span, message);
+        }
+        Ok(())
     }
 
     fn clauses(&mut self, clauses: &[ast::Expr]) -> Res<Vec<Expr>> {
@@ -556,15 +715,23 @@ impl Checker<'_> {
         {
             return err("statement-in-spec", s.span, "a specification can't contain statements");
         }
-        let mut stmts = vec![];
+        let mut stmts: Vec<Stmt> = vec![];
+        let runs = |stmts: &[Stmt], span| match stmts.last() {
+            Some(s) if s.leaves() => {
+                err("unreachable-code", span, "this never runs, because the code before it returns")
+            }
+            _ => Ok(()),
+        };
         for s in &b.stmts {
+            runs(&stmts, s.span)?;
             stmts.push(self.stmt(s)?);
         }
+        b.tail.as_ref().map_or(Ok(()), |e| runs(&stmts, e.span))?;
         let tail = b.tail.as_ref().map(|e| self.expr(e, want)).transpose()?.map(Box::new);
         self.scope.truncate(visible);
         let ty = match &tail {
             Some(e) => (!e.returns()).then(|| e.ty.clone()),
-            None => (!stmts.iter().any(Stmt::returns)).then_some(UNIT),
+            None => (!stmts.last().is_some_and(Stmt::returns)).then_some(UNIT),
         };
         Ok(Block { stmts, tail, ty })
     }
@@ -596,11 +763,7 @@ impl Checker<'_> {
                 };
                 let mut vars = vec![];
                 for ((mutable, name), ty) in names.iter().zip(tys) {
-                    if self.has_ensures && self.vars[..self.params].iter().any(|p| p.name == name.name) {
-                        let message =
-                            format!("`{}` would shadow a parameter, in a function with `ensures`", name.name);
-                        return err("shadowed-param", name.span, message);
-                    }
+                    self.may_shadow(name)?;
                     vars.push(self.declare(name, ty, *mutable));
                 }
                 Do::Let(vars, init)
@@ -610,7 +773,7 @@ impl Checker<'_> {
                 Do::Assign(place, self.check(value, &ty)?)
             }
             StmtKind::Expr(e) => Do::Expr(self.expr(e, None)?),
-            StmtKind::If(e) => Do::Expr(self.check(e, &UNIT)?),
+            StmtKind::Branch(e) => Do::Expr(self.check(e, &UNIT)?),
             StmtKind::While { cond, invariants, decreases, body } => {
                 let cond = self.without_calls("call-in-loop-condition", |c| c.check(cond, &Ty::Bool))?;
                 let invariants = self.ghost(|c| c.clauses(invariants))?;
@@ -655,6 +818,39 @@ impl Checker<'_> {
             }
             _ => err("bad-place", e.span, "this can't be assigned to"),
         }
+    }
+
+    /// The place of an argument `&mut p` for a parameter of type `want`, where the ones in `others` are taken.
+    fn borrow(&mut self, p: &ast::Expr, want: &Ty, others: &[Place]) -> Res<Place> {
+        let (place, ty) = self.place(p).map_err(|d| match d.code {
+            "assign-immutable" | "bad-place" => Diag { code: "mut-place", ..d },
+            _ => d,
+        })?;
+        if place.index.is_some() {
+            let message = "an element of an array can't be a `&mut` argument, only a variable or its fields";
+            return err("mut-place", p.span, message);
+        }
+        if ty != *want {
+            let (want, found) = (self.env.show(want), self.env.show(&ty));
+            let message =
+                format!("a `&mut {want}` parameter needs a place of exactly this type, not {found}");
+            return err("mut-type", p.span, message);
+        }
+        // One is the other, or a part of it.
+        let overlaps = |q: &&Place| q.var == place.var && q.path.iter().zip(&place.path).all(|(a, b)| a == b);
+        if let Some(q) = others.iter().find(overlaps) {
+            let message = format!(
+                "this overlaps another `&mut` argument of this call, also in `{}`",
+                self.vars[q.var].name
+            );
+            return err("mut-overlap", p.span, message);
+        }
+        Ok(place)
+    }
+
+    /// Whether this is a `&mut` parameter.
+    fn is_ref(&self, v: VarId) -> bool {
+        (self.vals..self.params).contains(&v)
     }
 
     fn variable(&self, name: &str, span: Span) -> Res<VarId> {
@@ -741,8 +937,14 @@ impl Checker<'_> {
             A::Bool(b) => (Kind::Bool(*b), Ty::Bool),
             A::Name(name) => {
                 let v = self.variable(name, e.span)?;
+                if self.mode == Mode::Ensures && self.is_ref(v) {
+                    let message = format!(
+                        "write `final({name})` for the final value, or `old({name})` for the one on entry"
+                    );
+                    return err("bare-final", e.span, message);
+                }
                 if matches!(self.mode, Mode::Ensures | Mode::Measure) && self.vars[v].mutable {
-                    let message = format!("write `old({name})` for the value of a `mut` parameter on entry");
+                    let message = format!("write `old({name})` for the value of this parameter on entry");
                     return err("bare-mut-param", e.span, message);
                 }
                 (Kind::Var(v), math(&self.vars[v].ty))
@@ -761,10 +963,26 @@ impl Checker<'_> {
                 }
                 let v = self.variable(&name.name, name.span)?;
                 if v >= self.params || !self.vars[v].mutable {
-                    let message = format!("`{}` isn't a `mut` parameter", name.name);
+                    let message =
+                        format!("`{}` doesn't refer to a `mut` or `&mut` parameter here", name.name);
                     return err("old-not-mut-param", name.span, message);
                 }
                 (Kind::Old(v), math(&self.vars[v].ty))
+            }
+            A::Final(name) => {
+                if self.mode != Mode::Ensures {
+                    return err("final-not-allowed", e.span, "`final` is only defined in `ensures`");
+                }
+                let v = self.variable(&name.name, name.span)?;
+                if !self.is_ref(v) {
+                    let message = format!("`{}` isn't a `&mut` parameter", name.name);
+                    return err("final-not-mut-param", name.span, message);
+                }
+                (Kind::Final(v), math(&self.vars[v].ty))
+            }
+            A::Borrow(_) => {
+                let message = "`&mut` is only allowed before an argument for a `&mut` parameter";
+                return err("mut-position", e.span, message);
             }
             A::Neg(a) => {
                 let x = self.expr(a, want_int)?;
@@ -870,16 +1088,21 @@ impl Checker<'_> {
                 }
                 (Kind::Struct(xs), Ty::Struct(*s))
             }
+            A::Variant(of, name, args) => {
+                let (id, i) = self.variant(of, name)?;
+                let tys = &self.env.enums[id].variants[i].1;
+                fields(name, args.len(), tys.len(), e.span)?;
+                let args = args.iter().zip(tys).map(|(a, ty)| self.check(a, &math(ty)));
+                (Kind::Variant(i, args.collect::<Res<_>>()?), Ty::Enum(id))
+            }
             A::If(cond, then, other) => self.if_expr(cond, then, other.as_ref(), want, e.span)?,
+            A::Match(value, arms) => self.match_expr(value, arms, want, e.span)?,
             A::Quant { forall, var, lo, hi, body } => {
                 if !spec {
                     return err("spec-only", e.span, "quantifiers are only allowed in specifications");
                 }
                 let (lo, hi) = (self.check(lo, &Ty::Math)?, self.check(hi, &Ty::Math)?);
-                if self.lookup(&var.name).is_some() || self.env.items.contains_key(&var.name) {
-                    let message = format!("`{}` is already the name of something else", var.name);
-                    return err("quantifier-shadows", var.span, message);
-                }
+                self.is_new(var, "quantifier-shadows")?;
                 let v = self.declare(var, Ty::Math, false);
                 let body = self.check(body, &Ty::Bool)?;
                 self.scope.pop();
@@ -969,15 +1192,23 @@ impl Checker<'_> {
             return err("wrong-arg-count", span, message);
         }
         let convert = |ty: &Ty| if spec { in_spec(ty) } else { ty.clone() };
-        let mut xs = vec![];
-        for (arg, ty) in args.iter().zip(&sig.params) {
-            xs.push(self.check(arg, &convert(ty))?);
+        let (mut xs, mut places) = (vec![], vec![]);
+        for (arg, (by_ref, ty)) in args.iter().zip(&sig.params) {
+            match &arg.kind {
+                A::Borrow(p) if *by_ref => places.push(self.borrow(p, ty, &places)?),
+                _ if *by_ref => {
+                    let message =
+                        format!("`{}` may change this argument, so it must be `&mut` and a place", name.name);
+                    return err("mut-missing", arg.span, message);
+                }
+                _ => xs.push(self.check(arg, &convert(ty))?),
+            }
         }
         if spec {
             self.uses.push(id);
             Ok((Kind::SpecCall(id, xs), in_spec(&sig.ret)))
         } else {
-            Ok((Kind::Call(id, xs), sig.ret.clone()))
+            Ok((Kind::Call(id, xs, places), sig.ret.clone()))
         }
     }
 
@@ -1009,5 +1240,99 @@ impl Checker<'_> {
             (None, None) => want.cloned().unwrap_or(UNIT),
         };
         Ok((Kind::If(cond, a.into(), Some(b.into())), ty))
+    }
+
+    /// The enum and the number of the variant.
+    fn variant(&self, of: &Ident, name: &Ident) -> Res<(usize, usize)> {
+        let Some(Item::Enum(e)) = self.env.items.get(&of.name) else {
+            return err("undefined-type", of.span, format!("there is no enum `{}`", of.name));
+        };
+        let i = self.env.enums[*e].variants.iter().position(|v| v.0 == name.name);
+        let missing =
+            || err("no-such-variant", name.span, format!("`{}` has no variant `{}`", of.name, name.name));
+        i.map_or_else(missing, |i| Ok((*e, i)))
+    }
+
+    fn match_expr(
+        &mut self,
+        value: &ast::Expr,
+        arms: &[ast::Arm],
+        want: Option<&Ty>,
+        span: Span,
+    ) -> Res<(Kind, Ty)> {
+        let env = self.env;
+        let x = self.expr(value, None)?;
+        let Ty::Enum(id) = x.ty else {
+            let message = format!("expected an enum, found {}", env.show(&x.ty));
+            return err("not-an-enum", value.span, message);
+        };
+        let variants = &env.enums[id].variants;
+        let mut seen = vec![false; variants.len()];
+        // Of the arms so far that don't always return.
+        let mut ty: Option<Ty> = None;
+        let mut out = vec![];
+        for arm in arms {
+            let visible = self.scope.len();
+            let mut vars = vec![];
+            let mut variant = None;
+            let unreachable = if let Some(p) = &arm.pattern {
+                let (of, i) = self.variant(&p.of, &p.variant)?;
+                if of != id {
+                    return self.mismatch(p.of.span, &Ty::Enum(id), &Ty::Enum(of));
+                }
+                fields(&p.variant, p.names.len(), variants[i].1.len(), arm.span)?;
+                vars = self.pattern(&p.names, &variants[i].1)?;
+                variant = Some(i);
+                std::mem::replace(&mut seen[i], true)
+            } else {
+                let all = seen.iter().all(|s| *s);
+                seen.fill(true);
+                all
+            };
+            if unreachable {
+                return err(
+                    "unreachable-arm",
+                    arm.span,
+                    "the arms before take everything that this one does",
+                );
+            }
+            let body = self.block(&arm.body, want.or(ty.as_ref()))?;
+            self.scope.truncate(visible);
+            if let Some(ty) = &ty {
+                self.expect_block(&body, &arm.body, ty)?;
+            } else {
+                ty = body.ty.clone();
+            }
+            out.push(Arm { variant, vars, body });
+        }
+        if let Some(i) = seen.iter().position(|s| !s) {
+            let message = format!("there is no arm for `{}::{}`", env.enums[id].name, variants[i].0);
+            return err("missing-arm", span, message);
+        }
+        Ok((Kind::Match(x.into(), out), ty.or(want.cloned()).unwrap_or(UNIT)))
+    }
+
+    /// Declares the variables of a pattern for fields of the types `tys`.
+    fn pattern(&mut self, names: &[(bool, Ident)], tys: &[Ty]) -> Res<Vec<VarId>> {
+        let spec = self.mode != Mode::Code;
+        let named = || names.iter().filter(|n| n.1.name != "_");
+        unique(named().map(|n| &n.1))?;
+        for (mutable, name) in named() {
+            // It looks like a pattern for that variant, but would take every value.
+            if self.env.enums.iter().any(|e| e.variants.iter().any(|v| v.0 == name.name)) {
+                let message =
+                    format!("`{}` is a variant, so a variable in a pattern can't have this name", name.name);
+                return err("variant-as-name", name.span, message);
+            }
+            if !spec {
+                self.may_shadow(name)?;
+            } else if *mutable {
+                return err("mut-in-spec", name.span, "nothing can be assigned in a specification");
+            } else {
+                self.is_new(name, "pattern-shadows")?;
+            }
+        }
+        let tys = tys.iter().map(|ty| if spec { in_spec(ty) } else { ty.clone() });
+        Ok(names.iter().zip(tys).map(|((mutable, name), ty)| self.declare(name, ty, *mutable)).collect())
     }
 }

@@ -1,7 +1,7 @@
 //! Tokens to syntax tree. Stops at the first error.
 
-use crate::ast::{BinOp, Block, Expr, ExprKind as E, File, Fn, Ident, Param, SpecFn, Stmt, StmtKind};
-use crate::ast::{Struct, Type, TypeKind};
+use crate::ast::{Arm, BinOp, Block, Enum, Expr, ExprKind as E, File, Fn, Ident, Param, Pattern, SpecFn};
+use crate::ast::{Stmt, StmtKind, Struct, Type, TypeKind};
 use crate::diag::{Res, Span, err};
 use crate::lexer::{Tok, lex};
 
@@ -29,12 +29,18 @@ pub fn parse(src: &str) -> Res<File> {
             p.expect("{")?;
             let fields = p.list("}", |p| Ok((p.ident()?, p.annotation()?)))?;
             file.structs.push(Struct { name, fields });
+        } else if p.eat("enum") {
+            let name = p.ident()?;
+            p.expect("{")?;
+            let variants = p.list("}", |p| Ok((p.ident()?, p.payload(Parser::ty)?)))?;
+            file.enums.push(Enum { name, variants });
         } else if p.eat("spec") {
             p.expect("fn")?;
             let name = p.ident()?;
             p.expect("(")?;
-            let params =
-                p.list(")", |p| Ok(Param { mutable: false, name: p.ident()?, ty: p.annotation()? }))?;
+            let params = p.list(")", |p| {
+                Ok(Param { mutable: false, by_ref: false, name: p.ident()?, ty: p.annotation()? })
+            })?;
             p.expect("->")?;
             let ret = p.ty()?;
             p.expect("{")?;
@@ -44,7 +50,7 @@ pub fn parse(src: &str) -> Res<File> {
         } else if p.eat("fn") {
             file.fns.push(p.function()?);
         } else {
-            return p.expected("`fn`, `spec fn` or `struct`");
+            return p.expected("`fn`, `spec fn`, `struct` or `enum`");
         }
     }
     Ok(file)
@@ -117,6 +123,19 @@ impl Parser<'_> {
         Ok(items)
     }
 
+    /// What comes after the name of a variant, in parentheses if it is anything.
+    fn payload<T>(&mut self, item: impl FnMut(&mut Self) -> Res<T>) -> Res<Vec<T>> {
+        let start = self.span();
+        if !self.eat("(") {
+            return Ok(vec![]);
+        }
+        let items = self.with_no_struct(false, |p| p.list(")", item))?;
+        if items.is_empty() {
+            return err("syntax", self.since(start), "a variant without fields has no parentheses");
+        }
+        Ok(items)
+    }
+
     fn check_nesting(&self, levels: usize) -> Res<()> {
         if levels > MAX_NESTING {
             let message = format!("nested more than {MAX_NESTING} levels deep");
@@ -149,6 +168,27 @@ impl Parser<'_> {
         Ok(tree)
     }
 
+    /// Whether there was a `&mut`.
+    fn borrow(&mut self) -> Res<bool> {
+        let found = self.eat("&");
+        if found {
+            self.expect("mut")?;
+        }
+        Ok(found)
+    }
+
+    fn param(&mut self) -> Res<Param> {
+        let (mutable, name) = (self.eat("mut"), self.ident()?);
+        self.expect(":")?;
+        let start = self.span();
+        let by_ref = self.borrow()?;
+        if mutable && by_ref {
+            let message = format!("a `&mut` parameter can always be assigned; write `{}: &mut`", name.name);
+            return err("mut-position", name.span.to(self.since(start)), message);
+        }
+        Ok(Param { mutable, by_ref, name, ty: self.ty()? })
+    }
+
     fn annotation(&mut self) -> Res<Type> {
         self.expect(":")?;
         self.ty()
@@ -169,6 +209,10 @@ impl Parser<'_> {
                 TypeKind::Tuple(tys)
             } else if matches!(p.peek(), Tok::Name(_)) {
                 TypeKind::Name(p.ident()?.name)
+            } else if p.borrow()? {
+                let message =
+                    "`&mut` is only allowed before the type of a parameter of a `fn`, and before an argument";
+                return err("mut-position", p.since(start), message);
             } else {
                 return p.expected("a type");
             };
@@ -179,8 +223,7 @@ impl Parser<'_> {
     fn function(&mut self) -> Res<Fn> {
         let name = self.ident()?;
         self.expect("(")?;
-        let params =
-            self.list(")", |p| Ok(Param { mutable: p.eat("mut"), name: p.ident()?, ty: p.annotation()? }))?;
+        let params = self.list(")", Self::param)?;
         let ret = if self.eat("->") { Some(self.ty()?) } else { None };
         let requires = self.clauses("requires")?;
         let ensures = self.clauses("ensures")?;
@@ -253,14 +296,14 @@ impl Parser<'_> {
             StmtKind::Assert(self.expr()?)
         } else if self.eat("prove") {
             StmtKind::Prove(self.expr()?)
-        } else if self.is("if") {
-            let e = self.if_expr()?;
+        } else if self.is("if") || self.is("match") {
+            let e = if self.is("if") { self.if_expr()? } else { self.match_expr()? };
             if self.is("}") {
                 return Ok(Some(e));
             } else if self.is(";") {
                 StmtKind::Expr(e)
             } else {
-                stmts.push(Stmt { span: e.span, kind: StmtKind::If(e) });
+                stmts.push(Stmt { span: e.span, kind: StmtKind::Branch(e) });
                 return Ok(None);
             }
         } else {
@@ -350,6 +393,14 @@ impl Parser<'_> {
 
     fn unary(&mut self) -> Res<Expr> {
         let start = self.span();
+        if self.borrow()? {
+            let place = self.nested(Self::postfix)?;
+            return Ok(Expr { kind: E::Borrow(place.into()), span: self.since(start) });
+        }
+        if self.is("*") {
+            let message = "`*` can't stand before a value; a `&mut` parameter `x` is just `x` in the body";
+            return err("syntax", start, message);
+        }
         let neg = self.is("-");
         if !(self.eat("-") || self.eat("!")) {
             return self.postfix();
@@ -419,15 +470,22 @@ impl Parser<'_> {
                         Ok((name, p.expr()?))
                     };
                     E::Struct(name, self.with_no_struct(false, |p| p.list("}", field))?)
+                } else if self.eat("::") {
+                    E::Variant(name, self.ident()?, self.payload(Self::expr)?)
                 } else {
                     E::Name(name.name)
                 }
             }
             Tok::Sym("if") => return self.if_expr(),
+            Tok::Sym("match") => return self.match_expr(),
             Tok::Sym("(") => {
                 self.advance();
                 let first = self.with_no_struct(false, Self::expr)?;
                 if self.eat(")") {
+                    if let E::Borrow(_) = first.kind {
+                        let message = "`&mut` can't stand in parentheses, only directly before the place";
+                        return err("mut-position", first.span, message);
+                    }
                     return Ok(Expr { span: self.since(start), ..first });
                 }
                 self.expect(",")?;
@@ -467,12 +525,12 @@ impl Parser<'_> {
                 self.advance();
                 E::Result
             }
-            Tok::Sym("old") => {
+            Tok::Sym(word @ ("old" | "final")) => {
                 self.advance();
                 self.expect("(")?;
                 let name = self.ident()?;
                 self.expect(")")?;
-                E::Old(name)
+                if word == "old" { E::Old(name) } else { E::Final(name) }
             }
             Tok::Sym("permutation") => {
                 self.advance();
@@ -504,5 +562,52 @@ impl Parser<'_> {
             };
             Ok(Expr { kind: E::If(cond.into(), then, other), span: p.since(start) })
         })
+    }
+
+    fn match_expr(&mut self) -> Res<Expr> {
+        self.nested(|p| {
+            let start = p.span();
+            p.expect("match")?;
+            let value = p.with_no_struct(true, Self::expr)?;
+            p.expect("{")?;
+            let mut arms = vec![];
+            while !p.eat("}") {
+                let span = p.span();
+                let pattern = if p.eat("_") { None } else { Some(p.pattern()?) };
+                let span = p.since(span);
+                p.expect("=>")?;
+                let is_block = p.is("{");
+                let body = if is_block {
+                    p.block()?
+                } else {
+                    let e = p.with_no_struct(false, Self::expr)?;
+                    Block { stmts: vec![], span: e.span, tail: Some(e.into()) }
+                };
+                arms.push(Arm { pattern, span, body });
+                if !p.eat(",") && !is_block {
+                    p.expect("}")?;
+                    break;
+                }
+            }
+            Ok(Expr { kind: E::Match(value.into(), arms), span: p.since(start) })
+        })
+    }
+
+    fn pattern(&mut self) -> Res<Pattern> {
+        if !matches!(self.peek(), Tok::Name(_)) {
+            return self.expected("a variant, such as `Shape::Circle(r)`, or `_`");
+        }
+        let of = self.ident()?;
+        self.expect("::")?;
+        let variant = self.ident()?;
+        let names = self.payload(|p| {
+            let span = p.span();
+            if p.eat("_") {
+                Ok((false, Ident { name: "_".into(), span }))
+            } else {
+                Ok((p.eat("mut"), p.ident()?))
+            }
+        })?;
+        Ok(Pattern { of, variant, names })
     }
 }

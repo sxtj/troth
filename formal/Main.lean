@@ -124,18 +124,22 @@ partial def readSrcTy : Sexpr → Read Src.Ty
   | .list [.atom "int", lo, hi] => return .int (← int lo) (← int hi)
   | .list [.atom "arr", lo, hi] => return .arr (← int lo) (← int hi)
   | .list [.atom "pair", a, b] => return .pair (← readSrcTy a) (← readSrcTy b)
+  | .list [.atom "sum", a, b] => return .sum (← readSrcTy a) (← readSrcTy b)
   | s => bad "type" s
 
 partial def readSpec : Sexpr → Read Src.Spec
   | .atom "unit" => return .unit
   | .atom "result" => return .result
-  | .atom "arg" => return .arg
   | .list [.atom "var", x] => return .var (← nat x)
   | .list [.atom "old", x] => return .old (← nat x)
   | .list [.atom "bound", i] => return .bound (← nat i)
+  | .list [.atom "arg", i] => return .arg (← nat i)
   | .list [.atom "pair", a, b] => return .pair (← readSpec a) (← readSpec b)
   | .list [.atom "fst", a] => return .fst (← readSpec a)
   | .list [.atom "snd", a] => return .snd (← readSpec a)
+  | .list [.atom "inl", a] => return .inl (← readSpec a)
+  | .list [.atom "inr", a] => return .inr (← readSpec a)
+  | .list [.atom "case", a, p, q] => return .case (← readSpec a) (← readSpec p) (← readSpec q)
   | .list [.atom "len", a] => return .len (← readSpec a)
   | .list [.atom "idx", a, i] => return .idx (← readSpec a) (← readSpec i)
   | .list [.atom "same", a, b] => return .same (← readSpec a) (← readSpec b)
@@ -169,6 +173,10 @@ partial def readExp : Sexpr → Read Src.Exp
   | .list [.atom "pair", a, b] => return .pair (← readExp a) (← readExp b)
   | .list [.atom "fst", a] => return .fst (← readExp a)
   | .list [.atom "snd", a] => return .snd (← readExp a)
+  | .list [.atom "inl", t, a] => return .inl (← readSrcTy t) (← readExp a)
+  | .list [.atom "inr", t, a] => return .inr (← readSrcTy t) (← readExp a)
+  | .list [.atom "case", t, e, p, q, a, b] =>
+    return .case (← readSrcTy t) (← readExp e) (← readPlace p) (← readPlace q) (← readExp a) (← readExp b)
   | .list [.atom "cast", lo, hi, a] => return .prim (.cast (← int lo) (← int hi)) (← readExp a)
   | .list [.atom "not", a] => return .prim .not (← readExp a)
   | .list [.atom "len", a] => return .prim .len (← readExp a)
@@ -188,7 +196,7 @@ partial def readExp : Sexpr → Read Src.Exp
   | .list [.atom "ret", t, a] => return .ret (← readSrcTy t) (← readExp a)
   | .list [.atom "assert", c] => return .assert (← readExp c)
   | .list [.atom "prove", p] => return .prove (← readSpec p)
-  | .list [.atom "call", f, a] => return .call (← nat f) (← readExp a)
+  | .list [.atom "call", f, a, p] => return .call (← nat f) (← readExp a) (← readPlace p)
   | .list [.atom "at", l, a] => return .at (← nat l) (← readExp a)
   | .list [.atom c, a] =>
     match cmp? c with
@@ -202,14 +210,14 @@ partial def readExp : Sexpr → Read Src.Exp
   | s => bad "expression" s
 
 def readFn : Sexpr → Read Src.Fn
-  | .list (.atom "fn" :: .atom name :: .list (.atom "params" :: ps) :: .list (.atom "locals" :: ls) ::
+  | .list (.atom "fn" :: .atom name :: .list (.atom "params" :: ps) :: .list (.atom "muts" :: ms) :: .list (.atom "locals" :: ls) ::
       .list [.atom "ret", r] :: .list [.atom "req", p] :: .list [.atom "ens", q] :: rest) => do
     let (dec, body) ← match rest with
       | [.list [.atom "dec", k, d], b] => pure (some (← nat k, ← readSpec d), b)
       | [b] => pure (none, b)
       | _ => bad "function" (.atom name)
-    return { name, params := ← ps.mapM readSrcTy, locals := ← ls.mapM readSrcTy, ret := ← readSrcTy r,
-             req := ← readSpec p, ens := ← readSpec q, dec, body := ← readExp body }
+    return { name, params := ← (ps ++ ms).mapM readSrcTy, vals := ps.length, locals := ← ls.mapM readSrcTy,
+             ret := ← readSrcTy r, req := ← readSpec p, ens := ← readSpec q, dec, body := ← readExp body }
   | s => bad "function" s
 
 def readProg (text : String) : Read Src.Prog := do
@@ -226,6 +234,7 @@ def readLemma : Sexpr → Read Lemma
   | .list [.atom "congsel", a, i, j] => return .congSel (← readTerm a) (← readTerm i) (← readTerm j)
   | .list [.atom "congarr", a, b, i] => return .congArr (← readTerm a) (← readTerm b) (← readTerm i)
   | .list [.atom "mulmono", a, b, c] => return .mulMono (← readTerm a) (← readTerm b) (← readTerm c)
+  | .list [.atom "mulcong", a, b, c] => return .mulCong (← readTerm a) (← readTerm b) (← readTerm c)
   | .list [.atom "aeqrefl", a] => return .aeqRefl (← readTerm a)
   | .list [.atom "divvar", a, d] => return .divVar (← readTerm a) (← readTerm d)
   | .list [.atom "selout", a, i] => return .selOut (← readTerm a) (← readTerm i)

@@ -1,0 +1,20 @@
+the names of the core variables of a variant with 3 or more fields are rotated
+
+diff --git a/crates/troth/src/tree.rs b/crates/troth/src/tree.rs
+index 5cf7a70..3ec5393 100644
+--- a/crates/troth/src/tree.rs
++++ b/crates/troth/src/tree.rs
+@@ -282,7 +282,12 @@ fn variant_names(p: &Program, e: usize, variants: Range<usize>, name: &str, out:
+     let all = &p.enums[e].variants;
+     if variants.len() == 1 {
+         let (variant, fields) = &all[variants.start];
+-        return names(p, &types::Ty::Tuple(fields.clone()), format!("{name}.{variant}"), out);
++        let at = out.len();
++        names(p, &types::Ty::Tuple(fields.clone()), format!("{name}.{variant}"), out);
++        if fields.len() > 2 {
++            out[at..].rotate_left(1);
++        }
++        return;
+     }
+     let [a, b] = halves(variants);
+     let left: Vec<&str> = all[a.clone()].iter().map(|v| v.0.as_str()).collect();

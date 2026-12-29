@@ -1,0 +1,139 @@
+# Research and engineering log
+
+One entry per question. Newest last. Numbers are from one Apple M3 Pro with 18 GB, macOS, debug build of `troth`, unless an
+entry says otherwise. "Commit" is where the change or the measurement can be repeated.
+
+## 1. Can a run still take the computer down?
+
+- **Question.** After the crash on 2026-12-28, can a heavy run outlive its supervisor or pass its limit?
+- **Hypothesis.** The first `limit.py` was enough.
+- **Method.** Kill `limit.py` and `troth` with SIGTERM, SIGINT, SIGHUP and SIGKILL while a child allocates memory or
+  sleeps. Compare the resident size with the footprint of a process whose pages the system compresses.
+- **Result.** The hypothesis was wrong, twice. A killed `limit.py` left its job running, and so did a killed `troth` with
+  `trothck`. The resident size leaves out compressed pages. Both are fixed ([decision 10](../docs/decisions/0010-resources-are-limited.md)).
+- **Limits.** Memory is sampled, so a process can pass its limit for a moment.
+- **Repeat.** `python3 tools/limit_test.py`; `cargo test -p troth --test checker`. Commit `3f8a674`.
+
+## 2. Why does `cargo test` take 45 seconds?
+
+- **Hypothesis.** The unoptimised prover is the bottleneck, so optimise that crate in the `dev` profile.
+- **Result.** Negative: 33 seconds, because the time is in a few long single-threaded tests. Dropped. Splitting two of them
+  by seed and running all test programs side by side takes 22 seconds, with the same cases.
+- **Repeat.** `python3 tools/limit.py --seconds 600 6 python3 tools/test.py`. Commit `3f8a674`.
+
+## 3. Why did an array literal of 200 elements take 12 seconds and 500 MB?
+
+- **Hypothesis.** The search is slow on long chains of stores.
+- **Method.** Size of the obligation text and time of each phase for literals of 25 to 200 elements.
+- **Result.** The hypothesis was wrong. The generator was the cause: the bounds check of each store named the array after
+  all earlier stores, so the text grew with the cube of the number of elements. A store doesn't change a length, so the
+  check now names the array before them. Proved, and core's meaning is unchanged.
+
+  | Elements | Before | After |
+  |---|---|---|
+  | 50 | 0.12 s | 0.04 s |
+  | 100 | 1.17 s, 3.1 MB of obligations | 0.09 s, 0.29 MB |
+  | 200 | 12 s, 500 MB of memory | 0.30 s, 50 MB of memory |
+
+- **What it doesn't solve.** A contract about all elements still needs a case per store with a term as long as the chain:
+  100 elements went from 3.4 to 2.4 seconds only. Naming the array after each store might help. Not tried.
+- **Repeat.** `cargo test -p troth --test proofs obligations_of_stores`. Commit `22f6a16`.
+
+## 4. Can the theorems say what `prove` and `invariant` mean in the source?
+
+- **Hypothesis.** Yes, without a change to core, because the safety argument already carries every contract.
+- **Result.** Confirmed: `source_claims`, [decision 11](../docs/decisions/0011-audited-runs.md). The missing piece was
+  that the entry values of parameters survive in core.
+- **Check against an empty theorem.** `Statements.lean` has five programs whose audited runs find a false contract, and
+  `audit_test.sh` plants two lowerings that drop contracts. Both used to pass every proof.
+- **Attack by a reviewer** who proposed a statement of their own before seeing this one
+  ([report](reviews/FOUNDATIONS_AUDIT.md), section 5): of ten wrong lowerings, the first version refuted those that lose
+  `prove`, invariants, `old` or `requires`. It didn't imply `ensures` of inner calls; the second version judges it. Still
+  invisible: loop measures, and code that no run reaches.
+- **Repeat.** `formal/audit.sh`, `formal/audit_test.sh`. Branch `claims`.
+
+## 5. Did joining branches lose any proofs?
+
+- **Hypothesis.** Only the two kinds that decision 8 named.
+- **Method.** A reviewer kept the old generator and compared the two on 16,168 random functions whose claims are known to be
+  true or false ([report](reviews/joins/README.md)). `fuzz.py` reduces what one of them loses.
+- **Result.** The hypothesis was wrong. No false claim was accepted, but `let mut y = x; if b { y = 1; } y * y` didn't
+  verify any more, nor did a state machine with 13 states. Three causes, none of them in the generator's logic:
+  1. The search skips an implication if its model satisfies it. The model says nothing about products, so the
+     equation of a factor was never used. It now takes in what follows from a known condition, and splits on conditions
+     of facts about factors.
+  2. It didn't see that `not (not p)` is `p`, and split on such a condition again and again until it gave up.
+  3. After a join the hypotheses spoke about every variable that the branches had left different, mostly temporaries that
+     nothing reads. Leaving them out needed one new line in the proof, because the join is sound for any choice.
+- **Also added:** a lemma for equal factors, `(mulcong a b c)`. Without it, an equation about a factor needs two inequalities and
+  a case for the sign. One obligation went from 0.22 to 0.01 seconds.
+- **Effect.** Search time in milliseconds, one thread, release build:
+
+  | Shape | n | Before branches joined | Joined, as reviewed | Now |
+  |---|---|---|---|---|
+  | `match` whose arms assign the enum | 12 | 4 | 82 | 14 |
+  | the same | 24 | 15 | not proved | 45 |
+  | `match` with an `if` in each arm | 48 | 7 | 280 | 12 |
+  | `match` with arrays as payload | 24 | 12 | 1,474 | 53 |
+  | `if`s nested, code after each | 32 | not measured | 787 | 788 |
+
+- **Then compared again**, with 946 functions of known truth from new seeds: 431 of 450 true ones are proved now, 428 by the
+  version that was reviewed, 424 before branches joined, and every one that an older version proves is proved now. None of the 496 false ones is.
+- **What it doesn't solve.** Nested `if`s with code after each still grow with the cube of the depth.
+- **Repeat.** `cargo test -p troth --test proofs joins`; `research/reviews/joins/measure.rs` and `fuzz.py` (seeds 101 and 102).
+  Branch `joins-fixes`.
+
+## 6. Why isn't the square of a midpoint proved to fit?
+
+- **Question.** `let mid = lo + (hi - lo) / 2; mid * mid` with `hi <= 65536` failed with "a number was too large for the
+  search". Found by writing an integer square root as a benchmark.
+- **Hypothesis.** The numbers in the linear solver are too large for 128 bits.
+- **Result.** Partly. There were four causes, and fixing any one alone changed nothing:
+  1. Lemmas about a product used only bounds that are facts. `lo <= 65535` follows from two facts together. The solver's own
+     proof that `lo >= 2^62` is impossible gives such a bound: its multipliers say below what `lo` must be.
+  2. What is known about a quotient wasn't stated if the model satisfied it by chance.
+  3. Facts such as `x <= 2^64 - 1` were multiplied by a variable, which is useless and makes numbers of 128 bits.
+  4. Adding two fractions multiplied their denominators, also if they were equal.
+- **Cost.** The test with 4,000 random products takes 10 seconds instead of 7, because failing searches look for bounds first.
+  They are looked for again only when a condition or a certain fact is new; without that it took 31.
+- **What it broke.** All tests passed and the random comparison found nothing lost, but the benchmarks did: one obligation in
+  `benchmarks/programs/integers.troth` wasn't proved any more. Looking for bounds gives the solver facts that send it elsewhere. So
+  the search now runs without this first, and with it only if that fails and there are products. The benchmark
+  programs are part of `cargo test` since.
+- **Repeat.** `cargo test -p troth --test proofs bounds_of_factors`. Branch `joins-fixes`.
+
+## 7. Why do some programs take long although search and checker are fast?
+
+- **Question.** `troth prove` took 6.3 s for a chain of 256 functions that call each other, and 24 s for one random program of
+  4.6 kB (`oracle.py show-proof 441`), while search and checker took well under a second.
+- **Method.** A script in place of `trothck` that writes down how long each call takes.
+- **Result.** `trothck run`, the 300 sample runs per function, took 6.2 of 6.3 s and 10.8 of 12.1 s. The random program's
+  only function has no parameters, so all 300 runs were the same. A function without parameters now runs once: 12.1 → 1.3 s.
+  (The 24 s came from a busy computer.)
+- **Not solved.** The chain: 300 runs of 256 functions, each up to 256 calls deep, are 10 million calls. Fewer samples would help,
+  but would also find fewer counterexamples in ordinary programs, which don't look like this.
+- **Repeat.** `python3 tools/scaling.py gen DIR calls:256`, and `time troth prove` on it. Branch `joins-fixes`.
+
+## 8. Why does the search give up?
+
+- **Question.** Eight `if`s that each change an array element verified before branches joined, and not since. Is the proof out of
+  reach, or only the step limit?
+- **Result.** Only the limit. With 50 times the steps, all six programs that had given up verify, in 0.9 to 6.5 s and under
+  200 MB. Before branches joined, 1,022 small obligations each had the whole limit; now one obligation has it.
+- **Decision.** 100 million steps in place of 20 (about 3 s of work). Failing programs hardly notice: 46 programs, 30 of them with
+  a false claim, took 5.5 s together in place of 4.2, because most searches end by having nothing left to try. That doesn't
+  hold for goals with products, where both attempts can use up all their steps: a later review measured 7.2 s in place of 0.9.
+- **Not solved.** Time still grows by 2.5 for each such `if`.
+- **Repeat.** `python3 tools/scaling.py gen DIR limit-each:8,9,10 ifs:96 matches:96 largest:24`. Branch `next`.
+
+## 9. How often may the search improve the bound of a factor?
+
+- **Question.** Two factors can improve each other's bounds by 1 for ever. The review of the fixes allowed two improvements for each
+  side of a factor on a path, and saw nothing lost by it.
+- **Result.** Merged with entry 6, two lose the inline `isqrt`. It fails with 12 and works with 16: each halving of the range takes
+  one more. With 16 and without any limit, the same of 947 random claims are proved, in the same time.
+- **Decision.** 64, because `LARGE` can be halved 62 times.
+- **Also measured.** Whether conditions of factors are looked at early or late makes no difference now, since rows of `if`s before a
+  product are proved by the first attempt, which doesn't look at factors: 44 of them in 0.5 s. Without that attempt the late variant
+  gave up from 36 on. Late was kept.
+- **Repeat.** `cargo test -p troth --test proofs bounds_of_factors`, `research/reviews/fixes/rows.py`. Branch `next`.

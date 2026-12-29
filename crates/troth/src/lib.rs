@@ -6,6 +6,7 @@ pub mod diag;
 pub mod r#gen;
 pub mod interp;
 pub mod lexer;
+pub mod limits;
 pub mod mutate;
 pub mod parser;
 pub mod report;

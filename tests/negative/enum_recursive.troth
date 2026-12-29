@@ -1,0 +1,2 @@
+// error: recursive-enum
+enum List { End, Item(i64, List) }

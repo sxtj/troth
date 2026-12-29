@@ -1,0 +1,17 @@
+the type of an arm is only compared for the first three
+
+diff --git a/crates/troth/src/types.rs b/crates/troth/src/types.rs
+index 8f5d33f..0547ceb 100644
+--- a/crates/troth/src/types.rs
++++ b/crates/troth/src/types.rs
+@@ -1174,7 +1174,9 @@ impl Checker<'_> {
+             let body = self.block(&arm.body, want.or(ty.as_ref()))?;
+             self.scope.truncate(visible);
+             if let Some(ty) = &ty {
+-                self.expect_block(&body, &arm.body, ty)?;
++                if out.len() < 3 {
++                    self.expect_block(&body, &arm.body, ty)?;
++                }
+             } else {
+                 ty = body.ty.clone();
+             }

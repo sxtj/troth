@@ -1,0 +1,2 @@
+// error: not-an-enum
+fn f(n: i64) -> i64 { match n { _ => 1 } }

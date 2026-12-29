@@ -1,0 +1,2 @@
+// error: unreachable-code
+fn f(x: i64) -> i64 { return x; prove 1 == 2; }

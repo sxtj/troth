@@ -7,8 +7,9 @@ What a Troth program means, before it is lowered to core. The front end reads th
 types, and prints the tree that is defined here. Everything that a program does or claims is defined by
 `Src.runFn` and `Src.Spec.eval`.
 
-Structs and tuples are nested pairs that end in `unit`: `(a, b)` is `pair a (pair b unit)`. A `bool` is an integer
-that is 0 or 1.
+Structs and tuples are nested pairs that end in `unit`: `(a, b)` is `pair a (pair b unit)`. An enum is a tree of
+sums, with the tuple of the fields of one variant at each leaf: `A`, `B`, `C` and `D` are `sum (sum A B) (sum C D)`. A
+`bool` is an integer that is 0 or 1.
 -/
 
 namespace Troth.Src
@@ -19,6 +20,8 @@ inductive Ty where
   | int (lo hi : Int)
   | arr (lo hi : Int)
   | pair (a b : Ty)
+  /-- Either an `a` or a `b`. -/
+  | sum (a b : Ty)
   deriving Repr, DecidableEq, Inhabited
 
 inductive Val where
@@ -26,6 +29,8 @@ inductive Val where
   | int (n : Int)
   | arr (xs : List Int)
   | pair (a b : Val)
+  | inl (a : Val)
+  | inr (b : Val)
   deriving Repr, DecidableEq, Inhabited
 
 def Val.hasTy : Val → Ty → Bool
@@ -33,6 +38,8 @@ def Val.hasTy : Val → Ty → Bool
   | .int n, .int lo hi => inRange lo hi n
   | .arr xs, .arr lo hi => decide (xs.length ≤ maxLen) && xs.all (inRange lo hi)
   | .pair v w, .pair a b => v.hasTy a && w.hasTy b
+  | .inl v, .sum a _ => v.hasTy a
+  | .inr v, .sum _ b => v.hasTy b
   | _, _ => false
 
 /-- What a variable holds before the program gives it a value. -/
@@ -41,6 +48,7 @@ def Ty.default : Ty → Val
   | .int _ _ => .int 0
   | .arr _ _ => .arr []
   | .pair a b => .pair a.default b.default
+  | .sum a _ => .inl a.default
 
 def ofBool (b : Bool) : Val := .int (if b then 1 else 0)
 
@@ -154,7 +162,8 @@ def Place.write (env : Env) : Place → Val → Env
 
 /-! ## Specifications
 
-They are total. An index outside an array gives 0, and so does a division by zero.
+They are total. An index outside an array gives 0, `a / 0` is 0, and `a % 0` is `a`. The front end refuses a divisor that
+isn't a literal above zero.
 -/
 
 inductive Spec where
@@ -167,11 +176,15 @@ inductive Spec where
   | result
   /-- The variable of a quantifier. The innermost one is 0. -/
   | bound (i : Nat)
-  /-- Inside a specification function, the tuple of its arguments. -/
-  | arg
+  /-- What a `case` or a call of a specification function around this binds. The innermost one is 0. -/
+  | arg (i : Nat)
   | pair (a b : Spec)
   | fst (a : Spec)
   | snd (a : Spec)
+  | inl (a : Spec)
+  | inr (a : Spec)
+  /-- `p` if `a` is a left value and `q` if it is a right one. Either sees what is inside as argument 0. -/
+  | case (a p q : Spec)
   | bin (op : Op) (a b : Spec)
   | len (a : Spec)
   | idx (a i : Spec)
@@ -187,7 +200,7 @@ inductive Spec where
   | ite (c a b : Spec)
   /-- `p` holds for every integer from `lo` up to but not including `hi`. -/
   | all (lo hi p : Spec)
-  /-- A specification function with body `f`, which sees only its argument `a`. -/
+  /-- A specification function with body `f`, which sees only the tuple `a` of its arguments. -/
   | app (f a : Spec)
   deriving Repr, DecidableEq, Inhabited
 
@@ -197,7 +210,7 @@ structure View where
   old : Env
   result : Val := .unit
   bound : List Int := []
-  arg : Val := .unit
+  args : List Val := []
 
 def Val.toInt : Val → Int
   | .int n => n
@@ -216,10 +229,17 @@ def Spec.eval (V : View) : Spec → Val
   | .old x => V.old.get x
   | .result => V.result
   | .bound i => .int (V.bound.getD i 0)
-  | .arg => V.arg
+  | .arg i => V.args.getD i .unit
   | .pair a b => .pair (a.eval V) (b.eval V)
   | .fst a => (a.eval V).fst
   | .snd a => (a.eval V).snd
+  | .inl a => .inl (a.eval V)
+  | .inr a => .inr (a.eval V)
+  | .case a p q =>
+    match a.eval V with
+    | .inl v => p.eval { V with args := v :: V.args }
+    | .inr v => q.eval { V with args := v :: V.args }
+    | _ => .unit
   | .bin op a b => .int (op.eval (a.eval V).toInt (b.eval V).toInt)
   | .len a => .int (a.eval V).toArr.length
   | .idx a i => .int (getI (a.eval V).toArr (i.eval V).toInt)
@@ -233,7 +253,7 @@ def Spec.eval (V : View) : Spec → Val
   | .ite c a b => if (c.eval V).truth then a.eval V else b.eval V
   | .all lo hi p =>
     ofBool (allInRange (lo.eval V).toInt (hi.eval V).toInt fun k => (p.eval { V with bound := k :: V.bound }).truth)
-  | .app f a => f.eval { vars := [], old := [], arg := a.eval V }
+  | .app f a => f.eval { vars := [], old := [], args := [a.eval V] }
 
 def Spec.holds (p : Spec) (V : View) : Prop := (p.eval V).truth = true
 
@@ -247,6 +267,13 @@ inductive Exp where
   | pair (a b : Exp)
   | fst (a : Exp)
   | snd (a : Exp)
+  /-- A left value of the type `sum _ t`. -/
+  | inl (t : Ty) (a : Exp)
+  /-- A right value of the type `sum t _`. -/
+  | inr (t : Ty) (a : Exp)
+  /-- If the value of `e` is a left one, puts what is inside at `p` and goes on with `a`. If it is a right one, puts
+  that at `q` and goes on with `b`. `t` is the type of both. -/
+  | case (t : Ty) (e : Exp) (p q : Place) (a b : Exp)
   | prim (p : Prim) (a : Exp)
   /-- `b` is evaluated only if `a` is true. -/
   | and (a b : Exp)
@@ -259,33 +286,41 @@ inductive Exp where
   | assign (p : Place) (a : Exp)
   /-- The value of `a` is `(i, v)`. Then element `i` of the array at `p` becomes `v`. -/
   | store (p : Place) (a : Exp)
-  /-- The invariant and the measure have no effect on a run. -/
+  /-- The program ignores the invariant and the measure. An audited run (`runWith true`) evaluates the invariant. -/
   | loop (c : Exp) (inv : Spec) (dec : Option Spec) (body : Exp)
   /-- Leaves the function. `t` is the type that this expression has where it stands. -/
   | ret (t : Ty) (a : Exp)
   | assert (c : Exp)
-  /-- No effect on a run. -/
+  /-- The program ignores it. An audited run evaluates `p`. -/
   | prove (p : Spec)
-  /-- The value of `a` is the tuple of the arguments. -/
-  | call (f : Nat) (a : Exp)
+  /-- The value of `a` is the tuple of the arguments by value. `p` is the tuple of the places for the `&mut`
+  parameters. They are read after `a` is evaluated, and get the final values when the call returns. -/
+  | call (f : Nat) (a : Exp) (p : Place)
   /-- `a` is at source position `l`. This only matters for messages. -/
   | at (l : Nat) (a : Exp)
   deriving Repr, Inhabited
 
 structure Fn where
   name : String
+  /-- First those by value, then the `&mut` ones. -/
   params : List Ty
+  /-- The number of parameters by value. -/
+  vals : Nat
   /-- Types of the other variables. -/
   locals : List Ty
   ret : Ty
   /-- Sees the parameters. -/
   req : Spec
-  /-- Sees the parameters, with their values on entry, and the result. -/
+  /-- Sees the parameters and the result. The `&mut` parameters have their final values, and the others the ones on
+  entry. `old` gives the value on entry of either. -/
   ens : Spec
   /-- Rank and measure. See `Troth.Fn.dec`. -/
   dec : Option (Nat × Spec)
   body : Exp
   deriving Repr, Inhabited
+
+/-- The types of the `&mut` parameters. -/
+def Fn.refs (f : Fn) : List Ty := f.params.drop f.vals
 
 /-- Functions are referred to by position. -/
 abbrev Prog := List Fn
@@ -298,17 +333,32 @@ abbrev Prog := List Fn
 /-- The outcome of an expression. -/
 inductive Out where
   | ok (v : Val) (env : Env)
-  | ret (v : Val)
+  | ret (v : Val) (env : Env)
   | fault (f : Fault)
+  /-- An audited run came to a contract that is false. -/
+  | broken
   | timeout
   deriving Repr, Inhabited
 
 /-- The outcome of a function. -/
 inductive End where
-  | done (v : Val)
+  /-- It returned `v`, and `outs` are the final values of its `&mut` parameters. -/
+  | done (v : Val) (outs : List Val)
   | fault (f : Fault)
+  /-- An audited run came to a contract that is false. -/
+  | broken
   | timeout
   deriving Repr, DecidableEq, Inhabited
+
+/-- What the variables of the `&mut` parameters hold. -/
+def Fn.finals (f : Fn) (env : Env) : List Val := (List.range' f.vals f.refs.length).map env.get
+
+/-- The outcome of `f` if its body has the outcome `o`. -/
+def Out.toEnd (f : Fn) : Out → End
+  | .ok v env | .ret v env => .done v (f.finals env)
+  | .fault f => .fault f
+  | .broken => .broken
+  | .timeout => .timeout
 
 def Out.andThen (o : Out) (k : Val → Env → Out) : Out :=
   match o with
@@ -322,62 +372,61 @@ def Out.test (o : Out) (k : Bool → Env → Out) : Out :=
     | some b => k b env
     | none => .fault .stuck
 
-/-- At most `n` rounds. -/
-def rounds (c body : Env → Out) : Nat → Env → Out
+/-- At most `n` rounds. The invariant has to hold whenever the loop is about to evaluate its condition. -/
+def rounds (inv : Env → Bool) (c body : Env → Out) : Nat → Env → Out
   | 0, _ => .timeout
   | n + 1, env =>
-    (c env).test fun b env => if b then (body env).andThen fun _ env => rounds c body n env else .ok .unit env
+    if inv env then
+      (c env).test fun b env => if b then (body env).andThen fun _ env => rounds inv c body n env else .ok .unit env
+    else .broken
 
-/-- `call` runs a function on its arguments, and `n` limits the rounds of each loop. -/
-def Exp.run (call : Nat → List Val → End) (n : Nat) : Exp → Env → Out
+/-- `call` runs a function on its arguments, `holds` judges `prove` and invariants, and `n` limits the rounds of each
+loop. -/
+def Exp.run (call : Nat → List Val → End) (holds : Spec → Env → Bool) (n : Nat) : Exp → Env → Out
   | .unit, env => .ok .unit env
   | .lit k, env => .ok (.int k) env
   | .var x, env => .ok (env.get x) env
-  | .pair a b, env => (a.run call n env).andThen fun v env => (b.run call n env).andThen fun w env => .ok (.pair v w) env
-  | .fst a, env => (a.run call n env).andThen fun v env => .ok v.fst env
-  | .snd a, env => (a.run call n env).andThen fun v env => .ok v.snd env
-  | .prim p a, env => (a.run call n env).andThen fun v env =>
+  | .pair a b, env => (a.run call holds n env).andThen fun v env => (b.run call holds n env).andThen fun w env => .ok (.pair v w) env
+  | .fst a, env => (a.run call holds n env).andThen fun v env => .ok v.fst env
+  | .snd a, env => (a.run call holds n env).andThen fun v env => .ok v.snd env
+  | .inl _ a, env => (a.run call holds n env).andThen fun v env => .ok (.inl v) env
+  | .inr _ a, env => (a.run call holds n env).andThen fun v env => .ok (.inr v) env
+  | .case _ e p q a b, env => (e.run call holds n env).andThen fun v env =>
+    match v with
+    | .inl v => a.run call holds n (p.write env v)
+    | .inr v => b.run call holds n (q.write env v)
+    | _ => .fault .stuck
+  | .prim p a, env => (a.run call holds n env).andThen fun v env =>
     match p.eval v with
     | some (.ok w) => .ok w env
     | some (.error f) => .fault f
     | none => .fault .stuck
-  | .and a b, env => (a.run call n env).test fun x env => if x then (b.run call n env).test fun y env => .ok (ofBool y) env
+  | .and a b, env => (a.run call holds n env).test fun x env => if x then (b.run call holds n env).test fun y env => .ok (ofBool y) env
     else .ok (ofBool false) env
-  | .or a b, env => (a.run call n env).test fun x env => if x then .ok (ofBool true) env
-    else (b.run call n env).test fun y env => .ok (ofBool y) env
-  | .ite _ c a b, env => (c.run call n env).test fun x env => if x then a.run call n env else b.run call n env
-  | .seq a b, env => (a.run call n env).andThen fun _ env => b.run call n env
-  | .assign p a, env => (a.run call n env).andThen fun v env => .ok .unit (p.write env v)
-  | .store p a, env => (a.run call n env).andThen fun v env =>
+  | .or a b, env => (a.run call holds n env).test fun x env => if x then .ok (ofBool true) env
+    else (b.run call holds n env).test fun y env => .ok (ofBool y) env
+  | .ite _ c a b, env => (c.run call holds n env).test fun x env => if x then a.run call holds n env else b.run call holds n env
+  | .seq a b, env => (a.run call holds n env).andThen fun _ env => b.run call holds n env
+  | .assign p a, env => (a.run call holds n env).andThen fun v env => .ok .unit (p.write env v)
+  | .store p a, env => (a.run call holds n env).andThen fun v env =>
     match v, p.read env with
     | .pair (.int i) (.int e), .arr xs =>
       if inBounds xs i then .ok .unit (p.write env (.arr (setI xs i e))) else .fault .bounds
     | _, _ => .fault .stuck
-  | .loop c _ _ body, env => rounds (c.run call n) (body.run call n) n env
-  | .ret _ a, env => (a.run call n env).andThen fun v _ => .ret v
-  | .assert c, env => (c.run call n env).test fun x env => if x then .ok .unit env else .fault .assert
-  | .prove _, env => .ok .unit env
-  | .call f a, env => (a.run call n env).andThen fun v env =>
-    match call f v.comps with
-    | .done w => .ok w env
+  | .loop c inv _ body, env => rounds (holds inv) (c.run call holds n) (body.run call holds n) n env
+  | .ret _ a, env => (a.run call holds n env).andThen fun v env => .ret v env
+  | .assert c, env => (c.run call holds n env).test fun x env => if x then .ok .unit env else .fault .assert
+  | .prove p, env => if holds p env then .ok .unit env else .broken
+  | .call f a p, env => (a.run call holds n env).andThen fun v env =>
+    match call f (v.comps ++ (p.read env).comps) with
+    | .done w outs => .ok w (p.write env (tuple outs))
     | .fault f => .fault f
+    | .broken => .broken
     | .timeout => .timeout
-  | .at _ a, env => a.run call n env
+  | .at _ a, env => a.run call holds n env
 
 /-- The variables on entry. -/
 def Fn.entry (f : Fn) (args : List Val) : Env := args ++ f.locals.map Ty.default
-
-/-- Runs function `f` with fuel `n`. -/
-def runFn (S : Prog) : Nat → Nat → List Val → End
-  | 0, _, _ => .timeout
-  | n + 1, f, args =>
-    match S[f]? with
-    | none => .fault .stuck
-    | some fd =>
-      match fd.body.run (runFn S n) n (fd.entry args) with
-      | .ok v _ | .ret v => .done v
-      | .fault f => .fault f
-      | .timeout => .timeout
 
 /-! ## Contracts -/
 
@@ -389,8 +438,44 @@ def argsFit : List Val → List Ty → Bool
 /-- The arguments satisfy `requires`. -/
 def Fn.pre (f : Fn) (args : List Val) : Prop := f.req.holds { vars := args, old := args }
 
-/-- The result satisfies `ensures`. -/
-def Fn.post (f : Fn) (args : List Val) (v : Val) : Prop :=
-  f.ens.holds { vars := args, old := args, result := v }
+/-- The result and the final values satisfy `ensures`. -/
+def Fn.post (f : Fn) (args : List Val) (v : Val) (outs : List Val) : Prop :=
+  f.ens.holds { vars := args.take f.vals ++ outs, old := args, result := v }
+
+/-! ## Whole programs
+
+An audited run evaluates every contract that it comes to, apart from measures, and ends at the first one that is false.
+-/
+
+/-- Whether a call with `args` can go on. An audited run asks for the right types and for what `f` requires. -/
+def Fn.admits (audit : Bool) (f : Fn) (args : List Val) : Bool :=
+  !audit || argsFit args f.params && (f.req.eval { vars := args, old := args }).truth
+
+/-- The same for a `prove` or an invariant `p` inside of a function that was called with `args`. -/
+def judge (audit : Bool) (args : List Val) (p : Spec) (env : Env) : Bool :=
+  !audit || (p.eval { vars := env, old := args }).truth
+
+/-- The same for the result and the final values. -/
+def Fn.approves (audit : Bool) (f : Fn) (args : List Val) (v : Val) (outs : List Val) : Bool :=
+  !audit || v.hasTy f.ret && argsFit outs f.refs &&
+    (f.ens.eval { vars := args.take f.vals ++ outs, old := args, result := v }).truth
+
+def End.only (p : Val → List Val → Bool) : End → End
+  | .done v outs => if p v outs then .done v outs else .broken
+  | o => o
+
+/-- Runs function `f` with fuel `n`. -/
+def runWith (audit : Bool) (S : Prog) : Nat → Nat → List Val → End
+  | 0, _, _ => .timeout
+  | n + 1, f, args =>
+    match S[f]? with
+    | none => .fault .stuck
+    | some fd =>
+      if fd.admits audit args then
+        ((fd.body.run (runWith audit S n) (judge audit args) n (fd.entry args)).toEnd fd).only (fd.approves audit args)
+      else .broken
+
+/-- What a program does. Its contracts have no influence on that. -/
+abbrev runFn (S : Prog) : Nat → Nat → List Val → End := runWith false S
 
 end Troth.Src

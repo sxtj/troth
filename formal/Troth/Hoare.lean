@@ -316,6 +316,13 @@ theorem runN_safe {P : Prog} (hP : P.ok = true) (hV : ∀ f ∈ P, f.verified P)
   | 0, _, hc => hc
   | n + 1, _, hc => runN_safe hP hV n (step_safe hP hV hc)
 
+theorem start_safe {P : Prog} (hP : P.ok = true) (hV : ∀ f ∈ P, f.verified P) {f : Fn} (hf : f ∈ P)
+    {vs : List Val} (hv : valsFit vs (tys f.params) = true) (hreq : f.req.holds (f.entry vs)) (n : Nat) :
+    (runN P n (f.start vs)).safe P fun rs => valsFit rs (tys f.rets) = true ∧ f.post vs rs :=
+  have hfok := Fn.ok_iff (List.all_eq_true.mp hP f hf)
+  runN_safe hP hV n ⟨f.env, _, tys f.rets, _, _, hfok.body, Fn.entry_wt hfok hv, hV f hf vs hv hreq, fun _ h => h,
+    fun _ h => h⟩
+
 /-- If every function is verified, no run from a state that satisfies `req` ever faults, and
 if it returns, the results have the right types and satisfy `ens`. -/
 theorem wp_safe {P : Prog} (hP : P.ok = true) (hV : ∀ f ∈ P, f.verified P) {f : Fn} (hf : f ∈ P)
@@ -325,11 +332,41 @@ theorem wp_safe {P : Prog} (hP : P.ok = true) (hV : ∀ f ∈ P, f.verified P) {
     | .run _ _ _ => True
     | .done rs => valsFit rs (tys f.rets) = true ∧ f.post vs rs
     | .fault _ => False := by
-  have hfok := Fn.ok_iff (List.all_eq_true.mp hP f hf)
-  have h : (runN P n (f.start vs)).safe P
-      (fun rs => valsFit rs (tys f.rets) = true ∧ f.post vs rs) :=
-    runN_safe hP hV n ⟨f.env, _, tys f.rets, _, _, hfok.body, Fn.entry_wt hfok hv,
-      hV f hf vs hv hreq, fun _ h => h, fun _ h => h⟩
+  have h := start_safe hP hV hf hv hreq n
   split <;> simp_all [Config.safe]
+
+/-- The next step of `c` relies on a contract that is false: a `prove`, the invariant of a loop, which counts every time
+that the loop is about to evaluate its condition, or the types or the contract of the arguments of a call. -/
+def Config.broken (P : Prog) : Config → Prop
+  | .run (.prove _ p) _ σ => ¬ p.holds σ
+  | .run (.while _ _ inv _ _) _ σ => ¬ inv.holds σ
+  | .run (.call _ _ f args) _ σ =>
+    ∃ vs fd, evalArgs σ args = .ok vs ∧ P[f]? = some fd ∧
+      ¬ (valsFit vs (tys fd.params) = true ∧ fd.req.holds (fd.entry vs))
+  | _ => False
+
+theorem Config.safe.not_broken {P : Prog} {R₀ : List Val → Prop} {c : Config} (h : c.safe P R₀) : ¬ c.broken P := by
+  match c, h with
+  | .done _, _ | .fault _, _ => exact id
+  | .run s k σ, ⟨Γ, C, T, R, Q, hs, hσ, hw, _⟩ =>
+    cases s with
+    | prove l p => exact fun hb => hb hw.1
+    | «while» l b inv dec s => exact fun hb => hb hw.1
+    | call l xs f args =>
+      rintro ⟨vs, fd, h1, h2, h3⟩
+      obtain ⟨vs', fd', h4, h5, h6, _⟩ := hw
+      rw [h1] at h4; cases h4
+      rw [h2] at h5; cases h5
+      simp only [Stmt.ok, h2, Bool.and_eq_true] at hs
+      rcases evalArgs_typed hσ args _ hs.1 with ⟨ws, hws, tws⟩ | ⟨e, he, _⟩
+      · rw [h1] at hws; cases hws; exact h3 ⟨tws, h6⟩
+      · rw [h1] at he; cases he
+    | _ => exact id
+
+/-- If every function is verified, no run from a state that satisfies `req` comes to a contract that is false. -/
+theorem wp_claims {P : Prog} (hP : P.ok = true) (hV : ∀ f ∈ P, f.verified P) {f : Fn} (hf : f ∈ P)
+    {vs : List Val} (hv : valsFit vs (tys f.params) = true) (hreq : f.req.holds (f.entry vs)) (n : Nat) :
+    ¬ (runN P n (f.start vs)).broken P :=
+  (start_safe hP hV hf hv hreq n).not_broken
 
 end Troth

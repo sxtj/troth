@@ -4,13 +4,15 @@
 use crate::{Cmp, Int, Op};
 use std::fmt::{self, Display, Formatter};
 
-/// Structs and tuples are nested pairs that end in `Unit`. A `bool` is an integer from 0 to 1.
+/// Structs and tuples are nested pairs that end in `Unit`. An enum is a tree of sums, with the tuple of the fields of
+/// one variant at each leaf. A `bool` is an integer from 0 to 1.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ty {
     Unit,
     Int(Int, Int),
     Arr(Int, Int),
     Pair(Box<Ty>, Box<Ty>),
+    Sum(Box<Ty>, Box<Ty>),
 }
 
 /// An operation on one value. Two operands are a pair.
@@ -44,10 +46,13 @@ pub enum Spec {
     Old(usize),
     Result,
     Bound(usize),
-    Arg,
+    Arg(usize),
     Pair(Box<Spec>, Box<Spec>),
     Fst(Box<Spec>),
     Snd(Box<Spec>),
+    Inl(Box<Spec>),
+    Inr(Box<Spec>),
+    Case(Box<Spec>, Box<Spec>, Box<Spec>),
     Bin(Op, Box<Spec>, Box<Spec>),
     Len(Box<Spec>),
     Idx(Box<Spec>, Box<Spec>),
@@ -71,6 +76,11 @@ pub enum Exp {
     Pair(Box<Exp>, Box<Exp>),
     Fst(Box<Exp>),
     Snd(Box<Exp>),
+    /// With the type of the other side.
+    Inl(Ty, Box<Exp>),
+    Inr(Ty, Box<Exp>),
+    /// The type of the result, the sum, where to put what is inside, and what to do then.
+    Case(Ty, Box<Exp>, Place, Place, Box<Exp>, Box<Exp>),
     Prim(Prim, Box<Exp>),
     And(Box<Exp>, Box<Exp>),
     Or(Box<Exp>, Box<Exp>),
@@ -83,14 +93,18 @@ pub enum Exp {
     Ret(Ty, Box<Exp>),
     Assert(Box<Exp>),
     Prove(Spec),
-    Call(usize, Box<Exp>),
+    /// The function, the arguments by value, and the places for the `&mut` parameters.
+    Call(usize, Box<Exp>, Place),
     At(u32, Box<Exp>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fn {
     pub name: String,
+    /// First those by value, then the `&mut` ones.
     pub params: Vec<Ty>,
+    /// The number of parameters by value.
+    pub vals: usize,
     pub locals: Vec<Ty>,
     pub ret: Ty,
     pub req: Spec,
@@ -103,13 +117,15 @@ pub struct Fn {
 pub type Prog = Vec<Fn>;
 
 impl Ty {
-    /// The integers and arrays in a value, in order. Each becomes a variable in core.
+    /// The integers and arrays in a value, in order. Each becomes a variable in core. A sum has a tag, which is 0 for a
+    /// left value, and both sides.
     pub fn leaves(&self) -> Vec<crate::Ty> {
         match self {
             Ty::Unit => vec![],
             Ty::Int(lo, hi) => vec![crate::Ty::Int(*lo, *hi)],
             Ty::Arr(lo, hi) => vec![crate::Ty::Arr(*lo, *hi)],
             Ty::Pair(a, b) => [a.leaves(), b.leaves()].concat(),
+            Ty::Sum(a, b) => [vec![crate::Ty::Int(0, 1)], a.leaves(), b.leaves()].concat(),
         }
     }
 }
@@ -120,10 +136,11 @@ impl Exp {
         match self {
             Exp::Unit | Exp::Lit(_) | Exp::Var(_) | Exp::Prove(_) => vec![],
             Exp::Fst(a) | Exp::Snd(a) | Exp::Prim(_, a) | Exp::Assign(_, a) | Exp::Store(_, a) => vec![a],
-            Exp::Ret(_, a) | Exp::Assert(a) | Exp::Call(_, a) | Exp::At(_, a) => vec![a],
+            Exp::Ret(_, a) | Exp::Assert(a) | Exp::Call(_, a, _) | Exp::At(_, a) => vec![a],
+            Exp::Inl(_, a) | Exp::Inr(_, a) => vec![a],
             Exp::Pair(a, b) | Exp::And(a, b) | Exp::Or(a, b) | Exp::Seq(a, b) => vec![a, b],
             Exp::Loop(a, _, _, b) => vec![a, b],
-            Exp::Ite(_, a, b, c) => vec![a, b, c],
+            Exp::Ite(_, a, b, c) | Exp::Case(_, a, _, _, b, c) => vec![a, b, c],
         }
     }
 
@@ -131,17 +148,18 @@ impl Exp {
         match self {
             Exp::Unit | Exp::Lit(_) | Exp::Var(_) | Exp::Prove(_) => vec![],
             Exp::Fst(a) | Exp::Snd(a) | Exp::Prim(_, a) | Exp::Assign(_, a) | Exp::Store(_, a) => vec![a],
-            Exp::Ret(_, a) | Exp::Assert(a) | Exp::Call(_, a) | Exp::At(_, a) => vec![a],
+            Exp::Ret(_, a) | Exp::Assert(a) | Exp::Call(_, a, _) | Exp::At(_, a) => vec![a],
+            Exp::Inl(_, a) | Exp::Inr(_, a) => vec![a],
             Exp::Pair(a, b) | Exp::And(a, b) | Exp::Or(a, b) | Exp::Seq(a, b) => vec![a, b],
             Exp::Loop(a, _, _, b) => vec![a, b],
-            Exp::Ite(_, a, b, c) => vec![a, b, c],
+            Exp::Ite(_, a, b, c) | Exp::Case(_, a, _, _, b, c) => vec![a, b, c],
         }
     }
 
     /// The functions that this calls.
     pub fn callees(&self) -> Vec<usize> {
         let mut out: Vec<usize> = self.parts().into_iter().flat_map(Exp::callees).collect();
-        if let Exp::Call(f, _) = self {
+        if let Exp::Call(f, ..) = self {
             out.push(*f);
         }
         out
@@ -149,7 +167,7 @@ impl Exp {
 
     /// Replaces the function index of every call.
     pub fn renumber(&mut self, new_index: &dyn std::ops::Fn(usize) -> usize) {
-        if let Exp::Call(f, _) = self {
+        if let Exp::Call(f, ..) = self {
             *f = new_index(*f);
         }
         self.parts_mut().into_iter().for_each(|e| e.renumber(new_index));
@@ -170,6 +188,7 @@ impl Display for Ty {
             Ty::Int(lo, hi) => node(f, &"int", &[lo, hi]),
             Ty::Arr(lo, hi) => node(f, &"arr", &[lo, hi]),
             Ty::Pair(a, b) => node(f, &"pair", &[a, b]),
+            Ty::Sum(a, b) => node(f, &"sum", &[a, b]),
         }
     }
 }
@@ -195,10 +214,13 @@ impl Display for Spec {
             Spec::Old(x) => node(f, &"old", &[x]),
             Spec::Result => f.write_str("result"),
             Spec::Bound(i) => node(f, &"bound", &[i]),
-            Spec::Arg => f.write_str("arg"),
+            Spec::Arg(i) => node(f, &"arg", &[i]),
             Spec::Pair(a, b) => node(f, &"pair", &[a, b]),
             Spec::Fst(a) => node(f, &"fst", &[a]),
             Spec::Snd(a) => node(f, &"snd", &[a]),
+            Spec::Inl(a) => node(f, &"inl", &[a]),
+            Spec::Inr(a) => node(f, &"inr", &[a]),
+            Spec::Case(a, p, q) => node(f, &"case", &[a, p, q]),
             Spec::Bin(op, a, b) => node(f, op, &[a, b]),
             Spec::Len(a) => node(f, &"len", &[a]),
             Spec::Idx(a, i) => node(f, &"idx", &[a, i]),
@@ -225,6 +247,9 @@ impl Display for Exp {
             Exp::Pair(a, b) => node(f, &"pair", &[a, b]),
             Exp::Fst(a) => node(f, &"fst", &[a]),
             Exp::Snd(a) => node(f, &"snd", &[a]),
+            Exp::Inl(t, a) => node(f, &"inl", &[t, a]),
+            Exp::Inr(t, a) => node(f, &"inr", &[t, a]),
+            Exp::Case(t, e, p, q, a, b) => write!(f, "(case {t} {e} {p} {q}\n{a}\n{b})"),
             Exp::Prim(p, a) => match p {
                 Prim::Bin(op, lo, hi) => node(f, op, &[lo, hi, a]),
                 Prim::Cast(lo, hi) => node(f, &"cast", &[lo, hi, a]),
@@ -247,7 +272,7 @@ impl Display for Exp {
             Exp::Ret(t, a) => node(f, &"ret", &[t, a]),
             Exp::Assert(c) => node(f, &"assert", &[c]),
             Exp::Prove(p) => node(f, &"prove", &[p]),
-            Exp::Call(g, a) => node(f, &"call", &[g, a]),
+            Exp::Call(g, a, p) => node(f, &"call", &[g, a, p]),
             Exp::At(l, a) => node(f, &"at", &[l, a]),
         }
     }
@@ -255,11 +280,14 @@ impl Display for Exp {
 
 impl Display for Fn {
     fn fmt(&self, f: &mut Formatter) -> fmt::Result {
-        write!(f, "(fn {}\n(params", self.name)?;
-        self.params.iter().try_for_each(|t| write!(f, " {t}"))?;
-        write!(f, ")\n(locals")?;
-        self.locals.iter().try_for_each(|t| write!(f, " {t}"))?;
-        write!(f, ")\n(ret {})\n(req {})\n(ens {})\n", self.ret, self.req, self.ens)?;
+        write!(f, "(fn {}", self.name)?;
+        let (vals, muts) = self.params.split_at(self.vals);
+        for (head, tys) in [("params", vals), ("muts", muts), ("locals", &self.locals)] {
+            write!(f, "\n({head}")?;
+            tys.iter().try_for_each(|t| write!(f, " {t}"))?;
+            f.write_str(")")?;
+        }
+        write!(f, "\n(ret {})\n(req {})\n(ens {})\n", self.ret, self.req, self.ens)?;
         if let Some((rank, d)) = &self.dec {
             writeln!(f, "(dec {rank} {d})")?;
         }

@@ -1,0 +1,4 @@
+// error: fn-in-spec
+enum E { A, B(i64), C(bool, i64) }
+fn g() -> E { E::A }
+fn f() requires { match g() { E::A => true, _ => false } } { }

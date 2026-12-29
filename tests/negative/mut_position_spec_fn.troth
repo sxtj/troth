@@ -1,0 +1,2 @@
+// error: mut-position
+spec fn f(x: &mut i64) -> i64 { x }

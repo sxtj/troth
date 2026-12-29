@@ -18,7 +18,7 @@ We don't defend against someone who can replace the `trothck` binary, the Lean t
 | The certificate is wrong | `Cert.check_sound` | Lean's kernel, compiler and runtime |
 | The obligation is wrong, or doesn't match the program | Computed in the checker; `Fn.obs_sound` | same |
 | Lowering to core changes the meaning of the program | `source_sound`, `source_run` | same |
-| Lowering changes the meaning of a `prove` or an invariant | Differential tests on generated programs | **Not proved**. It can't make a contract true |
+| Lowering changes the meaning of a `prove` or an invariant | `source_claims` | same |
 | The source semantics isn't what we mean | It runs, and is compared with a second interpreter | Both may share a misunderstanding |
 | The compiler builds, prints or `trothck` reads the wrong source tree | Differential tests on generated programs | **Not proved** |
 | The tool misreports the checker's answer | Exit codes other than 0 and 1 are errors; verdicts must match the exit code | Tested only |
@@ -32,8 +32,10 @@ We don't defend against someone who can replace the `trothck` binary, the Lean t
 
 A proof is only as good as the contract. The tools point out some common traps, and none of this is a proof:
 
-- a `requires` that nothing satisfies is reported as vacuous;
-- `prove` runs functions on sample inputs and reports how many satisfied `requires`;
+- `prove` runs functions on sample inputs and reports how many satisfied `requires`, with a warning if none did, or if no
+  run of a `partial` function finished;
+- it also warns if the search finds a contradiction in `requires`, but it doesn't find all of them;
+- code after a `return` is an error, since a claim there would never be looked at;
 - a bare `mut` parameter in `ensures` is an error, because it could mean two things;
 - `a[i]` out of bounds in a specification is 0, not an error, so a missing guard can hide a mistake.
 

@@ -13,7 +13,7 @@
 use crate::checker::*;
 use crate::simplex::{Farkas, Rat, Simplex, Snapshot, Sum};
 use crate::{Limits, Reason};
-use std::cmp::Ordering;
+use std::cmp::{Ordering, Reverse};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use troth_core::*;
@@ -31,6 +31,11 @@ const MAX_GENERATION: u32 = 5;
 /// The generation of indices that are only tried after everything else.
 const LATE: u32 = 2;
 const SMALL_RANGE: Int = 16;
+/// Larger bounds are useless in a product, and could overflow when they are multiplied.
+const LARGE: u128 = 1 << 62;
+/// How often a bound of one factor is derived on a path. Two factors can improve each other's bounds by 1 for ever, but a
+/// proof can also need one more for each time that a range is halved, and `LARGE` can be halved 62 times.
+const MAX_DERIVED: usize = 64;
 const MAX_BRANCH_DEPTH: u32 = 200;
 /// Bounds the recursion when a certificate is built and dropped.
 const MAX_FACTS: usize = 5000;
@@ -102,6 +107,8 @@ struct Mark {
     ground: usize,
     skolems: usize,
     resolved: usize,
+    bounded: Option<usize>,
+    derived: usize,
     lp: Snapshot,
 }
 
@@ -133,6 +140,12 @@ pub struct Search {
     /// Products that are multiplied out, by `Atom::term`.
     products: HashMap<Term, usize>,
     names: BTreeMap<usize, Term>,
+    /// Whether to look for what the factors of products are, which finds some proofs and loses others.
+    factors: bool,
+    /// How many facts without a lemma there were when no factor had a better bound.
+    bounded: Option<usize>,
+    /// The factors that got a derived bound on this path, and whether it is an upper one.
+    derived: Vec<(usize, bool)>,
     /// A fact was ignored because its numbers are too large.
     overflow: bool,
     model: Option<Model>,
@@ -140,6 +153,19 @@ pub struct Search {
 
 /// Finds a certificate for a context, or says why not, with a candidate model if a branch is open.
 pub fn refute(context: Vec<Form>, limits: &Limits) -> Result<Cert, (Reason, Option<Model>)> {
+    match attempt(context.clone(), limits, false) {
+        // Looking for bounds of factors finds some proofs and loses others.
+        (Err(e), true) => attempt(context, limits, true).0.or(Err(e)),
+        (result, _) => result,
+    }
+}
+
+/// Also says whether there were products.
+fn attempt(
+    context: Vec<Form>,
+    limits: &Limits,
+    factors: bool,
+) -> (Result<Cert, (Reason, Option<Model>)>, bool) {
     let mut search = Search {
         facts: vec![],
         done: 0,
@@ -155,6 +181,9 @@ pub fn refute(context: Vec<Form>, limits: &Limits) -> Result<Cert, (Reason, Opti
         lens: HashMap::new(),
         products: HashMap::new(),
         names: BTreeMap::new(),
+        factors,
+        bounded: None,
+        derived: vec![],
         overflow: false,
         model: None,
     };
@@ -163,13 +192,14 @@ pub fn refute(context: Vec<Form>, limits: &Limits) -> Result<Cert, (Reason, Opti
         terms(p, &mut |t| search.first_skolem = search.first_skolem.max(above_vars(t)));
     }
     let proof = context.into_iter().try_for_each(|p| search.push(p, 0)).and_then(|()| search.solve(1, 0));
-    match proof {
+    let result = match proof {
         Ok(p) => {
             let mut emit = Emit { facts: (0..n).collect(), vars: BTreeMap::new() };
             Ok(emit.cert(p.node, n, search.first_skolem))
         }
         Err(reason) => Err((reason, search.model)),
-    }
+    };
+    (result, !search.products.is_empty())
 }
 
 fn is_disjunction(p: &Form) -> bool {
@@ -187,6 +217,17 @@ fn weight(p: &Form) -> usize {
         Form::And(p, q) | Form::Or(p, q) | Form::Imp(p, q) => weight(p) + weight(q),
         _ => 1,
     }
+}
+
+fn variables(t: &Term, out: &mut HashSet<Var>) {
+    if let Term::Var(x) = t {
+        out.insert(*x);
+    }
+    subterms(t, &mut |s| variables(s, out));
+}
+
+fn split(p: &Form, generation: u32) -> (Rule, [Form; 2], u32) {
+    (Rule::Split(p.clone()), [p.clone(), not(p.clone())], generation)
 }
 
 fn leaf(node: Node) -> Proof {
@@ -245,6 +286,8 @@ impl Search {
             ground: self.ground.len(),
             skolems: self.skolems.len(),
             resolved: self.resolved.len(),
+            bounded: self.bounded,
+            derived: self.derived.len(),
             lp: self.lp.snapshot(),
         }
     }
@@ -264,6 +307,8 @@ impl Search {
         self.steps.truncate(mark.steps);
         self.skolems.truncate(mark.skolems);
         self.resolved.truncate(mark.resolved);
+        self.bounded = mark.bounded;
+        self.derived.truncate(mark.derived);
         self.lp.tick(self.names.len())?;
         self.lp.restore(&mark.lp)
     }
@@ -477,10 +522,16 @@ impl Search {
     }
 
     fn literally(&self, p: &Form) -> Option<bool> {
-        if self.known[0].contains_key(p) {
+        if let Form::Not(q) = p
+            && let Form::Not(p) = &**q
+        {
+            return self.literally(p);
+        }
+        let (side, key) = signed(p);
+        if self.known[side].contains_key(key) {
             return Some(true);
         }
-        self.known[1].contains_key(p).then_some(false)
+        self.known[1 - side].contains_key(key).then_some(false)
     }
 
     fn is_open(&mut self, id: usize) -> Res<bool> {
@@ -489,6 +540,14 @@ impl Search {
             return Ok(false);
         }
         let form = Rc::clone(&fact.form);
+        // The model can miss that a condition is false. If it is true, what follows may be needed for a product, about
+        // which the model says nothing.
+        if let Form::Imp(p, _) = &*form
+            && let Some(holds) = self.literally(p)
+            && (!holds || !self.products.is_empty())
+        {
+            return Ok(holds);
+        }
         Ok(self.eval(&form)? != Some(true))
     }
 
@@ -589,16 +648,37 @@ impl Search {
             if self.add_lemmas(level)? || self.instantiate(level)? {
                 continue;
             }
-            let (rule, [p, q], generation) = if let Some(id) = self.choose()? {
-                let Some((p, q)) = disjuncts(&self.facts[id].form) else {
-                    continue;
-                };
-                self.resolved.push(id as u32);
-                (Rule::Cases(id as u32), [p, q], self.facts[id].generation)
+            if self.bound_joins()? {
+                continue;
+            }
+            let choice = self.choose()?;
+            let certain = choice.is_some_and(|id| self.facts[id].generation == 0);
+            let guided = self.factors && !certain;
+            if guided && self.bound_factors()? {
+                continue;
+            }
+            // Not before the instances and products of `LATE`, because it takes a case for every path through a row of `if`s.
+            let factor = if guided && level >= LATE { self.undecided_factor()? } else { None };
+            let (rule, [p, q], generation) = if let Some(c) = factor {
+                split(&c, 0)
+            } else if let Some(id) = choice {
+                let Fact { form, generation, .. } = &self.facts[id];
+                let (form, generation) = (Rc::clone(form), *generation);
+                match &*form {
+                    // Both sides settle every fact with this condition, such as the others from the same `if`.
+                    Form::Imp(p, _) if self.literally(p).is_none() => split(p, generation),
+                    form => {
+                        let Some((p, q)) = disjuncts(form) else {
+                            continue;
+                        };
+                        self.resolved.push(id as u32);
+                        (Rule::Cases(id as u32), [p, q], generation)
+                    }
+                }
             } else if self.connect()? {
                 continue;
             } else if let Some(p) = cut {
-                (Rule::Split(p.clone()), [p.clone(), not(p)], MAX_GENERATION)
+                split(&p, MAX_GENERATION)
             } else if level < MAX_GENERATION {
                 level += 1;
                 continue;
@@ -619,16 +699,222 @@ impl Search {
         Ok(self.finish(proof, base))
     }
 
-    /// The disjunction to split.
+    /// `(imp c (eq x a))` followed by `(imp (not c) (eq x b))` says that `x` is one of two values, as after an
+    /// `if`. Compares it with both, where the model gets that wrong, so that a claim about many such steps
+    /// doesn't need a case for every path through them. Of arrays, only the lengths are compared.
+    fn bound_joins(&mut self) -> Res<bool> {
+        for id in 1..self.facts.len() {
+            let [first, second] = [id - 1, id].map(|i| Rc::clone(&self.facts[i].form));
+            let (Form::Imp(c, p), Form::Imp(d, q)) = (&*first, &*second) else { continue };
+            if !matches!(&**d, Form::Not(d) if d == c) || self.literally(c).is_some() {
+                continue;
+            }
+            let (x, sides, lemmas) = match (&**p, &**q) {
+                (Form::Cmp(Cmp::Eq, x, a), Form::Cmp(Cmp::Eq, y, b)) if x == y => {
+                    (x.clone(), [a.clone(), b.clone()], [None, None])
+                }
+                (Form::AEq(x, a), Form::AEq(y, b)) if x == y => {
+                    let lemma = |a: &Term| Some(Lemma::CongArr(x.clone(), a.clone(), Term::Lit(0)));
+                    (len(x), [len(a), len(b)], [lemma(a), lemma(b)])
+                }
+                _ => continue,
+            };
+            let generation = self.facts[id].generation;
+            for bound in sides.iter().flat_map(|to| [le(&x, to), le(to, &x)]) {
+                if self.eval(&bound)? == Some(true) || self.literally(&bound).is_some() {
+                    continue;
+                }
+                let mark = self.mark();
+                self.push(not(bound.clone()), generation)?;
+                let proof = self.refute_join(id, c, &lemmas)?.map(|p| self.finish(p, mark.steps));
+                self.undo(&mark)?;
+                if let Some(proof) = proof {
+                    self.record(Rule::Split(bound.clone()), 1, Some((1, proof)));
+                    self.push(bound, generation)?;
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    /// Refutes the context by a split on `c`, with nothing about it but the facts `id - 1` and `id`.
+    fn refute_join(&mut self, id: usize, c: &Form, lemmas: &[Option<Lemma>; 2]) -> Res<Option<Proof>> {
+        // Before the mark, because `undo` takes everything before it for processed.
+        if let Some(p) = self.settle(0, 0)? {
+            return Ok(Some(p));
+        }
+        let mark = self.mark();
+        self.push(c.clone(), 0)?;
+        let first = self.refute_side(id - 1, &lemmas[0])?.map(|p| self.finish(p, mark.steps));
+        self.undo(&mark)?;
+        let Some(first) = first else { return Ok(None) };
+        self.record(Rule::Split(c.clone()), 1, Some((0, first)));
+        self.push(not(c.clone()), 0)?;
+        self.refute_side(id, &lemmas[1])
+    }
+
+    fn refute_side(&mut self, id: usize, lemma: &Option<Lemma>) -> Res<Option<Proof>> {
+        let from = self.facts.len();
+        if let Some(p) = self.settle(from, 0)? {
+            return Ok(Some(p));
+        }
+        match self.unit(id, 1)? {
+            Unit::Closed(p) => return Ok(Some(p)),
+            Unit::Added => {}
+            Unit::Open => return Ok(None),
+        }
+        if let Some(lemma) = lemma {
+            self.lemma(lemma.clone(), 0)?;
+        }
+        self.settle(from, 1)
+    }
+
+    /// The disjunction to split. Of similar ones the last, which is the nearest to the goal.
     fn choose(&mut self) -> Res<Option<usize>> {
         let mut best = None;
         for id in 0..self.facts.len() {
             if self.is_open(id)? {
-                let cost = (self.facts[id].generation, weight(&self.facts[id].form), id);
+                let cost = (self.facts[id].generation, weight(&self.facts[id].form), Reverse(id));
                 best = best.min(Some(cost)).or(Some(cost));
             }
         }
-        Ok(best.map(|b| b.2))
+        Ok(best.map(|b| b.2.0))
+    }
+
+    /// The condition of a fact about a variable in a product, if it isn't known whether it holds. The lemmas about products
+    /// need the bounds and equations of their factors, also those that the model satisfies by chance.
+    fn undecided_factor(&mut self) -> Res<Option<Form>> {
+        let mut factors = HashSet::new();
+        for Ground { term, .. } in &self.ground {
+            if let Term::Bin(Op::Mul | Op::Div | Op::Mod, ..) = &**term {
+                variables(term, &mut factors);
+            }
+        }
+        loop {
+            let known = factors.len();
+            for id in (0..self.facts.len()).rev() {
+                let Fact { form, generation, duplicate } = &self.facts[id];
+                let (condition, p) = match &**form {
+                    Form::Imp(c, p) => (Some(c), &**p),
+                    p => (None, p),
+                };
+                if *generation > 0
+                    || *duplicate
+                    || condition.is_some_and(|c| self.literally(c) == Some(false))
+                {
+                    continue;
+                }
+                self.lp.tick(weight(p))?;
+                let mut found = HashSet::new();
+                terms(p, &mut |t| variables(t, &mut found));
+                if found.is_disjoint(&factors) {
+                    continue;
+                }
+                if let Some(c) = condition
+                    && self.literally(c).is_none()
+                {
+                    return Ok(Some((**c).clone()));
+                }
+                // The factor is defined by other variables.
+                if let Form::Cmp(Cmp::Eq, Term::Var(x), _) = p
+                    && factors.contains(x)
+                {
+                    factors.extend(found);
+                }
+            }
+            if factors.len() == known {
+                return Ok(None);
+            }
+        }
+    }
+
+    /// Adds a bound of a factor that follows from several facts together, because the lemmas about products only use
+    /// facts that are bounds.
+    fn bound_factors(&mut self) -> Res<bool> {
+        let certain = self.facts.iter().filter(|f| f.generation == 0).count();
+        if self.bounded == Some(certain) {
+            return Ok(false);
+        }
+        for n in 0..self.ground.len() {
+            let Ground { term, generation, .. } = self.ground[n].clone();
+            if !matches!(*term, Term::Bin(Op::Mul, ..)) {
+                continue;
+            }
+            for (u, _) in splits(&term) {
+                let mut e = Lin::default();
+                if e.add(&u, 1).is_none() || e.atoms.len() != 1 {
+                    continue;
+                }
+                let Some((atom, 1)) = e.atoms.first_key_value() else { continue };
+                let Some(x) = self.known_atom(atom) else { continue };
+                if let Term::Bin(Op::Div | Op::Mod, a, d) = &u {
+                    // Also if the model satisfies it, because the bound may need it.
+                    let lemma = division(a, d);
+                    if let Some(form) = statement(&lemma).filter(|p| !self.known[0].contains_key(p)) {
+                        self.step(Rule::Lem(lemma), vec![form], generation)?;
+                        return Ok(true);
+                    }
+                }
+                for upper in [false, true] {
+                    if self.derived.iter().filter(|d| **d == (x, upper)).count() >= MAX_DERIVED {
+                        continue;
+                    }
+                    let Some(bound) = self.derived_bound(x, &u, upper)? else { continue };
+                    let mark = self.mark();
+                    self.push(not(bound.clone()), generation)?;
+                    let proof = self.settle_bound(&u, mark.facts)?.map(|p| self.finish(p, mark.steps));
+                    self.undo(&mark)?;
+                    if let Some(proof) = proof {
+                        self.derived.push((x, upper));
+                        self.record(Rule::Split(bound.clone()), 1, Some((1, proof)));
+                        self.push(bound, generation)?;
+                        return Ok(true);
+                    }
+                }
+            }
+        }
+        self.bounded = Some(certain);
+        Ok(false)
+    }
+
+    /// Refutes the assumption `from` about the factor `u` by linear facts. What is known about a quotient stands in
+    /// implications, so these are used too.
+    fn settle_bound(&mut self, u: &Term, from: usize) -> Res<Option<Proof>> {
+        if matches!(u, Term::Bin(Op::Div | Op::Mod, ..)) { self.settle(0, 1) } else { self.settle(from, 0) }
+    }
+
+    /// A bound of `u`, the atom `x`, that is better than the one that a fact gives. If the linear facts contradict `u >= b`,
+    /// the multipliers that show it also show a bound below `b`.
+    fn derived_bound(&mut self, x: usize, u: &Term, upper: bool) -> Res<Option<Form>> {
+        let direct = self.lp.bounds(x)[usize::from(upper)].map(|b| b.0).filter(|b| b.unsigned_abs() <= LARGE);
+        let bound = |n: Int, above: bool| if above { le(u, &Term::Lit(n)) } else { le(&Term::Lit(n), u) };
+        let at = direct.unwrap_or(if upper { LARGE as Int } else { -(LARGE as Int) });
+        let mark = self.mark();
+        self.push(bound(at, !upper), 0)?;
+        let proof = self.settle_bound(u, mark.facts)?;
+        let mut sums = Some((0 as Int, 0 as Int));
+        if let Some(Proof { node: Node::Lin(multipliers), .. }) = &proof {
+            for (id, k) in multipliers {
+                let c = match constraint(&self.facts[*id as usize].form) {
+                    Constraint::Linear(e, _) => e.c,
+                    _ => return Err(Reason::Overflow),
+                };
+                sums = sums.and_then(|(others, ours)| {
+                    if *id as usize == mark.facts {
+                        Some((others, *k))
+                    } else {
+                        Some((others.checked_add(c.checked_mul(*k)?)?, ours))
+                    }
+                });
+            }
+        }
+        self.undo(&mark)?;
+        // `others + ours * u >= 0`, or with `-u` for an upper bound.
+        Ok(sums.filter(|(_, ours)| *ours > 0).map(|(others, ours)| {
+            let n = others.div_euclid(ours);
+            bound(if upper { n } else { -n }, upper)
+        }))
     }
 
     /// Splits on a sum that has a fractional value, if one side is refuted at once. Otherwise leaves
@@ -723,11 +1009,7 @@ impl Search {
                     }
                 }
                 Term::Bin(Op::Div | Op::Mod, a, d) => {
-                    let lemma = match **d {
-                        Term::Lit(d) if d > 0 => Lemma::Div((**a).clone(), d),
-                        _ => Lemma::DivVar((**a).clone(), (**d).clone()),
-                    };
-                    added |= self.lemma(lemma, g)?;
+                    added |= self.lemma(division(a, d), g)?;
                 }
                 Term::Bin(Op::Mul, ..) => added |= self.multiply(term, &ground[..n], &facts, g, level)?,
                 _ => {}
@@ -763,8 +1045,7 @@ impl Search {
             {
                 for (b, fact) in self.lp.bounds(x).into_iter().flatten() {
                     // Not the bounds that come from splitting such a lemma, which would never end.
-                    // Large ones are useless, and could overflow when they are multiplied.
-                    if self.facts[fact as usize].generation <= g && b.unsigned_abs() <= 1 << 62 {
+                    if self.facts[fact as usize].generation <= g && b.unsigned_abs() <= LARGE {
                         others.push(Term::Lit(b));
                     }
                 }
@@ -774,15 +1055,19 @@ impl Search {
                         continue;
                     }
                     let Constraint::Linear(f, _) = constraint(fact) else { continue };
-                    let new = usize::from(level >= LATE && g == 0);
+                    // An equation may replace the factor by what it is equal to.
+                    let new = usize::from((is_eq && self.factors || level >= LATE) && g == 0);
                     if f.atoms.len() > 1
+                        && f.c.unsigned_abs() <= LARGE
                         && f.atoms.contains_key(atom)
                         && self.missing_products(&f, &v)? <= new
                     {
-                        let small = if gap == 0 { small.clone() } else { plus(small, gap) };
                         if is_eq {
-                            pairs.push((big.clone(), small.clone()));
+                            let lemma = Lemma::MulCong(big.clone(), small.clone(), v.clone());
+                            added |= self.lemma(lemma, g + 1)?;
+                            continue;
                         }
+                        let small = if gap == 0 { small.clone() } else { plus(small, gap) };
                         pairs.push((small, big.clone()));
                     }
                 }
@@ -1002,6 +1287,13 @@ fn signed(p: &Form) -> (usize, &Form) {
     match p {
         Form::Not(p) => (1, p),
         p => (0, p),
+    }
+}
+
+fn division(a: &Term, d: &Term) -> Lemma {
+    match d {
+        Term::Lit(d) if *d > 0 => Lemma::Div(a.clone(), *d),
+        _ => Lemma::DivVar(a.clone(), d.clone()),
     }
 }
 
@@ -1253,15 +1545,14 @@ impl Emit {
             }
             Rule::Inst(i, t) => Rule::Inst(fact(i), term(&t)),
             Rule::Elem(i, t) => Rule::Elem(fact(i), term(&t)),
-            // A split is always a comparison.
-            Rule::Split(Form::Cmp(c, a, b)) => Rule::Split(Form::Cmp(c, term(&a), term(&b))),
-            Rule::Split(p) => Rule::Split(p),
+            Rule::Split(p) => Rule::Split(rename_form(&p, &self.vars)),
             Rule::Lem(l) => Rule::Lem(match l {
                 Lemma::SelUpd(a, i, v, j) => Lemma::SelUpd(term(&a), term(&i), term(&v), term(&j)),
                 Lemma::Div(a, d) => Lemma::Div(term(&a), d),
                 Lemma::CongSel(a, i, j) => Lemma::CongSel(term(&a), term(&i), term(&j)),
                 Lemma::CongArr(a, b, i) => Lemma::CongArr(term(&a), term(&b), term(&i)),
                 Lemma::MulMono(a, b, c) => Lemma::MulMono(term(&a), term(&b), term(&c)),
+                Lemma::MulCong(a, b, c) => Lemma::MulCong(term(&a), term(&b), term(&c)),
                 Lemma::AEqRefl(a) => Lemma::AEqRefl(term(&a)),
                 Lemma::DivVar(a, d) => Lemma::DivVar(term(&a), term(&d)),
                 Lemma::SelOut(a, i) => Lemma::SelOut(term(&a), term(&i)),
@@ -1273,6 +1564,23 @@ impl Emit {
                 Lemma::PermSwap(a, i, j) => Lemma::PermSwap(term(&a), term(&i), term(&j)),
             }),
         }
+    }
+}
+
+fn rename_form(p: &Form, vars: &BTreeMap<Var, Var>) -> Form {
+    let term = |t: &Term| rename_term(t, vars);
+    let sub = |p: &Form| Box::new(rename_form(p, vars));
+    match p {
+        Form::Lit(_) => p.clone(),
+        Form::Cmp(c, a, b) => Form::Cmp(*c, term(a), term(b)),
+        Form::AEq(a, b) => Form::AEq(term(a), term(b)),
+        Form::Perm(a, b) => Form::Perm(term(a), term(b)),
+        Form::HasTy(t, ty) => Form::HasTy(term(t), *ty),
+        Form::Not(p) => Form::Not(sub(p)),
+        Form::And(p, q) => Form::And(sub(p), sub(q)),
+        Form::Or(p, q) => Form::Or(sub(p), sub(q)),
+        Form::Imp(p, q) => Form::Imp(sub(p), sub(q)),
+        Form::All(lo, hi, p) => Form::All(term(lo), term(hi), sub(p)),
     }
 }
 

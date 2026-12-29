@@ -1,0 +1,3 @@
+// error: mut-type
+fn f(x: &mut u8) { }
+fn g() { let mut b: u64 = 300; f(&mut b); }

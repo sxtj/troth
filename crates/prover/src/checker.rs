@@ -254,6 +254,10 @@ pub fn statement(l: &Lemma) -> Option<Form> {
             let times_c = |t: &Term| bin(Op::Mul, t.clone(), c.clone());
             imp(and(le(a, b), le(&zero, c)), le(&times_c(a), &times_c(b)))
         }
+        Lemma::MulCong(a, b, c) => {
+            let times_c = |t: &Term| bin(Op::Mul, t.clone(), c.clone());
+            imp(eq(a, b), eq(&times_c(a), &times_c(b)))
+        }
         Lemma::AEqRefl(a) => Form::AEq(a.clone(), a.clone()),
         Lemma::DivVar(a, d) => {
             let (q, r) = (bin(Op::Div, a.clone(), d.clone()), bin(Op::Mod, a.clone(), d.clone()));
@@ -611,9 +615,8 @@ impl Context {
 pub fn lemma_args(l: &Lemma) -> Vec<&Term> {
     match l {
         Lemma::SelUpd(a, i, v, j) => vec![a, i, v, j],
-        Lemma::CongSel(a, b, c) | Lemma::CongArr(a, b, c) | Lemma::MulMono(a, b, c) => {
-            vec![a, b, c]
-        }
+        Lemma::CongSel(a, b, c) | Lemma::CongArr(a, b, c) => vec![a, b, c],
+        Lemma::MulMono(a, b, c) | Lemma::MulCong(a, b, c) => vec![a, b, c],
         Lemma::Div(a, _) | Lemma::AEqRefl(a) => vec![a],
         Lemma::DivVar(a, b)
         | Lemma::SelOut(a, b)

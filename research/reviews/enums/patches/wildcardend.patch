@@ -1,0 +1,15 @@
+an arm stands for a group of variants if it takes the first and the last
+
+diff --git a/crates/troth/src/tree.rs b/crates/troth/src/tree.rs
+index 5cf7a70..4a2fb96 100644
+--- a/crates/troth/src/tree.rs
++++ b/crates/troth/src/tree.rs
+@@ -200,7 +200,7 @@ fn inject<T>(
+ fn arm(arms: &[Arm], variants: Range<usize>) -> Option<&Arm> {
+     let find = |i| arms.iter().position(|a| a.variant.is_none_or(|v| v == i)).expect("type checked");
+     let first = find(variants.start);
+-    variants.skip(1).all(|i| find(i) == first).then(|| &arms[first])
++    variants.last().is_none_or(|i| find(i) == first).then(|| &arms[first])
+ }
+ 
+ /// At least the size of what a value of this type becomes, also when it is compared.

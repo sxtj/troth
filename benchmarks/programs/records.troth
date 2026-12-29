@@ -1,0 +1,64 @@
+// run: parse [] => Parsed::Ok(0, 0)
+// run: parse [2,7,8,1,9] => Parsed::Ok(2, 3)
+// run: parse [2,7] => Parsed::Truncated(0)
+// run: parse [1,7,0] => Parsed::ZeroLength(2)
+// run: payload [2,7,8] 0 => [7, 8]
+
+// Records are a length byte above zero followed by that many bytes.
+//
+// What is missing: where the records start, and that every one before an error is well formed. Both need a recursive
+// definition. The number of payload bytes is related to the input length, not to the length bytes.
+
+/// `Ok` has the number of records and of payload bytes. The errors have the position of the bad length byte.
+enum Parsed { Ok(u64, u64), ZeroLength(u64), Truncated(u64) }
+
+fn parse(data: [u8]) -> Parsed
+    requires { data.len() <= 1000000000 }
+    ensures {
+        match result {
+            Parsed::Ok(count, bytes) => count + bytes == data.len() && count <= bytes,
+            Parsed::ZeroLength(at) => at < data.len() && data[at] == 0,
+            Parsed::Truncated(at) => at < data.len() && at + 1 + data[at] > data.len(),
+        }
+    }
+{
+    let mut at: u64 = 0;
+    let mut count: u64 = 0;
+    let mut bytes: u64 = 0;
+    while at < data.len()
+        invariant { at <= data.len(), count + bytes == at, count <= bytes }
+        decreases data.len() - at
+    {
+        let n = data[at] as u64;
+        if n == 0 { return Parsed::ZeroLength(at); }
+        if n > data.len() - at - 1 { return Parsed::Truncated(at); }
+        at = at + 1 + n;
+        count = count + 1;
+        bytes = bytes + n;
+    }
+    Parsed::Ok(count, bytes)
+}
+
+/// The payload of the record at `at`.
+fn payload(data: [u8], at: u64) -> [u8]
+    requires { at < data.len(), at + data[at] < data.len(), data.len() <= 1000000000 }
+    ensures {
+        result.len() == data[at],
+        forall k in 0..result.len(): result[k] == data[at + 1 + k],
+    }
+{
+    let n = data[at] as u64;
+    let mut out: [u8] = [0; n];
+    let mut i: u64 = 0;
+    while i < n
+        invariant {
+            i <= n, out.len() == n, n == data[at],
+            forall k in 0..i: out[k] == data[at + 1 + k],
+        }
+        decreases n - i
+    {
+        out[i] = data[at + 1 + i];
+        i = i + 1;
+    }
+    out
+}

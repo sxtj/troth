@@ -1,0 +1,66 @@
+// run: main 3 => (3, [7, 7, 7, 0])
+// run: main 9 => (4, [7, 7, 7, 7])
+// run: main 0 => (0, [0, 0, 0, 0])
+
+/// The first `len` of `bytes` are in use.
+struct Buffer { bytes: [u8], len: u64 }
+
+spec fn valid(b: Buffer) -> bool { b.len <= b.bytes.len() }
+
+/// Everything in `before` is still there.
+spec fn extends(new: Buffer, before: Buffer) -> bool {
+    new.bytes.len() == before.bytes.len() && before.len <= new.len
+        && (forall k in 0..before.len: new.bytes[k] == before.bytes[k])
+}
+
+/// Appends `x`, or returns `false` and changes nothing if `b` is full.
+fn push(b: &mut Buffer, x: u8) -> bool
+    requires { valid(b) }
+    ensures {
+        valid(final(b)),
+        extends(final(b), old(b)),
+        result == (old(b).len < old(b).bytes.len()),
+        result ==> final(b).len == old(b).len + 1 && final(b).bytes[old(b).len] == x,
+        !result ==> final(b) == old(b),
+    }
+{
+    if b.len == b.bytes.len() { return false; }
+    b.bytes[b.len] = x;
+    b.len = b.len + 1;
+    true
+}
+
+/// Appends as much of `from` as fits, and returns how much that was.
+fn write(b: &mut Buffer, from: [u8]) -> u64
+    requires { valid(b) }
+    ensures {
+        valid(final(b)),
+        extends(final(b), old(b)),
+        result <= from.len(),
+        final(b).len == old(b).len + result,
+        result < from.len() ==> final(b).len == final(b).bytes.len(),
+        forall k in 0..result: final(b).bytes[old(b).len + k] == from[k],
+    }
+{
+    let mut i: u64 = 0;
+    while i < from.len()
+        invariant {
+            valid(b), extends(b, old(b)), i <= from.len(), b.len == old(b).len + i,
+            forall k in 0..i: b.bytes[old(b).len + k] == from[k],
+        }
+        decreases from.len() - i
+    {
+        if !push(&mut b, from[i]) { return i; }
+        i = i + 1;
+    }
+    i
+}
+
+/// Writes `n` sevens into a buffer for four.
+fn main(n: u8) -> (u64, [u8])
+    ensures { result.0 <= 4, n <= 4 ==> result.0 == n }
+{
+    let mut b = Buffer { bytes: [0; 4], len: 0 };
+    let written = write(&mut b, [7; n]);
+    (written, b.bytes)
+}

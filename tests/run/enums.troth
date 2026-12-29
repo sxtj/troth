@@ -1,0 +1,175 @@
+// run: describe 0 => (E::A, 1)
+// run: describe 1 => (E::B(7), 7)
+// run: describe 2 => (E::C(true, [1, 2]), 2)
+// run: describe 3 => (E::D((3, 4)), 12)
+// run: describe 4 => (E::F, -1)
+// run: copy => (E::B(1), 6, E::B(2))
+// run: one_variant 5 => (8, Only::It(5, 3))
+// run: nested 1 => (Box::Full(E::B(1), 2), 1)
+// run: nested 2 => (Box::Empty, 0)
+// run: in_struct 3 => (4, true)
+// run: first_to_return 5 => 10
+// run: first_to_return -5 => 0
+// run: always_returns true => 1
+// run: always_returns false => 2
+// run: as_operand true => 13
+// run: as_statement 2 => 25
+// run: fault_order 1 => div-zero
+// run: fault_order 2 => bounds
+// run: value_first 0 => div-zero
+// run: value_first 1 => 1
+// run: shadow 4 => (5, 4)
+// run: short true => true
+// run: short false => false
+// run: machine 10 => (State::Done(4), 4)
+// run: sum_down 4 => 10
+// run: arms_with_blocks 1 => 2
+// run: discarded => 3
+// run: changed_inside => (E::A, 9)
+
+enum E { A, B(i64), C(bool, [i64]), D((i64, u8)), F }
+enum Only { It(i64, i64) }
+enum Box { Empty, Full(E, i64) }
+struct Named { e: E, n: i64 }
+enum State { Start(i64), Even(i64, i64), Odd(i64, i64), Done(i64) }
+
+fn make(n: i64) -> E {
+    if n == 0 { E::A }
+    else if n == 1 { E::B(7) }
+    else if n == 2 { E::C(true, [1, 2]) }
+    else if n == 3 { E::D((3, 4)) }
+    else { E::F }
+}
+
+// The arms are in another order than the variants.
+fn describe(n: i64) -> (E, i64) {
+    let e = make(n);
+    let x = match e {
+        E::D(pair) => pair.0 * pair.1 as i64,
+        E::A => 1,
+        E::C(_, a) => a.len() as i64,
+        E::B(x) => x,
+        _ => -1,
+    };
+    (e, x)
+}
+
+fn copy() -> (E, i64, E) {
+    let e = E::B(1);
+    let mut f = e;
+    let mut seen = 0;
+    match f {
+        E::B(mut x) => {
+            x = x + 5;
+            f = E::B(2);
+            seen = x;
+        }
+        _ => {}
+    }
+    (e, seen, f)
+}
+
+fn one_variant(n: i64) -> (i64, Only) {
+    let o = Only::It(n, 3);
+    (match o { Only::It(a, b) => a + b }, match o { _ => o })
+}
+
+fn nested(n: i64) -> (Box, i64) {
+    let b = if n == 1 { Box::Full(E::B(n), 2) } else { Box::Empty };
+    let x = match b {
+        Box::Full(e, _) => match e { E::B(x) => x, _ => 100 },
+        Box::Empty => 0,
+    };
+    (b, x)
+}
+
+fn in_struct(n: i64) -> (i64, bool) {
+    let mut s = Named { n: n, e: E::C(true, [n]) };
+    let on = match s.e { E::C(on, _) => on, _ => false };
+    s.e = E::B(n + 1);
+    (match s.e { E::B(x) => x, _ => 0 }, on)
+}
+
+fn sign(n: i64) -> E { if n < 0 { E::A } else { E::B(n) } }
+
+fn first_to_return(n: i64) -> i64 {
+    let x = match sign(n) { E::B(x) => x, _ => { return 0; } };
+    x * 2
+}
+
+fn always_returns(b: bool) -> i64 {
+    match if b { E::A } else { E::F } {
+        E::A => { return 1; }
+        _ => { return 2; }
+    }
+}
+
+fn as_operand(b: bool) -> i64 {
+    1 + match (if b { E::B(5) } else { E::A }) { E::B(x) => x, _ => 0 } * 2 + (match E::A { E::A => 2, _ => 3 })
+}
+
+fn as_statement(n: i64) -> i64 {
+    let mut total = 0;
+    match make(n) {
+        E::A => {}
+        E::C(on, a) => { if on { total = a[0] + a[1]; } }
+        _ => { total = 100; }
+    }
+    match make(n) { E::C(_, _) => { total = total + 22; } _ => {} };
+    total
+}
+
+fn fault_order(n: i64) -> E {
+    let (a, zero) = ([1], 0);
+    if n == 1 { E::C(1 / zero == 0, [a[5]]) } else { E::C(a[5] == 0, [1 / zero]) }
+}
+
+// The value is evaluated even if no arm uses it.
+fn value_first(n: i64) -> i64 { match E::B(1 / n) { _ => 1 } }
+
+fn shadow(x: i64) -> (i64, i64) {
+    let y = match E::B(x + 1) { E::B(x) => x, _ => 0 };
+    (y, x)
+}
+
+fn short(b: bool) -> bool { b && match E::B(1) { E::B(x) => x == 1, _ => false } }
+
+fn machine(limit: i64) -> (State, i64) {
+    let mut s = State::Start(limit);
+    let mut steps = 0;
+    let mut go = true;
+    while go {
+        match s {
+            State::Start(n) => { s = State::Even(n, 0); }
+            State::Even(n, i) => { s = if i + 3 > n { State::Done(steps) } else { State::Odd(n, i + 3) }; }
+            State::Odd(n, i) => { s = if i + 1 > n { State::Done(steps) } else { State::Even(n, i + 1) }; }
+            State::Done(_) => { go = false; }
+        }
+        if go { steps = steps + 1; }
+        if steps > 4 { s = State::Done(4); go = false; steps = 4; }
+    }
+    (s, steps)
+}
+
+fn before(n: i64) -> E { if n > 0 { E::B(n - 1) } else { E::A } }
+
+fn sum_down(n: i64) -> i64
+    requires { n >= 0 }
+{
+    match before(n) { E::B(m) => n + sum_down(m), _ => 0 }
+}
+
+fn arms_with_blocks(n: i64) -> i64 {
+    match E::B(n) {
+        E::B(x) => { let y = x; y + 1 }
+        _ => 0,
+    }
+}
+
+fn discarded() -> i64 { match E::A { E::A => 1, _ => 2 }; E::B(1); 3 }
+
+fn changed_inside() -> (E, i64) {
+    let mut e = E::B(9);
+    let x = match e { E::B(x) => { e = E::A; x } _ => 0 };
+    (e, x)
+}

@@ -1,0 +1,23 @@
+the last two of 3 or more fields are evaluated in the wrong order, and put back
+
+diff --git a/crates/troth/src/tree.rs b/crates/troth/src/tree.rs
+index 5cf7a70..91ebb25 100644
+--- a/crates/troth/src/tree.rs
++++ b/crates/troth/src/tree.rs
+@@ -480,7 +480,15 @@ impl Maker<'_> {
+                 return Ok(prim(Prim::Pick((0..fields.len()).map(position).collect()), all));
+             }
+             Kind::Variant(i, fields) => {
+-                let fields = self.values(fields)?;
++                let n = fields.len();
++                let mut order: Vec<usize> = (0..n).collect();
++                if n > 2 {
++                    order.swap(n - 2, n - 1);
++                }
++                let mut fields = self.values(order.iter().map(|i| &fields[*i]))?;
++                if n > 2 {
++                    fields = prim(Prim::Pick(order), fields);
++                }
+                 self.carried(ty(self.p, &e.ty), e.span)?;
+                 let side = |left, t, a| if left { Exp::Inl(t, a) } else { Exp::Inr(t, a) };
+                 return Ok(self.variant(&e.ty, *i, fields, &side));

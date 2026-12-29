@@ -62,8 +62,16 @@ echo 'def one := 1 #eval one' >> "$tmp/command/Troth/Check.lean"
 expect command 'a command above'
 
 copy weaker-theorem
-sed -i.bak "s/^      | \.fault e => ∃ m, runN .*/      | .fault _ => True/; s/^  · exact r$/  · first | exact r | trivial/" "$tmp/weaker-theorem/Troth/LowerSound.lean"
+sed -i.bak "s/^      | \.fault e => e ≠ .*/      | .fault _ => True/; s/^    exact ⟨this, m, hm⟩$/    trivial/" "$tmp/weaker-theorem/Troth/LowerSound.lean"
 expect weaker-theorem 'a statement has changed'
+
+# A lowering that drops contracts inside of functions.
+copy dropped-prove
+sed -i.bak 's/return (\.prove l (← p\.form C\.scope), m)/return (.prove l (.lit ((← p.form C.scope) == (← p.form C.scope))), m)/' "$tmp/dropped-prove/Troth/Lower.lean"
+expect dropped-prove 'LowerSound.lean:.*error\|error: Troth/LowerSound.lean'
+copy dropped-invariant
+sed -i.bak 's/some (\.while l c (← inv\.form C\.scope)/some (.while l c (.lit ((← inv.form C.scope) == (← inv.form C.scope)))/' "$tmp/dropped-invariant/Troth/Lower.lean"
+expect dropped-invariant 'LowerSound.lean:.*error\|error: Troth/LowerSound.lean'
 
 copy other-binary
 printf '#!/bin/sh\nexit 0\n' > "$tmp/other-binary/.lake/build/bin/trothck"

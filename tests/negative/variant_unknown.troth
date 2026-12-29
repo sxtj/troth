@@ -1,0 +1,3 @@
+// error: no-such-variant
+enum E { A, B(i64), C(bool, i64) }
+fn f() -> E { E::D }

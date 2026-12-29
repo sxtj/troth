@@ -1,0 +1,46 @@
+// run: main => [-2, -2, 1, 5, 9]
+// run: sort [] => []
+// run: sort [2,1] => [1, 2]
+
+spec fn sorted(a: [i64], n: u64) -> bool {
+    forall p in 0..n: forall q in p..n: a[p] <= a[q]
+}
+
+/// Insertion sort by swaps of neighbours. The contract is the whole specification of sorting, except stability,
+/// which integers don't show. Swaps matter: `permutation` isn't proved for elements that are shifted.
+fn sort(mut a: [i64]) -> [i64]
+    ensures {
+        result.len() == old(a).len(),
+        permutation(result, old(a)),
+        sorted(result, result.len()),
+    }
+{
+    let mut i: u64 = 0;
+    while i < a.len()
+        invariant { i <= a.len(), a.len() == old(a).len(), permutation(a, old(a)), sorted(a, i) }
+        decreases a.len() - i
+    {
+        let mut j = i;
+        while j > 0 && a[j - 1] > a[j]
+            invariant {
+                j <= i, i < a.len(), a.len() == old(a).len(), permutation(a, old(a)),
+                // Sorted up to `i`, except that the element at `j` may be smaller than those before it.
+                forall p in 0..i + 1: forall q in p..i + 1: q != j ==> a[p] <= a[q],
+            }
+            decreases j
+        {
+            let t = a[j - 1];
+            a[j - 1] = a[j];
+            a[j] = t;
+            j = j - 1;
+        }
+        i = i + 1;
+    }
+    a
+}
+
+fn main() -> [i64]
+    ensures { result.len() == 5, sorted(result, 5) }
+{
+    sort([5, -2, 9, 1, -2])
+}

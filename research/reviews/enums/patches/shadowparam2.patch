@@ -1,0 +1,17 @@
+only the first name in a pattern is kept from shadowing a parameter
+
+diff --git a/crates/troth/src/types.rs b/crates/troth/src/types.rs
+index 8f5d33f..ebd613a 100644
+--- a/crates/troth/src/types.rs
++++ b/crates/troth/src/types.rs
+@@ -1200,7 +1200,9 @@ impl Checker<'_> {
+                 return err("variant-as-name", name.span, message);
+             }
+             if !spec {
+-                self.may_shadow(name)?;
++                if name.span == names[0].1.span {
++                    self.may_shadow(name)?;
++                }
+             } else if *mutable {
+                 return err("mut-in-spec", name.span, "nothing can be assigned in a specification");
+             } else {

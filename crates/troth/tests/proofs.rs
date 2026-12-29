@@ -116,6 +116,172 @@ fn prefix_sums() {
     example("prefix_sums", &[wrong_contract, shifted, too_short, may_overflow]);
 }
 
+#[test]
+fn orders() {
+    let wrong_contract =
+        ("Order::Paid(price, paid) => price <= paid", "Order::Paid(price, paid) => price < paid");
+    let keeps_the_change = ("(Order::Sent(price), paid - price)", "(Order::Sent(price), 0)");
+    let sends_for_another_price = ("(Order::Sent(price), paid - price)", "(Order::Sent(paid), 0)");
+    let revives = (
+        "Event::Pay(amount) => (o, amount), _ => (o, 0) }",
+        "Event::Pay(amount) => (Order::Open(amount), amount), _ => (o, 0) }",
+    );
+    let last_instead = ("if a[i] < a[k]", "if a[i] <= a[k]");
+    example("orders", &[wrong_contract, keeps_the_change, sends_for_another_price, revives, last_instead]);
+}
+
+#[test]
+fn buffer() {
+    let wrong_contract = ("final(b).len == old(b).len + result,", "final(b).len == result,");
+    let forgets_the_length = ("    b.len = b.len + 1;\n", "");
+    let overwrites = ("b.bytes[b.len] = x;", "b.bytes[0] = x;");
+    let changes_a_full_one = ("{ return false; }", "{ b.len = 0; return false; }");
+    let ignores_a_full_one = ("if !push(&mut b, from[i]) { return i; }", "push(&mut b, from[i]);");
+    example(
+        "buffer",
+        &[wrong_contract, forgets_the_length, overwrites, changes_a_full_one, ignores_a_full_one],
+    );
+}
+
+/// What is known about a `&mut` parameter and its argument. Each program holds with the first claim, and not with the
+/// second.
+#[test]
+fn mutable_parameters() {
+    let functions = "struct S { x: i64, y: i64 }
+        fn inc(x: &mut i64) requires { x < 100 } ensures { final(x) == old(x) + 1 } { x = x + 1; }
+        fn swap(x: &mut i64, y: &mut i64) ensures { final(x) == old(y), final(y) == old(x) }
+            { let t = x; x = y; y = t; }
+        fn silent(x: &mut i64) { }";
+    let cases = [
+        (
+            "fn f(x: &mut i64) requires { x < 100 } ensures { CLAIM } { x = x + 1; }",
+            "final(x) == old(x) + 1",
+            "final(x) == old(x)",
+        ),
+        (
+            "fn f(x: &mut i64, y: &mut i64) ensures { CLAIM } { let t = x; x = y; y = t; }",
+            "final(x) == old(y) && final(y) == old(x)",
+            "final(x) == old(x)",
+        ),
+        // By value and `&mut` between each other.
+        (
+            "fn f(x: &mut i64, n: i64, y: &mut i64) ensures { CLAIM } { x = n; y = 2; }",
+            "final(x) == n && final(y) == 2",
+            "final(y) == n",
+        ),
+        (
+            "fn f(x: &mut i64) -> i64 requires { x < 100 } ensures { CLAIM } { let r = x; x = x + 1; r }",
+            "result == old(x) && final(x) == result + 1",
+            "result == final(x)",
+        ),
+        // Also after an early return.
+        (
+            "fn f(x: &mut i64, b: bool) ensures { CLAIM } { x = 1; if b { return; } x = 2; }",
+            "final(x) == (if b { 1 } else { 2 })",
+            "final(x) == 2",
+        ),
+        (
+            "fn f(s: &mut S) requires { s.x < 100 } ensures { CLAIM } { inc(&mut s.x); }",
+            "final(s).x == old(s).x + 1 && final(s).y == old(s).y",
+            "final(s) == old(s)",
+        ),
+        (
+            "fn f(a: &mut [i64]) requires { a.len() > 1 } ensures { CLAIM } { a[0] = 7; }",
+            "final(a).len() == old(a).len() && final(a)[0] == 7 && final(a)[1] == old(a)[1]",
+            "final(a)[1] == 7",
+        ),
+        // The length can change.
+        (
+            "fn f(a: &mut [i64]) ensures { CLAIM } { a = [0; 3]; }",
+            "final(a).len() == 3",
+            "final(a).len() == old(a).len()",
+        ),
+        // What the caller knows.
+        ("fn f(mut x: i64) requires { x == 3 } { inc(&mut x); prove CLAIM; }", "x == 4", "x == 3"),
+        ("fn f() { let mut x = 1; silent(&mut x); prove CLAIM; }", "x == x", "x == 1"),
+        (
+            "fn f() { let mut a = 1; let mut b = 2; let c = a; swap(&mut a, &mut b); prove CLAIM; }",
+            "a == 2 && b == 1 && c == 1",
+            "a == 1",
+        ),
+        (
+            "fn f() { let mut s = S { x: 1, y: 2 }; let t = s; swap(&mut s.y, &mut s.x); prove CLAIM; }",
+            "s == S { x: 2, y: 1 } && t.x == 1",
+            "s == t",
+        ),
+        (
+            "fn f(x: &mut i64) requires { x == 3 } { inc(&mut x); inc(&mut x); prove CLAIM; }",
+            "x == old(x) + 2",
+            "x == old(x)",
+        ),
+        // `requires` of the callee sees the current value.
+        ("fn f(mut x: i64) requires { CLAIM } { x = x / 2; inc(&mut x); }", "x < 200", "x < 201"),
+        (
+            "fn f(n: u8) { let mut x = 0; let mut i: u8 = 0;
+             while i < n && i < 9 invariant { CLAIM } decreases n - i { inc(&mut x); i = i + 1; } }",
+            "x == i && i <= 9",
+            "x == 0 && i <= 9",
+        ),
+    ];
+    for (src, holds, fails) in cases {
+        let with = |claim: &str| verify(&format!("{functions}\n{}", src.replace("CLAIM", claim)));
+        let (report, total) = with(holds);
+        assert!(report.accepted && total, "{src} {holds}");
+        assert!(!with(fails).0.accepted, "{src} {fails}");
+    }
+    let measure =
+        "fn f(n: &mut u64) ensures { final(n) == 0 } decreases old(n) { if n > 0 { n = n - 1; f(&mut n); } }";
+    let (report, total) = verify(measure);
+    assert!(report.accepted && total);
+    let (report, _) = verify(&measure.replace("n = n - 1; ", ""));
+    assert!(!report.accepted);
+}
+
+#[test]
+fn enums() {
+    let e = "enum E { A, B(i64), C(i64, bool), D([i64]) } spec fn n(e: E) -> i64 { match e { E::B(x) => x, _ => 0 } }";
+    let accepted = [
+        "fn f(e: E) -> i64 ensures { result == n(e) } { match e { E::B(x) => x, _ => 0 } }",
+        "fn f() { prove E::A != E::B(0); prove E::B(1) == E::B(1); prove n(E::C(5, true)) == 0; }",
+        "fn f(e: E, x: i64) requires { e == E::B(x) } { prove n(e) == x; match e { E::B(y) => { prove x == y; } _ => { assert false; } } }",
+        // What isn't there doesn't matter.
+        "fn f(e: E) requires { match e { E::C(_, on) => on, _ => false } } { match e { E::C(x, on) => { prove e == E::C(x, true); assert on; } _ => { prove false; } } }",
+        "fn f(mut e: E) -> E ensures { result == old(e) } { let g = e; e = E::D([1]); match e { E::D(a) => { assert a[0] == 1; } _ => { assert false; } } g }",
+        "fn f(e: E) -> E ensures { result == e } { match e { E::A => E::A, E::B(x) => E::B(x), E::C(x, b) => E::C(x, b), E::D(a) => E::D(a) } }",
+        // A variable of a `match` below and above quantifiers.
+        "fn f(e: E) requires { match e { E::D(a) => forall i in 0..a.len(): a[i] > i, _ => true } }
+            { match e { E::D(a) => { if a.len() > 3 { prove a[3] > 3; } } _ => {} } }",
+        "fn f(a: [i64], e: E) requires { forall i in 0..a.len(): match e { E::B(x) => a[i] > x + i, _ => false } }
+            { if a.len() > 3 { prove match e { E::B(x) => a[3] > x + 3, _ => false }; } }",
+    ];
+    for f in accepted {
+        assert!(verify(&format!("{e} {f}")).0.accepted, "{f}");
+    }
+    let rejected = [
+        "fn f(e: E) -> i64 ensures { result == n(e) } { match e { E::C(x, _) => x, _ => 0 } }",
+        "fn f(e: E) { prove e == E::A || n(e) != 0; }",
+        "fn f(e: E, g: E) requires { n(e) == n(g) } { prove e == g; }",
+        "fn f(e: E, g: E) requires { e != g } { prove n(e) != n(g); }",
+        "fn f() { prove E::A == E::B(0); }",
+        "fn f() { prove E::B(0) == E::C(0, false); }",
+        "fn f() { prove E::B(1) == E::B(2); }",
+        "fn f() { prove E::C(1, true) == E::C(1, false); }",
+        "fn f(e: E) { match e { E::B(x) => { assert x == 0; } _ => {} } }",
+        "fn f(e: E) { match e { E::A => {} _ => { assert false; } } }",
+        "fn f(e: E) { match e { E::A => { assert false; } _ => {} } }",
+        // Knows nothing about the enum after the loop.
+        "fn f(n: u8) { let mut e = E::A; let mut i: u8 = 0; while i < n decreases n - i { i = i + 1; e = E::B(1); } prove e == E::A; }",
+        "fn f(a: [i64], e: E) requires { match e { E::D(b) => forall i in 0..b.len(): b[i] > i, _ => true } }
+            { match e { E::D(b) => { if b.len() > 3 { prove b[3] > 4; } } _ => {} } }",
+        "fn f(a: [i64], e: E) requires { forall i in 0..a.len(): match e { E::B(x) => a[i] > x + i, _ => true } }
+            { if a.len() > 3 { prove match e { E::B(x) => a[3] > x + 3, _ => false }; } }",
+        "fn g(e: E) -> E { e } fn f() { let e = g(E::A); prove e == E::A; }",
+    ];
+    for f in rejected {
+        assert!(!verify(&format!("{e} {f}")).0.accepted, "{f}");
+    }
+}
+
 /// The search may not find proofs of true claims, but false ones must stay rejected.
 #[test]
 fn permutations_that_do_not_hold() {
@@ -201,6 +367,231 @@ fn old_is_the_value_on_entry() {
     assert!(report.accepted && total);
 }
 
+/// The code after an `if` is walked once, so obligations grow with the program and not with its paths.
+#[test]
+fn branches_in_a_row() {
+    let count = |steps: [u64; 30]| {
+        let ifs: String = (0..30).map(|i| format!("if a[{i}] > 0 {{ n = n + {}; }}\n", steps[i])).collect();
+        verify(&format!(
+            "fn count(a: [i64]) -> u64 requires {{ a.len() == 30 }} ensures {{ result <= 30 }}
+             {{ let mut n: u64 = 0;\n{ifs} n }}"
+        ))
+        .0
+    };
+    let mut steps = [1; 30];
+    let report = count(steps);
+    assert!(report.accepted);
+    assert!(report.obs.len() < 100, "{}", report.obs.len());
+    steps[17] = 2;
+    assert!(!count(steps).accepted);
+}
+
+/// What is known after an `if`. Each program holds with the first claim or statement, and not with the second.
+#[test]
+fn joined_branches() {
+    let small =
+        "fn small(x: i64) -> i64 ensures { 0 <= result, result <= 10 } { if x < 0 { 0 } else { x % 10 } }";
+    let cases = [
+        // What a branch learned, here from a contract.
+        (
+            "fn f(x: i64, b: bool) { let mut y = 0; if b { y = small(x); } HERE }",
+            "prove y <= 10;",
+            "prove y <= 9;",
+        ),
+        // It holds only in that branch.
+        ("fn f(x: i64) { if x > 0 { prove x >= 1; } HERE }", "prove x > 0 ==> x >= 1;", "prove x >= 1;"),
+        // Both sides create variables.
+        (
+            "fn f(x: i64, b: bool) { let mut y = 0; let mut z = 0;
+             if b { y = small(x); } else { z = small(x); } HERE }",
+            "prove y == 0 || z == 0;",
+            "prove y == z;",
+        ),
+        (
+            "fn f(b: bool, c: bool) { let mut y = 0; if b { if c { y = 1; } else { y = 2; } } HERE }",
+            "prove b && !c ==> y == 2;",
+            "prove !c ==> y == 2;",
+        ),
+        (
+            "fn f(mut a: [i64], b: bool) requires { a.len() == 3 } { if b { a[0] = 7; } HERE }",
+            "prove a.len() == 3 && a[1] == old(a)[1] && (a[0] == 7 || a[0] == old(a)[0]);",
+            "prove a[0] == 7;",
+        ),
+        // There is nothing to join if a branch returns.
+        ("fn f(x: i64) { if x > 0 { return; } HERE }", "prove x <= 0;", "prove x > 0;"),
+        ("fn f(x: i64) { if x > 0 { } else { return; } HERE }", "prove x > 0;", "prove x <= 0;"),
+        ("fn f(x: i64) { if x > 0 { return; } else { HERE } }", "prove x <= 0;", "prove x < 0;"),
+        ("fn f(x: i64) { if x > 0 { HERE } else { return; } }", "prove x > 0;", "prove x > 1;"),
+        (
+            "fn f(mut n: u64, b: bool) { while n > 0 decreases n { if b { HERE } else { n = n / 2; } } }",
+            "n = n - 1;",
+            "n = n;",
+        ),
+        (
+            "fn f(n: u64, b: bool) { let mut i: u64 = 0;
+             if b { while i < n invariant { i <= n } decreases n - i { i = i + 1; } } HERE }",
+            "prove b ==> i == n;",
+            "prove i == n;",
+        ),
+    ];
+    for (src, holds, fails) in cases {
+        let with = |code: &str| verify(&format!("{small}\n{}", src.replace("HERE", code))).0.accepted;
+        assert!(with(holds), "{src} {holds}");
+        assert!(!with(fails), "{src} {fails}");
+    }
+}
+
+/// From the review of the join: branches around loops, returns, calls and matches. Each program holds with the first text
+/// in place of HERE, and not with the second.
+#[test]
+fn joins_around_other_statements() {
+    let before = "enum E { A, B(i64), C(i64, bool) }
+        fn up(x: i64) -> i64 requires { x < 100 } ensures { result > x, result <= x + 2 } { x + 1 }";
+    let cases = [
+        // Loops with branches in the body: invariant, measure, and what is known after an early return.
+        (
+            "fn f(a: [i64]) { let mut n: u64 = 0; let mut i: u64 = 0; while i < a.len() invariant { i <= a.len(), HERE }
+             decreases a.len() - i { if a[i] > 0 { n = n + 1; } else { if a[i] < -5 { n = 0; } } i = i + 1; } }",
+            "n <= i",
+            "n < i || i == 0",
+        ),
+        (
+            "fn f(mut n: u64, b: bool) { while n > 0 decreases n { if n > 5 { if b { n = n - 5; } else { n = n - 1; } }
+             else { HERE } } }",
+            "n = n - 1;",
+            "if b { n = n - 1; }",
+        ),
+        (
+            "fn f(a: [i64]) -> bool ensures { result == (exists k in 0..a.len(): a[k] == 0) } { let mut i: u64 = 0;
+             while i < a.len() invariant { i <= a.len(), forall k in 0..i: a[k] != 0 } decreases a.len() - i
+             { if a[i] == 0 { return true; } else { i = i + 1; } } HERE }",
+            "false",
+            "true",
+        ),
+        ("fn f(b: bool, i: i64) { while i < 3 { if b { return; } else { return; } } HERE }", "prove i >= 3;", "prove i > 3;"),
+        // The loop has names of its own on one side only.
+        (
+            "fn f(n: u8, b: bool) { let mut i: u8 = 0; let mut j: u8 = 0;
+             if b { while i < n invariant { i <= n } { i = i + 1; } } else { while j < n invariant { j <= n } { j = j + 1; } } HERE }",
+            "prove i + j == n;",
+            "prove i == n || j == 0 && n == 0;",
+        ),
+        // Calls on both sides, and recursion.
+        (
+            "fn f(x: i64, b: bool) requires { x < 90 } { let mut y = x; let mut z = x; if b { } else { y = up(x); z = up(x); } HERE }",
+            "prove b ==> y == z;",
+            "prove !b ==> y == z;",
+        ),
+        (
+            "fn f(x: i64, b: bool) requires { x < 90 } { let mut y = x; if b { y = up(y); y = up(y); } else { y = up(y); } HERE }",
+            "prove y <= x + 4 && (!b ==> y <= x + 2);",
+            "prove y <= x + 3;",
+        ),
+        (
+            "fn f(n: u64, b: bool) -> u64 ensures { result <= n } decreases n
+             { let mut r = n; if n > 0 { if b { r = f(n - 1, !b); } else { r = f(HERE, b); } } r }",
+            "n / 2",
+            "n",
+        ),
+        (
+            "fn f(n: u64) -> u64 ensures { result == n } decreases n { let mut r: u64 = 0; if n > 0 { r = f(n - 1); HERE } r }",
+            "r = r + 1;",
+            "if r > 3 { r = r + 1; }",
+        ),
+        // Nothing comes after an `if` that always returns.
+        ("fn f(b: bool) -> i64 ensures { result > HERE } { if b { return 1; } else { return 2; } }", "0", "1"),
+        // Branches that aren't reached, and conditions that exclude each other.
+        ("fn f(x: i64) { if x > 0 { if x < 0 { prove false; } HERE } }", "prove x >= 1;", "prove false;"),
+        ("fn f(x: i64) { let mut y = 0; if x > 0 { y = 1; } if x <= 0 { y = 1; } HERE }", "prove y == 1;", "prove y == 0;"),
+        ("fn f(x: i64) { let mut y = 0; if x > 0 { y = 1; } if x < 0 { y = 1; } HERE }", "prove x != 0 ==> y == 1;", "prove y == 1;"),
+        ("fn f(x: i64) { let mut y = 0; if false { y = 1; } if true { y = y + 2; } HERE }", "prove y == 2;", "prove y == 3;"),
+        ("fn f(b: bool) { if b { return; } else { if HERE { } else { return; } prove false; } }", "b", "!b"),
+        // The condition is about the value before the branch changes it.
+        ("fn f(mut x: i64) { if x > 0 { x = -5; } HERE }", "prove x <= 0;", "prove x == -5 || x < 0;"),
+        ("fn f(mut b: bool, x: i64) { let mut y = x; if b { b = false; } else { b = true; y = 0; } HERE }", "prove b ==> y == 0;", "prove !b ==> y == 0;"),
+        // The condition itself can fail, on either side of `&&`.
+        ("fn f(a: [i64], i: u64) requires { HERE } { if a[i] > 0 { } }", "i < a.len()", "i <= a.len()"),
+        ("fn f(a: [i64], i: u64) { if HERE a[i] > 0 { } }", "i < a.len() &&", "i <= a.len() &&"),
+        ("fn f(x: i64) requires { x >= 0 } { if x > 0 && 9 / x > 1 { } HERE }", "prove x >= 0;", "prove x > 0;"),
+        // What is claimed on one side isn't known on the other.
+        ("fn f(x: i64, b: bool) requires { b ==> x > 3 } { if b { prove x > 2; } else { } HERE }", "prove b ==> x > 2;", "prove x > 2;"),
+        ("fn f(x: i64) { if x > 3 { assert x > 2; } else { assert x < 4; } HERE }", "prove x > 2 || x < 4 && x <= 3;", "prove x > 2;"),
+        // Arrays from both sides, of different lengths.
+        (
+            "fn f(n: u8, b: bool) { let mut a = [1, 2]; if b { a = [7; n]; } HERE }",
+            "prove (b ==> a.len() == n) && (!b ==> a[1] == 2);",
+            "prove a.len() == 2;",
+        ),
+        (
+            "fn f(mut a: [i64], i: u64, j: u64) requires { i < a.len(), j < a.len() }
+             { if a[i] > a[j] { a[i] = a[j]; } HERE }",
+            "prove a[i] <= a[j] && a[j] == old(a)[j];",
+            "prove a[i] < a[j];",
+        ),
+        // Matches, one after the other and in each other.
+        (
+            "fn f(e: E, x: i64) { let mut g = e; match e { E::B(v) => { if v > 0 { g = E::A; } } E::A => { return; } _ => { g = E::B(x); } }
+             match g { E::A => { HERE } E::B(w) => { prove w <= 0 || w == x; } E::C(_, _) => { prove false; } } }",
+            "prove match e { E::B(v) => v > 0, _ => false };",
+            "prove false;",
+        ),
+        (
+            "fn f(e: E, b: bool) { let mut r = 0; match e { E::C(v, on) => { if on { r = v; } else { return; } } E::B(v) => { r = v; } _ => {} } HERE }",
+            "prove e == E::A ==> r == 0; prove match e { E::C(v, on) => on && r == v, _ => true };",
+            "prove e != E::A ==> r != 0;",
+        ),
+    ];
+    for (src, holds, fails) in cases {
+        let with = |code: &str| verify(&format!("{before}\n{}", src.replace("HERE", code))).0.accepted;
+        assert!(with(holds), "{src} {holds}");
+        assert!(!with(fails), "{src} {fails}");
+    }
+}
+
+/// The kind and the place of each obligation that fails. No theorem is about them, only messages use them.
+#[test]
+fn kinds_and_places() {
+    let cases = [
+        ("fn f(a: [i64]) { if «a[0] > 0» { } }", "bounds"),
+        ("fn f(x: i64) { if «x > 0 && 1 / (x - 1) > 0» { } else { } }", "div-zero"),
+        ("fn f(x: i64) { if x > 0 { } else { «assert x < 0;» } }", "assert"),
+        ("fn f(x: i64) { if x > 0 { «prove x > 1;» } }", "prove"),
+        ("fn f(x: i64) { «while x > 0 invariant { x > 5 }» { return; } }", "inv-entry"),
+        (
+            "fn f(b: bool) { let mut x = 9; «while b invariant { x > 5 }» { if x > 7 { x = x - 3; } } }",
+            "inv-step",
+        ),
+        ("fn f(n: u64) { «while n > 0 decreases n» { } }", "decreases"),
+        ("fn g(x: i64) requires { x > 0 } { } fn f(x: i64) { if x >= 0 { «g(x)»; } }", "precondition"),
+        ("fn f(x: i64) -> i64 ensures { result > 0 } { if x >= 0 { «return x;» } 1 }", "postcondition"),
+    ];
+    for (marked, kind) in cases {
+        let (start, end) = (marked.find('«').unwrap(), marked.find('»').unwrap() - '«'.len_utf8());
+        let src = marked.replace(['«', '»'], "");
+        let spans = troth::compile(&src).unwrap_or_else(|d| panic!("{d:?}\n{src}")).spans;
+        let failed: Vec<_> = verify(&src).0.obs.into_iter().filter(|o| o.reason.is_some()).collect();
+        let found: Vec<_> = failed
+            .iter()
+            .map(|o| {
+                let span = &spans[o.ob.label as usize];
+                (o.ob.kind.as_str(), &src[span.start..span.end])
+            })
+            .collect();
+        assert_eq!(found, [(kind, &src[start..end])], "{src}");
+    }
+}
+
+/// The facts of a long branch don't make a formula that is too deep for the search.
+#[test]
+fn long_branch() {
+    let facts = "prove x == x;\n".repeat(1000);
+    let src = format!(
+        "fn f(x: i64, b: bool) -> i64 ensures {{ result <= 1 }}
+         {{ let mut y = 0; if b {{\n{facts} y = 1; }} y }}"
+    );
+    assert!(verify(&src).0.accepted);
+}
+
 /// A function is only total if everything that it needs is.
 #[test]
 fn totality() {
@@ -281,4 +672,315 @@ fn grouping_in_specifications() {
     for claim in ["true || true ==> false", "(false ==> false) ==> false", "10 - (4 - 3) == 3"] {
         assert!(!holds(claim), "{claim}");
     }
+}
+
+/// The bounds of each store must not repeat all stores before it, or this would grow eightfold.
+#[test]
+fn obligations_of_stores_in_a_row_stay_small() {
+    let size = |n: usize| {
+        let src =
+            format!("fn f(x: i64) -> [i64] ensures {{ result.len() == {n} }} {{ [{}] }}", "x, ".repeat(n));
+        let obs = Checker::find().unwrap().obligations(&troth::compile(&src).ok().unwrap().tree).unwrap();
+        let text = |ob: &troth_core::Ob| {
+            ob.hyps.iter().chain([&ob.goal]).map(|p| p.to_string().len()).sum::<usize>()
+        };
+        obs.iter().map(text).sum::<usize>()
+    };
+    assert!(size(100) < 5 * size(50));
+}
+
+/// Programs that verified before branches were joined, and then didn't for a while.
+#[test]
+fn proofs_that_joins_lost() {
+    for name in ["products", "one_if", "machine13"] {
+        let path = format!("{}/../../research/reviews/joins/{name}.troth", env!("CARGO_MANIFEST_DIR"));
+        let src = std::fs::read_to_string(path).unwrap();
+        assert!(verify(&src).0.accepted, "{name}");
+        for (from, to) in
+            [("result == x * x ", "result == x * x + 1 "), ("result == w * h ", "result == w * w ")]
+        {
+            if name == "products" {
+                assert!(src.contains(from));
+                assert!(!verify(&src.replace(from, to)).0.accepted, "{name} is accepted with `{to}`");
+            }
+        }
+    }
+    // A condition that is a negation, and known to hold.
+    let src = "fn f(a: i64, x: i8, on: bool)
+        requires { on ==> a == x, !on ==> a == 0 - x, on } { prove a * a == x * x; }";
+    assert!(verify(src).0.accepted);
+    assert!(!verify(&src.replace("prove a * a", "prove a * a + 1")).0.accepted);
+}
+
+/// The fields of a variant keep their order in values and patterns, in code and in specifications. The differential
+/// test can't see a mistake that the parser or the type checker makes, or one in a `prove`.
+#[test]
+fn order_of_fields() {
+    let holds = |src: &str| verify(src).0.accepted;
+    for n in 3..=5 {
+        let list = |name: &str| (0..n).map(|i| format!("{name}{i}")).collect::<Vec<_>>().join(", ");
+        let types = vec!["i64"; n].join(", ");
+        let params = (0..n).map(|i| format!("p{i}: i64")).collect::<Vec<_>>().join(", ");
+        let program = |body: &str| format!("enum E {{ A, V({types}) }} fn f(e: E, {params}) {body}");
+        let (new, pattern) = (format!("E::V({})", list("p")), format!("E::V({})", list("x")));
+        let places = [
+            // A value and a pattern in code, a pattern in a specification, and a value there.
+            format!("{{ match {new} {{ {pattern} => {{ prove CLAIM; }} _ => {{}} }} }}"),
+            format!("{{ let v = {new}; prove match v {{ {pattern} => CLAIM, _ => false }}; }}"),
+            format!(
+                "requires {{ e == {new} }} {{ match e {{ {pattern} => {{ prove CLAIM; }} _ => {{}} }} }}"
+            ),
+            format!("{{ prove match {new} {{ {pattern} => CLAIM, _ => false }}; }}"),
+        ];
+        for place in places.map(|p| program(&p)) {
+            let all: Vec<_> = (0..n).map(|i| format!("x{i} == p{i}")).collect();
+            let right = place.replace("CLAIM", &all.join(" && "));
+            assert!(holds(&right), "{right}");
+            for (i, j) in (0..n).flat_map(|i| (0..n).map(move |j| (i, j))).filter(|(i, j)| i != j) {
+                let wrong = place.replace("CLAIM", &format!("x{i} == p{j}"));
+                assert!(!holds(&wrong), "{wrong}");
+            }
+        }
+        // `_` has a place too.
+        for i in 0..n {
+            let names: Vec<_> = (0..n).map(|j| if i == j { "_".into() } else { format!("x{j}") }).collect();
+            let claim: Vec<_> = (0..n).filter(|j| i != *j).map(|j| format!("x{j} == p{j}")).collect();
+            let (names, claim) = (names.join(", "), claim.join(" && "));
+            let code = format!("{{ match {new} {{ E::V({names}) => {{ prove {claim}; }} _ => {{}} }} }}");
+            let spec = format!("{{ prove match {new} {{ E::V({names}) => {claim}, _ => false }}; }}");
+            for body in [code, spec] {
+                assert!(holds(&program(&body)), "{body}");
+            }
+        }
+    }
+}
+
+/// Which variable a name in a specification is, with several `match` and quantifiers around it.
+#[test]
+fn names_in_nested_matches() {
+    let holds = |body: &str| {
+        let src = format!("enum E {{ A(i64), B(i64), C(i64) }} fn f(a: [E1], b: E, c: E, d: E, e: E) {body}");
+        verify(&src.replace("[E1]", "[i64]")).0.accepted
+    };
+    let known = "requires { b == E::A(1), c == E::B(2), d == E::C(3), e == E::B(4) }";
+    let nested = |claim: &str| {
+        let arms = |variant, x, inner: String| format!("{{ E::{variant}({x}) => {inner}, _ => false }}");
+        let e = format!("match e {}", arms("B", "s", claim.into()));
+        let d = format!("match d {}", arms("C", "r", format!("forall k in 5..6: {e}")));
+        let c = format!("match c {}", arms("B", "q", d));
+        format!("{known} {{ prove match b {}; }}", arms("A", "p", c))
+    };
+    assert!(holds(&nested("p == 1 && q == 2 && r == 3 && s == 4 && k == 5")));
+    for (i, x) in ["p", "q", "r", "s", "k"].iter().enumerate() {
+        for j in (1..=5).filter(|j| *j != i + 1) {
+            assert!(!holds(&nested(&format!("{x} == {j}"))), "{x} == {j}");
+        }
+    }
+    // The variable of an arm is gone after it, so the next arm and the next clause can use the name again.
+    let again = |claim: &str| {
+        format!(
+            "requires {{ match b {{ E::A(x) => x > 0, E::B(x) => x > 1, E::C(x) => x > 2 }},
+                 match b {{ E::B(x) => x < 3, _ => true }} }}
+             {{ match b {{ E::B(x) => {{ prove {claim}; }} _ => {{}} }} }}"
+        )
+    };
+    assert!(holds(&again("x == 2")));
+    assert!(!holds(&again("x == 3")));
+    // Changing the variable of an arm changes neither the variable that it hides nor the enum.
+    let hidden = |claim: &str| {
+        format!(
+            "{known} {{ let mut x = 9; match b {{ E::A(mut x) => {{ x = x + 1; prove x == 2 && b == E::A(1); }} _ => {{}} }}
+             prove {claim}; }}"
+        )
+    };
+    assert!(holds(&hidden("x == 9")));
+    assert!(!holds(&hidden("x == 2")));
+}
+
+/// Calls and loops in every arm count for termination.
+#[test]
+fn totality_of_matches() {
+    let arms = |call: &str, at: usize| -> String {
+        (0..5).map(|i| format!("E::V{i} => {{ {} }} ", if i == at { call } else { "" })).collect()
+    };
+    for at in 0..5 {
+        for (call, total) in [("forever();", false), ("while true { }", false), ("", true)] {
+            let src = format!(
+                "enum E {{ V0, V1, V2, V3, V4 }} fn f(e: E) {{ match e {{ {} }} }} fn forever() {{ while true {{ }} }}",
+                arms(call, at)
+            );
+            let c = troth::compile(&src).unwrap_or_else(|d| panic!("{d:?}"));
+            assert_eq!(c.is_total(0), total, "{src}");
+            assert!(verify(&src).0.accepted, "{src}");
+        }
+    }
+}
+
+/// The bounds of a factor can follow from several facts together, and its value can depend on branches further back.
+#[test]
+fn bounds_of_factors() {
+    let midpoint = "fn f(lo: u64, hi: u64) -> u64 requires { lo < hi, hi <= 65536 }
+        { let mid = lo + (hi - lo) / 2; mid * mid }";
+    let inline_isqrt =
+        "fn isqrt(n: u64) -> u64 ensures { result * result <= n, n < (result + 1) * (result + 1) } {
+        let mut lo: u64 = 0;
+        let mut hi: u64 = 4294967296;
+        while lo + 1 < hi invariant { lo < hi, hi <= 4294967296, lo * lo <= n, n < hi * hi } {
+            let mid = lo + (hi - lo) / 2;
+            if mid * mid <= n { lo = mid; } else { hi = mid; }
+        }
+        lo }";
+    let after_two_ifs = "fn f(x: i64, p: bool, b: bool) requires { x <= 3 } {
+        let mut z = x;
+        if z < 3 { return; }
+        if x < z { } else { if p { z = 3; } }
+        prove !b ==> z * z == 9; }";
+    for (src, from, to) in [
+        (midpoint.to_string(), "65536", "8589934592"),
+        (
+            midpoint.replace("u64", "i64").replace("lo < hi", "0 <= lo, lo < hi"),
+            "0 <= lo",
+            "-5000000000 <= lo",
+        ),
+        (after_two_ifs.to_string(), "== 9", "== 6"),
+        (inline_isqrt.to_string(), "n < hi * hi }", "n <= hi * hi }"),
+        (
+            "fn f(x: i64, m: i64) requires { m - x == 2, x <= 7, m >= 9 } { prove m * m == 81; }".into(),
+            "<= 7",
+            "<= 8",
+        ),
+    ] {
+        assert!(verify(&src).0.accepted, "{src}");
+        assert!(!verify(&src.replace(from, to)).0.accepted, "{src} is accepted with {to}");
+    }
+}
+
+/// A row of `if`s doesn't need a case for every path, also if what they change is a factor afterwards.
+#[test]
+fn factors_after_many_branches() {
+    let n = 30;
+    let params: Vec<String> = (0..n).map(|i| format!("b{i}: bool")).collect();
+    let ifs: String = (0..n).map(|i| format!("if b{i} {{ s = s + 1; }} ")).collect();
+    let src = format!(
+        "fn f(x: i64, {}) requires {{ 0 <= x, x <= 10 }} {{ let mut s: i64 = 0; {ifs}let q = s * x; prove q <= 300; }}",
+        params.join(", ")
+    );
+    assert!(verify(&src).0.accepted);
+    assert!(!verify(&src.replace("q <= 300", "q < 300")).0.accepted);
+}
+
+/// BENCHMARKS.md says that all of these verify.
+#[test]
+fn benchmark_programs() {
+    let dir = format!("{}/../../benchmarks/programs", env!("CARGO_MANIFEST_DIR"));
+    let mut names: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).collect();
+    names.sort();
+    assert!(names.len() >= 7);
+    let failed = |p: &std::path::PathBuf| !verify(&std::fs::read_to_string(p).unwrap()).0.accepted;
+    names.retain(failed);
+    assert!(names.is_empty(), "not verified: {names:?}");
+}
+
+/// After an `if`, the obligations forget variables that nothing reads. Here something reads them, each time in another way:
+/// in the next round, only in a condition, a measure, a quantifier, an index, a length or an argument, or after an inner loop.
+#[test]
+fn variables_that_are_read_later() {
+    let src = "
+        fn next_iteration(n: u64, c: bool) -> u64 requires { n < 1000 } ensures { result <= 2 * n } {
+            let mut i: u64 = 0; let mut step: u64 = 1; let mut s: u64 = 0;
+            while i < n invariant { step == 1 || step == 2, s <= 2 * i, i <= n } decreases n - i {
+                s = s + step;
+                if c { step = 2; } else { step = 1; }
+                i = i + 1;
+            }
+            s
+        }
+        fn measure_only(n: u64, c: bool) {
+            let mut k = n;
+            while k > 0 decreases k { if c { k = k - 1; } else { k = 0; } }
+        }
+        fn condition_only(n: u64, c: bool) {
+            let mut go = true; let mut i: u64 = 0;
+            while go invariant { i <= 10, go ==> i < 10 } decreases if_go(i) { i = i + 1; if i == 10 || c { go = false; } else { go = true; } }
+        }
+        spec fn if_go(i: i64) -> i64 { 10 - i }
+        fn in_result(c: bool) -> (i64, i64) ensures { result.0 + result.1 == 3 } {
+            let mut a: i64 = 1; let mut b: i64 = 2;
+            if c { a = 2; b = 1; }
+            return (a, b);
+        }
+        fn in_quantifier(a: [i64], c: bool) requires { a.len() == 4, forall k in 0..4: a[k] == k } {
+            let mut n: i64 = 0;
+            if c { n = 4; } else { n = 2; }
+            prove forall k in 0..n: a[k] < n;
+        }
+        fn after_inner_return(c: bool, d: bool) -> i64 ensures { result >= 1 } {
+            let mut x: i64 = 0;
+            if c { x = 1; if d { return x; } } else { x = 2; if d { return x; } }
+            x
+        }
+        fn through_store(mut a: [i64], c: bool) -> [i64] requires { a.len() == 2 } ensures { result.len() == 2, result[0] == 7 || result[1] == 7 } {
+            let mut i: u64 = 0;
+            if c { i = 1; }
+            a[i] = 7;
+            a
+        }
+        fn whole_array(mut a: [i64], c: bool) -> i64 requires { a.len() == 2 } ensures { result == 5 } {
+            if c { a[0] = 5; } else { a = [5, 6]; }
+            a[1] = 9;
+            a[0]
+        }
+        fn id(x: i64) -> i64 requires { x > 0 } ensures { result == x } { x }
+        fn argument(c: bool) -> i64 ensures { result == 1 || result == 2 } { let mut x: i64 = 0; if c { x = 1; } else { x = 2; } id(x) }
+        fn old_and_now(mut x: i64, c: bool) -> i64 requires { x < 100, x > 0 } ensures { result > old(x) } { if c { x = x + 1; } else { x = x + 2; } prove x > old(x); x }
+        fn recursive(mut n: u64, c: bool) -> u64 ensures { result == 0 } decreases old(n) { if n == 0 { return 0; } if c { n = n - 1; } else { n = n / 2; } recursive(n, c) }
+        fn outer_loop(c: bool) -> i64 ensures { result == 3 } {
+            let mut i: i64 = 0; let mut j: i64 = 0; let mut x: i64 = 0;
+            while i < 3 invariant { 0 <= i, i <= 3, x == i } decreases 3 - i {
+                j = 0;
+                while j < 2 invariant { 0 <= j, j <= 2, i < 3, x == i, 0 <= i } decreases 2 - j { if c { j = j + 1; } else { j = 2; } }
+                if c { x = i + 1; } else { x = x + 1; }
+                i = i + 1;
+            }
+            x
+        }
+        fn early(c: bool, n: i64) -> i64 requires { 0 <= n, n < 10 } ensures { result == n || result == n + 1 } {
+            let mut r = n; let mut i: i64 = 0;
+            while i < 5 invariant { r == n || r == n + 1, 0 <= i } decreases 5 - i {
+                if c { r = n + 1; } else { r = n; }
+                if i == 3 { return r; }
+                i = i + 1;
+            }
+            r
+        }
+        fn condition(c: bool, d: bool) { let mut p = false; if c { p = true; } else { p = true; } if p { } else { assert false; } while !p { assert false; } }
+        enum E { A(i64), B }
+        fn matched(c: bool) -> i64 ensures { result == 4 } { let mut e = E::B; if c { e = E::A(4); } else { e = E::A(4); } match e { E::A(x) => x, E::B => 0 } }
+        fn filled(c: bool) -> [i64] ensures { result.len() == 2 || result.len() == 3, forall k in 0..result.len(): result[k] == result.len() } { let mut n: i64 = 0; if c { n = 2; } else { n = 3; } [n; n] }
+        fn only_in_index(mut a: [i64], c: bool) requires { a.len() == 2 } { let mut i: u64 = 0; if c { i = 1; } a[i] = 7; }
+        fn only_length(c: bool) { let mut a = [1, 2]; if c { a = [1, 2, 3]; } a[1] = 7; }
+        fn only_in_length(c: bool) { let mut n: i64 = 0; if c { n = 2; } else { n = 3; } let a = [0; n]; }
+        fn only_in_assert(c: bool) { let mut x: i64 = 0; if c { x = 1; } else { x = 2; } assert x > 0; }
+        fn only_its_length(c: bool) { let mut a = [1, 2]; if c { a = [1, 2, 3]; } let n = a.len(); prove n >= 2; }
+        fn only_in_loop_condition(c: bool) { let mut k: i64 = 0; if c { k = 1; } else { k = 2; } while k == 0 { assert false; } }
+        fn only_in_invariant(c: bool) {
+            let mut k: i64 = 0; let mut i: i64 = 0;
+            if c { k = 1; } else { k = 2; }
+            while i < 3 invariant { i < 3 + k } { i = i + 1; }
+        }
+        fn only_in_measure(c: bool) {
+            let mut n: i64 = 0; let mut i: i64 = 0;
+            if c { n = 3; } else { n = 4; }
+            while i < 3 decreases n - i { i = i + 1; }
+        }
+        fn only_in_loop_body(c: bool) {
+            let mut k: i64 = 0; let mut i: i64 = 0;
+            if c { k = 1; } else { k = 2; }
+            while i < 3 { assert k > 0; i = i + 1; }
+        }
+    ";
+    let report = verify(src).0;
+    let failed: Vec<_> =
+        report.obs.iter().filter(|c| c.reason.is_some()).map(|c| (c.ob.func, &c.ob.kind)).collect();
+    assert!(report.accepted, "{failed:?}");
 }

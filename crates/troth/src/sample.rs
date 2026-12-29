@@ -1,8 +1,8 @@
 //! Runs functions on sample inputs in the Lean semantics. It finds real counterexamples for functions that
-//! can't be proved, and checks that a contract isn't empty: some input must satisfy `requires`.
+//! can't be proved, and counts how many inputs satisfy `requires` and how many runs return.
 
 use crate::checker::{Checker, Outcome, Run};
-use troth_core::source::Prog;
+use troth_core::source::{self, Prog};
 use troth_core::{Int, Ty};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -36,12 +36,21 @@ impl std::fmt::Display for Value {
     }
 }
 
-/// `count` inputs for every function, the same ones each time.
+/// `count` inputs for every function, the same ones each time. One if it has no parameters: every run would be the same.
 pub fn sample(tree: &Prog, checker: &Checker, count: usize, fuel: u64) -> Result<Vec<Samples>, String> {
     let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
     let inputs: Vec<(usize, Vec<Value>)> = (0..tree.len())
-        .flat_map(|f| std::iter::repeat_n(f, count))
-        .map(|f| (f, rng.args(tree[f].params.iter().flat_map(|t| t.leaves()))))
+        .flat_map(|f| {
+            let same = tree[f].params.iter().all(|t| t.leaves().is_empty());
+            std::iter::repeat_n(f, if same { count.min(1) } else { count })
+        })
+        .map(|f| {
+            let params = &tree[f].params;
+            let mut args = rng.args(params.iter().flat_map(|t| t.leaves()));
+            let mut values = args.iter_mut();
+            params.iter().for_each(|t| settle(t, true, &mut values));
+            (f, args)
+        })
         .collect();
     let calls: Vec<(usize, String)> = inputs
         .iter()
@@ -66,6 +75,30 @@ pub fn sample(tree: &Prog, checker: &Checker, count: usize, fuel: u64) -> Result
         }
     }
     Ok(out)
+}
+
+/// Empties what isn't there: the other side of every sum, and everything if the value itself isn't.
+fn settle<'a>(ty: &source::Ty, is_there: bool, values: &mut impl Iterator<Item = &'a mut Value>) {
+    let mut next = || {
+        let v = values.next().expect("one for each leaf");
+        if !is_there {
+            *v = if let Value::Arr(_) = v { Value::Arr(vec![]) } else { Value::Int(0) };
+        }
+        v
+    };
+    match ty {
+        source::Ty::Unit => {}
+        source::Ty::Int(..) | source::Ty::Arr(..) => _ = next(),
+        source::Ty::Pair(a, b) => {
+            settle(a, is_there, values);
+            settle(b, is_there, values);
+        }
+        source::Ty::Sum(a, b) => {
+            let left = *next() == Value::Int(0);
+            settle(a, is_there && left, values);
+            settle(b, is_there && !left, values);
+        }
+    }
 }
 
 /// xorshift64.

@@ -1,0 +1,91 @@
+// run: reversed [1,2,3] => [3, 2, 1]
+// run: main 7 => 7
+
+/// The first `len` places of `items` hold the stack, the top one last.
+struct Stack { items: [i64], len: u64 }
+
+spec fn valid(s: Stack) -> bool { s.len <= s.items.len() }
+
+fn empty(capacity: u64) -> Stack
+    requires { capacity <= 9223372036854775807 }
+    ensures { valid(result), result.items.len() == capacity, result.len == 0 }
+{
+    Stack { items: [0; capacity], len: 0 }
+}
+
+fn push(mut s: Stack, x: i64) -> Stack
+    requires { valid(s), s.len < s.items.len() }
+    ensures {
+        valid(result),
+        result.items.len() == old(s).items.len(),
+        result.len == old(s).len + 1,
+        result.items[old(s).len] == x,
+        forall k in 0..old(s).len: result.items[k] == old(s).items[k],
+    }
+{
+    s.items[s.len] = x;
+    s.len = s.len + 1;
+    s
+}
+
+fn pop(mut s: Stack) -> (Stack, i64)
+    requires { valid(s), s.len > 0 }
+    ensures {
+        valid(result.0),
+        result.0.items == old(s).items,
+        result.0.len == old(s).len - 1,
+        result.1 == old(s).items[old(s).len - 1],
+    }
+{
+    s.len = s.len - 1;
+    let top = s.items[s.len];
+    (s, top)
+}
+
+/// Pushes every element and pops them all again.
+fn reversed(a: [i64]) -> [i64]
+    ensures {
+        result.len() == a.len(),
+        forall k in 0..a.len(): result[k] == a[a.len() - 1 - k],
+    }
+{
+    let mut s = empty(a.len());
+    let mut i: u64 = 0;
+    while i < a.len()
+        invariant {
+            i <= a.len(), s.items.len() == a.len(), s.len == i,
+            forall k in 0..i: s.items[k] == a[k],
+        }
+        decreases a.len() - i
+    {
+        s = push(s, a[i]);
+        i = i + 1;
+    }
+    let mut out = [0; a.len()];
+    let mut j: u64 = 0;
+    while j < a.len()
+        invariant {
+            j <= a.len(), out.len() == a.len(), s.items.len() == a.len(), s.len == a.len() - j,
+            forall k in 0..a.len(): s.items[k] == a[k],
+            forall k in 0..j: out[k] == a[a.len() - 1 - k],
+        }
+        decreases a.len() - j
+    {
+        let (rest, top) = pop(s);
+        s = rest;
+        out[j] = top;
+        j = j + 1;
+    }
+    out
+}
+
+/// What goes in last comes out first.
+///
+/// What is missing: a stack as a sequence. Each contract says what happens to the places of `items`.
+fn main(x: i64) -> i64
+    ensures { result == x }
+{
+    let s = push(push(empty(4), 1), x);
+    let (_s, top) = pop(s);
+    top
+}

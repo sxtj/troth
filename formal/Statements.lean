@@ -1,9 +1,14 @@
 import Troth
 /-!
 What the headline theorems say, written out a second time. `audit.sh` compiles this file, so it fails if a
-theorem in `Troth/` starts to say something else. What the words mean is still defined elsewhere: those about source
-programs (`Src.runFn`, `Src.Fn.pre`, ...) in `Troth/Source.lean`, and those about core programs (`runN`,
-`Form.holds`, ...) in `Troth/Semantics.lean` and `Troth/Typing.lean`.
+theorem in `Troth/` starts to say something else. What the words mean is still defined elsewhere, in `Troth/`:
+- Source programs (`Src.runFn`, `Src.Fn.pre`, ...) in `Source.lean`, with arithmetic and arrays from `Semantics.lean`.
+- Core programs in `Syntax.lean`, their runs and formulas (`runN`, `Form.holds`, ...) in `Semantics.lean`, and their types
+  (`Prog.ok`, `valsFit`, `Fn.start`, ...) in `Typing.lean`.
+- `Fn.post`, `Fn.verified` and `Config.broken` in `Hoare.lean`, `holdAll` and `allValid` in `VCGen.lean`, `Fn.obs` in
+  `SymExec.lean`, and `erase` in `Erasure.lean`.
+- How source and core values correspond (`Src.Prog.lower`, `leaves`, `Src.tupleTy`) in `Lower.lean` and `LowerExp.lean`.
+- The checker: `Cert.check` and `Prog.check` in `Check.lean`, and `Src.Prog.check` in `LowerSound.lean`.
 -/
 
 open Troth
@@ -17,26 +22,40 @@ example : ∀ {S : Src.Prog} {n m : Nat}, n ≤ m → ∀ (i : Nat) (args : List
 example : ∀ {S : Src.Prog} {cs : List Cert}, S.check cs = true → ∀ {i : Nat} {f : Src.Fn}, S[i]? = some f →
     ∀ {args : List Src.Val}, Src.argsFit args f.params = true → f.pre args → ∀ n : Nat,
     match Src.runFn S n i args with
-    | .done v => v.hasTy f.ret = true ∧ f.post args v
+    | .done v outs => v.hasTy f.ret = true ∧ Src.argsFit outs f.refs = true ∧ f.post args v outs
     | .fault _ => False
+    | .broken => False
     | .timeout => True :=
   @Troth.Src.source_sound
 
 example : ∀ {S : Src.Prog} {cs : List Cert}, S.check cs = true → ∀ {i : Nat} {f : Src.Fn}, S[i]? = some f →
+    ∀ {args : List Src.Val}, Src.argsFit args f.params = true → f.pre args → ∀ n : Nat,
+    Src.runWith true S n i args ≠ .broken ∧ Src.runWith true S n i args = Src.runFn S n i args :=
+  @Troth.Src.source_claims
+
+example : ∀ {S : Src.Prog} {cs : List Cert}, S.check cs = true → ∀ {i : Nat} {f : Src.Fn}, S[i]? = some f →
     f.dec.isSome = true → ∀ {args : List Src.Val}, Src.argsFit args f.params = true → f.pre args →
-    ∃ n v, Src.runFn S n i args = .done v ∧ v.hasTy f.ret = true ∧ f.post args v :=
+    ∃ n v outs, Src.runFn S n i args = .done v outs ∧ v.hasTy f.ret = true ∧ Src.argsFit outs f.refs = true ∧
+      f.post args v outs :=
   @Troth.Src.source_total
 
 example : ∀ {S : Src.Prog} {P : Prog}, S.lower = some P → P.ok = true → ∀ {i : Nat} {f : Src.Fn}, S[i]? = some f →
     ∀ {args : List Src.Val}, Src.argsFit args f.params = true → ∀ n : Nat,
     ∃ g, P[i]? = some g ∧
       match Src.runFn S (n + 1) i args with
-      | .done v => ∃ m, runN P m (g.start (Src.tuple args).leaves) = .done v.leaves
-      | .fault e => ∃ m, runN P m (g.start (Src.tuple args).leaves) = .fault e
-      | .timeout => ∃ m s k σ, n ≤ m ∧ runN P m (g.start (Src.tuple args).leaves) = .run s k σ :=
+      | .done v outs => v.hasTy f.ret = true ∧ Src.argsFit outs f.refs = true ∧
+          ∃ m, runN P m (g.start ((Src.tuple args).leaves (Src.tupleTy f.params))) = .done (v.leaves f.ret ++ (Src.tuple outs).leaves (Src.tupleTy f.refs))
+      | .fault e => e ≠ .stuck ∧ ∃ m, runN P m (g.start ((Src.tuple args).leaves (Src.tupleTy f.params))) = .fault e
+      | .broken => False
+      | .timeout => ∃ m s k σ, n ≤ m ∧ runN P m (g.start ((Src.tuple args).leaves (Src.tupleTy f.params))) = .run s k σ :=
   @Troth.Src.source_run
 
 /-! ## Core programs -/
+
+example : ∀ {P : Prog} {cs : List Cert}, P.check cs = true → ∀ {f : Fn}, f ∈ P →
+    ∀ {vs : List Val}, valsFit vs (tys f.params) = true → f.req.holds (f.entry vs) → ∀ n : Nat,
+    ¬ (runN P n (f.start vs)).broken P :=
+  @Troth.verified_claims
 
 example : ∀ {P : Prog} {cs : List Cert}, P.check cs = true → ∀ {f : Fn}, f ∈ P →
     ∀ {vs : List Val}, valsFit vs (tys f.params) = true → f.req.holds (f.entry vs) → ∀ n : Nat,
@@ -75,3 +94,52 @@ example : ∀ {P : Prog}, P.ok = true → (∀ f ∈ P, f.verified P) → ∀ {f
     | .done rs => valsFit rs (tys f.rets) = true ∧ f.post vs rs
     | .fault _ => False :=
   @Troth.wp_safe
+
+/-! ## What an audit finds
+
+`source_claims` would say nothing if an audited run were never `broken`. Each of these functions comes to a contract that
+is false, while the program itself returns or, in one example, never ends. -/
+
+namespace Examples
+open Troth.Src
+
+private def byte : Src.Ty := .int 0 255
+private def fn (locals : List Src.Ty) (req : Spec) (body : Exp) : Src.Fn :=
+  { name := "f", params := [byte], vals := 1, locals, ret := byte, req, ens := .lit 1, dec := none, body }
+private def add (x : Nat) : Exp := .assign (.var x) (.prim (.bin .add 0 255) (.pair (.var x) (.lit 1)))
+private def audit (S : Src.Prog) : End := runWith true S 9 0 [.int 7]
+
+/-- `prove x == 8`, where `x` is 7. -/
+example : let S := [fn [] (.lit 1) (.seq (.prove (.cmp .eq (.var 0) (.lit 8))) (.var 0))]
+    audit S = .broken ∧ runFn S 9 0 [.int 7] = .done (.int 7) [] := by decide +kernel
+
+/-- `prove x == old(x)` after `x = x + 1`. With `old(x) + 1`, it is true. -/
+example : let S (p : Spec) := [fn [] (.lit 1) (.seq (add 0) (.seq (.prove (.cmp .eq (.var 0) p)) (.var 0)))]
+    audit (S (.old 0)) = .broken ∧ audit (S (.bin .add (.old 0) (.lit 1))) = .done (.int 8) [] := by decide +kernel
+
+/-- `while y < 3 invariant y <= k { y = y + 1; }`. For `k = 2` it is false when the condition is evaluated for the last
+time, and for `k = 0` in the second round. -/
+example : let S (k : Int) := [fn [byte] (.lit 1) (.seq
+      (.loop (.prim (.cmp .lt) (.pair (.var 1) (.lit 3))) (.cmp .le (.var 1) (.lit k)) none (add 1)) (.var 1))]
+    audit (S 0) = .broken ∧ audit (S 2) = .broken ∧ audit (S 3) = .done (.int 3) [] := by decide +kernel
+
+/-- `while true invariant y == 0 { y = 1; }`. The program never ends, and the audit ends in the second round. -/
+example : let S := [fn [byte] (.lit 1) (.seq (.loop (.lit 1) (.cmp .eq (.var 1) (.lit 0)) none (.assign (.var 1) (.lit 1)))
+      (.var 0))]
+    audit S = .broken ∧ runFn S 9 0 [.int 7] = .timeout := by decide +kernel
+
+/-- A call with `k` of a function that requires `x <= 9` and ensures `result <= 8`. The type of `x` excludes -300. -/
+example : let S (k : Int) := [fn [] (.lit 1) (.call 1 (.pair (.lit k) .unit) .unit),
+      { fn [] (.cmp .le (.var 0) (.lit 9)) (.var 0) with ens := .cmp .le .result (.lit 8) }]
+    audit (S 8) = .done (.int 8) [] ∧ audit (S 9) = .broken ∧ audit (S 10) = .broken ∧ audit (S (-300)) = .broken ∧
+      runFn (S 10) 9 0 [.int 7] = .done (.int 10) [] := by decide +kernel
+
+/-- `g(&mut x); e`, where `g` does `x = k` and ensures `final(x) <= 8`. The type of `x` excludes -300, also if nobody reads
+`x` after the call. -/
+example : let S (k : Int) (e : Exp) := [fn [] (.lit 1) (.seq (.call 1 .unit (.pair (.var 0) .unit)) e),
+      { fn [] (.lit 1) (.seq (.assign (.var 0) (.lit k)) (.lit 0)) with vals := 0, ens := .cmp .le (.var 0) (.lit 8) }]
+    audit (S 8 (.var 0)) = .done (.int 8) [] ∧ audit (S 9 (.var 0)) = .broken ∧
+      runFn (S 9 (.var 0)) 9 0 [.int 7] = .done (.int 9) [] ∧ audit (S (-300) (.lit 0)) = .broken ∧
+      runFn (S (-300) (.lit 0)) 9 0 [.int 7] = .done (.int 0) [] := by decide +kernel
+
+end Examples

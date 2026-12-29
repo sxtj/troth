@@ -11,16 +11,26 @@ namespace Troth.Src
 
 /-! ## Values -/
 
-def Val.leaves : Val → List Troth.Val
-  | .unit => []
-  | .int n => [.int n]
-  | .arr xs => [.arr xs]
-  | .pair a b => a.leaves ++ b.leaves
+/-- What the variables for a value of this type hold if there is no value. -/
+def Ty.zeros (t : Ty) : List Troth.Val := t.leaves.map Troth.Ty.default
+
+/-- What the variables for this value hold if it has the type `t`. -/
+def Val.leaves (t : Ty) (v : Val) : List Troth.Val :=
+  match v, t with
+  | .unit, _ => []
+  | .int n, _ => [.int n]
+  | .arr xs, _ => [.arr xs]
+  | .pair v w, .pair a b => v.leaves a ++ w.leaves b
+  | .inl v, .sum a b => .int 0 :: (v.leaves a ++ b.zeros)
+  | .inr v, .sum a b => .int 1 :: (a.zeros ++ v.leaves b)
+  | _, _ => []
 
 /-- Has the type, except for ranges. -/
 def Val.like : Val → Ty → Bool
   | .unit, .unit | .int _, .int _ _ | .arr _, .arr _ _ => true
   | .pair v w, .pair a b => v.like a && w.like b
+  | .inl v, .sum a _ => v.like a
+  | .inr v, .sum _ b => v.like b
   | _, _ => false
 
 theorem Val.like_unit {v : Val} (h : v.like .unit = true) : v = .unit := by cases v <;> simp_all [Val.like]
@@ -33,12 +43,27 @@ theorem Val.like_pair {v : Val} {a b : Ty} (h : v.like (.pair a b) = true) :
   cases v <;> simp only [Val.like, Bool.and_eq_true, Bool.false_eq_true] at h
   exact ⟨_, _, rfl, h⟩
 
-theorem Val.width {v : Val} : ∀ {t : Ty}, v.like t = true → v.leaves.length = t.width := by
+theorem Val.like_sum {v : Val} {a b : Ty} (h : v.like (.sum a b) = true) :
+    (∃ x, v = .inl x ∧ x.like a = true) ∨ ∃ y, v = .inr y ∧ y.like b = true := by
+  cases v <;> simp only [Val.like, Bool.false_eq_true] at h
+  · exact .inl ⟨_, rfl, h⟩
+  · exact .inr ⟨_, rfl, h⟩
+
+theorem Ty.leaves_length : ∀ t : Ty, t.leaves.length = t.width := by
+  intro t; induction t <;> simp_all [Ty.leaves, Ty.width]
+
+theorem Ty.zeros_length (t : Ty) : t.zeros.length = t.width := by simp [Ty.zeros, Ty.leaves_length]
+
+theorem Val.width {v : Val} : ∀ {t : Ty}, v.like t = true → (v.leaves t).length = t.width := by
   induction v with
   | pair a b iha ihb =>
     intro t h
     cases t <;> simp only [Val.like, Bool.and_eq_true, Bool.false_eq_true] at h
     simp only [Val.leaves, Ty.width, List.length_append, iha h.1, ihb h.2]
+  | inl a ih | inr a ih =>
+    intro t h
+    cases t <;> simp only [Val.like, Bool.false_eq_true] at h
+    simp only [Val.leaves, Ty.width, List.length_cons, List.length_append, ih h, Ty.zeros_length]
   | _ => intro t h; cases t <;> simp_all [Val.like, Val.leaves, Ty.width]
 
 theorem Val.like_like {v : Val} : ∀ {s t : Ty}, v.like s = true → s.like t = true → v.like t = true := by
@@ -49,18 +74,45 @@ theorem Val.like_like {v : Val} : ∀ {s t : Ty}, v.like s = true → s.like t =
     cases t <;> simp only [Ty.like, Bool.and_eq_true, Bool.false_eq_true] at h'
     simp only [Val.like, Bool.and_eq_true]
     exact ⟨iha h.1 h'.1, ihb h.2 h'.2⟩
+  | inl a ih | inr a ih =>
+    intro s t h h'
+    cases s <;> simp only [Val.like, Bool.false_eq_true] at h
+    cases t <;> simp only [Ty.like, Bool.and_eq_true, Bool.false_eq_true] at h'
+    first | exact ih h h'.1 | exact ih h h'.2
   | _ => intro s t h h'; cases s <;> cases t <;> simp_all [Val.like, Ty.like]
+
+theorem Ty.like_zeros {s : Ty} : ∀ {t : Ty}, s.like t = true → s.zeros = t.zeros := by
+  induction s with
+  | pair a b iha ihb | sum a b iha ihb =>
+    intro t h
+    cases t <;> simp only [Ty.like, Bool.and_eq_true, Bool.false_eq_true] at h
+    simp only [Ty.zeros] at iha ihb
+    simp only [Ty.zeros, Ty.leaves, List.map_cons, List.map_append, iha h.1, ihb h.2, Troth.Ty.default]
+  | _ => intro t h; cases t <;> simp_all [Ty.like, Ty.zeros, Ty.leaves, Troth.Ty.default]
+
+theorem Val.leaves_like {v : Val} : ∀ {s t : Ty}, v.like s = true → s.like t = true → v.leaves s = v.leaves t := by
+  induction v with
+  | pair a b iha ihb =>
+    intro s t h h'
+    cases s <;> simp only [Val.like, Bool.and_eq_true, Bool.false_eq_true] at h
+    cases t <;> simp only [Ty.like, Bool.and_eq_true, Bool.false_eq_true] at h'
+    simp only [Val.leaves, iha h.1 h'.1, ihb h.2 h'.2]
+  | inl a ih | inr a ih =>
+    intro s t h h'
+    cases s <;> simp only [Val.like, Bool.false_eq_true] at h
+    cases t <;> simp only [Ty.like, Bool.and_eq_true, Bool.false_eq_true] at h'
+    first
+    | simp only [Val.leaves, ih h h'.1, Ty.like_zeros h'.2]
+    | simp only [Val.leaves, ih h h'.2, Ty.like_zeros h'.1]
+  | _ => intros; simp only [Val.leaves]
 
 theorem Ty.like_width {s : Ty} : ∀ {t : Ty}, s.like t = true → s.width = t.width := by
   induction s with
-  | pair a b iha ihb =>
+  | pair a b iha ihb | sum a b iha ihb =>
     intro t h
     cases t <;> simp only [Ty.like, Bool.and_eq_true, Bool.false_eq_true] at h
     simp only [Ty.width, iha h.1, ihb h.2]
   | _ => intro t h; cases t <;> simp_all [Ty.like, Ty.width]
-
-theorem Ty.leaves_length : ∀ t : Ty, t.leaves.length = t.width := by
-  intro t; induction t <;> simp_all [Ty.leaves, Ty.width]
 
 theorem Ty.default_like : ∀ t : Ty, t.default.like t = true := by
   intro t; induction t <;> simp_all [Ty.default, Val.like]
@@ -71,6 +123,41 @@ theorem Ty.default_like : ∀ t : Ty, t.default.like t = true := by
 def kind : Troth.Val → Troth.Ty → Bool
   | .int _, .int _ _ | .arr _, .arr _ _ => true
   | _, _ => false
+
+def kinds : List Troth.Val → List Troth.Ty → Bool
+  | [], [] => true
+  | v :: vs, t :: ts => kind v t && kinds vs ts
+  | _, _ => false
+
+theorem kinds_append : ∀ {vs ws : List Troth.Val} {ts us : List Troth.Ty}, kinds vs ts = true → kinds ws us = true →
+    kinds (vs ++ ws) (ts ++ us) = true
+  | [], _, [], _, _, h => h
+  | _ :: _, _, _ :: _, _, h, h' => by
+    simp only [kinds, Bool.and_eq_true] at h
+    simp only [List.cons_append, kinds, h.1, kinds_append h.2 h', Bool.and_self]
+  | [], _, _ :: _, _, h, _ | _ :: _, _, [], _, h, _ => by simp [kinds] at h
+
+theorem zeros_kinds (t : Ty) : kinds t.zeros t.leaves = true := by
+  unfold Ty.zeros
+  induction t.leaves with
+  | nil => rfl
+  | cons t ts ih => cases t <;> simp [kinds, kind, Troth.Ty.default, ih]
+
+theorem leaves_kinds {v : Val} : ∀ {t : Ty}, v.like t = true → kinds (v.leaves t) t.leaves = true := by
+  induction v with
+  | pair a b iha ihb =>
+    intro t h
+    cases t <;> simp only [Val.like, Bool.and_eq_true, Bool.false_eq_true] at h
+    exact kinds_append (iha h.1) (ihb h.2)
+  | inl a ih =>
+    intro t h
+    cases t <;> simp only [Val.like, Bool.false_eq_true] at h
+    simpa [Val.leaves, Ty.leaves, kinds, kind] using kinds_append (ih h) (zeros_kinds _)
+  | inr a ih =>
+    intro t h
+    cases t <;> simp only [Val.like, Bool.false_eq_true] at h
+    simpa [Val.leaves, Ty.leaves, kinds, kind] using kinds_append (zeros_kinds _) (ih h)
+  | _ => intro t h; cases t <;> simp_all [Val.like, Val.leaves, Ty.leaves, kinds, kind]
 
 /-- What has a value has one of the right kind. -/
 def Kinds (σ : Store) : List AExp → List Troth.Ty → Prop
@@ -150,9 +237,14 @@ theorem evalArgs_simple {σ : Store} : ∀ {es : List AExp}, es.all AExp.simple 
 
 /-! ## Source variables in the store -/
 
-structure Ctx.Rel (C : Ctx) (env : Env) (σ : Store) : Prop where
+/-- The source variables of a body are in the store, and what comes before them, the parameters and results, is as in
+`E`, the store on entry. -/
+structure Ctx.Rel (C : Ctx) (E : Store) (env : Env) (σ : Store) : Prop where
   len : env.length = C.Γ.length
-  var : ∀ x t, C.Γ[x]? = some t → (env.get x).like t = true ∧ reads σ (C.slots x t) = (env.get x).leaves
+  var : ∀ x t, C.Γ[x]? = some t → (env.get x).like t = true ∧ reads σ (C.slots x t) = (env.get x).leaves t
+  entry : ∀ y : Nat, y < C.base → σ.get y = E.get y
+
+variable {E : Store}
 
 def Code.eval (σ : Store) : Code → Res (List Troth.Val)
   | .vals es => evalArgs σ es
@@ -164,37 +256,21 @@ def Code.kinds (σ : Store) (t : Ty) : Code → Prop
 
 /-- The code `c` has the outcome `o` in `σ`, a value of type `t` or a fault. -/
 def Agree (o : Out) (env : Env) (t : Ty) (c : Code) (σ : Store) : Prop :=
-  c.kinds σ t ∧ ((∃ v, o = .ok v env ∧ v.like t = true ∧ c.eval σ = .ok v.leaves) ∨
+  c.kinds σ t ∧ ((∃ v, o = .ok v env ∧ v.like t = true ∧ c.eval σ = .ok (v.leaves t)) ∨
     (∃ f, o = .fault f ∧ c.eval σ = .error f))
 
-theorem kinds_vars {σ : Store} : ∀ {xs : List Var} {v : Val} {t : Ty}, v.like t = true → reads σ xs = v.leaves →
-    Kinds σ (xs.map .var) t.leaves := by
-  intro xs v
-  induction v generalizing xs with
-  | pair a b iha ihb =>
-    intro t h h'
-    cases t <;> simp only [Val.like, Bool.and_eq_true, Bool.false_eq_true] at h
-    simp only [Val.leaves, reads, List.map_eq_append_iff] at h'
-    obtain ⟨ys, zs, rfl, h1, h2⟩ := h'
-    rw [List.map_append]
-    exact (iha h.1 h1).append (ihb h.2 h2)
-  | unit =>
-    intro t h h'
-    cases t <;> simp only [Val.like, Bool.false_eq_true] at h
-    simp only [Val.leaves, reads, List.map_eq_nil_iff] at h'
-    subst h'
-    trivial
-  | _ =>
-    intro t h h'
-    cases t <;> simp only [Val.like, Bool.false_eq_true] at h
-    simp only [Val.leaves, reads, List.map_eq_singleton_iff] at h'
-    obtain ⟨x, rfl, h1⟩ := h'
-    refine ⟨?_, trivial⟩
-    intro w hw
-    simp only [AExp.eval, Except.ok.injEq] at hw
-    subst hw
-    rw [h1]
-    rfl
+theorem kinds_of_reads {σ : Store} : ∀ {xs : List Var} {ts : List Troth.Ty}, kinds (reads σ xs) ts = true →
+    Kinds σ (xs.map .var) ts
+  | [], [], _ => trivial
+  | x :: xs, t :: ts, h => by
+    simp only [reads, List.map_cons, kinds, Bool.and_eq_true] at h
+    refine ⟨fun v hv => ?_, kinds_of_reads h.2⟩
+    simp only [AExp.eval, Except.ok.injEq] at hv
+    rw [← hv, h.1]
+  | [], _ :: _, h | _ :: _, [], h => by simp [reads, kinds] at h
+
+theorem kinds_vars {σ : Store} {xs : List Var} {v : Val} {t : Ty} (h : v.like t = true) (h' : reads σ xs = v.leaves t) :
+    Kinds σ (xs.map .var) t.leaves := kinds_of_reads (h' ▸ leaves_kinds h)
 
 theorem truth_eval {σ : Store} {e : AExp} : (∀ n, e.eval σ = .ok (.int n) → e.truth.eval σ = .ok (n != 0)) ∧
     ∀ f, e.eval σ = .error f → e.truth.eval σ = .error f := by
@@ -255,8 +331,8 @@ theorem cond_run {o : Out} {env : Env} {lo hi : Int} {c : Code} {σ : Store} {b 
 /-! ## Primitive operations -/
 
 theorem part_eval {σ : Store} : ∀ {t : Ty} {i : Nat} {es fs : List AExp} {v : Val}, part es t i = some fs →
-    v.like t = true → evalArgs σ es = .ok v.leaves → Kinds σ es t.leaves →
-    ∃ u, t.nth i = some u ∧ (v.nth i).like u = true ∧ evalArgs σ fs = .ok (v.nth i).leaves ∧ Kinds σ fs u.leaves := by
+    v.like t = true → evalArgs σ es = .ok (v.leaves t) → Kinds σ es t.leaves →
+    ∃ u, t.nth i = some u ∧ (v.nth i).like u = true ∧ evalArgs σ fs = .ok ((v.nth i).leaves u) ∧ Kinds σ fs u.leaves := by
   intro t
   induction t with
   | pair a b _ ihb =>
@@ -273,10 +349,10 @@ theorem part_eval {σ : Store} : ∀ {t : Ty} {i : Nat} {es fs : List AExp} {v :
   | _ => intro i es fs v h; simp [part] at h
 
 theorem parts_eval {σ : Store} {t : Ty} {es : List AExp} {v : Val} (hv : v.like t = true)
-    (he : evalArgs σ es = .ok v.leaves) (hk : Kinds σ es t.leaves) :
+    (he : evalArgs σ es = .ok (v.leaves t)) (hk : Kinds σ es t.leaves) :
     ∀ {is : List Nat} {xs : List (List AExp)}, is.mapM (part es t) = some xs →
     ∃ us, is.mapM t.nth = some us ∧ (tuple (is.map v.nth)).like (tupleTy us) = true ∧
-      evalArgs σ xs.flatten = .ok (tuple (is.map v.nth)).leaves ∧ Kinds σ xs.flatten (tupleTy us).leaves := by
+      evalArgs σ xs.flatten = .ok ((tuple (is.map v.nth)).leaves (tupleTy us)) ∧ Kinds σ xs.flatten (tupleTy us).leaves := by
   intro is
   induction is with
   | nil => intro xs h; simp only [List.mapM_nil, pure, Option.some.injEq] at h; subst h; exact ⟨[], rfl, rfl, rfl, trivial⟩
@@ -288,12 +364,12 @@ theorem parts_eval {σ : Store} {t : Ty} {es : List AExp} {v : Val} (hv : v.like
     obtain ⟨us, h5, h6, h7, h8⟩ := ih hy
     refine ⟨u :: us, by simp [List.mapM_cons, h1, h5], ?_, ?_, ?_⟩
     · simp only [List.map_cons, tuple, tupleTy, Val.like, h2, h6, Bool.and_self]
-    · simp only [List.flatten_cons, evalArgs_append, h3, h7, Except.bind, List.map_cons, tuple, Val.leaves]
+    · simp only [List.flatten_cons, evalArgs_append, h3, h7, Except.bind, List.map_cons, tuple, tupleTy, Val.leaves]
     · exact h4.append h8
 
 /-- The outcome `r` of a primitive operation on a value is the outcome of the code `c`. -/
 def PrimAgree (r : Option (Except Fault Val)) (u : Ty) (c : Code) (σ : Store) : Prop :=
-  (∃ w, r = some (.ok w) ∧ w.like u = true ∧ c.eval σ = .ok w.leaves) ∨
+  (∃ w, r = some (.ok w) ∧ w.like u = true ∧ c.eval σ = .ok (w.leaves u)) ∨
     (∃ f, r = some (.error f) ∧ c.eval σ = .error f)
 
 theorem eval_one {σ : Store} {e : AExp} {v : Troth.Val} (h : evalArgs σ [e] = .ok [v]) : e.eval σ = .ok v := by
@@ -310,7 +386,7 @@ theorem eval_two {σ : Store} {a b : AExp} {v w : Troth.Val} (h : evalArgs σ [a
 
 theorem Prim.code_ok {σ : Store} {p : Prim} {es : List AExp} {t u : Ty} {c : Code} {v : Val}
     (h : p.code es t = some c) (hu : p.ty t = some u) (hv : v.like t = true)
-    (he : evalArgs σ es = .ok v.leaves) (hk : Kinds σ es t.leaves) :
+    (he : evalArgs σ es = .ok (v.leaves t)) (hk : Kinds σ es t.leaves) :
     c.kinds σ u ∧ PrimAgree (p.eval v) u c σ := by
   cases p with
   | bin op lo hi =>
@@ -501,8 +577,9 @@ theorem Prim.code_error {σ : Store} {p : Prim} {es : List AExp} {t u : Ty} {c :
 
 theorem Val.truth?_int (n : Int) : (Val.int n).truth? = some (n != 0) := rfl
 
-theorem Exp.code_run {C : Ctx} {env : Env} {σ : Store} (R : C.Rel env σ) (call : Nat → List Val → End) (n : Nat) :
-    ∀ (e : Exp) {c : Code} {t : Ty}, e.code C = some c → e.ty C = some t → Agree (e.run call n env) env t c σ := by
+theorem Exp.code_run {C : Ctx} {env : Env} {σ : Store} (R : C.Rel E env σ) (call : Nat → List Val → End)
+    (holds : Spec → Env → Bool) (n : Nat) :
+    ∀ (e : Exp) {c : Code} {t : Ty}, e.code C = some c → e.ty C = some t → Agree (e.run call holds n env) env t c σ := by
   intro e
   induction e with
   | unit =>
@@ -689,8 +766,9 @@ theorem Same.setMany : ∀ {xs : List Var} {vs : List Troth.Val} {σ σ' : Store
 theorem Same.reads {σ σ' : Store} (h : Same σ σ') (xs : List Var) : reads σ xs = reads σ' xs :=
   List.map_congr_left fun x _ => h x
 
-theorem Ctx.Rel.same {C : Ctx} {env : Env} {σ σ' : Store} (R : C.Rel env σ) (h : Same σ σ') : C.Rel env σ' :=
-  ⟨R.len, fun x t hx => ⟨(R.var x t hx).1, by rw [← h.reads]; exact (R.var x t hx).2⟩⟩
+theorem Ctx.Rel.same {C : Ctx} {env : Env} {σ σ' : Store} (R : C.Rel E env σ) (h : Same σ σ') : C.Rel E env σ' :=
+  ⟨R.len, fun x t hx => ⟨(R.var x t hx).1, by rw [← h.reads]; exact (R.var x t hx).2⟩,
+    fun y hy => by rw [← h y, R.entry y hy]⟩
 
 theorem setMany_append : ∀ {xs ys : List Var} {vs ws : List Troth.Val} {σ : Store}, xs.length = vs.length →
     σ.setMany (xs ++ ys) (vs ++ ws) = (σ.setMany xs vs).setMany ys ws
@@ -795,8 +873,8 @@ theorem Env.get_set {env : Env} {x y : Nat} {v : Val} (h : x < env.length) :
   · rfl
 
 /-- The slots of a place hold its value. -/
-theorem Place.slots_read {C : Ctx} {env : Env} {σ : Store} (R : C.Rel env σ) : ∀ {p : Place} {xs : List Var} {t : Ty},
-    p.slots C = some (xs, t) → (p.read env).like t = true ∧ reads σ xs = (p.read env).leaves ∧
+theorem Place.slots_read {C : Ctx} {env : Env} {σ : Store} (R : C.Rel E env σ) : ∀ {p : Place} {xs : List Var} {t : Ty},
+    p.slots C = some (xs, t) → (p.read env).like t = true ∧ reads σ xs = (p.read env).leaves t ∧
       ∀ x : Nat, x ∈ xs → C.base ≤ x ∧ x < C.base + widths C.Γ := by
   intro p
   induction p with
@@ -850,7 +928,7 @@ theorem Place.slots_read {C : Ctx} {env : Env} {σ : Store} (R : C.Rel env σ) :
 
 /-- Writing to a place is writing to its slots. -/
 theorem Place.slots_write {C : Ctx} : ∀ {p : Place} {xs : List Var} {t : Ty} {env : Env} {σ : Store} {v : Val},
-    C.Rel env σ → p.slots C = some (xs, t) → v.like t = true → C.Rel (p.write env v) (σ.setMany xs v.leaves) := by
+    C.Rel E env σ → p.slots C = some (xs, t) → v.like t = true → C.Rel E (p.write env v) (σ.setMany xs (v.leaves t)) := by
   intro p
   induction p with
   | unit =>
@@ -867,7 +945,9 @@ theorem Place.slots_write {C : Ctx} : ∀ {p : Place} {xs : List Var} {t : Ty} {
       rcases Nat.lt_or_ge x C.Γ.length with h' | h'
       · exact h'
       · simp [List.getElem?_eq_none h'] at h
-    refine ⟨by simp [Place.write, R.len], fun y s hy => ?_⟩
+    refine ⟨by simp [Place.write, R.len], fun y s hy => ?_, fun y hy => ?_⟩
+    case refine_2 =>
+      rw [Store.get_setMany_of_not_mem fun h' => Nat.not_lt.mpr (slots_lt h y h').1 hy, R.entry y hy]
     simp only [Place.write, Env.get_set hx]
     split
     · next hxy =>
@@ -888,7 +968,7 @@ theorem Place.slots_write {C : Ctx} : ∀ {p : Place} {xs : List Var} {t : Ty} {
     obtain ⟨hd, rfl, rfl⟩ := h
     obtain ⟨h1, h2, _⟩ := hr _ _ hp
     obtain ⟨x, y, he, h4, h5⟩ := Val.like_pair h1
-    have hl : (ys.take a.width).length = v.leaves.length := by
+    have hl : (ys.take a.width).length = (v.leaves a).length := by
       have := congrArg List.length h2
       simp only [reads, List.length_map, he, Val.leaves, List.length_append, Val.width h4] at this
       rw [List.length_take, this, Val.width hv]
@@ -898,7 +978,7 @@ theorem Place.slots_write {C : Ctx} : ∀ {p : Place} {xs : List Var} {t : Ty} {
     refine this.same ?_
     simp only [Val.leaves]
     rw [← List.take_append_drop a.width ys, setMany_append hl, List.take_append_drop]
-    have h6 : reads (σ.setMany (ys.take a.width) v.leaves) (ys.drop a.width) = y.leaves := by
+    have h6 : reads (σ.setMany (ys.take a.width) (v.leaves a)) (ys.drop a.width) = y.leaves b := by
       rw [reads_setMany_of_not_mem (distinct_take _ hd).2.2]
       simp only [he, Val.leaves, reads] at h2
       rw [reads, List.map_drop, h2, ← Val.width h4, List.drop_left]
@@ -913,7 +993,7 @@ theorem Place.slots_write {C : Ctx} : ∀ {p : Place} {xs : List Var} {t : Ty} {
     obtain ⟨hd, rfl, rfl⟩ := h
     obtain ⟨h1, h2, _⟩ := hr _ _ hp
     obtain ⟨x, y, he, h4, h5⟩ := Val.like_pair h1
-    have hl : (ys.take a.width).length = x.leaves.length := by
+    have hl : (ys.take a.width).length = (x.leaves a).length := by
       have := congrArg List.length h2
       simp only [reads, List.length_map, he, Val.leaves, List.length_append, Val.width h4] at this
       rw [List.length_take, this, Val.width h4]
@@ -923,7 +1003,7 @@ theorem Place.slots_write {C : Ctx} : ∀ {p : Place} {xs : List Var} {t : Ty} {
     refine this.same ?_
     simp only [Val.leaves]
     rw [← List.take_append_drop a.width ys, setMany_append hl, List.take_append_drop]
-    have h6 : reads σ (ys.take a.width) = x.leaves := by
+    have h6 : reads σ (ys.take a.width) = x.leaves a := by
       simp only [he, Val.leaves, reads] at h2
       rw [reads, List.map_take, h2, ← Val.width h4, List.take_left]
     rw [← h6]
@@ -933,7 +1013,7 @@ theorem Place.slots_write {C : Ctx} : ∀ {p : Place} {xs : List Var} {t : Ty} {
     simp only [Place.slots, bind, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨⟨ys, a⟩, hp, ⟨zs, b⟩, hq, rfl, rfl⟩ := h
     obtain ⟨x, y, rfl, hx, hy⟩ := Val.like_pair hv
-    have hl : ys.length = x.leaves.length := by
+    have hl : ys.length = (x.leaves a).length := by
       have h1 := Place.slots_read R hp
       have := congrArg List.length h1.2.1
       simp only [reads, List.length_map] at this

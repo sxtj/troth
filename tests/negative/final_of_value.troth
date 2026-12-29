@@ -1,0 +1,2 @@
+// error: final-not-mut-param
+fn f(x: i64) ensures { final(x) == x } { }

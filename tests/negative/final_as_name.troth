@@ -1,0 +1,2 @@
+// error: syntax
+fn f(final: i64) { }

@@ -2,13 +2,19 @@
 
 ## Language
 
-- No references, borrowing, moves, enums, `match`, generics, modules, closures, effects, error handling, strings,
+- `&mut` exists only for parameters. The argument is a variable or a field, not an element of an array: `swap(&mut a[i],
+  &mut a[j])` doesn't work yet. No stored or returned references, no shared ones, and no slices.
+- No borrowing beyond that, moves, recursive types, generics, modules, closures, effects, error handling, strings,
   floating point or concurrency. Arrays hold only integers and booleans, and assigning one copies it.
+- Patterns can't be nested, and enums can't be compared with `==` in code. Use `match`.
 - No native code. Both interpreters are for reference, not speed.
 - No wrapping or saturating operators, shifts or bitwise operators.
 
 ## Verification
 
+- That copying `&mut` arguments in and out does the same as passing a reference is tested, not proved.
+- After a call, only `ensures` is known about a `&mut` argument, even about parts that the function doesn't touch. Say
+  that they stay the same.
 - **The front end isn't proved**, only tested. The theorems are about the typed source tree that it prints.
 - Running out of memory or stack is outside every theorem. A "total" function returns after finitely many steps of
   the semantics, which has unlimited memory and stack.
@@ -18,12 +24,19 @@
   Specifications can divide only by a literal above zero.
 - Specifications have no sequences, sets, multisets or recursive definitions. `permutation(a, b)` is built in,
   and proved for swaps. A sort that shifts elements, or a rotation, isn't proved to be one.
-- A goal that can't be proved may take a second or more before the search gives up.
-- The code after an `if` is walked once per branch, so obligations double with each `if` in a row
-  ([BENCHMARKS.md](BENCHMARKS.md)).
-- Time and memory grow with about the fourth power of the length of an array literal: 100 elements take a second, 200
-  take 12 seconds and 500 MB. `[x; n]` doesn't have this problem.
-- What `prove` and invariants say isn't covered by a theorem about the source ([SOUNDNESS.md](SOUNDNESS.md)).
+- A goal that can't be proved may take several seconds before the search gives up.
+- Obligations grow with the program and not with its paths, but the search for one proof can still need a case for
+  every path. It finds bounds for integers and array lengths across `if`s in a row by itself, but not across long
+  `else if` chains in a row, and not for array elements: a claim about all elements after nine `if`s that each
+  change one isn't found. A `prove` after each `if` that says what holds so far makes both easy again
+  ([BENCHMARKS.md](BENCHMARKS.md)). `if`s nested 64 deep with code after each take 8 seconds.
+- Each `if` or `match` inside a term of a specification multiplies the formula around it by the number of its cases, also through
+  calls of `spec fn`s, and memory grows with the square of that. Ten nested calls of a `spec fn` with one `if` give 1,024 obligations
+  and take 2 GB, and one more is too much. `if`s that aren't inside a term, as in `if c { x < y } else { x == y }`, don't multiply.
+- Obligations of `n` stores in a row, such as those of an array literal, grow with the square of `n`. A claim about
+  all of its elements needs a case for each store, which grows with the cube: 100 elements take 0.8 seconds. `[x; n]` has neither problem.
+- A function whose variables have thousands of parts takes minutes to verify. Nested `match`es with `_` on an enum with
+  many variants get there quickly.
 - Loop invariants and measures must be written by hand.
 - Nothing is cached. Every `prove` starts again.
 
@@ -38,6 +51,8 @@
 - The evidence manifest isn't signed.
 - If `prove --evidence` is interrupted while it writes, the next run asks to move the files away.
 - With exit code 2, `--json` prints nothing on standard output, only a message on standard error.
-- `troth` stops `trothck` when it uses more than 4 GB. That limit is fixed, and is measured five times a second.
-- Killing `troth` can leave a running `trothck`, which nothing limits then, and a folder in the temporary directory behind.
+- `troth` stops `trothck`, and itself, above 4 GB each, and stops one run of `trothck` after 10 minutes.
+  `TROTH_MEMORY_MB` and `TROTH_SECONDS` change that. Memory is measured five times a second, so a process can go over
+  the limit for a moment. Several `troth`s at once aren't limited together: use `tools/limit.py`.
+- If `troth` is killed, a small shell process stops `trothck`. Killing that one too leaves `trothck` running.
 - Developed on macOS on Apple Silicon. On Linux, only the tests have been run. Windows hasn't been tried.

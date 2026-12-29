@@ -1,0 +1,19 @@
+the variables of a pattern in a specification are rotated from 3 fields on
+
+diff --git a/crates/troth/src/tree.rs b/crates/troth/src/tree.rs
+index 5cf7a70..5c3a8ae 100644
+--- a/crates/troth/src/tree.rs
++++ b/crates/troth/src/tree.rs
+@@ -801,7 +801,11 @@ impl Maker<'_> {
+         frame: &mut Frame,
+     ) -> Res<(Spec, Size)> {
+         let whole = arm(arms, variants.clone());
+-        frame.args.push(whole.map_or(vec![], |a| a.vars.iter().map(|x| (*x, inside)).collect()));
++        let mut args: Vec<_> = whole.map_or(vec![], |a| a.vars.iter().map(|x| (*x, inside)).collect());
++        if args.len() > 2 {
++            args.rotate_left(1);
++        }
++        frame.args.push(args);
+         let out = match whole {
+             Some(arm) => self.spec(value_of(&arm.body), frame),
+             None => self.spec_choose(Spec::Arg(0), inside, arms, variants, frame),

@@ -1,0 +1,2 @@
+// error: mut-position
+struct Cursor { at: &mut u64 }

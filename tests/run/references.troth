@@ -1,0 +1,133 @@
+// run: mixed 1 20 300 => -299; a = 21; c = 320
+// run: call_mixed => (-299, 21, 320)
+// run: all_kinds 1 [2] true 4 => (4, 1); a = [2, 2]; on = false
+// run: early 4 1 => true; x = 5
+// run: early 4 0 => false; x = 50
+// run: changed_by_return 1 => 8; x = 7
+// run: read_first 5 => (5, 6, 6)
+// run: sum_first 5 => 665
+// run: assign_own 5 => 66
+// run: nested 5 => 66
+// run: clear [1,2,3] => 9; a = [0, 0]
+// run: store [1,2,3] => [0, 9]
+// run: store_gone [1,2,3] => bounds
+// run: index [1,2,3] => 1
+// run: copies [1,2] => [7, 1]
+// run: other_copy [1,2] => ([9, 2], [1, 2])
+// run: fields => (2, 1, [3])
+// run: inner_field => ((1, 4, [3]), 2)
+// run: twice 5 => (); x = 7
+// run: through_fields => (1, 4, [9])
+// run: total 4 0 => (); sum = 10
+// run: faults 5 0 => div-zero
+// run: faults 5 2 => (); x = 0
+// run: arguments_first 0 => div-zero
+// run: flips => (5, 0, 3)
+// run: narrow 200 100 => overflow
+// run: narrow 200 55 => (); x = 255
+// run: inner_variable 5 => (5, 101)
+// run: hidden_parameter 5 => 40; x = 6
+// run: three_deep => (((1, 3, [3]), 4), 5)
+
+struct S { x: i64, y: i64, a: [i64] }
+struct T { s: S, n: i64 }
+struct U { t: T, n: i64 }
+enum E { A, B(i64) }
+
+/// Parameters of both kinds between each other, all of one type.
+fn mixed(a: &mut i64, b: i64, c: &mut i64) -> i64 { a = a + b; c = c + b; a - c }
+
+fn call_mixed() -> (i64, i64, i64) {
+    let mut x = 1;
+    let mut y = 300;
+    let r = mixed(&mut x, 20, &mut y);
+    (r, x, y)
+}
+
+fn all_kinds(n: i64, a: &mut [i64], on: &mut bool, m: i64) -> (i64, i64) {
+    if on { a = [a[0]; 2]; }
+    on = !on;
+    (m, n)
+}
+
+fn early(x: &mut i64, n: i64) -> bool { x = x + 1; if n > 0 { return true; } x = x * 10; false }
+
+fn changed_by_return(x: &mut i64) -> i64 { return if x == 1 { x = 7; x + 1 } else { 0 }; }
+
+fn bump(x: &mut i64) -> i64 { x = x + 1; x }
+
+/// An operand on the left is read before the call changes the variable.
+fn read_first(n: i64) -> (i64, i64, i64) { let mut x = n; (x, bump(&mut x), x) }
+
+fn sum_first(n: i64) -> i64 { let mut x = n; x + bump(&mut x) * 10 + x * 100 }
+
+fn assign_own(n: i64) -> i64 { let mut x = n; x = bump(&mut x) + x * 10; x }
+
+fn add(x: &mut i64, n: i64) { x = x * 10 + n; }
+
+/// `add` sees what `bump` did, although `&mut x` stands before it.
+fn nested(n: i64) -> i64 { let mut x = n; add(&mut x, bump(&mut x)); x }
+
+/// It can change the length.
+fn clear(a: &mut [i64]) -> i64 { a = [0; 2]; 9 }
+
+fn store(mut a: [i64]) -> [i64] { a[1] = clear(&mut a); a }
+
+fn store_gone(mut a: [i64]) -> [i64] { a[2] = clear(&mut a); a }
+
+fn index(mut a: [i64]) -> i64 { a[clear(&mut a) - 9] }
+
+fn fill_from(a: &mut [i64], b: [i64]) { a[0] = 7; a[1] = b[0]; }
+
+fn copies(mut a: [i64]) -> [i64] { fill_from(&mut a, a); a }
+
+fn set_first(a: &mut [i64]) { a[0] = 9; }
+
+fn other_copy(mut a: [i64]) -> ([i64], [i64]) { let b = a; set_first(&mut a); (a, b) }
+
+fn swap(x: &mut i64, y: &mut i64) { let t = x; x = y; y = t; }
+
+fn fields() -> S { let mut s = S { x: 1, y: 2, a: [3] }; swap(&mut s.x, &mut s.y); s }
+
+fn inner_field() -> T {
+    let mut t = T { s: S { x: 1, y: 2, a: [3] }, n: 4 };
+    swap(&mut t.n, &mut t.s.y);
+    t
+}
+
+/// A `&mut` parameter as the argument for another one.
+fn twice(x: &mut i64) { bump(&mut x); bump(&mut x); }
+
+fn change_fields(s: &mut S) { twice(&mut s.y); set_first(&mut s.a); }
+
+fn through_fields() -> S { let mut s = S { x: 1, y: 2, a: [3] }; change_fields(&mut s); s }
+
+fn total(n: u8, sum: &mut i64) decreases n { if n > 0 { sum = sum + n as i64; total(n - 1, &mut sum); } }
+
+fn faults(x: &mut i64, n: i64) { x = 1; x = x / n; }
+
+/// The callee would overflow.
+fn arguments_first(d: i64) -> i64 { let mut x = 9223372036854775807; let mut y = 0; mixed(&mut x, 1 / d + 1, &mut y) }
+
+fn flip(e: &mut E) -> i64 { match e { E::B(x) => { e = E::A; x } E::A => { e = E::B(3); 0 } } }
+
+fn flips() -> (i64, i64, i64) { let mut e = E::B(5); (flip(&mut e), flip(&mut e), flip(&mut e)) }
+
+fn narrow(x: &mut u8, y: u8) { x = x + y; }
+
+/// The place is the inner `x`.
+fn inner_variable(n: i64) -> (i64, i64) {
+    let mut x = n;
+    let mut y = 0;
+    if n > 0 { let mut x = 100; bump(&mut x); y = x; }
+    (x, y)
+}
+
+/// The final value is that of the parameter, not of the variable that hides it.
+fn hidden_parameter(x: &mut i64) -> i64 { x = x + 1; let mut x = 3; add(&mut x, 10); x }
+
+fn three_deep() -> U {
+    let mut u = U { t: T { s: S { x: 1, y: 2, a: [3] }, n: 4 }, n: 5 };
+    bump(&mut u.t.s.y);
+    u
+}

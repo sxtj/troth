@@ -1,0 +1,16 @@
+as comp3, but only inside a `match` (never in the outermost binder)
+
+diff --git a/crates/troth/src/tree.rs b/crates/troth/src/tree.rs
+index 5cf7a70..ad6cfb9 100644
+--- a/crates/troth/src/tree.rs
++++ b/crates/troth/src/tree.rs
+@@ -664,7 +664,8 @@ impl Maker<'_> {
+                 let mut binders = frame.args.iter().rev().enumerate();
+                 let found = binders.find_map(|(k, vars)| {
+                     let i = vars.iter().position(|v| v.0 == *x)?;
+-                    Some((component(Spec::Arg(k), i, Spec::Fst, Spec::Snd), vars[i].1))
++                    let j = if vars.len() > 2 && i > 0 && i < 3 && k + 1 < frame.args.len() { 3 - i } else { i };
++                    Some((component(Spec::Arg(k), j, Spec::Fst, Spec::Snd), vars[i].1))
+                 });
+                 match found {
+                     None => return leaf(Spec::Var(*x)),

@@ -36,6 +36,10 @@ fn deep_nesting() {
         ("if (", "true", ") { 1 } else { 1 }"),
         ("if true { 1 } else ", "{ 1 }", ""),
         ("S { x: ", "1", " }"),
+        ("E::B(", "1", ")"),
+        ("match ", "e", " { _ => 1 }"),
+        ("match e { E::A => ", "1", ", _ => 1 }"),
+        ("match e { E::A => { ", "1", " } _ => 1 }"),
         ("1 + ", "1", ""),
         ("1 * (", "1", ")"),
         ("true && ", "true", ""),
@@ -52,8 +56,8 @@ fn deep_nesting() {
         ("{", "", "}"),
     ];
     let places = [
-        ("struct S { x: i64 } fn f(a: [i64]) -> i64 { ", " }"),
-        ("struct S { x: i64 } fn f(a: [i64]) requires { ", " } { }"),
+        ("struct S { x: i64 } enum E { A, B(i64) } fn f(a: [i64], e: E) -> i64 { ", " }"),
+        ("struct S { x: i64 } enum E { A, B(i64) } fn f(a: [i64], e: E) requires { ", " } { }"),
         ("fn f(a: [i64]) { while true decreases ", " { } }"),
         ("spec fn p(a: [i64]) -> i64 { ", " }"),
     ];
@@ -79,8 +83,12 @@ fn deep_nesting() {
 fn nesting_that_is_allowed() {
     let deep = |open: &str, close: &str, n| format!("{}1{}", open.repeat(n), close.repeat(n));
     let src = format!(
-        "fn a() -> i64 {{ {} }} fn b(c: bool) -> i64 {{ {} }} fn c() -> i64 {{ {} }}
+        "enum E {{ A, B(i64), C, D }}
+         fn m(e: E) -> i64 {{ {} }} fn n(e: E) requires {{ {} > 0 }} {{ }}
+         fn a() -> i64 {{ {} }} fn b(c: bool) -> i64 {{ {} }} fn c() -> i64 {{ {} }}
          fn d(x: i64) requires {{ {} < 1 }} {{ prove {} true; }}",
+        deep("match e { E::A => { ", " } E::B(x) => x, E::C => 1, E::D => 2 }", 60),
+        deep("match e { E::A => ", ", E::B(_) => 3, E::C => 1, E::D => 2 }", 60),
         deep("(1 - ", ")", 95),
         deep("if c { ", " } else { 2 }", 60),
         "1 - ".repeat(190) + "1",
@@ -138,6 +146,39 @@ fn large_programs() {
     let doubled = "fn f(a: i64) { let x0 = (a, a); ".to_string()
         + &numbered(|i| format!("let x{i} = (x{}, x{}); ", i - 1, i - 1));
     assert_eq!(codes(&(doubled + "}")), ["type-too-large"]);
+    // A type can have as many variants as parts. Every one of them is in the tree.
+    let variants =
+        |n: usize| format!("enum E {{ {} }}", (0..n).map(|i| format!("V{i}, ")).collect::<String>());
+    let arms = (0..255).map(|i| format!("E::V{i} => {i}, ")).collect::<String>();
+    let all = format!(
+        "{} fn f(e: E) -> i64 requires {{ match e {{ {arms} }} > 3 }} {{ match e {{ {arms} }} }}",
+        variants(255)
+    );
+    let c = troth::compile(&all).unwrap_or_else(|d| panic!("{d:?}"));
+    assert_eq!(Checker::find().unwrap().well_typed(&c.tree), Ok(true));
+    // Every `_` is there for each of about seven groups of variants, and each group needs a variable of its own.
+    let wild = |n: usize, depth: usize| {
+        let arms = (0..depth).fold("let x = E::V9;".to_string(), |b, i| {
+            format!("match e {{ E::V{i} => {{ }}, _ => {{ {b} }} }}")
+        });
+        format!("{} fn f(e: E) {{ {arms} }}", variants(n))
+    };
+    let c = troth::compile(&wild(32, 3)).unwrap_or_else(|d| panic!("{d:?}"));
+    assert_eq!(Checker::find().unwrap().well_typed(&c.tree), Ok(true));
+    for depth in [3, 4, 8, 60] {
+        assert_eq!(codes(&wild(255, depth)), ["program-too-large"]);
+    }
+    assert_eq!(codes(&variants(256)), ["type-too-large"]);
+    let enums = numbered(|i| format!("enum E{} {{ A, B(E{i}) }} ", i - 1));
+    assert_eq!(codes(&format!("{enums} enum E{} {{ A }}", n - 1)), ["type-too-large"]);
+    // 100 parts, which count three times for a `&mut` parameter: 9,900 and 10,200.
+    let refs = |n: usize| {
+        let params: String = (0..n).map(|i| format!("p{i}: &mut S, ")).collect();
+        let fields: String = (0..100).map(|i| format!("x{i}: bool, ")).collect();
+        format!("struct S {{ {fields} }} fn f({params}) {{ }}")
+    };
+    assert_eq!(codes(&refs(33)), [""; 0]);
+    assert_eq!(codes(&refs(34)), ["program-too-large"]);
     let equal = (0..60).fold("b".to_string(), |e, _| format!("({e} == b)"));
     assert_eq!(codes(&format!("fn f(b: bool) requires {{ {equal} }} {{ }}")), ["spec-too-large"]);
     let ifs = "(if b { 1 } else { 2 }) + ".repeat(60);
@@ -171,7 +212,9 @@ fn damaged_programs() {
         (seed >> 33) as usize % n
     };
     let mut accepted = 0;
-    for name in ["array_ops", "binary_search", "bounded", "ledger", "prefix_sums", "ring_buffer", "sort"] {
+    for name in
+        ["array_ops", "binary_search", "bounded", "ledger", "prefix_sums", "ring_buffer", "sort", "orders"]
+    {
         let path = format!("{}/../../examples/{name}.troth", env!("CARGO_MANIFEST_DIR"));
         let src = std::fs::read_to_string(path).unwrap();
         for (end, _) in src.char_indices() {

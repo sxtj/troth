@@ -1,0 +1,15 @@
+the variables of a pattern stay in scope after the arm
+
+diff --git a/crates/troth/src/types.rs b/crates/troth/src/types.rs
+index 8f5d33f..df3b75b 100644
+--- a/crates/troth/src/types.rs
++++ b/crates/troth/src/types.rs
+@@ -1172,7 +1172,7 @@ impl Checker<'_> {
+                 );
+             }
+             let body = self.block(&arm.body, want.or(ty.as_ref()))?;
+-            self.scope.truncate(visible);
++            let _ = visible;
+             if let Some(ty) = &ty {
+                 self.expect_block(&body, &arm.body, ty)?;
+             } else {

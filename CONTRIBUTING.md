@@ -13,7 +13,7 @@ Thanks for looking. Questions, reports, programs that don't verify, and changes 
 Good places to start:
 
 - Read `formal/Troth/Source.lean`, which defines what a program means, and say where it differs from
-  [LANGUAGE_SPEC.md](LANGUAGE_SPEC.md) or from what you would expect. No person has reviewed it yet.
+  [LANGUAGE_SPEC.md](LANGUAGE_SPEC.md) or from what you would expect. Nobody independent has reviewed it yet.
 - Write a program with a contract, and report what was confusing or didn't verify.
 - Try `troth` on Linux or Windows.
 - Pick something from [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) or [ROADMAP.md](ROADMAP.md).
@@ -29,11 +29,13 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 ```
 
+The last three together, with the parts side by side: `python3 tools/limit.py --seconds 600 6 python3 tools/test.py`.
+
 If you changed anything in `formal/`, also run
 
 ```sh
 formal/audit.sh                # builds from scratch, checks the axioms and the statements of the theorems
-formal/audit_test.sh           # only if you changed audit.sh
+formal/audit_test.sh           # plants faults in copies, so it depends on the text of audit.sh, Lower.lean and LowerSound.lean
 ```
 
 The random tests take more programs if you ask: `PROGRAMS=60000 cargo test --release --test differential`.
@@ -88,9 +90,11 @@ Contributions are under [MIT](LICENSE-MIT) and [Apache-2.0](LICENSE-APACHE), as 
   `(run 0 1000 (5))` from standard input: function 0, 1,000 steps, argument 5.
 - **`troth prove` accepts something false.** Export the evidence with `--evidence DIR`, and find the smallest program that
   still shows it.
-- **Something uses too much memory.** `troth` stops `trothck` at 4 GB, but nothing stops tests, or a `trothck` that is left
-  over after `troth` was killed. Several of them together once took down the computer of the author. For large inputs, put
-  `python3 tools/limit.py 4` in front of the command. It stops everything that the command started at 4 GB.
+- **Something uses too much memory.** `troth` stops `trothck` at 4 GB, but several of them together once took down the
+  computer of the author. For tests, builds and large inputs, put `python3 tools/limit.py 4` in front of the command. It
+  runs one such command at a time on the whole computer, and stops everything that the command started at 4 GB, when the
+  computer runs short of memory, or when it is stopped itself. `--seconds` limits the time, `--log FILE` records
+  time and memory, and `python3 tools/limit.py --stop` ends whatever is running.
 
 ## How we treat each other
 

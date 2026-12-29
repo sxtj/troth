@@ -1,0 +1,2 @@
+// error: final-not-allowed
+fn f(x: &mut i64) requires { final(x) > 0 } { }

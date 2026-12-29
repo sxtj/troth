@@ -1,6 +1,6 @@
 //! Random well-typed programs, for comparing the interpreter with the Lean semantics.
 //!
-//! They favour what is easy to lower wrongly: operands that fault next to calls, `if` blocks that
+//! They favour what is easy to lower wrongly: operands that fault next to calls, `if` blocks and `&mut` arguments that
 //! change variables which were already read, and assignments that read what they overwrite.
 //! Arrays are tiny or too large to exist. In between, Lean would spend too long on the contracts.
 //! Contracts are only there to be evaluated. They are often false.
@@ -16,11 +16,35 @@ const PRELUDE: &str = "spec fn below(a: [i64], n: i64) -> bool { forall q in 0..
 spec fn pick(c: bool, x: i64, y: i64) -> i64 { if c { x } else { y - 1 } }
 ";
 
-/// The source, and calls to its functions with arguments of the right types.
+/// The source, and calls to its functions with arguments of the right types, those for `&mut` parameters last.
 pub fn generate(seed: u64) -> (String, Vec<(String, Vec<Value>)>) {
     let mut g = Gen { state: seed, ..Gen::default() };
     let mut src = String::from(PRELUDE);
-    for s in 0..g.below(3) {
+    for _ in 0..g.below(5) {
+        if g.chance(50) {
+            let e = g.enums.len();
+            let mut variants: Vec<Vec<Ty>> = vec![];
+            for _ in 0..1 + g.below(7) {
+                // Many fields have simple types, so that the enum doesn't get too large.
+                let n = g.below(5);
+                let depth = (n < 3) as usize;
+                // Fields of the same type can be mixed up. It takes three to see in which direction.
+                let same = if g.chance(50) { Some(g.ty(depth)) } else { None };
+                variants.push((0..n).map(|_| same.clone().unwrap_or_else(|| g.ty(depth))).collect());
+            }
+            let all: Vec<_> = variants.iter().enumerate().collect();
+            let text = g.list(&all, |g, (i, tys)| {
+                if tys.is_empty() {
+                    format!("A{i}")
+                } else {
+                    format!("A{i}({})", g.list(tys, |_, t| show(t)))
+                }
+            });
+            src += &format!("enum E{e} {{ {text} }}\n");
+            g.enums.push(variants);
+            continue;
+        }
+        let s = g.structs.len();
         let mut fields: Vec<(String, Ty)> = vec![];
         for i in 0..1 + g.below(3) {
             // Fields of the same type can be swapped.
@@ -31,11 +55,19 @@ pub fn generate(seed: u64) -> (String, Vec<(String, Vec<Value>)>) {
         src += &format!("struct S{s} {{ {text} }}\n");
         g.structs.push(fields);
     }
+    for e in 0..g.enums.len() {
+        let var = |name: &str, ty| Var { name: name.into(), ty, mutable: false };
+        let vars = [var("e", Ty::Enum(e)), var("n", INTS[3].1.clone())];
+        src += &format!("spec fn weigh{e}(e: E{e}, n: i64) -> i64 {{ {} }}\n", g.choice(&vars, 1, Gen::term));
+    }
+    g.specs_ready = true;
     let mut calls = vec![];
     for f in 0..2 + g.below(3) {
         src += &g.function(f);
         for _ in 0..3 {
-            let params = g.fns[f].0.clone();
+            let mut params = g.fns[f].0.clone();
+            params.sort_by_key(|p| p.0);
+            let params: Vec<Ty> = params.into_iter().map(|p| p.1).collect();
             let mut args: Vec<Value> = params.iter().map(|t| g.value(t)).collect();
             for i in 1..args.len() {
                 // Otherwise `permutation` would hardly ever hold for different arrays.
@@ -63,14 +95,20 @@ struct Var {
 struct Gen {
     state: u64,
     structs: Vec<Vec<(String, Ty)>>,
-    /// Parameters and result of the functions so far.
-    fns: Vec<(Vec<Ty>, Ty)>,
+    /// The fields of the variants of each.
+    enums: Vec<Vec<Vec<Ty>>>,
+    /// Parameters and result of the functions so far. The flag is `&mut`.
+    fns: Vec<(Vec<(bool, Ty)>, Ty)>,
     vars: Vec<Var>,
+    /// Places that the code around is about to change. They are used more often.
+    hot: Vec<String>,
     ret: Option<Ty>,
     names: usize,
     /// Expressions left before only leaves are used.
     budget: usize,
     no_call: bool,
+    /// Whether the `weigh` functions exist.
+    specs_ready: bool,
     /// In a loop condition, which has to be a pure expression.
     pure: bool,
 }
@@ -80,9 +118,16 @@ fn show(ty: &Ty) -> String {
         Ty::Bool => "bool".into(),
         Ty::Arr(elem) => format!("[{}]", show(elem)),
         Ty::Struct(s) => format!("S{s}"),
+        Ty::Enum(e) => format!("E{e}"),
         Ty::Tuple(tys) => format!("({})", tys.iter().map(show).collect::<Vec<_>>().join(", ")),
         ty => INTS.iter().find(|i| i.1 == *ty).expect("an integer type").0.into(),
     }
+}
+
+/// Whether neither place is a part of the other.
+fn apart(a: &str, b: &str) -> bool {
+    let (a, b) = (format!("{a}."), format!("{b}."));
+    !a.starts_with(&b) && !b.starts_with(&a)
 }
 
 impl Gen {
@@ -131,6 +176,7 @@ impl Gen {
             0 | 1 => Ty::Arr(Ty::Int(i64::MIN.into(), i64::MAX.into()).into()),
             2 => Ty::Arr(self.scalar_ty().into()),
             3 | 4 if depth > 0 && !self.structs.is_empty() => Ty::Struct(self.below(self.structs.len())),
+            6 if depth > 0 && !self.enums.is_empty() => Ty::Enum(self.below(self.enums.len())),
             5 if depth > 0 => Ty::Tuple((0..2 + self.below(2)).map(|_| self.ty(depth - 1)).collect()),
             _ => self.scalar_ty(),
         }
@@ -166,6 +212,11 @@ impl Gen {
             Ty::Struct(_) | Ty::Tuple(_) => {
                 Value::Tuple(self.components(ty).iter().map(|c| self.value(&c.1)).collect())
             }
+            Ty::Enum(e) => {
+                let i = self.below(self.enums[*e].len());
+                let tys = self.enums[*e][i].clone();
+                Value::Variant(i, format!("E{e}::A{i}"), tys.iter().map(|t| self.value(t)).collect())
+            }
             _ => Value::Bool(self.chance(50)),
         }
     }
@@ -193,24 +244,149 @@ impl Gen {
 
     fn path(&mut self, ok: impl Fn(&Var) -> bool) -> Option<Var> {
         let paths: Vec<Var> = self.paths().into_iter().filter(ok).collect();
-        self.pick(&paths)
+        let hot = |p: &&Var| self.hot.iter().any(|h| !apart(h, &p.name));
+        let hot: Vec<Var> = paths.iter().filter(hot).cloned().collect();
+        if !hot.is_empty() && self.chance(50) { self.pick(&hot) } else { self.pick(&paths) }
     }
 
-    fn call(&mut self, want: Option<&Ty>) -> Option<String> {
+    fn call(&mut self, want: &Ty) -> Option<String> {
         if self.no_call || self.pure {
             return None;
         }
-        let fns: Vec<usize> =
-            (0..self.fns.len()).filter(|f| want.is_none_or(|t| *t == self.fns[*f].1)).collect();
+        let fns: Vec<usize> = (0..self.fns.len()).filter(|f| *want == self.fns[*f].1).collect();
         let f = self.pick(&fns)?;
-        let params = self.fns[f].0.clone();
-        Some(format!("f{f}({})", self.list(&params, |g, t| g.expr(t))))
+        self.call_of(f)
+    }
+
+    /// `None` if there is no place for a `&mut` parameter.
+    fn call_of(&mut self, f: usize) -> Option<String> {
+        let (params, ret) = self.fns[f].clone();
+        let mut places: Vec<String> = vec![];
+        // A place with the type of the result.
+        let mut like = None;
+        for (_, ty) in params.iter().filter(|p| p.0) {
+            let p = self.path(|p| p.mutable && p.ty == *ty && places.iter().all(|q| apart(q, &p.name)))?;
+            if *ty == ret {
+                like = Some(p.name.clone());
+            }
+            places.push(p.name);
+        }
+        let outer = std::mem::replace(&mut self.hot, places.clone());
+        let mut places = places.into_iter();
+        let args = self.list(&params, |g, (by_ref, t)| {
+            if *by_ref {
+                return format!("&mut {}", places.next().expect("one for each"));
+            }
+            // Another call, which often changes the same places.
+            g.budget = g.budget.saturating_sub(1);
+            let inner = if g.budget > 0 && g.chance(40) { g.call(t) } else { None };
+            inner.unwrap_or_else(|| g.expr(t))
+        });
+        self.hot = outer;
+        Some(match like {
+            // The left side is read before the call changes it.
+            Some(p) if matches!(ret, Ty::Int(..)) && self.chance(30) => format!("({p} - f{f}({args}))"),
+            _ => format!("f{f}({args})"),
+        })
+    }
+
+    /// A call as a statement, after new variables for `&mut` parameters that have no place yet.
+    fn call_stmt(&mut self) -> String {
+        if self.fns.is_empty() || self.no_call || self.pure {
+            return String::new();
+        }
+        let f = self.below(self.fns.len());
+        let mut text = String::new();
+        for (by_ref, ty) in self.fns[f].0.clone() {
+            if by_ref && (self.chance(20) || self.path(|p| p.mutable && p.ty == ty).is_none()) {
+                // Often a field.
+                let around: Vec<Ty> = (0..self.structs.len())
+                    .filter(|s| self.structs[*s].iter().any(|field| field.1 == ty))
+                    .map(Ty::Struct)
+                    .collect();
+                let around = if self.chance(60) { self.pick(&around) } else { None };
+                let ty = around.unwrap_or(ty);
+                let (init, name) = (self.expr(&ty), self.fresh());
+                text += &format!("let mut {name}: {} = {init};\n", show(&ty));
+                self.vars.push(Var { name, ty, mutable: true });
+            }
+        }
+        text + &self.call_of(f).map_or(String::new(), |call| call + ";\n")
     }
 
     fn if_expr(&mut self, value: impl Fn(&mut Self) -> String) -> String {
         let cond = self.expr(&Ty::Bool);
         let (then, other) = (self.block(1, &value), self.block(1, &value));
         format!("(if {cond} {then} else {other})")
+    }
+
+    /// A `match` on `of`, of the type `E{e}`, in which `body` makes what follows each `=>`. It gets the variables of
+    /// the pattern.
+    fn arms(
+        &mut self,
+        of: &str,
+        e: usize,
+        spec: bool,
+        mut body: impl FnMut(&mut Self, Vec<Var>) -> String,
+    ) -> String {
+        let mut left: Vec<usize> = (0..self.enums[e].len()).collect();
+        let mut text = format!("match {of} {{");
+        while !left.is_empty() {
+            if self.chance(25) {
+                return format!("{text} _ => {} }}", body(self, vec![]));
+            }
+            let i = left.swap_remove(self.below(left.len()));
+            let mut vars = vec![];
+            let names = self.list(&self.enums[e][i].clone(), |g, ty| {
+                if g.chance(15) {
+                    return "_".into();
+                }
+                g.names += 1;
+                let name = format!("x{}", g.names);
+                let mutable = !spec && g.chance(40);
+                vars.push(Var { name: name.clone(), ty: ty.clone(), mutable });
+                format!("{}{name}", if mutable { "mut " } else { "" })
+            });
+            let names = if self.enums[e][i].is_empty() { names } else { format!("({names})") };
+            text += &format!(" E{e}::A{i}{names} => {}", body(self, vars));
+        }
+        text + " }"
+    }
+
+    /// With a block for every arm that has up to `stmts` statements.
+    fn match_expr(&mut self, stmts: usize, value: impl Fn(&mut Self) -> String) -> Option<String> {
+        if self.enums.is_empty() {
+            return None;
+        }
+        let e = self.below(self.enums.len());
+        let of = self.expr(&Ty::Enum(e));
+        Some(self.arms(&of, e, false, |g, vars| {
+            let visible = g.vars.len();
+            g.vars.extend(vars);
+            let block = g.block(stmts, &value);
+            g.vars.truncate(visible);
+            block
+        }))
+    }
+
+    /// A `match` in a specification, or a condition.
+    fn choice(
+        &mut self,
+        vars: &[Var],
+        depth: usize,
+        value: fn(&mut Self, &[Var], usize) -> String,
+    ) -> String {
+        let enums: Vec<_> = vars.iter().filter(|p| matches!(p.ty, Ty::Enum(_))).collect();
+        if let Some(v) = self.pick(&enums)
+            && let Ty::Enum(e) = v.ty
+            && self.chance(70)
+        {
+            let text =
+                self.arms(&v.name, e, true, |g, new| format!("{},", value(g, &[vars, &new].concat(), depth)));
+            return format!("({text})");
+        }
+        let c = self.formula(vars, depth);
+        format!("(if {c} {{ {} }} else {{ {} }})", value(self, vars, depth), value(self, vars, depth))
     }
 
     fn index(&mut self) -> String {
@@ -254,11 +430,16 @@ impl Gen {
         }
         match self.below(10) {
             0 | 1 => {
-                if let Some(call) = self.call(Some(ty)) {
+                if let Some(call) = self.call(ty) {
                     return call;
                 }
             }
             2 | 3 if !self.pure => return self.if_expr(|g| g.expr(ty)),
+            7 if !self.pure => {
+                if let Some(text) = self.match_expr(1, |g| g.expr(ty)) {
+                    return format!("({text})");
+                }
+            }
             4 if !self.pure => {
                 // The other component is dropped, but it still has to be evaluated.
                 let other = self.int_ty();
@@ -329,7 +510,7 @@ impl Gen {
     }
 
     fn leaf(&mut self, ty: &Ty) -> String {
-        let common = if matches!(ty, Ty::Struct(_) | Ty::Tuple(_)) { 40 } else { 70 };
+        let common = if matches!(ty, Ty::Struct(_) | Ty::Enum(_) | Ty::Tuple(_)) { 40 } else { 70 };
         if self.chance(common)
             && let Some(p) = self.path(|p| p.ty == *ty)
         {
@@ -352,6 +533,16 @@ impl Gen {
                 });
                 format!("(S{s} {{ {fields} }})")
             }
+            Ty::Enum(e) => {
+                let i = self.below(self.enums[*e].len());
+                let tys = self.enums[*e][i].clone();
+                if tys.is_empty() {
+                    return format!("E{e}::A{i}");
+                }
+                let faults = self.chance(15);
+                let fields = self.list(&tys, |g, t| if faults { g.fault(t) } else { g.expr(t) });
+                format!("E{e}::A{i}({fields})")
+            }
             Ty::Tuple(tys) => format!("({})", self.list(tys, |g, t| g.expr(t))),
             Ty::Arr(elem) => self.array(elem),
             Ty::Math => unreachable!("only in specifications"),
@@ -369,7 +560,7 @@ impl Gen {
                 }
                 if self.budget > 0
                     && self.chance(30)
-                    && let Some(call) = self.call(Some(ty))
+                    && let Some(call) = self.call(ty)
                 {
                     return call;
                 }
@@ -410,7 +601,7 @@ impl Gen {
     fn stmt(&mut self) -> String {
         self.budget = self.budget.saturating_sub(1);
         let unit = |_: &mut Self| String::new();
-        match self.below(if self.budget == 0 { 7 } else { 16 }) {
+        match self.below(if self.budget == 0 { 7 } else { 20 }) {
             0 | 1 => {
                 // Sometimes shadows a local of the same type.
                 let ty = self.ty(2);
@@ -429,12 +620,15 @@ impl Gen {
                 let Some(p) = self.path(|p| p.mutable) else {
                     return String::new();
                 };
-                match &p.ty {
-                    Ty::Arr(elem) if self.chance(80) => {
-                        format!("{}[{}] = {};\n", p.name, self.index(), self.expr(elem))
-                    }
-                    ty => format!("{} = {};\n", p.name, self.expr(ty)),
-                }
+                let outer = std::mem::replace(&mut self.hot, vec![p.name.clone()]);
+                let (index, ty) = match &p.ty {
+                    Ty::Arr(elem) if self.chance(80) => (format!("[{}]", self.index()), &**elem),
+                    ty => (String::new(), ty),
+                };
+                let call = if self.chance(30) { self.call(ty) } else { None };
+                let value = call.unwrap_or_else(|| self.expr(ty));
+                self.hot = outer;
+                format!("{}{index} = {value};\n", p.name)
             }
             5 => {
                 let ty = self.ty(2);
@@ -491,15 +685,13 @@ impl Gen {
                 let ret = self.ret.clone().expect("inside a function");
                 format!("if {cond} {{ return {}; }}\n", self.expr(&ret))
             }
-            11 => match self.call(None) {
-                Some(call) => format!("{call};\n"),
-                None => String::new(),
-            },
+            11 | 18 | 19 => self.call_stmt(),
             12 if self.chance(30) => format!("assert {};\n", self.expr(&Ty::Bool)),
             12 => {
                 let vars: Vec<Var> = self.paths();
                 format!("prove {};\n", self.formula(&vars, 2))
             }
+            16 | 17 => self.match_expr(2, unit).map_or(String::new(), |text| text + "\n"),
             _ => {
                 // Swaps two variables or fields of the same type through a tuple or struct.
                 let Some(p) = self.path(|p| p.mutable && matches!(p.ty, Ty::Struct(_))) else {
@@ -531,7 +723,7 @@ impl Gen {
         if depth == 0 {
             return self.pick(&ints).map_or(small.to_string(), |p| p.name.clone());
         }
-        match self.below(8) {
+        match self.below(9) {
             0 => small.to_string(),
             1 => match self.pick(&arrays) {
                 Some(a) => format!("{}.len()", a.name),
@@ -548,13 +740,16 @@ impl Gen {
                 let op = ["*", "/", "%"][self.below(3)];
                 format!("({} {op} {})", self.term(vars, depth - 1), small + 1)
             }
-            6 => {
+            6 if self.chance(50) => {
                 let c = self.formula(vars, depth - 1);
-                let (a, b) = (self.term(vars, depth - 1), self.term(vars, depth - 1));
-                if self.chance(50) {
-                    format!("pick({c}, {a}, {b})")
-                } else {
-                    format!("(if {c} {{ {a} }} else {{ {b} }})")
+                format!("pick({c}, {}, {})", self.term(vars, depth - 1), self.term(vars, depth - 1))
+            }
+            6 => self.choice(vars, depth - 1, Self::term),
+            7 if self.specs_ready => {
+                let enums: Vec<_> = paths.iter().filter(|p| matches!(p.ty, Ty::Enum(_))).collect();
+                match self.pick(&enums).map(|p| (&p.name, &p.ty)) {
+                    Some((name, Ty::Enum(e))) => format!("weigh{e}({name}, {})", self.term(vars, depth - 1)),
+                    _ => small.to_string(),
                 }
             }
             _ => self.pick(&ints).map_or(small.to_string(), |p| p.name.clone()),
@@ -563,7 +758,25 @@ impl Gen {
 
     fn formula(&mut self, vars: &[Var], depth: usize) -> String {
         if depth > 0 {
-            match self.below(10) {
+            match self.below(12) {
+                10 => return self.choice(vars, depth - 1, Self::formula),
+                11 => {
+                    // With a new value, if its fields are easy to make.
+                    let enums: Vec<_> = vars.iter().filter(|p| matches!(p.ty, Ty::Enum(_))).collect();
+                    if let Some(a) = self.pick(&enums)
+                        && let Ty::Enum(e) = a.ty
+                    {
+                        let i = self.below(self.enums[e].len());
+                        let tys = self.enums[e][i].clone();
+                        if tys.iter().all(|t| matches!(t, Ty::Bool | Ty::Int(..))) {
+                            let fields = self.list(&tys, |g, t| {
+                                if *t == Ty::Bool { g.formula(vars, 0) } else { g.term(vars, 0) }
+                            });
+                            let fields = if tys.is_empty() { fields } else { format!("({fields})") };
+                            return format!("({} == E{e}::A{i}{fields})", a.name);
+                        }
+                    }
+                }
                 n @ 0..=2 => {
                     let op = ["&&", "||", "==>"][n];
                     return format!(
@@ -623,12 +836,23 @@ impl Gen {
 
     fn function(&mut self, f: usize) -> String {
         self.vars.clear();
+        let mut refs = vec![];
         for i in 0..1 + self.below(4) {
-            let (ty, mutable) = (self.ty(2), self.chance(40));
+            let by_ref = self.chance(40);
+            let ty = match self.below(10) {
+                // Often the same types, so that calls find places.
+                0..=3 if by_ref => INTS[3].1.clone(),
+                4 | 5 if by_ref => Ty::Arr(INTS[3].1.clone().into()),
+                _ => self.ty(2),
+            };
+            refs.push(by_ref);
+            let mutable = by_ref || self.chance(40);
             self.vars.push(Var { name: format!("p{i}"), ty, mutable });
         }
-        let params = self.vars.clone();
-        let ret = self.ty(2);
+        let params: Vec<(bool, Var)> = refs.into_iter().zip(self.vars.clone()).collect();
+        // Often fits a place that the function changes, for `x = f(&mut x)`.
+        let changed: Vec<Ty> = params.iter().filter(|p| p.0).map(|p| p.1.ty.clone()).collect();
+        let ret = if self.chance(40) { self.pick(&changed) } else { None }.unwrap_or_else(|| self.ty(2));
         self.ret = Some(ret.clone());
 
         let before = self.paths();
@@ -636,32 +860,44 @@ impl Gen {
         let mut after = vec![];
         let result = Var { name: "result".into(), ty: ret.clone(), mutable: false };
         self.paths_in(&result, &mut after);
-        for p in &params {
+        for (by_ref, p) in &params {
+            if *by_ref {
+                self.paths_in(&Var { name: format!("final({})", p.name), ..p.clone() }, &mut after);
+            }
             let name = if p.mutable { format!("old({})", p.name) } else { p.name.clone() };
             self.paths_in(&Var { name, ..p.clone() }, &mut after);
         }
         let ensures = self.formula(&after, 3);
 
-        self.budget = 25 + self.below(40);
+        // Long ones mostly fault. A call returns more often if the function is short, and is reached if it comes first.
+        let short = self.chance(40);
+        self.budget = if short { 6 } else { 25 + self.below(40) };
         let mut body = String::new();
-        if matches!(params[0].ty, Ty::Int(..)) && self.chance(30) {
+        if !params[0].0 && matches!(params[0].1.ty, Ty::Int(..)) && self.chance(30) {
             // Recursion that ends, on the first parameter.
-            let rest: String = params[1..].iter().map(|p| format!(", {}", p.name)).collect();
+            let rest =
+                params[1..].iter().map(|(r, p)| format!(", {}{}", if *r { "&mut " } else { "" }, p.name));
+            let rest: String = rest.collect();
             let name = self.fresh();
             body += &format!(
                 "if p0 > 0 && p0 < 4 {{ let {name} = f{f}(p0 - 1{rest}); if {} {{ return {name}; }} }}\n",
                 self.leaf(&Ty::Bool)
             );
         }
-        for _ in 0..1 + self.below(6) {
+        if self.chance(50) {
+            body += &self.call_stmt();
+        }
+        for _ in 0..1 + self.below(if short { 2 } else { 6 }) {
             body += &self.stmt();
         }
         body += &self.expr(&ret);
-        let text = self.list(&params, |_, p| {
-            format!("{}{}: {}", if p.mutable { "mut " } else { "" }, p.name, show(&p.ty))
+        let text = self.list(&params, |_, (by_ref, p)| {
+            let (before, after) =
+                if *by_ref { ("", "&mut ") } else { (if p.mutable { "mut " } else { "" }, "") };
+            format!("{before}{}: {after}{}", p.name, show(&p.ty))
         });
         let ret_text = show(&ret);
-        self.fns.push((params.into_iter().map(|p| p.ty).collect(), ret));
+        self.fns.push((params.into_iter().map(|(by_ref, p)| (by_ref, p.ty)).collect(), ret));
         format!(
             "fn f{f}({text}) -> {ret_text}\nrequires {{ {requires} }}\nensures {{ {ensures} }}\n{{\n{body}\n}}\n"
         )

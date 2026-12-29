@@ -1,29 +1,20 @@
 //! Talks to `trothck`, the checker that is proved sound in Lean.
 
-use std::io::{Read, Write};
+use crate::limits::{self, Limits, Watched};
+use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::Instant;
 use troth_core::sexpr::{self, Sexpr};
 use troth_core::source::{self, Prog};
 use troth_core::{Cert, Ob};
 
-/// A program can make `trothck` use more memory than the computer has.
-const MAX_MEMORY: u64 = 4 << 30;
-
 pub struct Checker {
     pub path: PathBuf,
-    /// `trothck` is stopped when it uses more bytes than this.
-    pub max_memory: u64,
-}
-
-/// The memory that a process uses now, or 0 if `ps` doesn't say.
-fn memory(pid: u32) -> u64 {
-    let out = Command::new("ps").args(["-o", "rss=", "-p", &pid.to_string()]).output();
-    let kilobytes = out.ok().and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<u64>().ok());
-    kilobytes.unwrap_or(0) * 1024
+    /// `trothck` is stopped when it exceeds these.
+    pub limits: Limits,
 }
 
 fn read_all(mut pipe: impl Read) -> std::io::Result<Vec<u8>> {
@@ -37,11 +28,16 @@ struct Scratch(PathBuf);
 impl Scratch {
     fn new() -> Result<Scratch, String> {
         static NEXT: AtomicU32 = AtomicU32::new(0);
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("troth-{}-{n}", std::process::id()));
-        // Fails if it exists, so nobody else can have prepared it.
-        std::fs::create_dir(&dir).map_err(|e| format!("can't create {}: {e}", dir.display()))?;
-        Ok(Scratch(dir))
+        loop {
+            let n = NEXT.fetch_add(1, Ordering::Relaxed);
+            let dir = PathBuf::from(format!("{}-{n}", limits::scratch_prefix().display()));
+            match std::fs::create_dir(&dir) {
+                Ok(()) => return Ok(Scratch(dir)),
+                // Left by an earlier process with this number, or somebody else has prepared it.
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(format!("can't create {}: {e}", dir.display())),
+            }
+        }
     }
     fn file(&self, name: &str, text: &str) -> Result<PathBuf, String> {
         let path = self.0.join(name);
@@ -80,14 +76,20 @@ pub struct Run {
     pub outcome: Outcome,
 }
 
+/// Says how `trothck` ended too, because it prints nothing if it was killed.
+fn no_answer(command: &str, out: &Output) -> String {
+    format!("trothck {command} ended with {}: {}", out.status, String::from_utf8_lossy(&out.stderr).trim())
+}
+
 impl Checker {
     /// `$TROTHCK`, then next to this program, then the build directory of this repository.
     pub fn find() -> Result<Checker, String> {
+        let limits = Limits::from_env()?;
         if let Some(path) = std::env::var_os("TROTHCK") {
             // A full path, so that the program that runs is the one whose hash goes into the evidence.
             let path = std::fs::canonicalize(&path)
                 .map_err(|e| format!("can't find trothck at {}: {e}", Path::new(&path).display()))?;
-            return Ok(Checker { path, max_memory: MAX_MEMORY });
+            return Ok(Checker { path, limits });
         }
         let beside = std::env::current_exe().ok().map(|p| p.with_file_name("trothck"));
         let built = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../formal/.lake/build/bin/trothck");
@@ -95,20 +97,17 @@ impl Checker {
             .into_iter()
             .chain([built])
             .find(|p| p.is_file())
-            .map(|path| Checker { path, max_memory: MAX_MEMORY })
+            .map(|path| Checker { path, limits })
             .ok_or("can't find trothck; build it with `lake build` in formal/, or set TROTHCK".into())
     }
 
     fn call(&self, command: &str, files: &[&Path], input: &str) -> Result<Output, String> {
         let fail = |e: std::io::Error| format!("can't run {}: {e}", self.path.display());
-        let mut child = Command::new(&self.path)
-            .arg(command)
-            .args(files)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(fail)?;
+        let mut trothck = Command::new(&self.path);
+        trothck.arg(command).args(files);
+        trothck.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let (mut child, watched) = Watched::spawn(&mut trothck).map_err(fail)?;
+        let start = Instant::now();
         let mut stdin = child.stdin.take().unwrap();
         let (stdout, stderr) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
         let (send, done) = mpsc::channel();
@@ -118,31 +117,42 @@ impl Checker {
             s.spawn(move || send.send(read_all(stdout)));
             let stderr = s.spawn(move || read_all(stderr));
             let stdout = loop {
-                match done.recv_timeout(Duration::from_millis(200)) {
+                match done.recv_timeout(limits::INTERVAL) {
                     Ok(stdout) => break stdout.map_err(fail)?,
-                    Err(_) if memory(child.id()) > self.max_memory => {
+                    Err(_) => {
+                        let Limits { memory, time } = self.limits;
+                        let why = if limits::memory(child.id()) > memory {
+                            format!("used more than {} MB", memory >> 20)
+                        } else if start.elapsed() > time {
+                            format!("ran for more than {} s", time.as_secs())
+                        } else {
+                            continue;
+                        };
                         child.kill().and_then(|()| child.wait()).map_err(fail)?;
-                        let most = self.max_memory >> 20;
-                        return Err(format!(
-                            "trothck {command} was stopped, because it used more than {most} MB"
-                        ));
+                        return Err(format!("trothck {command} was stopped, because it {why}"));
                     }
-                    Err(_) => {}
                 }
             };
             let stderr = stderr.join().expect("doesn't panic").map_err(fail)?;
-            Ok(Output { status: child.wait().map_err(fail)?, stdout, stderr })
+            let status = child.wait().map_err(fail)?;
+            drop(watched);
+            Ok(Output { status, stdout, stderr })
         })
     }
 
-    fn lines(&self, command: &str, files: &[&Path], input: &str) -> Result<(Vec<Sexpr>, bool), String> {
+    /// The output, and whether the verdict is positive.
+    fn text(&self, command: &str, files: &[&Path], input: &str) -> Result<(String, bool), String> {
         let out = self.call(command, files, input)?;
         // 0 is success and 1 a negative verdict. Anything else means there is no answer.
         if !matches!(out.status.code(), Some(0 | 1)) {
-            return Err(format!("trothck {command}: {}", String::from_utf8_lossy(&out.stderr).trim()));
+            return Err(no_answer(command, &out));
         }
-        let text = String::from_utf8(out.stdout).map_err(|e| e.to_string())?;
-        Ok((sexpr::parse(&text)?, out.status.success()))
+        Ok((String::from_utf8(out.stdout).map_err(|e| e.to_string())?, out.status.success()))
+    }
+
+    fn lines(&self, command: &str, files: &[&Path], input: &str) -> Result<(Vec<Sexpr>, bool), String> {
+        let (text, ok) = self.text(command, files, input)?;
+        Ok((sexpr::parse(&text)?, ok))
     }
 
     /// The functions that `trothck` can't lower to core, or that don't type check there.
@@ -168,15 +178,20 @@ impl Checker {
         let dir = Scratch::new()?;
         let out = self.call("core", &[&dir.file("tree", &source::program(tree))?], "")?;
         if !out.status.success() {
-            return Err(format!("trothck core: {}", String::from_utf8_lossy(&out.stderr).trim()));
+            return Err(no_answer("core", &out));
         }
         String::from_utf8(out.stdout).map_err(|e| e.to_string())
     }
 
     pub fn obligations(&self, tree: &Prog) -> Result<Vec<Ob>, String> {
         let dir = Scratch::new()?;
-        let (lines, _) = self.lines("vcgen", &[&dir.file("tree", &source::program(tree))?], "")?;
-        lines.iter().map(Ob::read).collect()
+        let (text, _) = self.text("vcgen", &[&dir.file("tree", &source::program(tree))?], "")?;
+        // One at a time, because the text can be large, and what `parse` makes of it takes many times as much.
+        let read = |line: &str| match &sexpr::parse(line)?[..] {
+            [ob] => Ob::read(ob),
+            _ => Err(format!("bad obligation {line}")),
+        };
+        text.lines().map(read).collect()
     }
 
     /// A verdict per obligation, and whether the checker accepts the program as a whole.

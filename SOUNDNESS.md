@@ -5,30 +5,40 @@ declarations to Lean's kernel a second time, and fails if a proof is unfinished,
 `propext`, `Classical.choice` and `Quot.sound`, or if a headline theorem doesn't say what `formal/Statements.lean`
 says. It also refuses imports from outside `formal/`, commands such as `#eval`, and a list of words that
 metaprogramming needs, and compares `trothck` with what the sources give.
-`formal/audit_test.sh` plants nine such faults and checks that the audit finds them. The audit is a guard against
+`formal/audit_test.sh` plants eleven such faults and checks that the audit finds them. The audit is a guard against
 mistakes. A change to `formal/` still needs a reader, above all one to the definitions that the theorems use.
 
 ## The theorems
 
-All are in `formal/Troth/`. The first four are about the **source tree** that `trothck` read
+All are in `formal/Troth/`. The first five are about the **source tree** that `trothck` read
 ([SOURCE.md](docs/specification/SOURCE.md)), and about the meaning that `Source.lean` gives it.
 
 - **`Src.source_sound`** (`LowerSound.lean`). If `S.check certs = true`, `f` is a function of `S`, and the arguments have
   the parameters' types and satisfy `requires`, then no run of `f` ends in a fault, whatever its fuel, and if it
-  returns, the result has the right type and satisfies `ensures`. This is partial correctness.
+  returns, the result and the final values of the `&mut` parameters have the right types and satisfy `ensures`. This is
+  partial correctness.
+- **`Src.source_claims`** (`LowerSound.lean`). The contracts inside of functions are true. An *audited* run
+  (`runWith true` in `Source.lean`) also evaluates every contract that it comes to, and ends as `broken` at the first one
+  that is false: the types of the arguments and `requires` when a function is called, the types of the result and the final
+  values and `ensures` when it returns, every `prove`, and the invariant of a loop whenever the loop is about to evaluate
+  its condition. Under the assumptions of `source_sound`, no audited run is `broken`, and it does what the program does.
+  This includes programs that never end, for as far as they run. `Statements.lean` has small programs whose audited runs
+  are `broken`, so the theorem isn't empty.
 - **`Src.source_total`** (`LowerSound.lean`). If also `f` has a measure (`dec`), then with enough fuel the run returns,
-  with a result that has the right type and satisfies `ensures`.
+  with a result and final values that have the right types and satisfy `ensures`.
 - **`Src.runFn_mono`** (`Fuel.lean`). A run that returned or faulted does the same with more fuel. So fuel only decides
   whether a run finishes, and can't hide a fault.
 - **`Src.source_run`** (`LowerSound.lean`). If the lowered program type checks, every run of a source function has the
-  same outcome in core: the same result, the same fault, or no end so far. This holds for programs that nobody has
+  same outcome in core: the same result and final values, the same fault, or no end so far. Results and final values have their
+  types, so they are determined by what core returns, and no run ends in the fault `stuck`. This holds for programs that nobody has
   verified, and it is why `trothck run` may run the core program. The values of `requires` and `ensures` that it prints
   are those of the source by `Fn.pre_core` and `Fn.post_core`, which `source_sound` uses.
 
-The others are about **core**, and the first three rest on them.
+The others are about **core**, and the first three above rest on them.
 
-- **`verified_sound`**, **`verified_total`** (`Check.lean`). What `source_sound` and `source_total` say, for a core program
-  and its steps.
+- **`verified_sound`**, **`verified_claims`**, **`verified_total`** (`Check.lean`). What `source_sound`, `source_claims`
+  and `source_total` say, for a core program and its steps. `verified_claims` says less than `source_claims`: it covers `prove`,
+  invariants, and the types and `requires` of a call, but not the types and `ensures` of what a call returns.
 - **`type_safety`** (`Typing.lean`). A well-typed program never reaches the fault `stuck`, and its results have the
   declared types. This needs no contracts and no certificates.
 - **`erasure`** (`Erasure.lean`). A program without its ghost statements, invariants, measures and contracts takes
@@ -42,13 +52,14 @@ the core program, computes the obligations and checks the certificates.
 
 ## What the theorems don't say
 
-- Nothing about what **`prove`, `invariant` and `decreases`** say in the source. Running a program ignores them, and
-  the theorems compare only `requires` and `ensures` with the source. If the lowering made every `prove` true, all
-  theorems would still hold, and `prove x == 7` would be accepted. A wrong invariant can't make a contract or
-  termination count as proved when it isn't, but "the invariant holds" and "this `prove` is true" are only tested.
-- Nothing directly about a call meeting the `requires` of the function that it calls. The checker demands it, and
-  what follows from it, no faults and a true `ensures`, is proved.
-
+- Nothing about the numbers that **`decreases`** names. That the function returns is proved. That this measure goes down
+  each time is what the checker demands on the way, and it says so about core, not about the source.
+- A contract that no run comes to can say anything: a `prove` in a branch that is never taken, or after a call or a loop
+  that never ends. So `verified` for a function that is reported as `partial` may mean only that it never returns.
+- Nothing about **passing by reference**. In `Source.lean`, a call copies its `&mut` arguments in and copies them out when it
+  returns. That a pointer to the variable of the caller would do the same, because the places of a call don't overlap, is
+  tested: `interp.rs` passes references, and the differential test compares it with `trothck`. Native code
+  that passes pointers needs a proof of it.
 - Nothing about the **text** of a program directly. They are about the source tree that the compiler printed for it.
 - Nothing about running out of memory or stack, time, or information leaks.
 - Nothing about whether a contract says what its author meant.
@@ -65,7 +76,8 @@ the core program, computes the obligations and checks the certificates.
 3. `formal/Troth/Source.lean`: that it defines what a Troth program is meant to do.
 4. `crates/troth`: lexer, parser, type checker, the step to the source tree (`tree.rs`), and the way results are
    reported.
-5. `crates/core/src/source.rs`: printing source trees.
+5. `crates/core/src/source.rs` and `sexpr.rs`: printing source trees, and reading what `trothck` answers. A mistake in the
+   reading can't turn a refusal into a yes, because the exit code must agree.
 6. The operating system and the hardware.
 
 `crates/prover` isn't trusted.

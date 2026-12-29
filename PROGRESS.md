@@ -1,17 +1,17 @@
 # Progress
 
-State after the proof of the lowering, 2026-12-28. What is next: [ROADMAP.md](ROADMAP.md). Times: [BENCHMARKS.md](BENCHMARKS.md).
+State after `&mut` parameters and their reviews, 2026-12-29. What is next: [ROADMAP.md](ROADMAP.md). Times: [BENCHMARKS.md](BENCHMARKS.md).
 
 ## What runs
 
 `troth` parses and type checks a program, runs it, prints its typed source tree, searches for proofs of its
 contracts, and has `trothck` check them. `trothck` lowers the tree to core and checks it there. It is compiled from the
-Lean code that the soundness theorems are about. All seven programs in [examples/](examples) verify, with termination: 363 obligations.
+Lean code that the soundness theorems are about. All nine programs in [examples/](examples) verify, with termination: 433 obligations.
 
-- **Language**: integers of 8 to 64 bits, `bool`, structs, tuples, arrays with creation and update, functions,
-  loops, recursion, early return, `assert`.
-- **Contracts**: `requires`, `ensures`, `invariant`, `decreases`, `prove`, `spec fn`, `old`, bounded `forall` and
-  `exists`, `permutation`.
+- **Language**: integers of 8 to 64 bits, `bool`, structs, enums and `match`, tuples, arrays with creation and update,
+  functions with `&mut` parameters, loops, recursion, early return, `assert`.
+- **Contracts**: `requires`, `ensures`, `invariant`, `decreases`, `prove`, `spec fn`, `old`, `final`, bounded `forall`
+  and `exists`, `permutation`.
 - **Commands**: `check`, `tree`, `core`, `run`, `prove` (with JSON and exported evidence), `mutate`.
 
 ## What is proved
@@ -28,11 +28,11 @@ The step from the text of a program to its tree isn't proved. The next section i
 
 | Test | Result |
 |---|---|
-| `cargo test` | 60 tests pass, 1 is skipped because it only prints times |
-| Programs that must be rejected, with their error codes | 144 of 144 |
-| Runs with a known result (`// run:` lines) | 165 of 165 |
-| Examples with a wrong contract or a broken implementation | 24 of 24 rejected |
-| Source interpreter against the Lean semantics of the source tree, 60,000 random programs | no difference |
+| `cargo test` | 94 tests pass, 1 is skipped because it only prints times |
+| Programs that must be rejected, with their error codes | 268 of 268 |
+| Runs with a known result (`// run:` lines) | 255 of 255 |
+| Examples with a wrong contract or a broken implementation | 34 of 34 rejected |
+| Source interpreter against the Lean semantics of the source tree, 60,000 random programs with enums and `&mut` parameters: 541,000 runs, 700,000 values of contracts, 29,819 calls with `&mut` arguments inside of runs that returned | no difference |
 | Search against brute force on small values | proved nothing invalid |
 | Rust certificate check against the one in Lean, about 105,000 certificates | they agree, except for one harmless case below |
 | Broken, missing, lying or too hungry `trothck`, 11 kinds | never reported as verified |
@@ -43,10 +43,10 @@ The random programs run with 1,500 seeds in `cargo test`. The larger numbers are
 
 | Mutants | Killed by a run | Still meet the contract | Unknown |
 |---|---|---|---|
-| 254 | 195 | 27 | 32 |
+| 285 | 218 | 30 | 37 |
 
-The first milestone had 306. Mutants are now made from the source tree, so statements that the lowering adds, such as
-one store for each element of an array literal, are no longer changed. Of the 27, 10 change the test data in the `main`
+This is without `buffer`, which has 29: 25, 3 and 1. The first milestone had 306, without `orders`. Mutants are now made from the source tree, so statements that the lowering adds, such as
+one store for each element of an array literal, are no longer changed. Of the 30, 10 change the test data in the `main`
 of `sort`, whose contract is weak on purpose. The rest are mostly
 equivalent to the original, such as `<` for `<=` between equal values. "Unknown" is mostly loops that never end.
 An example of what this is for: the first contract of `sort` asked only for a sorted result. A sort that
@@ -54,7 +54,19 @@ overwrites an element instead of swapping met it. `permutation(result, old(a))` 
 
 ## Reviews
 
-The reviewer was an AI agent that wrote none of the code. No person has reviewed Troth yet.
+The reviewers were AI agents that wrote none of the code. Nobody independent has reviewed Troth yet.
+
+**What the owner has decided.** On 2026-12-29 the owner of the project accepted these seven rules, from a summary of them. That
+isn't a review of the definitions in Lean:
+
+1. A result outside of its type is a fault, and so is dividing by zero. `%` also faults if the quotient doesn't fit.
+2. Contracts use unlimited integers and never fault. An index outside of an array gives 0. To come next: a check that every index
+   in a contract is inside of its array.
+3. An invariant holds whenever the loop is about to evaluate its condition, also the last time.
+4. `&mut` arguments are copied in after the other arguments are evaluated, and copied back when the call returns.
+5. In `ensures`, a parameter by value means its value on entry.
+6. A verified function never faults, and `ensures` holds if it returns.
+7. If it also has a measure, it does return.
 
 **The Lean core and `trothck`** (all attacks before commit `57a073e`, and most of them again at `a4c4e78`). No
 soundness bug: 540,000 random programs, of which 87,000 were accepted, with 1.65 million runs and no contradiction; 21 programs written to misbehave, with thousands of
@@ -106,7 +118,8 @@ from LANGUAGE_SPEC.md, and no odd or hostile tree got a false contract accepted.
 the definitions and statements. It found these:
 
 - **The theorems about source programs say nothing about `prove` and `invariant`.** With a lowering that makes both
-  true, every proof still went through. Nothing is wrong today, but SOUNDNESS.md hid the gap. It names it now.
+  true, every proof still went through. Nothing was wrong, but SOUNDNESS.md hid the gap. `source_claims` closes it, and
+  `audit_test.sh` plants both lowerings.
 - `cargo test` missed 4 of 21 planted bugs, each of which made a false claim count as proved: fields of a struct
   literal in a rotated order, `let` with three names, three nested quantifiers, and a measure that isn't printed. All
   four are caught now.
@@ -117,6 +130,75 @@ the definitions and statements. It found these:
 
 The reviewer also proved that more fuel never changes an outcome, and that proof is now `Troth/Fuel.lean`. Its author
 wasn't the author of the rest. The fixes themselves have been tested, but nobody except their author has reviewed them.
+
+**The foundations** ([report](research/reviews/FOUNDATIONS_AUDIT.md), at `558b6c4`, and of `source_claims` at `285153f`).
+Definitions and statements, not proof scripts. No soundness bug. What was between the theorems and the word "verified",
+all fixed here unless it says otherwise:
+
+- No theorem covered `prove` and invariants, and a front end that replaced every `prove` by `prove true` passed the
+  differential test. There is a theorem now, and a test for the front end (`tests/claims.rs`).
+- The first version of that theorem didn't imply `ensures` of inner calls, although SOUNDNESS.md said so. It does now.
+- A callee that never returns makes everything after it provable. That is what partial correctness means, but the output
+  didn't say that no sample had finished.
+- Code after a `return` was dropped silently, with its `prove`s. It is an error now.
+- The warning for a `requires` that nothing satisfies misses cases. It also looks at the samples now.
+- Open: an obligation that follows from a `prove` that failed counts as accepted in the numbers and in `--json`, though
+  the program is still not verified. The axioms in the evidence manifest are a constant in `troth`, not the result of an audit
+  of the checker in use. A wrong value for a loop measure in the source isn't covered by a theorem, only termination is.
+
+**Enums and `match`** ([scripts](research/reviews/enums/README.md), at `558b6c4`). No soundness bug: an evaluator written from
+LANGUAGE_SPEC.md agreed on about 70,000 runs, and no false claim was proved. But of 40 planted bugs the tests missed 26, among
+them several that would let a false contract pass if they were real. All 40 are caught now. The review also found
+that `source_run` didn't say that results have their type, which for enums left out what is in the unused half of a value. It does now.
+
+**Joined branches** ([decision 8](docs/decisions/0008-branches-join.md), [scripts](research/reviews/joins/README.md), at `558b6c4`).
+No soundness bug: of 7,718 false claims in random functions none was accepted. But the change had lost proofs, which nobody had
+noticed: squares and products after a single `if`, and a `match` with 13 arms. Decision 8 had the costs wrong too. All the lost programs
+that the review found are proved again, by leaving out what nothing reads any more and by a better search
+([log](research/LOG.md), entries 5 and 6).
+
+**`&mut` parameters** ([decision 12](docs/decisions/0012-mutable-parameters.md),
+[review](research/reviews/mut/README.md) at `b9f1caf`). No soundness bug: a second evaluator, written from LANGUAGE_SPEC.md, agreed on 55,568
+runs with 68,589 values written back, and none of 3,428 false claims was proved. Of 29 bugs that the reviewer planted, the tests missed 6.
+One of them would have mattered: with `&mut x` taking an outer `x` of the same type, a false claim was reported as verified, because
+both of our evaluators use the names that the type checker resolved. All are caught now. The review also saw a test hang, because
+a process that watches `trothck` could inherit its pipes. That is fixed, but it couldn't be repeated on purpose.
+The author had planted 19 more, one at a time. The 9 in Lean, such as final values that are lost or
+swapped at a `return`, or an `old` that is the final value, each stopped the proofs from building. The 10 in the front end and
+the interpreter each failed a test. Places that overlap are refused twice: with `mut-overlap`, and by `trothck` if the front
+end lets them through. That passing by reference does the same as copying is tested, not proved.
+
+**The fixes of these reviews** ([review](research/reviews/fixes/README.md) at `8bedcd4`), without `&mut`. No soundness bug: none of
+2,389 false claims was proved, and definitions and statements say what the documents say. Of 48 planted bugs the tests missed at
+least 15. Four are still missed, which can only lose proofs or time. What was wrong:
+
+- The better search had lost proofs again: `gcd` in the benchmark programs, which no test ran, and rows of more than 13 `if`s
+  before a product, because it took a case for every path. Both are back, with tests.
+- `unreachable-code` missed code after a value that always returns, such as `let x = if c { return 1; } else { return 2; };`. A
+  `prove 1 == 2` after it was "verified, 0 of 0 obligations". It is an error now. Dead code inside a single statement still isn't reported.
+- `formal/audit_test.sh` failed on this commit, because it planted its weaker theorem in a statement that had changed.
+- One fix of the reviewer lost a proof, the inline `isqrt`, which the author's test noticed when both were merged.
+
+**All of it together** ([review](research/reviews/merged/README.md) at `4bd816c`, the merge of joins, enums and `&mut`, with what changed
+afterwards). No soundness bug. In Lean, the merged `source_run` implies the version of either side. The same functions with
+`&mut` parameters and with values and tuples have the same 62,076 of 63,901 obligations proved. What was wrong:
+
+- Measuring the memory of `trothck` could wait for another process to end, and until then nothing enforced the limits. Fixed.
+- Files of a `troth` that was killed could make a later one fail. Fixed.
+- Open: n `if`s inside one term of a specification give 2^n obligations ([limitations](KNOWN_LIMITATIONS.md)). This is what fills the
+  memory for a few random programs. Reading obligations one at a time takes a third of the memory, which isn't a cure.
+- Open: against the search before the merge, 151 of 24,346 obligations with `*`, `/` and `%` are proved in addition, and 13 no longer.
+  Giving up on products takes up to 8 times as long.
+- Open: `troth` can leave `trothck` running if it is killed in the moment after it started it.
+
+**The definitions and statements once more** (`Source.lean` and `Statements.lean` at `f9aceb7`), by another AI agent, which compared
+them with the documents and with about 45 small cases. No error in a definition or a theorem. Four comments and one sentence
+were wrong, and are corrected: `a % 0` is `a` and not 0 in specifications, audited runs do evaluate invariants and `prove`, one example of
+an audit never returns, some terms are defined in other files than the header said, and `verified_claims` says less than
+`source_claims`. That report isn't in the repository.
+
+Each reviewer also fixed some of what they found. Only the author of the rest has read those fixes. All have tests, except that
+obligations are read one at a time. What the author changed after the review of all of it together, a message, comments and documents, nobody else has read.
 
 ## Known bugs and gaps
 

@@ -2,8 +2,10 @@
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 use troth::checker::{Checker, certs_text};
+use troth::limits::Limits;
 use troth_core::Cert;
 use troth_core::source::{self, Spec};
 use troth_prover::{Outcome, prove};
@@ -53,19 +55,114 @@ fn a_broken_checker_proves_nothing() {
     }
 }
 
-/// The limit is one byte here, so that the test doesn't need much memory itself.
-#[test]
-fn a_checker_that_needs_too_much_memory_is_stopped() {
-    let dir = scratch("memory");
+/// A checker that writes its process number to the file `pid` and then sleeps.
+fn sleeper(dir: &Path) -> PathBuf {
     let path = dir.join("trothck");
-    std::fs::write(&path, "#!/bin/sh\nexec sleep 60\n").unwrap();
+    let script =
+        format!("#!/bin/sh\necho $$ > '{0}/new' && mv '{0}/new' '{0}/pid'\nexec sleep 60\n", dir.display());
+    std::fs::write(&path, script).unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let checker = Checker { path, max_memory: 1 };
-    let start = std::time::Instant::now();
-    let error = checker.obligations(&troth::compile(GOOD).ok().unwrap().tree).unwrap_err();
+    path
+}
+
+/// The limits are so small that the test doesn't need much memory or time itself.
+#[test]
+fn a_checker_that_exceeds_the_limits_is_stopped() {
+    let dir = scratch("limits");
+    let path = sleeper(&dir);
+    let tree = troth::compile(GOOD).ok().unwrap().tree;
+    let much = Duration::from_secs(1000);
+    for (memory, time, message) in
+        [(1, much, "used more than"), (1 << 40, Duration::from_millis(1), "ran for more than")]
+    {
+        let start = Instant::now();
+        let checker = Checker { path: path.clone(), limits: Limits { memory, time } };
+        let error = checker.obligations(&tree).unwrap_err();
+        assert!(error.contains(message), "{error}");
+        assert!(start.elapsed().as_secs() < 30);
+    }
     std::fs::remove_dir_all(dir).unwrap();
-    assert!(error.contains("used more than"), "{error}");
-    assert!(start.elapsed().as_secs() < 30);
+}
+
+#[test]
+fn a_checker_that_dies_silently_is_reported() {
+    let dir = scratch("dies");
+    let path = dir.join("trothck");
+    std::fs::write(&path, "#!/bin/sh\nkill -9 $$\n").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let error =
+        Checker { path, ..Checker::find().unwrap() }.obligations(&troth::compile(GOOD).ok().unwrap().tree);
+    std::fs::remove_dir_all(dir).unwrap();
+    assert!(error.as_ref().is_err_and(|e| e.contains("signal: 9")), "{error:?}");
+}
+
+/// Files of a `troth` that was killed together with its watcher stay, and its process number is used again some day.
+#[test]
+fn files_of_an_earlier_process_are_no_obstacle() {
+    let dir = scratch("stale");
+    let program = dir.join("good.troth");
+    std::fs::write(&program, GOOD).unwrap();
+    let mut sh = Command::new("sh");
+    sh.args(["-c", r#"mkdir "$TMPDIR/troth-$$-0" && exec "$0" prove "$1""#]);
+    let out = sh.arg(env!("CARGO_BIN_EXE_troth")).arg(&program).env("TMPDIR", &dir).output().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+}
+
+/// No signal that ends `troth` may leave `trothck` or its files behind, not even one that it can't handle.
+#[test]
+fn killing_troth_stops_the_checker() {
+    let alive =
+        |pid: &str| Command::new("kill").args(["-0", pid]).stderr(Stdio::null()).status().unwrap().success();
+    let wait_until = |what: &str, done: &dyn Fn() -> bool| {
+        let start = Instant::now();
+        while !done() {
+            assert!(start.elapsed().as_secs() < 30, "waited too long until {what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    for signal in ["KILL", "TERM", "INT", "HUP"] {
+        let dir = scratch(&format!("signal-{signal}"));
+        let program = dir.join("good.troth");
+        std::fs::write(&program, GOOD).unwrap();
+        let mut troth = Command::new(env!("CARGO_BIN_EXE_troth"));
+        let troth = troth.arg("prove").arg(&program).env("TROTHCK", sleeper(&dir)).env("TMPDIR", &dir);
+        let mut troth = troth.spawn().unwrap();
+        wait_until("the checker runs", &|| dir.join("pid").exists());
+        let pid = std::fs::read_to_string(dir.join("pid")).unwrap();
+        let pid = pid.trim();
+        let files = dir.join(format!("troth-{}-0", troth.id()));
+        assert!(alive(pid) && files.exists());
+        let kill = Command::new("kill").arg(format!("-{signal}")).arg(troth.id().to_string()).status();
+        assert!(kill.unwrap().success());
+        assert!(!troth.wait().unwrap().success());
+        wait_until("the checker is stopped", &|| !alive(pid));
+        wait_until("its files are gone", &|| !files.exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn limits_from_the_environment() {
+    let dir = scratch("environment");
+    let program = dir.join("good.troth");
+    std::fs::write(&program, GOOD).unwrap();
+    let path = sleeper(&dir);
+    let run = |name: &str, value: &str| {
+        let mut troth = Command::new(env!("CARGO_BIN_EXE_troth"));
+        let out = troth.arg("prove").arg(&program).env("TROTHCK", &path).env(name, value).output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{name}={value}");
+        assert!(out.stdout.is_empty());
+        String::from_utf8(out.stderr).unwrap()
+    };
+    // `troth` itself uses more than 1 MB too, so either of the two may be noticed first.
+    assert!(run("TROTH_MEMORY_MB", "1").contains("used more than 1 MB"));
+    assert!(run("TROTH_SECONDS", "1").contains("ran for more than 1 s"));
+    for bad in ["0", "-1", "", "4GB", "1.5", "99999999999999999999"] {
+        assert!(run("TROTH_MEMORY_MB", bad).contains("must be a whole number"), "{bad}");
+        assert!(run("TROTH_SECONDS", bad).contains("must be a whole number"), "{bad}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -123,11 +220,15 @@ fn certificates_belong_to_one_program() {
 }
 
 /// Exit code of `trothck check` on a function `f(a: [0..=9], n: 0..=9) -> [0..=9]`, without certificates. 2 means
-/// that it doesn't type check.
+/// that it doesn't type check. After it come functions with `&mut` parameters that it can call.
 fn check_fn(name: &str, req: &str, ens: &str, measure: &str, body: &str) -> i32 {
     let tree = format!(
-        "(program (fn f (params (arr 0 9) (int 0 9)) (locals (int 0 9) (pair (int 0 9) unit)) (ret (arr 0 9))
-            (req {req}) (ens {ens}) (dec 0 {measure}) {body}))"
+        "(program (fn f (params (arr 0 9) (int 0 9)) (muts) (locals (int 0 9) (pair (int 0 9) unit) (sum (int 0 9) (arr 0 9))) (ret (arr 0 9))
+            (req {req}) (ens {ens}) (dec 0 {measure}) {body})
+            {})",
+        ["(int 0 9) (int 0 9)", "(pair (int 0 9) unit) (int 0 9)", "(int 0 10)", "(int 0 8)"].map(|muts| format!(
+            "(fn g (params (int 0 9)) (muts {muts}) (locals) (ret unit) (req 1) (ens 1) unit)"
+        )).concat()
     );
     check(name, &tree, "(certs)")
 }
@@ -138,6 +239,8 @@ fn specifications_with_mixed_types_are_rejected() {
     let types = |name: &str, req, ens, measure| check_fn(name, req, ens, measure, "(var 0)");
     assert_eq!(types("fine", "(le 0 (len (var 0)))", "(same result (var 0))", "(var 1)"), 1);
     assert_eq!(types("fine-elem", "(var 1)", "(perm result (old 0))", "(idx (var 0) 1)"), 1);
+    let sums = "(case (inr (pair (inl (var 1)) unit)) 0 (case (fst (arg 0)) (all 0 9 (le (arg 0) (var 1))) (arg 0)))";
+    assert_eq!(types("fine-sum", sums, "(same (inl (var 0)) (inr result))", "(var 1)"), 1);
     for (i, (req, ens, measure)) in [
         ("(not (eq (var 0) (var 0)))", "1", "0"),
         ("1", "(eq result (var 0))", "0"),
@@ -158,7 +261,18 @@ fn specifications_with_mixed_types_are_rejected() {
         ("result", "1", "0"),
         ("(var 2)", "1", "0"),
         ("(old 2)", "1", "0"),
-        ("arg", "1", "0"),
+        ("(arg 0)", "1", "0"),
+        ("(case (inl 1) (arg 1) 1)", "1", "0"),
+        ("(app (case (inl 1) 1 1) (arg 0))", "1", "0"),
+        ("(app (arg 1) 1)", "1", "0"),
+        ("(all 0 1 (case (inl 1) (bound 1) 1))", "1", "0"),
+        ("(case (var 1) 1 1)", "1", "0"),
+        ("(case (inl (var 0)) (arg 0) 1)", "1", "0"),
+        ("(case (inl (inl 1)) (arg 0) 1)", "1", "0"),
+        ("(inl 1)", "1", "0"),
+        ("(same (inl 1) 1)", "1", "0"),
+        ("(same (inl 1) (inl (var 0)))", "1", "0"),
+        ("(eq (inl 1) (inl 1))", "1", "0"),
         ("(bound 0)", "1", "0"),
         ("(all 0 1 (bound 1))", "1", "0"),
         ("(app (var 1) 1)", "1", "0"),
@@ -179,8 +293,20 @@ fn specifications_with_mixed_types_are_rejected() {
 #[test]
 fn ill_typed_code_is_rejected() {
     let code = |name: &str, body: &str| check_fn(name, "1", "1", "0", &format!("(seq {body} (var 0))"));
-    for (i, body) in
-        ["unit", "(var 0)", "(assign (var 2) 5)", "(assign (fst (var 3)) (var 1))"].iter().enumerate()
+    for (i, body) in [
+        "unit",
+        "(var 0)",
+        "(assign (var 2) 5)",
+        "(assign (fst (var 3)) (var 1))",
+        "(assign (var 4) (inl (arr 0 9) 1))",
+        "(assign (var 4) (inr (int 0 9) (var 0)))",
+        "(case unit (var 4) (var 2) (var 0) unit (assign (var 2) 1))",
+        "(call 0 (pair (var 0) (pair 1 unit)) unit)",
+        "(call 1 (pair (var 1) unit) (pair (var 1) (pair (fst (var 3)) unit)))",
+        "(call 2 (pair 5 unit) (pair (var 3) (pair (var 2) unit)))",
+    ]
+    .iter()
+    .enumerate()
     {
         assert_ne!(code(&format!("code-fine-{i}"), body), 2, "{body}");
     }
@@ -188,7 +314,22 @@ fn ill_typed_code_is_rejected() {
         "(assign (var 0) 5)",
         // A literal that doesn't fit the variable.
         "(assign (var 2) 10)",
+        "(assign (var 5) 1)",
         "(assign (var 4) 1)",
+        "(assign (var 4) (inl (int 0 9) 1))",
+        "(assign (var 4) (inl (arr 0 9) (var 0)))",
+        "(assign (var 4) (inr (int 0 9) 1))",
+        "(assign (var 4) (inl (arr 0 9) 10))",
+        "(case unit (var 1) unit unit unit unit)",
+        "(case unit (var 4) (var 0) (var 0) unit unit)",
+        "(case unit (var 4) (var 2) (var 2) unit unit)",
+        "(case unit (var 4) (var 2) unit unit unit)",
+        "(case unit (var 4) (var 2) (var 5) unit unit)",
+        "(case unit (var 4) (var 2) (var 0) unit 1)",
+        "(case (int 0 9) (var 4) (var 2) (var 0) unit 1)",
+        "(eq (pair (var 4) (var 4)))",
+        "(and (var 4) 1)",
+        "(inl unit)",
         "(assign (fst (var 2)) 1)",
         "(assign (pair (var 2) unit) (pair 1 1))",
         "(store (var 2) (pair 0 1))",
@@ -207,16 +348,29 @@ fn ill_typed_code_is_rejected() {
         "(ite unit 1 2 unit)",
         "(ret unit unit)",
         "(ret (arr 0 9) (var 1))",
-        "(call 1 unit)",
-        "(call 0 (pair (var 0) unit))",
-        "(call 0 (pair (var 1) (pair (var 0) unit)))",
+        "(call 5 unit unit)",
+        "(call 0 (pair (var 0) unit) unit)",
+        "(call 0 (pair (var 1) (pair (var 0) unit)) unit)",
+        "(call 0 (pair (var 0) (pair 1 unit)) (pair (var 2) unit))",
+        "(call 1 (pair 5 unit) unit)",
+        "(call 1 (pair 5 unit) (pair (var 1) unit))",
+        "(call 1 (pair 5 unit) (pair (var 1) (pair (var 2) (pair (fst (var 3)) unit))))",
+        "(call 1 (pair 5 unit) (pair (var 1) (pair (var 9) unit)))",
+        "(call 1 (pair 5 unit) (pair (var 1) (pair (var 0) unit)))",
+        // Places that overlap.
+        "(call 1 (pair 5 unit) (pair (var 1) (pair (var 1) unit)))",
+        "(call 1 (pair 5 unit) (pair (fst (var 3)) (pair (fst (var 3)) unit)))",
+        "(call 2 (pair 5 unit) (pair (var 3) (pair (fst (var 3)) unit)))",
+        // The parameter is wider and narrower than the variable.
+        "(call 3 (pair 5 unit) (pair (var 1) unit))",
+        "(call 4 (pair 5 unit) (pair (var 1) unit))",
         "(loop (var 0) 1 unit)",
-        "(loop (call 0 (pair (var 0) (pair 1 unit))) 1 unit)",
+        "(loop (call 0 (pair (var 0) (pair 1 unit)) unit) 1 unit)",
         "(assert (var 0))",
         "(assert unit)",
         "(and 1 (var 0))",
         "(fst 1)",
-        "(var 4)",
+        "(var 5)",
         "(sum 1 2)",
     ]
     .iter()
@@ -240,7 +394,7 @@ fn oversized_samples_do_not_count() {
         fn g() ensures { forall i in 0..90: forall j in 0..90: i + j >= 0 } { }";
     let tree = troth::compile(nested).unwrap().tree;
     let samples = troth::sample::sample(&tree, &Checker::find().unwrap(), 300, 20_000).unwrap();
-    assert_eq!([samples[0].ran, samples[1].ran], [0, 300]);
+    assert_eq!([samples[0].ran, samples[1].ran], [0, 1]);
 }
 
 /// Runs `troth` in `dir` and returns its exit code and everything that it printed.
@@ -362,13 +516,144 @@ fn messages_have_no_control_characters() {
     }
 }
 
+/// `verified` can mean less than it seems. The output says when.
+#[test]
+fn contracts_that_say_nothing_are_noticed() {
+    let dir = scratch("warnings");
+    let spin = "fn spin() ensures { false } { while true { } }";
+    let programs = [
+        ("fn f(x: i64) requires { x > 1, x < 1 } { }".into(), "warning: nothing satisfies `requires`"),
+        ("fn f(x: i64) requires { x * x == 2 } { }".into(), "warning: no sample satisfies `requires`"),
+        (
+            format!("{spin} fn f() {{ spin(); prove 1 == 2; }}"),
+            "1 didn't finish\n    warning: no sample finished",
+        ),
+        // It does return, only not soon.
+        (
+            "fn f() { let mut n: i64 = 1000000000000; while n > 0 decreases n { n = n - 1; } }".into(),
+            "1 didn't finish\nf.troth: verified",
+        ),
+        ("fn f(x: i64) { while x > 0 { } }".into(), "didn't finish\nf.troth: verified"),
+        ("fn f(x: i64) requires { x > 0 } { }".into(), "samples satisfy `requires`\nf.troth: verified"),
+    ];
+    for (src, expected) in programs {
+        std::fs::write(dir.join("f.troth"), &src).unwrap();
+        let (code, text) = troth(&dir, &["prove", "f.troth"]);
+        assert!(code == 0 && text.contains(expected), "{src}\n{text}");
+    }
+}
+
+/// Each function counts its own obligations, and only the accepted ones as proved.
+#[test]
+fn counts_only_what_was_accepted() {
+    let dir = scratch("counts");
+    std::fs::write(
+        dir.join("f.troth"),
+        "fn f(x: i64) { prove x == x; prove x > 0; } fn g() { prove 1 == 1; }",
+    )
+    .unwrap();
+    let (code, text) = troth(&dir, &["prove", "f.troth"]);
+    assert!(code == 1 && text.contains(" 1/2 obligations") && text.contains(" 1/1 obligations"), "{text}");
+    assert!(text.contains("accepted 2 of 3 obligations"), "{text}");
+}
+
+/// What a failing proof shows is in the words of the source.
+#[test]
+fn messages_name_the_values_of_the_source() {
+    let dir = scratch("messages");
+    let types = "struct P { x: i64, on: bool } enum Step { Stop, Go(i64, bool), At(P) }";
+    // Each with what the message has to contain, and what it must not contain.
+    let programs = [
+        (
+            "fn f(s: Step) -> Step ensures { result == s } {
+                match s { Step::Stop => Step::At(P { x: 1, on: true }), _ => s } }",
+            &[
+                "to prove: s is Stop ==> result is Stop\n",
+                "known: s is Stop ==> result is Stop == 1\n",
+                "counterexample: s = Step::Stop: returns Step::At(P { x: 1, on: true }), which breaks",
+            ][..],
+            // Nothing about what the arms made for themselves.
+            &["match"][..],
+        ),
+        (
+            "fn f(s: Step) requires { match s { Step::Stop => false, _ => true } } { match s {
+                Step::Go(n, _) => { prove n > 0; }, _ => { } } }",
+            &["to prove: 0 < n\n", "known: s isn't Stop\n", "known: match is Go\n"],
+            &["?"],
+        ),
+        // The value on entry has a name after every assignment, also when a loop forgets the value.
+        (
+            "fn f(mut n: i64) requires { 0 <= n, n < 10 } ensures { old(n) == 4 } { if n > 3 { n = 3; return; } }",
+            &[
+                "to prove: old(n) == 4\n",
+                "known: 3 < old(n)\n",
+                "counterexample: n = ",
+                ": returns (), which breaks",
+            ],
+            &["?"],
+        ),
+        (
+            "fn f(mut n: u64) -> u64 requires { n < 9 } ensures { result == 1 } {
+                while n > 0 invariant { n <= old(n) } decreases n { n = n - 1; } n }",
+            &["to prove: n == 1\n", "known: old(n) < 9\n", "known: n <= old(n)\n", "returns 0, which breaks"],
+            &["?"],
+        ),
+        (
+            "fn f(n: &mut u64) requires { n < 9 } ensures { final(n) == 1 } {
+                while n > 0 invariant { n <= old(n) } decreases n { n = n - 1; } }",
+            &[
+                "to prove: final(n) == 1\n",
+                "known: old(n) < 9\n",
+                "known: final(n) <= old(n)\n",
+                "returns (), final(n) = 0, which breaks",
+            ],
+            &["?"],
+        ),
+        // Arguments in the order of the source, as `troth run` takes them.
+        (
+            "fn f(a: &mut bool, b: bool) ensures { !final(a) || !b } { }",
+            &["counterexample: a = true, b = true: returns (), final(a) = true, which breaks"],
+            &["?"],
+        ),
+    ];
+    for (src, has, has_not) in programs {
+        std::fs::write(dir.join("a"), format!("{types} {src}")).unwrap();
+        let (code, text) = troth(&dir, &["prove", "a"]);
+        assert_eq!(code, 1, "{text}");
+        has.iter().for_each(|part| assert!(text.contains(part), "no {part:?} in {text}"));
+        // Not in the source lines that the message quotes.
+        let facts = text.lines().filter(|l| l.contains("known: ") || l.contains("to prove: "));
+        let facts = facts.collect::<Vec<_>>().join("\n");
+        has_not.iter().for_each(|part| assert!(!facts.contains(part), "{part:?} in {text}"));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Arguments and final values are in the order of the source.
+#[test]
+fn run_prints_final_values() {
+    let dir = scratch("run");
+    let src = "fn f(a: &mut i64, b: i64, c: &mut i64) -> i64 { a = a + b; c = 7; b }
+        fn g(a: i64, b: bool) { }";
+    std::fs::write(dir.join("a"), src).unwrap();
+    let results =
+        [&["1", "20", "300"][..], &["1", "20"]].map(|args| troth(&dir, &[&["run", "a", "f"], args].concat()));
+    let other = troth(&dir, &["run", "a", "g", "1", "true"]);
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(results[0], (0, "20\nfinal(a) = 21\nfinal(c) = 7\n".into()));
+    assert!(results[1].0 == 2 && results[1].1.contains("`f` takes 3 arguments, not 2"), "{results:?}");
+    assert_eq!(other, (0, "()\n".into()));
+}
+
 /// Mutants of a function that breaks its contract say nothing about the contract.
 #[test]
 fn only_proved_functions_are_mutated() {
     let dir = scratch("mutate");
     let two = "fn f(x: i32) -> i32 requires { x < 9 } ensures { result == x + 1 } { x + 2 }
         fn g(x: i32) -> i32 ensures { result == x } { x }
-        fn h(x: i32) -> i32 requires { x > 1, x < 1 } ensures { result == x } { x }";
+        fn h(x: i32) -> i32 requires { x > 1, x < 1 } ensures { result == x } { x }
+        fn set(x: &mut i32) ensures { final(x) >= 0 } { x = 0; }
+        fn call(mut x: i32) -> i32 ensures { result >= 0 } { set(&mut x); if x > 9 { x } else { 9 } }";
     std::fs::write(dir.join("a"), two).unwrap();
     let (code, text) = troth(&dir, &["mutate", "a"]);
     std::fs::remove_dir_all(dir).unwrap();
@@ -377,4 +662,7 @@ fn only_proved_functions_are_mutated() {
         text.contains("f: skipped") && text.contains("g: 1 mutants") && text.contains("h: skipped"),
         "{text}"
     );
+    // One less, one more, no assignment, and an empty body.
+    assert!(text.contains("set: 4 mutants, 3 killed by a run, 1 still"), "{text}");
+    assert!(text.contains("remove this call"), "{text}");
 }

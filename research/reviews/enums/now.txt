@@ -1,0 +1,40 @@
+patrot3        differential::interpreter_agrees_with_lean, proofs::order_of_fields, corpus::expected_results
+ctorrot3       differential::interpreter_agrees_with_lean, proofs::order_of_fields, corpus::expected_results
+caserot3       differential::interpreter_agrees_with_lean, proofs::order_of_fields
+comp3match     differential::interpreter_agrees_with_lean
+specctorrot3   differential::interpreter_agrees_with_lean, proofs::order_of_fields
+ctororder3     differential::interpreter_agrees_with_lean, corpus::expected_results
+parserev4      differential::interpreter_agrees_with_lean, corpus::expected_results
+parserev4pat   proofs::order_of_fields, differential::interpreter_agrees_with_lean, corpus::expected_results
+parserev4ctor  proofs::order_of_fields, differential::interpreter_agrees_with_lean, corpus::expected_results
+scopeleakmut   proofs::names_in_nested_matches, corpus::rejected_programs, corpus::expected_results
+shadowmut      corpus::expected_results, proofs::names_in_nested_matches
+shadowmut2     proofs::names_in_nested_matches, corpus::expected_results
+missing5       corpus::arms_for_every_variant
+duplicate3     corpus::arms_for_every_variant
+inject6        corpus::expected_results, differential::interpreter_agrees_with_lean
+arms6          differential::interpreter_agrees_with_lean
+underscore3    differential::interpreter_agrees_with_lean, proofs::order_of_fields, corpus::expected_results
+toomany        corpus::rejected_programs
+argtype3       corpus::rejected_programs
+shadowparam2   corpus::rejected_programs
+shadowspec2    corpus::rejected_programs
+twice3         corpus::rejected_programs
+armtype3       corpus::rejected_programs
+matchreturns   corpus::rejected_programs
+partsdrop      proofs::totality_of_matches
+namerot3       corpus::core_variables_have_source_names
+argdepth       differential::interpreter_agrees_with_lean
+patmut2        differential::interpreter_agrees_with_lean, corpus::rejected_programs
+scopeleakspec  proofs::orders, proofs::names_in_nested_matches, corpus::arms_for_every_variant, corpus::rejected_programs, corpus::expected_results
+comp3          differential::interpreter_agrees_with_lean, proofs::order_of_fields, proofs::sort, corpus::permutations
+scopeleak      proofs::orders, proofs::names_in_nested_matches, corpus::arms_for_every_variant, corpus::rejected_programs, corpus::expected_results
+scopeleakold   proofs::names_in_nested_matches, corpus::expected_results
+wildcardend    proofs::names_in_nested_matches, proofs::enums, proofs::orders, differential::interpreter_agrees_with_lean, hostile::large_programs, corpus::core_variables_have_source_names, corpus::rejected_programs, corpus::expected_results, checker::messages_name_the_values_of_the_source
+printspeccase  proofs::names_in_nested_matches, proofs::enums, proofs::orders, proofs::order_of_fields, differential::interpreter_agrees_with_lean, hostile::large_programs, hostile::damaged_programs, checker::messages_name_the_values_of_the_source, corpus::expected_results
+printplaces    differential::interpreter_agrees_with_lean, proofs::enums, proofs::order_of_fields, proofs::orders, proofs::totality_of_matches, proofs::names_in_nested_matches, hostile::nesting_that_is_allowed, hostile::large_programs, hostile::damaged_programs, corpus::core_variables_have_source_names, corpus::expected_results, checker::messages_name_the_values_of_the_source
+readpair3      differential::interpreter_agrees_with_lean, proofs::order_of_fields, proofs::order_of_names, corpus::expected_results
+readinr        hostile::damaged_programs, corpus::expected_results, differential::interpreter_agrees_with_lean, proofs::names_in_nested_matches, proofs::orders
+readarg2       corpus::expected_results, differential::interpreter_agrees_with_lean, hostile::damaged_programs, proofs::names_in_nested_matches, proofs::orders
+readcase       differential::interpreter_agrees_with_lean, corpus::expected_results
+readspeccase   corpus::expected_results, proofs::names_in_nested_matches, proofs::enums, proofs::orders, hostile::damaged_programs, differential::interpreter_agrees_with_lean
