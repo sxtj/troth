@@ -53,6 +53,21 @@ fn a_broken_checker_proves_nothing() {
     }
 }
 
+/// The limit is one byte here, so that the test doesn't need much memory itself.
+#[test]
+fn a_checker_that_needs_too_much_memory_is_stopped() {
+    let dir = scratch("memory");
+    let path = dir.join("trothck");
+    std::fs::write(&path, "#!/bin/sh\nexec sleep 60\n").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let checker = Checker { path, max_memory: 1 };
+    let start = std::time::Instant::now();
+    let error = checker.obligations(&troth::compile(GOOD).ok().unwrap().tree).unwrap_err();
+    std::fs::remove_dir_all(dir).unwrap();
+    assert!(error.contains("used more than"), "{error}");
+    assert!(start.elapsed().as_secs() < 30);
+}
+
 #[test]
 fn a_missing_checker_proves_nothing() {
     let dir = scratch("missing");

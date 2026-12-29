@@ -28,14 +28,14 @@ The step from the text of a program to its tree isn't proved. The next section i
 
 | Test | Result |
 |---|---|
-| `cargo test` | 62 tests pass, 1 is skipped because it only prints times |
+| `cargo test` | 63 tests pass, 1 is skipped because it only prints times |
 | Programs that must be rejected, with their error codes | 208 of 208 |
 | Runs with a known result (`// run:` lines) | 197 of 197 |
 | Examples with a wrong contract or a broken implementation | 29 of 29 rejected |
 | Source interpreter against the Lean semantics of the source tree, 60,000 random programs, 60% of them with enums | no difference |
 | Search against brute force on small values | proved nothing invalid |
 | Rust certificate check against the one in Lean, about 105,000 certificates | they agree, except for one harmless case below |
-| Broken, missing or lying `trothck`, 10 kinds | never reported as verified |
+| Broken, missing, lying or too hungry `trothck`, 11 kinds | never reported as verified |
 
 The random programs run with 1,500 seeds in `cargo test`. The larger numbers are from single longer runs.
 
@@ -56,7 +56,7 @@ overwrites an element instead of swapping met it. `permutation(result, old(a))` 
 
 The reviewer was an AI agent that wrote none of the code. No person has reviewed Troth yet.
 
-**The Lean core and `trothck`** (all attacks before commit `4ef6bdb`, and most of them again at `9462c42`). No
+**The Lean core and `trothck`** (all attacks before commit `57a073e`, and most of them again at `a4c4e78`). No
 soundness bug: 540,000 random programs, of which 87,000 were accepted, with 1.65 million runs and no contradiction; 21 programs written to misbehave, with thousands of
 hostile certificates each; and the proofs passed `leanchecker` and the independent checker `nanoda`. To see whether
 these tests would notice a bug, the reviewer planted 14 in copies of the checker. Random programs found 8, cases written
@@ -73,7 +73,7 @@ the proof counts. What the review did find:
   program without functions; function names may repeat in core text; and `audit.sh` doesn't notice a `Main.lean`
   that always exits with 0, but `cargo test` does (`certificates_belong_to_one_program`).
 
-**The front end and the lowering** (at commit `c65706d`). The reviewer wrote its own generator and evaluators in
+**The front end and the lowering** (at commit `266af8c`). The reviewer wrote its own generator and evaluators in
 Python from LANGUAGE_SPEC.md, so that errors of the parser and the type checker, which our two interpreters share, would
 show. On 27,073 random programs with 1.3 million runs, results, faults and the value of every contract clause agreed.
 Of 348 hand-written claims, in true and false pairs, no false one was accepted, and 9 true ones weren't proved. Of 17 bugs planted in a copy, 14 were found
@@ -88,7 +88,7 @@ no bug in the lowering or the type checker. It did find these, all fixed and wit
   and didn't say when a contract is empty.
 - An empty program counted as verified, and `mutate` tested contracts against functions that broke them.
 
-**What changed after these two** (up to commit `5c59d6b`): permutations, the sort check, the number reader, and the fixes
+**What changed after these two** (up to commit `5025997`): permutations, the sort check, the number reader, and the fixes
 above. No soundness bug: 956,000 random programs, of which 173,000 were accepted, with 2.9 million runs and no
 contradiction; 16 false claims about permutations and 40 termination cases, none accepted wrongly. Random certificates
 turned out to be a weak test of the permutation lemmas: they didn't notice a broken one either. What counts for those
@@ -100,7 +100,7 @@ is the proof in Lean. The review found these, all fixed and with regression test
 - `--evidence` could delete a file that `troth` didn't write, and deleted good evidence after a mistyped file name.
 - File names could imitate a verdict in messages, and nested quantifiers made sample runs take minutes.
 
-**The proof of the lowering** (at commit `c0fb670`), and the fixes above. No soundness bug: 14,682 random programs with
+**The proof of the lowering** (at commit `b739789`), and the fixes above. No soundness bug: 14,682 random programs with
 705,000 runs and 13 million values of contracts, invariants, `prove`s and measures agreed with an evaluator written
 from LANGUAGE_SPEC.md, and no odd or hostile tree got a false contract accepted. The proof scripts themselves weren't read, only
 the definitions and statements. It found these:

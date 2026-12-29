@@ -42,5 +42,6 @@
 - The evidence manifest isn't signed.
 - If `prove --evidence` is interrupted while it writes, the next run asks to move the files away.
 - With exit code 2, `--json` prints nothing on standard output, only a message on standard error.
-- Killing `troth` can leave a running `trothck` and a folder in the temporary directory behind.
-- Only macOS on Apple Silicon has been tried.
+- `troth` stops `trothck` when it uses more than 4 GB. That limit is fixed, and is measured five times a second.
+- Killing `troth` can leave a running `trothck`, which nothing limits then, and a folder in the temporary directory behind.
+- Developed on macOS on Apple Silicon. On Linux, only the tests have been run. Windows hasn't been tried.

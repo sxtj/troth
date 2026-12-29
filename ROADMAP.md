@@ -1,6 +1,10 @@
 # Roadmap
 
-Phases are the charter's (section 24). "Done" means that it runs, is tested, and is documented.
+The long-term goal is a practical systems language, for software where correctness matters and that AI agents may write:
+native code without a garbage collector, contracts, effects in signatures, fast incremental checking, and evidence that anyone can
+check again. One rule stays the same throughout: anything may propose, and only a proved checker decides.
+
+"Done" means that it runs, is tested, and is documented.
 
 | Phase | State |
 |---|---|
