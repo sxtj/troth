@@ -863,10 +863,8 @@ class Gen:
             if not self.eval(st[1], env):
                 raise Fault("assert")
         else:
-            # Only for the first call. The others inside of a recursion say nothing.
             assert k == "snap"
-            if self.depth == 1:
-                st[2] = {n: self.look(env, n)[1] for n in st[1]}
+            st[2] = {n: self.look(env, n)[1] for n in st[1]}
 
     def spec_value(self, e, env, old, result):
         self.steps = getattr(self, "steps", 0) + 1
@@ -1092,7 +1090,8 @@ def proof(seed):
     texts = []
     how = "with" if g.borrows else "without"
     contracts(g, log)
-    after = g.snap[2]
+    # A `prove` has to hold in every call, so there is none if the function calls itself.
+    after = g.snap[2] if sum(c[0] == last for c in log) == 1 else None
     if after:
         g.snap.append(functools.reduce(lambda a, b: ("&&", a, b), [claim(g, ("name", n), t, after[n]) for n, (t, _) in g.snap[1].items()]))
     texts.append((True, f"true, {how} write-back", g.text()))
