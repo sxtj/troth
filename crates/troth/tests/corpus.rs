@@ -179,3 +179,49 @@ fn arms_for_every_variant() {
         }
     }
 }
+
+/// Whatever needs the value of something that always returns never goes on. What may go on isn't an error.
+#[test]
+fn code_after_something_that_returns() {
+    let compile = |body: &str| {
+        let src = format!(
+            "enum E {{ A(i64), B }} struct S {{ x: i64 }} fn g(x: i64, y: i64) -> i64 {{ x }}
+             fn f(c: bool, e: E) -> i64 {{ let mut a = [1, 2]; let mut x: i64 = 0; {body} prove 1 == 2; 3 }}"
+        );
+        troth::compile(&src).err().map(|d| d.iter().map(|d| d.code).collect::<Vec<_>>())
+    };
+    let r = "if c { return 1; } else { return 2; }";
+    let m = "match e { E::A(n) => { return n; } E::B => { return 2; } }";
+    for body in [
+        format!("let y = {r};"),
+        format!("let y: i64 = {m};"),
+        format!("x = {r};"),
+        format!("x = 1 + ({r});"),
+        format!("x = if c {{ return 1; }} else {{ {r} }};"),
+        format!("x = if c {{ x = {r}; 1 }} else {{ return 1; }};"),
+        format!("a[1] = {r};"),
+        format!("a = [0, {r}];"),
+        format!("g({r}, 1);"),
+        format!("g(1, {r});"),
+        format!("let s = S {{ x: {r} }};"),
+        format!("let v = E::A({r});"),
+        format!("assert {r};"),
+        format!("if (if c {{ return 1; }} else {{ return 2; }}) {{ }}"),
+        format!("if c {{ let y = {r}; }} else {{ return 1; }}"),
+    ] {
+        // Some are errors in the block itself, where the last line can't be reached either.
+        assert_eq!(compile(&body), Some(vec!["unreachable-code"]), "{body}");
+    }
+    for body in [
+        "if c { return 1; }",
+        "x = if c { return 1; } else { 2 };",
+        "x = match e { E::A(n) => n, E::B => { return 2; } };",
+        "let b = c && if c { return 1; } else { return 2; };",
+        "let b = c || if c { return 1; } else { return 2; };",
+        "while c { return 1; }",
+        "while true { }",
+        "match e { E::A(n) => { return n; } _ => { } }",
+    ] {
+        assert_eq!(compile(body), None, "{body}");
+    }
+}

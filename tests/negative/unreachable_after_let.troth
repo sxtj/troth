@@ -1,0 +1,2 @@
+// error: unreachable-code
+fn f(c: bool) -> i64 { let x: i64 = if c { return 1; } else { return 2; }; prove 1 == 2; x }

@@ -737,3 +737,29 @@ fn bounds_of_factors() {
         assert!(!verify(&src.replace(from, to)).0.accepted, "{src} is accepted with {to}");
     }
 }
+
+/// A row of `if`s doesn't need a case for every path, also if what they change is a factor afterwards.
+#[test]
+fn factors_after_many_branches() {
+    let n = 30;
+    let params: Vec<String> = (0..n).map(|i| format!("b{i}: bool")).collect();
+    let ifs: String = (0..n).map(|i| format!("if b{i} {{ s = s + 1; }} ")).collect();
+    let src = format!(
+        "fn f(x: i64, {}) requires {{ 0 <= x, x <= 10 }} {{ let mut s: i64 = 0; {ifs}let q = s * x; prove q <= 300; }}",
+        params.join(", ")
+    );
+    assert!(verify(&src).0.accepted);
+    assert!(!verify(&src.replace("q <= 300", "q < 300")).0.accepted);
+}
+
+/// BENCHMARKS.md says that all of these verify.
+#[test]
+fn benchmark_programs() {
+    let dir = format!("{}/../../benchmarks/programs", env!("CARGO_MANIFEST_DIR"));
+    let mut names: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).collect();
+    names.sort();
+    assert!(names.len() >= 7);
+    let failed = |p: &std::path::PathBuf| !verify(&std::fs::read_to_string(p).unwrap()).0.accepted;
+    names.retain(failed);
+    assert!(names.is_empty(), "not verified: {names:?}");
+}
