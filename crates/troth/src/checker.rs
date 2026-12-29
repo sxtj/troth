@@ -135,14 +135,19 @@ impl Checker {
         })
     }
 
-    fn lines(&self, command: &str, files: &[&Path], input: &str) -> Result<(Vec<Sexpr>, bool), String> {
+    /// The output, and whether the verdict is positive.
+    fn text(&self, command: &str, files: &[&Path], input: &str) -> Result<(String, bool), String> {
         let out = self.call(command, files, input)?;
         // 0 is success and 1 a negative verdict. Anything else means there is no answer.
         if !matches!(out.status.code(), Some(0 | 1)) {
             return Err(format!("trothck {command}: {}", String::from_utf8_lossy(&out.stderr).trim()));
         }
-        let text = String::from_utf8(out.stdout).map_err(|e| e.to_string())?;
-        Ok((sexpr::parse(&text)?, out.status.success()))
+        Ok((String::from_utf8(out.stdout).map_err(|e| e.to_string())?, out.status.success()))
+    }
+
+    fn lines(&self, command: &str, files: &[&Path], input: &str) -> Result<(Vec<Sexpr>, bool), String> {
+        let (text, ok) = self.text(command, files, input)?;
+        Ok((sexpr::parse(&text)?, ok))
     }
 
     /// The functions that `trothck` can't lower to core, or that don't type check there.
@@ -175,8 +180,13 @@ impl Checker {
 
     pub fn obligations(&self, tree: &Prog) -> Result<Vec<Ob>, String> {
         let dir = Scratch::new()?;
-        let (lines, _) = self.lines("vcgen", &[&dir.file("tree", &source::program(tree))?], "")?;
-        lines.iter().map(Ob::read).collect()
+        let (text, _) = self.text("vcgen", &[&dir.file("tree", &source::program(tree))?], "")?;
+        // One at a time, because the text can be large, and what `parse` makes of it takes many times as much.
+        let read = |line: &str| match &sexpr::parse(line)?[..] {
+            [ob] => Ob::read(ob),
+            _ => Err(format!("bad obligation {line}")),
+        };
+        text.lines().map(read).collect()
     }
 
     /// A verdict per obligation, and whether the checker accepts the program as a whole.
