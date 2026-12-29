@@ -1,4 +1,9 @@
-# Troth
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo/troth-dark.svg">
+    <img alt="Troth" src="docs/logo/troth-light.svg" width="340">
+  </picture>
+</h1>
 
 [![CI](https://github.com/sxtj/troth/actions/workflows/ci.yml/badge.svg)](https://github.com/sxtj/troth/actions/workflows/ci.yml)
 [![License: MIT or Apache-2.0](https://img.shields.io/badge/license-MIT%20or%20Apache--2.0-blue)](#license)
