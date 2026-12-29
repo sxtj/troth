@@ -1,0 +1,57 @@
+// run: compact [0,3,0,4] => ([3, 4, 0, 0], 2)
+// run: compact [] => ([], 0)
+
+/// Moves the elements that aren't zero to the front, keeping their order, and fills the rest with zeros.
+///
+/// What is missing: that the kept elements are in their old order, and as many of each value as before. Specifications
+/// have no sequences and can't count.
+fn compact(mut a: [i64]) -> ([i64], u64)
+    ensures {
+        result.0.len() == old(a).len(),
+        result.1 <= result.0.len(),
+        forall k in 0..result.1: result.0[k] != 0,
+        forall k in result.1..result.0.len(): result.0[k] == 0,
+        // Nothing is made up.
+        forall k in 0..result.1: exists j in 0..old(a).len(): result.0[k] == old(a)[j],
+        // Nothing is lost.
+        forall j in 0..old(a).len(): old(a)[j] != 0 ==> exists k in 0..result.1: result.0[k] == old(a)[j],
+        // Without zeros nothing changes.
+        (forall k in 0..old(a).len(): old(a)[k] != 0) ==> result.0 == old(a),
+    }
+{
+    let mut n: u64 = 0;
+    let mut i: u64 = 0;
+    while i < a.len()
+        invariant {
+            n <= i, i <= a.len(), a.len() == old(a).len(),
+            forall k in 0..n: a[k] != 0,
+            forall k in i..a.len(): a[k] == old(a)[k],
+            forall j in 0..i: old(a)[j] != 0 ==> exists k in 0..n: a[k] == old(a)[j],
+            forall k in 0..n: exists j in 0..old(a).len(): a[k] == old(a)[j],
+            (forall k in 0..old(a).len(): old(a)[k] != 0) ==> n == i && a == old(a),
+        }
+        decreases a.len() - i
+    {
+        if a[i] != 0 {
+            a[n] = a[i];
+            n = n + 1;
+        }
+        i = i + 1;
+    }
+    let mut j = n;
+    while j < a.len()
+        invariant {
+            n <= j, j <= a.len(), a.len() == old(a).len(),
+            forall q in 0..old(a).len(): old(a)[q] != 0 ==> exists k in 0..n: a[k] == old(a)[q],
+            forall k in 0..n: a[k] != 0,
+            forall k in n..j: a[k] == 0,
+            forall k in 0..n: exists m in 0..old(a).len(): a[k] == old(a)[m],
+            (forall k in 0..old(a).len(): old(a)[k] != 0) ==> n == old(a).len() && a == old(a),
+        }
+        decreases a.len() - j
+    {
+        a[j] = 0;
+        j = j + 1;
+    }
+    (a, n)
+}

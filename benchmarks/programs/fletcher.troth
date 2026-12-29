@@ -1,0 +1,45 @@
+// run: main => (14357, true)
+
+// What is missing: that the result is the Fletcher-16 sum of the bytes. Specifications have no recursive definitions,
+// so the two running sums can't be written down. The contract says the range, the empty and all-zero cases, and the
+// first byte.
+
+/// Fletcher-16 of the bytes.
+fn fletcher16(data: [u8]) -> u16
+    ensures {
+        result % 256 < 255, result / 256 < 255,
+        (forall k in 0..data.len(): data[k] == 0) ==> result == 0,
+        data.len() == 1 ==> result % 256 == data[0] % 255,
+    }
+{
+    let mut a: u64 = 0;
+    let mut b: u64 = 0;
+    let mut i: u64 = 0;
+    while i < data.len()
+        invariant {
+            i <= data.len(), a < 255, b < 255,
+            (forall k in 0..i: data[k] == 0) ==> a == 0 && b == 0,
+            i == 0 ==> a == 0 && b == 0,
+            i == 1 ==> a == data[0] % 255,
+        }
+        decreases data.len() - i
+    {
+        a = (a + data[i] as u64) % 255;
+        b = (b + a) % 255;
+        i = i + 1;
+    }
+    (b * 256 + a) as u16
+}
+
+fn matches(data: [u8], sum: u16) -> bool
+    ensures { result ==> sum % 256 < 255 && sum / 256 < 255 }
+{
+    fletcher16(data) == sum
+}
+
+fn main() -> (u16, bool)
+    ensures { result.0 % 256 < 255 }
+{
+    let data: [u8] = [1, 2, 3, 4, 5, 6];
+    (fletcher16(data), matches(data, fletcher16(data)))
+}
