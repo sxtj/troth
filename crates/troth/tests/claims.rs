@@ -21,7 +21,11 @@ fn claims_of_proved_functions_hold() {
                 return;
             }
             let (src, calls) = troth::r#gen::generate(seed);
-            let c = troth::compile(&src).unwrap_or_else(|e| panic!("seed {seed}: {e:?}\n{src}"));
+            let c = match troth::compile(&src) {
+                // As in `differential.rs`, a few programs are too much for the compiler.
+                Err(d) if ["spec-too-large", "type-too-large"].contains(&d[0].code) => continue,
+                c => c.unwrap_or_else(|e| panic!("seed {seed}: {e:?}\n{src}")),
+            };
             let report =
                 prove(&c.tree, &checker, &limits).unwrap_or_else(|e| panic!("seed {seed}: {e}\n{src}"));
             for (name, args) in calls {
