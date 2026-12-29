@@ -38,8 +38,9 @@ pub fn parse(src: &str) -> Res<File> {
             p.expect("fn")?;
             let name = p.ident()?;
             p.expect("(")?;
-            let params =
-                p.list(")", |p| Ok(Param { mutable: false, name: p.ident()?, ty: p.annotation()? }))?;
+            let params = p.list(")", |p| {
+                Ok(Param { mutable: false, by_ref: false, name: p.ident()?, ty: p.annotation()? })
+            })?;
             p.expect("->")?;
             let ret = p.ty()?;
             p.expect("{")?;
@@ -167,6 +168,27 @@ impl Parser<'_> {
         Ok(tree)
     }
 
+    /// Whether there was a `&mut`.
+    fn borrow(&mut self) -> Res<bool> {
+        let found = self.eat("&");
+        if found {
+            self.expect("mut")?;
+        }
+        Ok(found)
+    }
+
+    fn param(&mut self) -> Res<Param> {
+        let (mutable, name) = (self.eat("mut"), self.ident()?);
+        self.expect(":")?;
+        let start = self.span();
+        let by_ref = self.borrow()?;
+        if mutable && by_ref {
+            let message = format!("a `&mut` parameter can always be assigned; write `{}: &mut`", name.name);
+            return err("mut-position", name.span.to(self.since(start)), message);
+        }
+        Ok(Param { mutable, by_ref, name, ty: self.ty()? })
+    }
+
     fn annotation(&mut self) -> Res<Type> {
         self.expect(":")?;
         self.ty()
@@ -187,6 +209,10 @@ impl Parser<'_> {
                 TypeKind::Tuple(tys)
             } else if matches!(p.peek(), Tok::Name(_)) {
                 TypeKind::Name(p.ident()?.name)
+            } else if p.borrow()? {
+                let message =
+                    "`&mut` is only allowed before the type of a parameter of a `fn`, and before an argument";
+                return err("mut-position", p.since(start), message);
             } else {
                 return p.expected("a type");
             };
@@ -197,8 +223,7 @@ impl Parser<'_> {
     fn function(&mut self) -> Res<Fn> {
         let name = self.ident()?;
         self.expect("(")?;
-        let params =
-            self.list(")", |p| Ok(Param { mutable: p.eat("mut"), name: p.ident()?, ty: p.annotation()? }))?;
+        let params = self.list(")", Self::param)?;
         let ret = if self.eat("->") { Some(self.ty()?) } else { None };
         let requires = self.clauses("requires")?;
         let ensures = self.clauses("ensures")?;
@@ -368,6 +393,14 @@ impl Parser<'_> {
 
     fn unary(&mut self) -> Res<Expr> {
         let start = self.span();
+        if self.borrow()? {
+            let place = self.nested(Self::postfix)?;
+            return Ok(Expr { kind: E::Borrow(place.into()), span: self.since(start) });
+        }
+        if self.is("*") {
+            let message = "`*` can't stand before a value; a `&mut` parameter `x` is just `x` in the body";
+            return err("syntax", start, message);
+        }
         let neg = self.is("-");
         if !(self.eat("-") || self.eat("!")) {
             return self.postfix();
@@ -488,12 +521,12 @@ impl Parser<'_> {
                 self.advance();
                 E::Result
             }
-            Tok::Sym("old") => {
+            Tok::Sym(word @ ("old" | "final")) => {
                 self.advance();
                 self.expect("(")?;
                 let name = self.ident()?;
                 self.expect(")")?;
-                E::Old(name)
+                if word == "old" { E::Old(name) } else { E::Final(name) }
             }
             Tok::Sym("permutation") => {
                 self.advance();

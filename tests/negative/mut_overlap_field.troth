@@ -1,0 +1,4 @@
+// error: mut-overlap
+struct S { x: i64, y: i64 }
+fn f(s: &mut S, x: &mut i64) { }
+fn g(mut s: S) { f(&mut s, &mut s.y); }

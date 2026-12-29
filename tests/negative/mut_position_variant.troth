@@ -1,0 +1,2 @@
+// error: mut-position
+enum E { A(&mut i64) }

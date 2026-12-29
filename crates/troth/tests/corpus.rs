@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use troth::checker::{self, Checker};
-use troth::interp::{Outcome, core_text, parse_value, run};
+use troth::interp::{Outcome, core_text, parse_args, parse_value, run};
 
 const FUEL: u64 = 1_000_000;
 
@@ -29,7 +29,7 @@ fn rejected_programs() {
     }
 }
 
-/// `// run: FUNCTION ARGS.. => RESULT`, here and in Lean.
+/// `// run: FUNCTION ARGS.. => RESULT`, here and in Lean. After the result come the final values, as `; NAME = VALUE`.
 #[test]
 fn expected_results() {
     let lean = Checker::find().unwrap();
@@ -44,17 +44,20 @@ fn expected_results() {
             let mut words = call.split_whitespace();
             let name = words.next().expect("a function");
             let f = c.program.fns.iter().position(|f| f.name == name).expect(name);
-            let params = &c.program.fns[f].vars[..c.program.fns[f].params];
-            let args: Vec<_> = words.zip(params).map(|(word, p)| parse_value(word, &p.ty).unwrap()).collect();
-            assert_eq!(args.len(), params.len(), "{path}: {line}");
+            let function = &c.program.fns[f];
+            let args = parse_args(function, &words.collect::<Vec<_>>()).expect(line);
+            let muts = &function.vars[function.vals..function.params];
 
-            let in_core = [(f, core_text(&c.program, args.iter().zip(params.iter().map(|p| &p.ty))))];
+            let in_core = [(f, core_text(&c.program, args.iter().zip(function.vars.iter().map(|p| &p.ty))))];
             let core = lean.run(&c.tree, &in_core, FUEL).unwrap().remove(0).expect("well-typed");
             let ours = run(&c.program, f, args, FUEL, false);
             let ours = match (ours.outcome, core.outcome) {
-                (Outcome::Done(v), checker::Outcome::Done(text, _)) => {
-                    assert_eq!(core_text(&c.program, [(&v, &c.program.fns[f].ret)]), text, "{path}: {line}");
-                    v.to_string()
+                (Outcome::Done(v, finals), checker::Outcome::Done(text, _)) => {
+                    let results = [(&v, &function.ret)];
+                    let finals = finals.iter().zip(muts);
+                    let all = results.into_iter().chain(finals.clone().map(|(v, x)| (v, &x.ty)));
+                    assert_eq!(core_text(&c.program, all), text, "{path}: {line}");
+                    finals.fold(v.to_string(), |out, (v, x)| format!("{out}; {} = {v}", x.name))
                 }
                 (Outcome::Fault(fault, _), checker::Outcome::Fault(text)) => {
                     assert_eq!(fault.to_string(), text, "{path}: {line}");
@@ -130,6 +133,14 @@ fn core_variables_have_source_names() {
     };
     assert_eq!((numbers(0), numbers(2)), (vec![0, 1, 2], vec![3, 4, 5]));
     assert_eq!(numbers(1)[..6], [6, 7, 8, 9, 10, 11]);
+
+    // `&mut` parameters come after the others, and their final values are results.
+    let src = "fn f(a: &mut i64, b: i64, c: &mut [i64], mut d: bool) -> bool { let e = b; d }";
+    let c = troth::compile(src).unwrap();
+    let params = ["b", "old(d)", "old(a)", "old(c)"];
+    let results = ["result", "final(a)", "final(c)"];
+    assert_eq!(c.names[0], [&params[..], &results, &["b", "d", "a", "c", "e"]].concat());
+    assert_eq!(c.program.fns[0].order, [2, 0, 3, 1]);
 
     // What is left of an enum in a `match` has variables too.
     let src = "enum E { A, B(i64), C([i64], bool) } fn f(e: E) -> E { match e { E::B(x) => E::A, _ => e } }";

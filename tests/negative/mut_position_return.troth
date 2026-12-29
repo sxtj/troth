@@ -1,0 +1,2 @@
+// error: mut-position
+fn pick(x: &mut i64) -> &mut i64 { x }

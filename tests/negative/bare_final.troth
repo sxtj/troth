@@ -1,0 +1,2 @@
+// error: bare-final
+fn inc(x: &mut i64) ensures { x > 0 } { x = 1; }

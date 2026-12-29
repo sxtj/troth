@@ -1,0 +1,2 @@
+// error: mut-position
+fn f(mut x: &mut i64) { }

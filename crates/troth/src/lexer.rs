@@ -11,7 +11,7 @@ pub enum Tok {
     Eof,
 }
 
-const KEYWORDS: [&str; 27] = [
+const KEYWORDS: [&str; 28] = [
     "fn",
     "spec",
     "struct",
@@ -37,14 +37,15 @@ const KEYWORDS: [&str; 27] = [
     "in",
     "result",
     "old",
+    "final",
     "permutation",
     "_",
 ];
 
 /// Longer ones first.
-const PUNCTUATION: [&str; 30] = [
+const PUNCTUATION: [&str; 31] = [
     "==>", "..", "->", "=>", "::", "==", "!=", "<=", ">=", "&&", "||", "(", ")", "{", "}", "[", "]", ",",
-    ":", ";", ".", "=", "<", ">", "+", "-", "*", "/", "%", "!",
+    ":", ";", ".", "=", "<", ">", "+", "-", "*", "/", "%", "!", "&",
 ];
 
 /// Whether an editor or a terminal may show the text around `c` differently from how the compiler reads it:

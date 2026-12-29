@@ -234,6 +234,11 @@ fn not(p: Spec) -> Spec {
     Spec::Not(p.into())
 }
 
+/// Without the index.
+fn part_of(place: &types::Place) -> Place {
+    place.path.iter().fold(Place::Var(place.var), |to, &i| component(to, i, Place::Fst, Place::Snd))
+}
+
 /// The bounds of an integer, or of the elements of an array.
 fn range(ty: &types::Ty) -> (i128, i128) {
     match ty {
@@ -324,14 +329,15 @@ impl Maker<'_> {
         let p = self.p;
         self.vars = f.vars.iter().map(|v| ty(p, &v.ty)).collect();
         let body = self.block(&f.body, &f.ret)?;
-        // In the order of `Fn.lower`: parameters on entry, results, then all variables.
+        // In the order of `Fn.lower`: parameters on entry, results, final values, then all variables.
         let mut all = vec![];
         for v in &f.vars[..f.params] {
-            // The parameter behind a `mut a`.
+            // The parameter behind a `mut a` or `a: &mut T`.
             let name = if v.mutable { format!("old({})", v.name) } else { v.name.clone() };
             names(p, &v.ty, name, &mut all);
         }
         names(p, &f.ret, "result".into(), &mut all);
+        f.vars[f.vals..f.params].iter().for_each(|v| names(p, &v.ty, format!("final({})", v.name), &mut all));
         f.vars.iter().for_each(|v| names(p, &v.ty, v.name.clone(), &mut all));
         all.append(&mut self.hidden);
         if all.len() > MAX_VARS {
@@ -346,7 +352,7 @@ impl Maker<'_> {
         Ok(Fn {
             name: f.name.clone(),
             params: std::mem::take(&mut self.vars),
-            vals: f.params,
+            vals: f.vals,
             locals,
             ret: ty(self.p, &f.ret),
             req: self.clauses(&f.requires)?,
@@ -417,10 +423,7 @@ impl Maker<'_> {
                 (init.span, Exp::Assign(place, self.value(init)?.into()))
             }
             Do::Assign(place, e) => {
-                let mut to = Place::Var(place.var);
-                for &i in &place.path {
-                    to = component(to, i, Place::Fst, Place::Snd);
-                }
+                let to = part_of(place);
                 match &place.index {
                     Some(i) => {
                         let (i, e) = (self.value(i)?, self.value(e)?);
@@ -525,7 +528,10 @@ impl Maker<'_> {
                 let (lo, hi) = range(&e.ty);
                 prim(Prim::Fill(lo, hi), pair(self.value(x)?, self.value(n)?))
             }
-            Kind::Call(f, args) => Exp::Call(*f, self.values(args)?.into(), Place::Unit),
+            Kind::Call(f, args, places) => {
+                let places = tuple(places.iter().map(part_of).collect(), Place::Unit, Place::Pair);
+                Exp::Call(*f, self.values(args)?.into(), places)
+            }
             Kind::If(c, a, b) => {
                 let test = self.value(c)?;
                 let test = self.at(c.span, test);
@@ -545,7 +551,7 @@ impl Maker<'_> {
                     self.choose(value, x, id, arms, all, want)?
                 }
             }
-            Kind::Old(_) | Kind::Result | Kind::SpecCall(..) | Kind::Quant { .. } => {
+            Kind::Old(_) | Kind::Final(_) | Kind::Result | Kind::SpecCall(..) | Kind::Quant { .. } => {
                 unreachable!("only in specifications")
             }
         };
@@ -657,6 +663,7 @@ impl Maker<'_> {
             Kind::Int(n) => return leaf(Spec::Lit(*n)),
             Kind::Bool(b) => return leaf(Spec::Lit(*b as i128)),
             Kind::Old(x) => return leaf(Spec::Old(*x)),
+            Kind::Final(x) => return leaf(Spec::Var(*x)),
             Kind::Result => return leaf(Spec::Result),
             Kind::Var(x) => {
                 if let Some(level) = frame.bound.iter().position(|b| b == x) {

@@ -1,0 +1,2 @@
+// error: bare-mut-param
+fn f(n: &mut u64) decreases n { if n > 0 { n = n - 1; f(&mut n); } }

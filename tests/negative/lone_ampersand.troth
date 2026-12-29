@@ -1,2 +1,2 @@
-// error: unexpected-character
+// error: syntax
 fn f(a: bool, b: bool) -> bool { a & b }

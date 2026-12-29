@@ -532,6 +532,17 @@ fn messages_name_the_values_of_the_source() {
             &["to prove: n == 1\n", "known: old(n) < 9\n", "known: n <= old(n)\n", "returns 0, which breaks"],
             &["?"],
         ),
+        (
+            "fn f(n: &mut u64) requires { n < 9 } ensures { final(n) == 1 } {
+                while n > 0 invariant { n <= old(n) } decreases n { n = n - 1; } }",
+            &[
+                "to prove: final(n) == 1\n",
+                "known: old(n) < 9\n",
+                "known: final(n) <= old(n)\n",
+                "returns (), final(n) = 0, which breaks",
+            ],
+            &["?"],
+        ),
     ];
     for (src, has, has_not) in programs {
         std::fs::write(dir.join("a"), format!("{types} {src}")).unwrap();
@@ -546,13 +557,31 @@ fn messages_name_the_values_of_the_source() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// Arguments and final values are in the order of the source.
+#[test]
+fn run_prints_final_values() {
+    let dir = scratch("run");
+    let src = "fn f(a: &mut i64, b: i64, c: &mut i64) -> i64 { a = a + b; c = 7; b }
+        fn g(a: i64, b: bool) { }";
+    std::fs::write(dir.join("a"), src).unwrap();
+    let results =
+        [&["1", "20", "300"][..], &["1", "20"]].map(|args| troth(&dir, &[&["run", "a", "f"], args].concat()));
+    let other = troth(&dir, &["run", "a", "g", "1", "true"]);
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(results[0], (0, "20\nfinal(a) = 21\nfinal(c) = 7\n".into()));
+    assert!(results[1].0 == 2 && results[1].1.contains("`f` takes 3 arguments, not 2"), "{results:?}");
+    assert_eq!(other, (0, "()\n".into()));
+}
+
 /// Mutants of a function that breaks its contract say nothing about the contract.
 #[test]
 fn only_proved_functions_are_mutated() {
     let dir = scratch("mutate");
     let two = "fn f(x: i32) -> i32 requires { x < 9 } ensures { result == x + 1 } { x + 2 }
         fn g(x: i32) -> i32 ensures { result == x } { x }
-        fn h(x: i32) -> i32 requires { x > 1, x < 1 } ensures { result == x } { x }";
+        fn h(x: i32) -> i32 requires { x > 1, x < 1 } ensures { result == x } { x }
+        fn set(x: &mut i32) ensures { final(x) >= 0 } { x = 0; }
+        fn call(mut x: i32) -> i32 ensures { result >= 0 } { set(&mut x); if x > 9 { x } else { 9 } }";
     std::fs::write(dir.join("a"), two).unwrap();
     let (code, text) = troth(&dir, &["mutate", "a"]);
     std::fs::remove_dir_all(dir).unwrap();
@@ -561,4 +590,7 @@ fn only_proved_functions_are_mutated() {
         text.contains("f: skipped") && text.contains("g: 1 mutants") && text.contains("h: skipped"),
         "{text}"
     );
+    // One less, one more, no assignment, and an empty body.
+    assert!(text.contains("set: 4 mutants, 3 killed by a run, 1 still"), "{text}");
+    assert!(text.contains("remove this call"), "{text}");
 }
