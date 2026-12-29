@@ -81,10 +81,10 @@ The first eight are in `examples/`, the rest in [benchmarks/programs/](benchmark
 | stack | The stack as a sequence | No sequences; the contracts speak of the array |
 
 `isqrt` verifies over all of `u64` when the midpoint and the square are functions of their own. The smallest program that
-shows the problem doesn't verify, although `mid` is below 65536:
+shows the problem doesn't verify, although `mid * mid` fits. With `hi <= 65536` it does:
 
 ```troth
-fn f(lo: u64, hi: u64) -> u64 requires { lo < hi, hi <= 65536 } { let mid = lo + (hi - lo) / 2; mid * mid }
+fn f(lo: u64, hi: u64) -> u64 requires { lo < hi, hi <= 4294967296 } { let mid = lo + (hi - lo) / 2; mid * mid }
 ```
 
 ## Scaling and regression programs, B
