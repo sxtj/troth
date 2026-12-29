@@ -84,6 +84,31 @@ fn a_checker_that_exceeds_the_limits_is_stopped() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+#[test]
+fn a_checker_that_dies_silently_is_reported() {
+    let dir = scratch("dies");
+    let path = dir.join("trothck");
+    std::fs::write(&path, "#!/bin/sh\nkill -9 $$\n").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let error =
+        Checker { path, ..Checker::find().unwrap() }.obligations(&troth::compile(GOOD).ok().unwrap().tree);
+    std::fs::remove_dir_all(dir).unwrap();
+    assert!(error.as_ref().is_err_and(|e| e.contains("signal: 9")), "{error:?}");
+}
+
+/// Files of a `troth` that was killed together with its watcher stay, and its process number is used again some day.
+#[test]
+fn files_of_an_earlier_process_are_no_obstacle() {
+    let dir = scratch("stale");
+    let program = dir.join("good.troth");
+    std::fs::write(&program, GOOD).unwrap();
+    let mut sh = Command::new("sh");
+    sh.args(["-c", r#"mkdir "$TMPDIR/troth-$$-0" && exec "$0" prove "$1""#]);
+    let out = sh.arg(env!("CARGO_BIN_EXE_troth")).arg(&program).env("TMPDIR", &dir).output().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+}
+
 /// No signal that ends `troth` may leave `trothck` or its files behind, not even one that it can't handle.
 #[test]
 fn killing_troth_stops_the_checker() {

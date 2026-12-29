@@ -28,7 +28,7 @@ The step from the text of a program to its tree isn't proved. The next section i
 
 | Test | Result |
 |---|---|
-| `cargo test` | 91 tests pass, 1 is skipped because it only prints times |
+| `cargo test` | 94 tests pass, 1 is skipped because it only prints times |
 | Programs that must be rejected, with their error codes | 268 of 268 |
 | Runs with a known result (`// run:` lines) | 255 of 255 |
 | Examples with a wrong contract or a broken implementation | 34 of 34 rejected |
@@ -166,6 +166,20 @@ least 15. Four are still missed, which can only lose proofs or time. What was wr
   `prove 1 == 2` after it was "verified, 0 of 0 obligations". It is an error now. Dead code inside a single statement still isn't reported.
 - `formal/audit_test.sh` failed on this commit, because it planted its weaker theorem in a statement that had changed.
 - One fix of the reviewer lost a proof, the inline `isqrt`, which the author's test noticed when both were merged.
+
+**All of it together** ([review](research/reviews/merged/README.md) at `4bd816c`, the merge of joins, enums and `&mut`, with what changed
+afterwards). No soundness bug. In Lean, the merged `source_run` implies the version of either side. The same functions with
+`&mut` parameters and with values and tuples have the same 62,076 of 63,901 obligations proved. What was wrong:
+
+- Measuring the memory of `trothck` could wait for another process to end, and until then nothing enforced the limits. Fixed.
+- Files of a `troth` that was killed could make a later one fail. Fixed.
+- Open: n `if`s inside one term of a specification give 2^n obligations ([limitations](KNOWN_LIMITATIONS.md)). This is what fills the
+  memory for a few random programs. Reading obligations one at a time takes a third of the memory, which isn't a cure.
+- Open: against the search before the merge, 151 of 24,346 obligations with `*`, `/` and `%` are proved in addition, and 13 no longer.
+  Giving up on products takes up to 8 times as long.
+- Open: `troth` can leave `trothck` running if it is killed in the moment after it started it.
+
+Each reviewer also fixed some of what they found. The author of the rest has read those fixes, and the tests cover them.
 
 ## Known bugs and gaps
 

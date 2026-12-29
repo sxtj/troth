@@ -1,7 +1,7 @@
 //! Talks to `trothck`, the checker that is proved sound in Lean.
 
 use crate::limits::{self, Limits, Watched};
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -28,11 +28,16 @@ struct Scratch(PathBuf);
 impl Scratch {
     fn new() -> Result<Scratch, String> {
         static NEXT: AtomicU32 = AtomicU32::new(0);
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let dir = PathBuf::from(format!("{}-{n}", limits::scratch_prefix().display()));
-        // Fails if it exists, so nobody else can have prepared it.
-        std::fs::create_dir(&dir).map_err(|e| format!("can't create {}: {e}", dir.display()))?;
-        Ok(Scratch(dir))
+        loop {
+            let n = NEXT.fetch_add(1, Ordering::Relaxed);
+            let dir = PathBuf::from(format!("{}-{n}", limits::scratch_prefix().display()));
+            match std::fs::create_dir(&dir) {
+                Ok(()) => return Ok(Scratch(dir)),
+                // Left by an earlier process with this number, or somebody else has prepared it.
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(format!("can't create {}: {e}", dir.display())),
+            }
+        }
     }
     fn file(&self, name: &str, text: &str) -> Result<PathBuf, String> {
         let path = self.0.join(name);
@@ -69,6 +74,11 @@ pub enum Outcome {
 pub struct Run {
     pub req: bool,
     pub outcome: Outcome,
+}
+
+/// Says how `trothck` ended too, because it prints nothing if it was killed.
+fn no_answer(command: &str, out: &Output) -> String {
+    format!("trothck {command} ended with {}: {}", out.status, String::from_utf8_lossy(&out.stderr).trim())
 }
 
 impl Checker {
@@ -130,14 +140,19 @@ impl Checker {
         })
     }
 
-    fn lines(&self, command: &str, files: &[&Path], input: &str) -> Result<(Vec<Sexpr>, bool), String> {
+    /// The output, and whether the verdict is positive.
+    fn text(&self, command: &str, files: &[&Path], input: &str) -> Result<(String, bool), String> {
         let out = self.call(command, files, input)?;
         // 0 is success and 1 a negative verdict. Anything else means there is no answer.
         if !matches!(out.status.code(), Some(0 | 1)) {
-            return Err(format!("trothck {command}: {}", String::from_utf8_lossy(&out.stderr).trim()));
+            return Err(no_answer(command, &out));
         }
-        let text = String::from_utf8(out.stdout).map_err(|e| e.to_string())?;
-        Ok((sexpr::parse(&text)?, out.status.success()))
+        Ok((String::from_utf8(out.stdout).map_err(|e| e.to_string())?, out.status.success()))
+    }
+
+    fn lines(&self, command: &str, files: &[&Path], input: &str) -> Result<(Vec<Sexpr>, bool), String> {
+        let (text, ok) = self.text(command, files, input)?;
+        Ok((sexpr::parse(&text)?, ok))
     }
 
     /// The functions that `trothck` can't lower to core, or that don't type check there.
@@ -163,15 +178,20 @@ impl Checker {
         let dir = Scratch::new()?;
         let out = self.call("core", &[&dir.file("tree", &source::program(tree))?], "")?;
         if !out.status.success() {
-            return Err(format!("trothck core: {}", String::from_utf8_lossy(&out.stderr).trim()));
+            return Err(no_answer("core", &out));
         }
         String::from_utf8(out.stdout).map_err(|e| e.to_string())
     }
 
     pub fn obligations(&self, tree: &Prog) -> Result<Vec<Ob>, String> {
         let dir = Scratch::new()?;
-        let (lines, _) = self.lines("vcgen", &[&dir.file("tree", &source::program(tree))?], "")?;
-        lines.iter().map(Ob::read).collect()
+        let (text, _) = self.text("vcgen", &[&dir.file("tree", &source::program(tree))?], "")?;
+        // One at a time, because the text can be large, and what `parse` makes of it takes many times as much.
+        let read = |line: &str| match &sexpr::parse(line)?[..] {
+            [ob] => Ob::read(ob),
+            _ => Err(format!("bad obligation {line}")),
+        };
+        text.lines().map(read).collect()
     }
 
     /// A verdict per obligation, and whether the checker accepts the program as a whole.

@@ -34,8 +34,17 @@ impl Limits {
 }
 
 fn output(command: &str, args: &[&str]) -> String {
-    let out = Command::new(command).args(args).stderr(Stdio::null()).output();
-    out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
+    let mut command = Command::new(command);
+    command.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    let child = {
+        // See `Watched::spawn`.
+        let _one = PIPE.lock().unwrap_or_else(PoisonError::into_inner);
+        command.spawn()
+    };
+    child
+        .and_then(Child::wait_with_output)
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default()
 }
 
 /// The memory that a process uses now, or 0 if nothing tells.
@@ -124,5 +133,21 @@ impl Drop for Watched {
         if let Some(pipe) = PIPE.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
             let _ = writeln!(pipe, "- {}", self.0);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `ps` too, or a process that another thread starts keeps its pipe open. Then the limits would wait for that one to end.
+    #[test]
+    fn one_process_is_started_at_a_time() {
+        let pipe = PIPE.lock().unwrap();
+        let (send, done) = std::sync::mpsc::channel();
+        std::thread::spawn(move || send.send(memory(std::process::id())));
+        assert!(done.recv_timeout(Duration::from_secs(1)).is_err());
+        drop(pipe);
+        assert!(done.recv().unwrap() > 0);
     }
 }

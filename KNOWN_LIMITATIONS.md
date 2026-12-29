@@ -30,6 +30,9 @@
   `else if` chains in a row, and not for array elements: a claim about all elements after nine `if`s that each
   change one isn't found. A `prove` after each `if` that says what holds so far makes both easy again
   ([BENCHMARKS.md](BENCHMARKS.md)). `if`s nested 64 deep with code after each take 8 seconds.
+- Each `if` or `match` inside a term of a specification multiplies the formula around it by the number of its cases, also through
+  calls of `spec fn`s, and memory grows with the square of that. Ten nested calls of a `spec fn` with one `if` give 1,024 obligations
+  and take 2 GB, and one more is too much. `if`s that aren't inside a term, as in `if c { x < y } else { x == y }`, don't multiply.
 - Obligations of `n` stores in a row, such as those of an array literal, grow with the square of `n`. A claim about
   all of its elements needs a case for each store, which grows with the cube: 100 elements take 0.8 seconds. `[x; n]` has neither problem.
 - A function whose variables have thousands of parts takes minutes to verify. Nested `match`es with `_` on an enum with
