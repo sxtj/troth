@@ -37,5 +37,6 @@ So far only AI agents have.
 
 ## Later
 
-Bit vectors and wrapping operators, multisets in specifications, abstract interpretation to infer simple
+Obligations for the conjuncts of one formula that don't repeat each other, against the blowup of `if`s in terms
+([review](research/reviews/merged/README.md)). Bit vectors and wrapping operators, multisets in specifications, abstract interpretation to infer simple
 invariants, solver proofs rebuilt as certificates, resource bounds, structured concurrency.
