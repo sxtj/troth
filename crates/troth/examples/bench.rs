@@ -188,8 +188,8 @@ fn measure(file: &str, dir: &Path, rounds: usize, seconds: &str, gb: &str) -> Re
             (None, _) => Some(("error", String::from_utf8_lossy(&out.stderr).trim().to_string())),
         };
         if let Some((why, message)) = stopped {
-            // A program that `trothck` has already decided about keeps the answer: only `troth prove` was stopped.
-            if at == "prove" {
+            // A program that `trothck` has already decided about keeps the answer: only what came after was stopped.
+            if round.get("outcome").is_some() {
                 round.set("prove_stopped", quote(why));
             } else {
                 let message: String =
