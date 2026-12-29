@@ -28,7 +28,8 @@ All are in `formal/Troth/`. The first five are about the **source tree** that `t
 - **`Src.runFn_mono`** (`Fuel.lean`). A run that returned or faulted does the same with more fuel. So fuel only decides
   whether a run finishes, and can't hide a fault.
 - **`Src.source_run`** (`LowerSound.lean`). If the lowered program type checks, every run of a source function has the
-  same outcome in core: the same result, the same fault, or no end so far. This holds for programs that nobody has
+  same outcome in core: the same result, the same fault, or no end so far. The result has the declared type, and no run ends
+  in the fault `stuck`. This holds for programs that nobody has
   verified, and it is why `trothck run` may run the core program. The values of `requires` and `ensures` that it prints
   are those of the source by `Fn.pre_core` and `Fn.post_core`, which `source_sound` uses.
 
