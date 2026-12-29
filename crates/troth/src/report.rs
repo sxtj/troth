@@ -118,10 +118,10 @@ impl Proof<'_> {
     /// Sample arguments with their names, in source notation.
     fn args(&self, i: usize, args: &[Value]) -> String {
         let p = &self.compiled.program;
-        let mut parts = args.iter();
-        let params = p.fns[i].vars[..p.fns[i].params].iter();
+        let (f, mut parts) = (&p.fns[i], args.iter());
         let show = |v: &types::Var| format!("{} = {}", v.name, value(p, &v.ty, &mut parts));
-        params.map(show).collect::<Vec<_>>().join(", ")
+        let params: Vec<String> = f.vars[..f.params].iter().map(show).collect();
+        f.order.iter().map(|&x| params[x].as_str()).collect::<Vec<_>>().join(", ")
     }
 
     fn outcome(&self, i: usize, o: &Outcome) -> String {
@@ -137,8 +137,12 @@ impl Proof<'_> {
                         Err(_) => Value::Int(number(s)),
                     })
                     .collect();
-                let result = value(p, &p.fns[i].ret, &mut results.iter());
-                format!("returns {result}{}", if *ok { "" } else { ", which breaks `ensures`" })
+                let (f, mut parts) = (&p.fns[i], results.iter());
+                let mut out = format!("returns {}", value(p, &f.ret, &mut parts));
+                for v in &f.vars[f.vals..f.params] {
+                    out += &format!(", final({}) = {}", v.name, value(p, &v.ty, &mut parts));
+                }
+                out + if *ok { "" } else { ", which breaks `ensures`" }
             }
             Outcome::Fault(name) => format!("fault: {name}"),
             Outcome::Fuel => "doesn't finish within the limit".into(),
@@ -445,10 +449,12 @@ impl Show<'_> {
             Term::Lit(n) => n.to_string(),
             Term::Var(x) => {
                 // Temporaries have no name.
-                let mut names =
+                let names =
                     self.now.iter().filter(|(_, n)| n == x).filter_map(|(y, _)| self.names.get(*y as usize));
+                // Where the function returns, `x` and `final(x)` are the same.
+                let last = names.clone().find(|name| name.starts_with("final("));
                 let param = self.names[..self.params].get(*x as usize);
-                names.next().or(param).cloned().unwrap_or(format!("?{x}"))
+                last.or(names.clone().next()).or(param).cloned().unwrap_or(format!("?{x}"))
             }
             Term::BVar(n) => depth.checked_sub(n + 1).map_or("?".into(), |level| self.bound(level)),
             Term::Bin(op, a, b) => {

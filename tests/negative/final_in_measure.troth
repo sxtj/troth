@@ -1,0 +1,2 @@
+// error: final-not-allowed
+fn f(x: &mut u64) decreases final(x) { }

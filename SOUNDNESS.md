@@ -15,20 +15,22 @@ All are in `formal/Troth/`. The first five are about the **source tree** that `t
 
 - **`Src.source_sound`** (`LowerSound.lean`). If `S.check certs = true`, `f` is a function of `S`, and the arguments have
   the parameters' types and satisfy `requires`, then no run of `f` ends in a fault, whatever its fuel, and if it
-  returns, the result has the right type and satisfies `ensures`. This is partial correctness.
+  returns, the result and the final values of the `&mut` parameters have the right types and satisfy `ensures`. This is
+  partial correctness.
 - **`Src.source_claims`** (`LowerSound.lean`). The contracts inside of functions are true. An *audited* run
   (`runWith true` in `Source.lean`) also evaluates every contract that it comes to, and ends as `broken` at the first one
-  that is false: the types of the arguments and `requires` when a function is called, the type of the result and `ensures`
-  when it returns, every `prove`, and the invariant of a loop whenever the loop is about to evaluate its condition. Under
-  the assumptions of `source_sound`, no audited run is `broken`, and it does what the program does. This includes
-  programs that never end, for as far as they run. `Statements.lean` has small programs whose audited runs are `broken`,
-  so the theorem isn't empty.
+  that is false: the types of the arguments and `requires` when a function is called, the types of the result and the final
+  values and `ensures` when it returns, every `prove`, and the invariant of a loop whenever the loop is about to evaluate
+  its condition. Under the assumptions of `source_sound`, no audited run is `broken`, and it does what the program does.
+  This includes programs that never end, for as far as they run. `Statements.lean` has small programs whose audited runs
+  are `broken`, so the theorem isn't empty.
 - **`Src.source_total`** (`LowerSound.lean`). If also `f` has a measure (`dec`), then with enough fuel the run returns,
-  with a result that has the right type and satisfies `ensures`.
+  with a result and final values that have the right types and satisfy `ensures`.
 - **`Src.runFn_mono`** (`Fuel.lean`). A run that returned or faulted does the same with more fuel. So fuel only decides
   whether a run finishes, and can't hide a fault.
 - **`Src.source_run`** (`LowerSound.lean`). If the lowered program type checks, every run of a source function has the
-  same outcome in core: the same result, the same fault, or no end so far. This holds for programs that nobody has
+  same outcome in core: the same result and final values, the same fault, or no end so far. This holds for
+  programs that nobody has
   verified, and it is why `trothck run` may run the core program. The values of `requires` and `ensures` that it prints
   are those of the source by `Fn.pre_core` and `Fn.post_core`, which `source_sound` uses.
 
@@ -53,6 +55,10 @@ the core program, computes the obligations and checks the certificates.
   each time is what the checker demands on the way, and it says so about core, not about the source.
 - A contract that no run comes to can say anything: a `prove` in a branch that is never taken, or after a call or a loop
   that never ends. So `verified` for a function that is reported as `partial` may mean only that it never returns.
+- Nothing about **passing by reference**. In `Source.lean`, a call copies its `&mut` arguments in and copies them out when it
+  returns. That a pointer to the variable of the caller would do the same, because the places of a call don't overlap, is
+  tested: `interp.rs` passes references, and the differential test compares it with `trothck`. Native code
+  that passes pointers needs a proof of it.
 - Nothing about the **text** of a program directly. They are about the source tree that the compiler printed for it.
 - Nothing about running out of memory or stack, time, or information leaks.
 - Nothing about whether a contract says what its author meant.

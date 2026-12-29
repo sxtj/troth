@@ -3,7 +3,7 @@ use std::process::ExitCode;
 use troth::Compiled;
 use troth::checker::Checker;
 use troth::diag::{json, line_col, render};
-use troth::interp::{MAX_ARRAY, Outcome, parse_value, run};
+use troth::interp::{MAX_ARRAY, Outcome, parse_args, run};
 use troth::lexer::misleads;
 use troth::limits::{self, Limits};
 use troth::mutate::{self, Fate};
@@ -176,21 +176,20 @@ fn run_function(file: &str, args: &[&str]) -> Result<(), ExitCode> {
     let Some(f) = program.fns.iter().position(|f| f.name == name) else {
         return Err(usage(&format!("{file} has no function `{name}`")));
     };
-    let params = &program.fns[f].vars[..program.fns[f].params];
-    if args.len() != params.len() {
-        let (want, found) = (params.len(), args.len());
-        return Err(usage(&format!("`{name}` takes {want} arguments, not {found}")));
-    }
-    let values: Result<Vec<_>, _> = args.iter().zip(params).map(|(a, p)| parse_value(a, &p.ty)).collect();
-    let result = run(program, f, values.map_err(|e| usage(&e))?, FUEL, false);
+    let function = &program.fns[f];
+    let values = parse_args(function, args).map_err(|e| usage(&e))?;
+    let result = run(program, f, values, FUEL, false);
     if result.requires == Ok(false) {
         eprintln!("note: these arguments don't satisfy `requires`");
     } else if result.ensures == Some(Ok(false)) {
         eprintln!("note: `ensures` doesn't hold for this result");
     }
     match result.outcome {
-        Outcome::Done(value) => {
+        Outcome::Done(value, finals) => {
             println!("{value}");
+            for (v, value) in function.vars[function.vals..].iter().zip(finals) {
+                println!("final({}) = {value}", v.name);
+            }
             return Ok(());
         }
         Outcome::Fault(fault, span) => {

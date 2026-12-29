@@ -1,0 +1,2 @@
+// error: main-params
+fn main(x: &mut i64) { }

@@ -1,0 +1,2 @@
+// error: mut-position
+fn g(mut x: i64) { let r = &mut x; }

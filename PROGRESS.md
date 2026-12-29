@@ -1,17 +1,17 @@
 # Progress
 
-State after enums and `match`, 2026-12-28. What is next: [ROADMAP.md](ROADMAP.md). Times: [BENCHMARKS.md](BENCHMARKS.md).
+State after `&mut` parameters, 2026-12-28. What is next: [ROADMAP.md](ROADMAP.md). Times: [BENCHMARKS.md](BENCHMARKS.md).
 
 ## What runs
 
 `troth` parses and type checks a program, runs it, prints its typed source tree, searches for proofs of its
 contracts, and has `trothck` check them. `trothck` lowers the tree to core and checks it there. It is compiled from the
-Lean code that the soundness theorems are about. All eight programs in [examples/](examples) verify, with termination: 752 obligations.
+Lean code that the soundness theorems are about. All nine programs in [examples/](examples) verify, with termination: 433 obligations.
 
 - **Language**: integers of 8 to 64 bits, `bool`, structs, enums and `match`, tuples, arrays with creation and update,
-  functions, loops, recursion, early return, `assert`.
-- **Contracts**: `requires`, `ensures`, `invariant`, `decreases`, `prove`, `spec fn`, `old`, bounded `forall` and
-  `exists`, `permutation`.
+  functions with `&mut` parameters, loops, recursion, early return, `assert`.
+- **Contracts**: `requires`, `ensures`, `invariant`, `decreases`, `prove`, `spec fn`, `old`, `final`, bounded `forall`
+  and `exists`, `permutation`.
 - **Commands**: `check`, `tree`, `core`, `run`, `prove` (with JSON and exported evidence), `mutate`.
 
 ## What is proved
@@ -28,11 +28,12 @@ The step from the text of a program to its tree isn't proved. The next section i
 
 | Test | Result |
 |---|---|
-| `cargo test` | 63 tests pass, 1 is skipped because it only prints times |
-| Programs that must be rejected, with their error codes | 208 of 208 |
-| Runs with a known result (`// run:` lines) | 197 of 197 |
-| Examples with a wrong contract or a broken implementation | 29 of 29 rejected |
+| `cargo test` | 78 tests pass, 1 is skipped because it only prints times |
+| Programs that must be rejected, with their error codes | 251 of 251 |
+| Runs with a known result (`// run:` lines) | 227 of 227 |
+| Examples with a wrong contract or a broken implementation | 34 of 34 rejected |
 | Source interpreter against the Lean semantics of the source tree, 60,000 random programs, 60% of them with enums | no difference |
+| The same with `&mut` parameters, by reference against copied in and out, 30,000 random programs, 15,890 calls with `&mut` arguments inside of runs that returned | no difference |
 | Search against brute force on small values | proved nothing invalid |
 | Rust certificate check against the one in Lean, about 105,000 certificates | they agree, except for one harmless case below |
 | Broken, missing, lying or too hungry `trothck`, 11 kinds | never reported as verified |
@@ -45,7 +46,7 @@ The random programs run with 1,500 seeds in `cargo test`. The larger numbers are
 |---|---|---|---|
 | 285 | 218 | 30 | 37 |
 
-The first milestone had 306, without `orders`. Mutants are now made from the source tree, so statements that the lowering adds, such as
+This is without `buffer`, which has 29: 25, 3 and 1. The first milestone had 306, without `orders`. Mutants are now made from the source tree, so statements that the lowering adds, such as
 one store for each element of an array literal, are no longer changed. Of the 30, 10 change the test data in the `main`
 of `sort`, whose contract is weak on purpose. The rest are mostly
 equivalent to the original, such as `<` for `<=` between equal values. "Unknown" is mostly loops that never end.
@@ -139,6 +140,12 @@ reviewed them yet.
 
 **Joined branches** ([decision 8](docs/decisions/0008-branches-join.md)). Proved and tested, but nobody except the author
 has reviewed the new rule and its proof.
+
+**`&mut` parameters** ([decision 12](docs/decisions/0012-mutable-parameters.md)). Proved and tested, but nobody except the
+author has reviewed them. The author planted 19 bugs, one at a time. The 9 in Lean, such as final values that are lost or
+swapped at a `return`, or an `old` that is the final value, each stopped the proofs from building. The 10 in the front end and
+the interpreter each failed a test. Places that overlap are refused twice: with `mut-overlap`, and by `trothck` if the front
+end lets them through. That passing by reference does the same as copying is tested, not proved.
 
 ## Known bugs and gaps
 

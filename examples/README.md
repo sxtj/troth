@@ -11,6 +11,7 @@ All of these verify, and every function in them is proved to return. Times are i
 | [prefix_sums.troth](prefix_sums.troth) | Arrays of a computed length, sums that can't overflow | Every entry is the sum of the elements before it |
 | [ledger.troth](ledger.troth) | Structs, calls | A transfer neither makes nor loses money, and leaves the other accounts alone |
 | [orders.troth](orders.troth) | Enums and `match` | No money of an order gets lost, and only what was paid for is sent. Also finds the first smallest element |
+| [buffer.troth](buffer.troth) | `&mut` parameters, `final(b)` | What is written to a buffer arrives, what was there stays, and it never holds more than fits |
 | [ring_buffer.troth](ring_buffer.troth) | A struct with an invariant that all functions keep | A queue that wraps around returns its elements in order |
 
 ```sh

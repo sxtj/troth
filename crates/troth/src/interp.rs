@@ -1,5 +1,6 @@
 //! Reference interpreter for the typed surface tree. It shares nothing with `tree.rs`, on purpose:
 //! comparing this with what `trothck` makes of the source tree is how the front end and the definitions are tested.
+//! It passes `&mut` arguments by reference, while the source tree copies them in and out.
 
 use crate::ast::BinOp;
 use crate::diag::Span;
@@ -35,7 +36,8 @@ pub enum Fault {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
-    Done(Value),
+    /// The result, and the final values of the `&mut` parameters.
+    Done(Value, Vec<Value>),
     Fault(Fault, Span),
     Fuel,
     /// The program creates an array with more than `MAX_ARRAY` elements.
@@ -57,6 +59,8 @@ pub struct Run {
     pub ensures: Option<Result<bool, SpecErr>>,
     /// Specifications that were false, in any function, if the run was asked to check them.
     pub violations: Vec<Span>,
+    /// How many calls with `&mut` arguments returned.
+    pub borrows: usize,
 }
 
 impl Display for Value {
@@ -171,26 +175,43 @@ pub fn parse_value(text: &str, ty: &Ty) -> Result<Value, String> {
     }
 }
 
-/// Runs function `f`. `args` must have the types of its parameters. Every step costs one `fuel`, and
+/// Reads the arguments for a call of `f`, in the order of the source, and returns them in the order of its variables.
+pub fn parse_args(f: &Fn, args: &[&str]) -> Result<Vec<Value>, String> {
+    if args.len() != f.params {
+        return Err(format!("`{}` takes {} arguments, not {}", f.name, f.params, args.len()));
+    }
+    let mut values = vec![unit(); f.params];
+    for (text, &x) in args.iter().zip(&f.order) {
+        values[x] = parse_value(text, &f.vars[x].ty)?;
+    }
+    Ok(values)
+}
+
+/// Runs function `f`. `args` must have the types of its parameters, the `&mut` ones last. Every step costs one `fuel`, and
 /// creating, copying or comparing an array costs its length, which also bounds the memory.
-pub fn run(p: &Program, f: usize, args: Vec<Value>, fuel: u64, check_specs: bool) -> Run {
+pub fn run(p: &Program, f: usize, mut args: Vec<Value>, fuel: u64, check_specs: bool) -> Run {
     crate::on_big_stack(|| {
-        let mut m = Machine { p, fuel, depth: 0, check_specs, violations: vec![] };
+        let mut m =
+            Machine { p, fuel, depth: 0, check_specs, violations: vec![], borrows: 0, frames: vec![] };
         let f = &p.fns[f];
-        let mut frame = Frame::new(args);
-        let requires = m.all(&f.requires, &mut frame);
-        let (outcome, ensures) = match m.body(f, &mut frame) {
+        // The variables that the `&mut` parameters refer to are in a frame of their own.
+        let outside = m.frame(args.split_off(f.vals), vec![]);
+        let refs = (0..f.params - f.vals).map(|var| Addr { frame: outside, var, path: vec![] });
+        let frame = m.frame(args, refs.collect());
+        let requires = m.all(&f.requires, frame);
+        let (outcome, ensures) = match m.body(f, frame) {
             Ok(v) => {
                 // Contracts of the outermost call have their own budget.
                 m.fuel = fuel;
-                let ensures = m.all(&f.ensures, &mut frame);
-                (Outcome::Done(v), Some(ensures))
+                let ensures = m.all(&f.ensures, frame);
+                let finals = (0..f.params - f.vals).map(|var| m.load(outside, var)).collect();
+                (Outcome::Done(v, finals), Some(ensures))
             }
             Err(Stop::Fault(fault, span)) => (Outcome::Fault(fault, span), None),
             Err(Stop::Limit) => (Outcome::Limit, None),
             Err(Stop::Fuel | Stop::Return(_)) => (Outcome::Fuel, None),
         };
-        Run { outcome, requires, ensures, violations: m.violations }
+        Run { outcome, requires, ensures, violations: m.violations, borrows: m.borrows }
     })
 }
 
@@ -201,32 +222,47 @@ enum Stop {
     Return(Value),
 }
 
+/// Where data is: in a variable of the call that owns it, at the end of a path of fields.
+#[derive(Clone)]
+struct Addr {
+    frame: usize,
+    var: usize,
+    path: Vec<usize>,
+}
+
+#[derive(Clone)]
+enum Var {
+    Own(Value),
+    /// A `&mut` parameter. The data belongs to a call further out, never to another reference.
+    Ref(Addr),
+}
+
 struct Frame {
-    vars: Vec<Value>,
+    vars: Vec<Var>,
     /// Arguments, for `old`.
     entry: Vec<Value>,
     result: Value,
 }
 
 impl Frame {
-    fn new(args: Vec<Value>) -> Frame {
-        Frame { vars: args.clone(), entry: args, result: unit() }
-    }
-
+    /// For a new variable.
     fn set(&mut self, var: usize, v: Value) {
         if self.vars.len() <= var {
-            self.vars.resize(var + 1, unit());
+            self.vars.resize(var + 1, Var::Own(unit()));
         }
-        self.vars[var] = v;
+        self.vars[var] = Var::Own(v);
     }
 }
 
 struct Machine<'a> {
     p: &'a Program,
+    /// The calls that are running, the outermost first.
+    frames: Vec<Frame>,
     fuel: u64,
     depth: usize,
     check_specs: bool,
     violations: Vec<Span>,
+    borrows: usize,
 }
 
 fn unit() -> Value {
@@ -304,6 +340,45 @@ fn enter<'a>(arms: &'a [Arm], v: Value, fr: &mut Frame) -> &'a Block {
 }
 
 impl Machine<'_> {
+    /// Starts a call and returns its number.
+    fn frame(&mut self, args: Vec<Value>, refs: Vec<Addr>) -> usize {
+        let mut entry = args.clone();
+        for a in &refs {
+            entry.push(self.at(a).clone());
+        }
+        let vars = args.into_iter().map(Var::Own).chain(refs.into_iter().map(Var::Ref)).collect();
+        self.frames.push(Frame { vars, entry, result: unit() });
+        self.frames.len() - 1
+    }
+
+    fn at(&mut self, a: &Addr) -> &mut Value {
+        let Var::Own(v) = &mut self.frames[a.frame].vars[a.var] else { unreachable!("see `Var::Ref`") };
+        a.path.iter().fold(v, |v, &i| {
+            let Value::Tuple(vs) = v else { unreachable!("type checked") };
+            &mut vs[i]
+        })
+    }
+
+    /// Without the index of the place.
+    fn address(&self, place: &Place, fr: usize) -> Addr {
+        let mut a = match &self.frames[fr].vars[place.var] {
+            Var::Own(_) => Addr { frame: fr, var: place.var, path: vec![] },
+            Var::Ref(a) => a.clone(),
+        };
+        a.path.extend(&place.path);
+        a
+    }
+
+    fn load(&mut self, fr: usize, var: usize) -> Value {
+        match &self.frames[fr].vars[var] {
+            Var::Own(v) => v.clone(),
+            Var::Ref(a) => {
+                let a = a.clone();
+                self.at(&a).clone()
+            }
+        }
+    }
+
     fn variant(&self, ty: &Ty, i: usize, fields: Vec<Value>) -> Value {
         let Ty::Enum(e) = ty else { unreachable!("type checked") };
         let e = &self.p.enums[*e];
@@ -320,23 +395,23 @@ impl Machine<'_> {
         ok
     }
 
-    fn body(&mut self, f: &Fn, frame: &mut Frame) -> Result<Value, Stop> {
+    fn body(&mut self, f: &Fn, frame: usize) -> Result<Value, Stop> {
         let v = match self.block(&f.body, frame) {
             Ok(v) | Err(Stop::Return(v)) => v,
             Err(stop) => return Err(stop),
         };
-        frame.result = v.clone();
+        self.frames[frame].result = v.clone();
         Ok(v)
     }
 
-    fn block(&mut self, b: &Block, fr: &mut Frame) -> Result<Value, Stop> {
+    fn block(&mut self, b: &Block, fr: usize) -> Result<Value, Stop> {
         for s in &b.stmts {
             self.stmt(s, fr)?;
         }
         b.tail.as_ref().map_or(Ok(unit()), |e| self.eval(e, fr))
     }
 
-    fn stmt(&mut self, s: &Stmt, fr: &mut Frame) -> Result<(), Stop> {
+    fn stmt(&mut self, s: &Stmt, fr: usize) -> Result<(), Stop> {
         if !self.step() {
             return Err(Stop::Fuel);
         }
@@ -344,8 +419,10 @@ impl Machine<'_> {
             Do::Let(vars, init) => {
                 let v = self.eval(init, fr)?;
                 match (&vars[..], v) {
-                    ([x], v) => fr.set(*x, v),
-                    (xs, Value::Tuple(vs)) => xs.iter().zip(vs).for_each(|(x, v)| fr.set(*x, v)),
+                    ([x], v) => self.frames[fr].set(*x, v),
+                    (xs, Value::Tuple(vs)) => {
+                        xs.iter().zip(vs).for_each(|(x, v)| self.frames[fr].set(*x, v));
+                    }
                     _ => unreachable!("type checked"),
                 }
             }
@@ -374,28 +451,27 @@ impl Machine<'_> {
         Ok(())
     }
 
-    fn assign(&mut self, place: &Place, e: &Expr, fr: &mut Frame, span: Span) -> Result<(), Stop> {
+    fn assign(&mut self, place: &Place, e: &Expr, fr: usize, span: Span) -> Result<(), Stop> {
         let index = place.index.as_ref().map(|i| self.eval(i, fr)).transpose()?.map(int);
         let v = self.eval(e, fr)?;
-        let mut target = &mut fr.vars[place.var];
-        for &i in &place.path {
-            let Value::Tuple(vs) = target else { unreachable!("type checked") };
-            target = &mut vs[i];
+        let a = self.address(place, fr);
+        let Some(i) = index else {
+            *self.at(&a) = v;
+            return Ok(());
+        };
+        let Value::Arr(vs) = self.at(&a) else { unreachable!("type checked") };
+        let i = usize::try_from(i).ok().filter(|i| *i < vs.len());
+        let i = i.ok_or(Stop::Fault(Fault::Bounds, span))?;
+        let copied = if Arc::strong_count(vs) > 1 { vs.len() } else { 0 };
+        if !self.pay(copied) {
+            return Err(Stop::Fuel);
         }
-        if let Some(i) = index {
-            let Value::Arr(vs) = target else { unreachable!("type checked") };
-            let i = usize::try_from(i).ok().filter(|i| *i < vs.len());
-            let i = i.ok_or(Stop::Fault(Fault::Bounds, span))?;
-            if Arc::strong_count(vs) > 1 && !self.pay(vs.len()) {
-                return Err(Stop::Fuel);
-            }
-            target = &mut Arc::make_mut(vs)[i];
-        }
-        *target = v;
+        let Value::Arr(vs) = self.at(&a) else { unreachable!("type checked") };
+        Arc::make_mut(vs)[i] = v;
         Ok(())
     }
 
-    fn eval(&mut self, e: &Expr, fr: &mut Frame) -> Result<Value, Stop> {
+    fn eval(&mut self, e: &Expr, fr: usize) -> Result<Value, Stop> {
         if !self.step() {
             return Err(Stop::Fuel);
         }
@@ -405,11 +481,11 @@ impl Machine<'_> {
         v
     }
 
-    fn eval_all(&mut self, es: &[Expr], fr: &mut Frame) -> Result<Vec<Value>, Stop> {
+    fn eval_all(&mut self, es: &[Expr], fr: usize) -> Result<Vec<Value>, Stop> {
         es.iter().map(|e| self.eval(e, fr)).collect()
     }
 
-    fn eval_kind(&mut self, e: &Expr, fr: &mut Frame) -> Result<Value, Stop> {
+    fn eval_kind(&mut self, e: &Expr, fr: usize) -> Result<Value, Stop> {
         let fault = |f| Err(Stop::Fault(f, e.span));
         let fit = |n: Option<i128>| match (n, &e.ty) {
             (Some(n), Ty::Int(lo, hi)) if (lo..=hi).contains(&&n) => Ok(Value::Int(n)),
@@ -418,7 +494,7 @@ impl Machine<'_> {
         Ok(match &e.kind {
             Kind::Int(n) => Value::Int(*n),
             Kind::Bool(b) => Value::Bool(*b),
-            Kind::Var(v) => fr.vars[*v].clone(),
+            Kind::Var(v) => self.load(fr, *v),
             Kind::Neg(a) => fit(int(self.eval(a, fr)?).checked_neg())?,
             Kind::Not(a) => Value::Bool(!truth(self.eval(a, fr)?)),
             Kind::Bin(BinOp::And, a, b) => Value::Bool(truth(self.eval(a, fr)?) && truth(self.eval(b, fr)?)),
@@ -451,13 +527,16 @@ impl Machine<'_> {
                 }
             }
             Kind::Len(a) => Value::Int(array(self.eval(a, fr)?).len() as i128),
-            Kind::Call(f, args) => {
+            Kind::Call(f, args, places) => {
                 let args = self.eval_all(args, fr)?;
+                let refs = places.iter().map(|p| self.address(p, fr)).collect();
                 let f = &self.p.fns[*f];
-                let mut callee = Frame::new(args);
-                self.check(&f.requires, &mut callee);
-                let v = self.body(f, &mut callee)?;
-                self.check(&f.ensures, &mut callee);
+                let callee = self.frame(args, refs);
+                self.check(&f.requires, callee);
+                let v = self.body(f, callee)?;
+                self.check(&f.ensures, callee);
+                self.frames.pop();
+                self.borrows += !places.is_empty() as usize;
                 v
             }
             Kind::Tuple(es) => Value::Tuple(self.eval_all(es, fr)?),
@@ -488,7 +567,7 @@ impl Machine<'_> {
             }
             Kind::Match(value, arms) => {
                 let v = self.eval(value, fr)?;
-                let body = enter(arms, v, fr);
+                let body = enter(arms, v, &mut self.frames[fr]);
                 self.block(body, fr)?
             }
             Kind::If(c, a, b) => {
@@ -498,14 +577,14 @@ impl Machine<'_> {
                     b.as_ref().map_or(Ok(unit()), |b| self.block(b, fr))?
                 }
             }
-            Kind::Old(_) | Kind::Result | Kind::SpecCall(..) | Kind::Quant { .. } => {
+            Kind::Old(_) | Kind::Final(_) | Kind::Result | Kind::SpecCall(..) | Kind::Quant { .. } => {
                 unreachable!("only in specifications")
             }
         })
     }
 
     /// Records the clauses that are false, if the run was asked to check them.
-    fn check(&mut self, clauses: &[Expr], fr: &mut Frame) {
+    fn check(&mut self, clauses: &[Expr], fr: usize) {
         if self.check_specs {
             for c in clauses {
                 if self.spec(c, fr) == Ok(Value::Bool(false)) {
@@ -515,7 +594,7 @@ impl Machine<'_> {
         }
     }
 
-    fn all(&mut self, clauses: &[Expr], fr: &mut Frame) -> Result<bool, SpecErr> {
+    fn all(&mut self, clauses: &[Expr], fr: usize) -> Result<bool, SpecErr> {
         for c in clauses {
             if !truth(self.spec(c, fr)?) {
                 return Ok(false);
@@ -524,7 +603,7 @@ impl Machine<'_> {
         Ok(true)
     }
 
-    fn spec(&mut self, e: &Expr, fr: &mut Frame) -> Result<Value, SpecErr> {
+    fn spec(&mut self, e: &Expr, fr: usize) -> Result<Value, SpecErr> {
         if !self.step() {
             return Err(SpecErr::Fuel);
         }
@@ -534,14 +613,14 @@ impl Machine<'_> {
         v
     }
 
-    fn spec_kind(&mut self, e: &Expr, fr: &mut Frame) -> Result<Value, SpecErr> {
+    fn spec_kind(&mut self, e: &Expr, fr: usize) -> Result<Value, SpecErr> {
         let fit = |n: Option<i128>| n.map(Value::Int).ok_or(SpecErr::Overflow);
         Ok(match &e.kind {
             Kind::Int(n) => Value::Int(*n),
             Kind::Bool(b) => Value::Bool(*b),
-            Kind::Var(v) => fr.vars[*v].clone(),
-            Kind::Old(v) => fr.entry[*v].clone(),
-            Kind::Result => fr.result.clone(),
+            Kind::Var(v) | Kind::Final(v) => self.load(fr, *v),
+            Kind::Old(v) => self.frames[fr].entry[*v].clone(),
+            Kind::Result => self.frames[fr].result.clone(),
             Kind::Neg(a) => fit(int(self.spec(a, fr)?).checked_neg())?,
             Kind::Not(a) => Value::Bool(!truth(self.spec(a, fr)?)),
             Kind::Bin(op, a, b) => {
@@ -572,7 +651,10 @@ impl Machine<'_> {
             Kind::Len(a) => Value::Int(array(self.spec(a, fr)?).len() as i128),
             Kind::SpecCall(f, args) => {
                 let args: Vec<Value> = args.iter().map(|a| self.spec(a, fr)).collect::<Result<_, _>>()?;
-                self.spec(&self.p.specs[*f].body, &mut Frame::new(args))?
+                let callee = self.frame(args, vec![]);
+                let v = self.spec(&self.p.specs[*f].body, callee);
+                self.frames.pop();
+                v?
             }
             Kind::Tuple(es) => Value::Tuple(es.iter().map(|e| self.spec(e, fr)).collect::<Result<_, _>>()?),
             Kind::Struct(fields) => {
@@ -588,7 +670,7 @@ impl Machine<'_> {
             }
             Kind::Match(value, arms) => {
                 let v = self.spec(value, fr)?;
-                let body = enter(arms, v, fr);
+                let body = enter(arms, v, &mut self.frames[fr]);
                 self.spec(body.tail.as_ref().expect("type checked"), fr)?
             }
             Kind::If(c, a, b) => {
@@ -598,7 +680,7 @@ impl Machine<'_> {
             Kind::Quant { forall, var, lo, hi, body } => {
                 let (lo, hi) = (int(self.spec(lo, fr)?), int(self.spec(hi, fr)?));
                 for k in lo..hi {
-                    fr.set(*var, Value::Int(k));
+                    self.frames[fr].set(*var, Value::Int(k));
                     if truth(self.spec(body, fr)?) != *forall {
                         return Ok(Value::Bool(!forall));
                     }

@@ -292,26 +292,34 @@ inductive Exp where
   | assert (c : Exp)
   /-- No effect on a run. -/
   | prove (p : Spec)
-  /-- The value of `a` is the tuple of the arguments. -/
-  | call (f : Nat) (a : Exp)
+  /-- The value of `a` is the tuple of the arguments by value. `p` is the tuple of the places for the `&mut`
+  parameters. They are read after `a` is evaluated, and get the final values when the call returns. -/
+  | call (f : Nat) (a : Exp) (p : Place)
   /-- `a` is at source position `l`. This only matters for messages. -/
   | at (l : Nat) (a : Exp)
   deriving Repr, Inhabited
 
 structure Fn where
   name : String
+  /-- First those by value, then the `&mut` ones. -/
   params : List Ty
+  /-- The number of parameters by value. -/
+  vals : Nat
   /-- Types of the other variables. -/
   locals : List Ty
   ret : Ty
   /-- Sees the parameters. -/
   req : Spec
-  /-- Sees the parameters, with their values on entry, and the result. -/
+  /-- Sees the parameters and the result. The `&mut` parameters have their final values, and the others the ones on
+  entry. `old` gives the value on entry of either. -/
   ens : Spec
   /-- Rank and measure. See `Troth.Fn.dec`. -/
   dec : Option (Nat × Spec)
   body : Exp
   deriving Repr, Inhabited
+
+/-- The types of the `&mut` parameters. -/
+def Fn.refs (f : Fn) : List Ty := f.params.drop f.vals
 
 /-- Functions are referred to by position. -/
 abbrev Prog := List Fn
@@ -324,7 +332,7 @@ abbrev Prog := List Fn
 /-- The outcome of an expression. -/
 inductive Out where
   | ok (v : Val) (env : Env)
-  | ret (v : Val)
+  | ret (v : Val) (env : Env)
   | fault (f : Fault)
   /-- An audited run came to a contract that is false. -/
   | broken
@@ -333,16 +341,20 @@ inductive Out where
 
 /-- The outcome of a function. -/
 inductive End where
-  | done (v : Val)
+  /-- It returned `v`, and `outs` are the final values of its `&mut` parameters. -/
+  | done (v : Val) (outs : List Val)
   | fault (f : Fault)
   /-- An audited run came to a contract that is false. -/
   | broken
   | timeout
   deriving Repr, DecidableEq, Inhabited
 
-/-- The outcome of a function whose body has the outcome `o`. -/
-def Out.toEnd : Out → End
-  | .ok v _ | .ret v => .done v
+/-- What the variables of the `&mut` parameters hold. -/
+def Fn.finals (f : Fn) (env : Env) : List Val := (List.range' f.vals f.refs.length).map env.get
+
+/-- The outcome of `f` if its body has the outcome `o`. -/
+def Out.toEnd (f : Fn) : Out → End
+  | .ok v env | .ret v env => .done v (f.finals env)
   | .fault f => .fault f
   | .broken => .broken
   | .timeout => .timeout
@@ -401,12 +413,12 @@ def Exp.run (call : Nat → List Val → End) (holds : Spec → Env → Bool) (n
       if inBounds xs i then .ok .unit (p.write env (.arr (setI xs i e))) else .fault .bounds
     | _, _ => .fault .stuck
   | .loop c inv _ body, env => rounds (holds inv) (c.run call holds n) (body.run call holds n) n env
-  | .ret _ a, env => (a.run call holds n env).andThen fun v _ => .ret v
+  | .ret _ a, env => (a.run call holds n env).andThen fun v env => .ret v env
   | .assert c, env => (c.run call holds n env).test fun x env => if x then .ok .unit env else .fault .assert
   | .prove p, env => if holds p env then .ok .unit env else .broken
-  | .call f a, env => (a.run call holds n env).andThen fun v env =>
-    match call f v.comps with
-    | .done w => .ok w env
+  | .call f a p, env => (a.run call holds n env).andThen fun v env =>
+    match call f (v.comps ++ (p.read env).comps) with
+    | .done w outs => .ok w (p.write env (tuple outs))
     | .fault f => .fault f
     | .broken => .broken
     | .timeout => .timeout
@@ -425,9 +437,9 @@ def argsFit : List Val → List Ty → Bool
 /-- The arguments satisfy `requires`. -/
 def Fn.pre (f : Fn) (args : List Val) : Prop := f.req.holds { vars := args, old := args }
 
-/-- The result satisfies `ensures`. -/
-def Fn.post (f : Fn) (args : List Val) (v : Val) : Prop :=
-  f.ens.holds { vars := args, old := args, result := v }
+/-- The result and the final values satisfy `ensures`. -/
+def Fn.post (f : Fn) (args : List Val) (v : Val) (outs : List Val) : Prop :=
+  f.ens.holds { vars := args.take f.vals ++ outs, old := args, result := v }
 
 /-! ## Whole programs
 
@@ -442,12 +454,13 @@ def Fn.admits (audit : Bool) (f : Fn) (args : List Val) : Bool :=
 def judge (audit : Bool) (args : List Val) (p : Spec) (env : Env) : Bool :=
   !audit || (p.eval { vars := env, old := args }).truth
 
-/-- The same for the result. -/
-def Fn.approves (audit : Bool) (f : Fn) (args : List Val) (v : Val) : Bool :=
-  !audit || v.hasTy f.ret && (f.ens.eval { vars := args, old := args, result := v }).truth
+/-- The same for the result and the final values. -/
+def Fn.approves (audit : Bool) (f : Fn) (args : List Val) (v : Val) (outs : List Val) : Bool :=
+  !audit || v.hasTy f.ret && argsFit outs f.refs &&
+    (f.ens.eval { vars := args.take f.vals ++ outs, old := args, result := v }).truth
 
-def End.only (p : Val → Bool) : End → End
-  | .done v => if p v then .done v else .broken
+def End.only (p : Val → List Val → Bool) : End → End
+  | .done v outs => if p v outs then .done v outs else .broken
   | o => o
 
 /-- Runs function `f` with fuel `n`. -/
@@ -458,7 +471,7 @@ def runWith (audit : Bool) (S : Prog) : Nat → Nat → List Val → End
     | none => .fault .stuck
     | some fd =>
       if fd.admits audit args then
-        (fd.body.run (runWith audit S n) (judge audit args) n (fd.entry args)).toEnd.only (fd.approves audit args)
+        ((fd.body.run (runWith audit S n) (judge audit args) n (fd.entry args)).toEnd fd).only (fd.approves audit args)
       else .broken
 
 /-- What a program does. Its contracts have no influence on that. -/

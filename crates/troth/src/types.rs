@@ -37,7 +37,7 @@ const I64: Ty = Ty::Int(i64::MIN as i128, i64::MAX as i128);
 const U64: Ty = Ty::Int(0, u64::MAX as i128);
 const UNIT: Ty = Ty::Tuple(vec![]);
 
-/// Variables are numbered per function, parameters first.
+/// Variables are numbered per function: first the parameters by value, then the `&mut` ones, then all others.
 pub type VarId = usize;
 
 #[derive(Clone, Debug)]
@@ -61,6 +61,8 @@ pub enum Kind {
     Var(VarId),
     /// The value of a parameter on entry.
     Old(VarId),
+    /// The value of a `&mut` parameter when the function returns.
+    Final(VarId),
     Result,
     Neg(Box<Expr>),
     Not(Box<Expr>),
@@ -70,7 +72,8 @@ pub enum Kind {
     Field(Box<Expr>, usize),
     Index(Box<Expr>, Box<Expr>),
     Len(Box<Expr>),
-    Call(usize, Vec<Expr>),
+    /// The function, the arguments by value, and the places for the `&mut` parameters.
+    Call(usize, Vec<Expr>, Vec<Place>),
     SpecCall(usize, Vec<Expr>),
     Tuple(Vec<Expr>),
     /// At least one element.
@@ -133,7 +136,7 @@ pub enum Do {
     Prove(Expr),
 }
 
-/// `var.path[index]`
+/// `var.path[index]`, without an index if it is an argument.
 #[derive(Clone, Debug)]
 pub struct Place {
     pub var: VarId,
@@ -182,6 +185,10 @@ pub struct Fn {
     pub span: Span,
     /// The first variables are parameters.
     pub params: usize,
+    /// So many of them are by value. The rest are `&mut`.
+    pub vals: usize,
+    /// The parameters in the order of the source.
+    pub order: Vec<VarId>,
     pub vars: Vec<Var>,
     pub ret: Ty,
     pub requires: Vec<Expr>,
@@ -215,7 +222,8 @@ enum Item {
 }
 
 struct Sig {
-    params: Vec<Ty>,
+    /// In the order of the source. The flag is `&mut`.
+    params: Vec<(bool, Ty)>,
     ret: Ty,
 }
 
@@ -383,12 +391,14 @@ impl Env {
         }
         for f in &file.fns {
             few(f.params.len(), f.name.span)?;
-            let params: Vec<Ty> = f.params.iter().map(|p| self.ty(&p.ty)).collect::<Res<_>>()?;
+            let params = self.params(&f.params)?;
             if f.name.name == "main"
-                && let Some(i) =
-                    params.iter().position(|t| matches!(t, Ty::Struct(_) | Ty::Enum(_) | Ty::Tuple(_)))
+                && let Some(i) = params.iter().position(|(by_ref, t)| {
+                    *by_ref || matches!(t, Ty::Struct(_) | Ty::Enum(_) | Ty::Tuple(_))
+                })
             {
-                let message = "`main` takes integers, booleans and arrays, from the command line";
+                let message =
+                    "`main` takes the values of integers, booleans and arrays, from the command line";
                 return err("main-params", f.params[i].ty.span, message);
             }
             let ret = f.ret.as_ref().map_or(Ok(UNIT), |t| self.ty(t))?;
@@ -396,10 +406,14 @@ impl Env {
         }
         for f in &file.specs {
             few(f.params.len(), f.name.span)?;
-            let params = f.params.iter().map(|p| self.ty(&p.ty)).collect::<Res<_>>()?;
+            let params = self.params(&f.params)?;
             self.specs.push(Sig { params, ret: self.ty(&f.ret)? });
         }
         Ok(())
+    }
+
+    fn params(&self, params: &[ast::Param]) -> Res<Vec<(bool, Ty)>> {
+        params.iter().map(|p| Ok((p.by_ref, self.ty(&p.ty)?))).collect()
     }
 
     /// Types of fields. Adds the structs and enums among them to `used`.
@@ -509,6 +523,8 @@ struct Checker<'a> {
     /// Visible variables, innermost last.
     scope: Vec<VarId>,
     params: usize,
+    /// How many of them are by value.
+    vals: usize,
     has_ensures: bool,
     ret: Ty,
     /// The error for a call here, if calls aren't allowed.
@@ -519,10 +535,11 @@ struct Checker<'a> {
 
 fn checker<'a>(env: &'a Env, params: &[ast::Param], sig: &Sig, mode: Mode) -> Res<Checker<'a>> {
     unique(params.iter().map(|p| &p.name))?;
-    let vars = params.iter().zip(&sig.params).map(|(p, ty)| Var {
+    let (refs, vals): (Vec<_>, Vec<_>) = params.iter().zip(&sig.params).partition(|(p, _)| p.by_ref);
+    let vars = vals.iter().chain(&refs).map(|(p, (by_ref, ty))| Var {
         name: p.name.name.clone(),
         ty: ty.clone(),
-        mutable: p.mutable,
+        mutable: p.mutable || *by_ref,
     });
     Ok(Checker {
         env,
@@ -530,6 +547,7 @@ fn checker<'a>(env: &'a Env, params: &[ast::Param], sig: &Sig, mode: Mode) -> Re
         vars: vars.collect(),
         scope: (0..params.len()).collect(),
         params: params.len(),
+        vals: vals.len(),
         has_ensures: false,
         ret: sig.ret.clone(),
         no_call: None,
@@ -552,10 +570,13 @@ fn function(env: &Env, f: &ast::Fn, sig: &Sig) -> Res<Fn> {
         return err("missing-return", f.name.span, message);
     }
     c.expect_block(&body, &f.body, &sig.ret)?;
+    let number = |p: &ast::Param| c.vars[..c.params].iter().position(|v| v.name == p.name.name);
     Ok(Fn {
+        order: f.params.iter().filter_map(number).collect(),
         name: f.name.name.clone(),
         span: f.name.span,
         params: c.params,
+        vals: c.vals,
         vars: c.vars,
         ret: sig.ret.clone(),
         requires,
@@ -766,6 +787,39 @@ impl Checker<'_> {
         }
     }
 
+    /// The place of an argument `&mut p` for a parameter of type `want`, where the ones in `others` are taken.
+    fn borrow(&mut self, p: &ast::Expr, want: &Ty, others: &[Place]) -> Res<Place> {
+        let (place, ty) = self.place(p).map_err(|d| match d.code {
+            "assign-immutable" | "bad-place" => Diag { code: "mut-place", ..d },
+            _ => d,
+        })?;
+        if place.index.is_some() {
+            let message = "an element of an array can't be a `&mut` argument, only a variable or its fields";
+            return err("mut-place", p.span, message);
+        }
+        if ty != *want {
+            let (want, found) = (self.env.show(want), self.env.show(&ty));
+            let message =
+                format!("a `&mut {want}` parameter needs a place of exactly this type, not {found}");
+            return err("mut-type", p.span, message);
+        }
+        // One is the other, or a part of it.
+        let overlaps = |q: &&Place| q.var == place.var && q.path.iter().zip(&place.path).all(|(a, b)| a == b);
+        if let Some(q) = others.iter().find(overlaps) {
+            let message = format!(
+                "this overlaps another `&mut` argument of this call, also in `{}`",
+                self.vars[q.var].name
+            );
+            return err("mut-overlap", p.span, message);
+        }
+        Ok(place)
+    }
+
+    /// Whether this is a `&mut` parameter.
+    fn is_ref(&self, v: VarId) -> bool {
+        (self.vals..self.params).contains(&v)
+    }
+
     fn variable(&self, name: &str, span: Span) -> Res<VarId> {
         let undefined = || err("undefined-name", span, format!("there is no variable `{name}`"));
         self.lookup(name).map_or_else(undefined, Ok)
@@ -850,6 +904,12 @@ impl Checker<'_> {
             A::Bool(b) => (Kind::Bool(*b), Ty::Bool),
             A::Name(name) => {
                 let v = self.variable(name, e.span)?;
+                if self.mode == Mode::Ensures && self.is_ref(v) {
+                    let message = format!(
+                        "write `final({name})` for the final value, or `old({name})` for the one on entry"
+                    );
+                    return err("bare-final", e.span, message);
+                }
                 if matches!(self.mode, Mode::Ensures | Mode::Measure) && self.vars[v].mutable {
                     let message = format!("write `old({name})` for the value of a `mut` parameter on entry");
                     return err("bare-mut-param", e.span, message);
@@ -870,10 +930,26 @@ impl Checker<'_> {
                 }
                 let v = self.variable(&name.name, name.span)?;
                 if v >= self.params || !self.vars[v].mutable {
-                    let message = format!("`{}` doesn't refer to a `mut` parameter here", name.name);
+                    let message =
+                        format!("`{}` doesn't refer to a `mut` or `&mut` parameter here", name.name);
                     return err("old-not-mut-param", name.span, message);
                 }
                 (Kind::Old(v), math(&self.vars[v].ty))
+            }
+            A::Final(name) => {
+                if self.mode != Mode::Ensures {
+                    return err("final-not-allowed", e.span, "`final` is only defined in `ensures`");
+                }
+                let v = self.variable(&name.name, name.span)?;
+                if !self.is_ref(v) {
+                    let message = format!("`{}` isn't a `&mut` parameter", name.name);
+                    return err("final-not-mut-param", name.span, message);
+                }
+                (Kind::Final(v), math(&self.vars[v].ty))
+            }
+            A::Borrow(_) => {
+                let message = "`&mut` is only allowed before an argument for a `&mut` parameter";
+                return err("mut-position", e.span, message);
             }
             A::Neg(a) => {
                 let x = self.expr(a, want_int)?;
@@ -1083,15 +1159,23 @@ impl Checker<'_> {
             return err("wrong-arg-count", span, message);
         }
         let convert = |ty: &Ty| if spec { in_spec(ty) } else { ty.clone() };
-        let mut xs = vec![];
-        for (arg, ty) in args.iter().zip(&sig.params) {
-            xs.push(self.check(arg, &convert(ty))?);
+        let (mut xs, mut places) = (vec![], vec![]);
+        for (arg, (by_ref, ty)) in args.iter().zip(&sig.params) {
+            match &arg.kind {
+                A::Borrow(p) if *by_ref => places.push(self.borrow(p, ty, &places)?),
+                _ if *by_ref => {
+                    let message =
+                        format!("`{}` may change this argument, so write `&mut` before it", name.name);
+                    return err("mut-missing", arg.span, message);
+                }
+                _ => xs.push(self.check(arg, &convert(ty))?),
+            }
         }
         if spec {
             self.uses.push(id);
             Ok((Kind::SpecCall(id, xs), in_spec(&sig.ret)))
         } else {
-            Ok((Kind::Call(id, xs), sig.ret.clone()))
+            Ok((Kind::Call(id, xs, places), sig.ret.clone()))
         }
     }
 

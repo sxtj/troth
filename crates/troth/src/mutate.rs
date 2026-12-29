@@ -7,7 +7,7 @@ use crate::Compiled;
 use crate::checker::{Checker, Outcome};
 use crate::sample::{Value, sample};
 use crate::verify::{self, Status};
-use troth_core::source::{Exp, Fn, Prim, Prog, Ty};
+use troth_core::source::{Exp, Fn, Place, Prim, Prog, Ty};
 use troth_core::{Cmp, Label, Op};
 use troth_prover::Limits;
 
@@ -40,7 +40,10 @@ pub fn mutate(compiled: &Compiled, checker: &Checker) -> Result<Vec<Mutant>, Str
         if compiled.program.fns[i].ensures.is_empty() || status[i] != Status::Proved || vacuous[i] {
             continue;
         }
-        let zeros = zero(&f.ret).map(|e| (first_label(&f.body), "return zeros at once".into(), e));
+        let (nothing, muts) = (f.ret.leaves().is_empty(), f.vals < f.params.len());
+        let change = if nothing { "return at once" } else { "return zeros at once" };
+        let zeros = zero(&f.ret).filter(|_| muts || !nothing);
+        let zeros = zeros.map(|e| (first_label(&f.body), change.into(), e));
         for (label, change, body) in changes(&f.body, 0).into_iter().chain(zeros) {
             all.push((i, label, change, Fn { name: format!("{}-{}", f.name, all.len()), body, ..f.clone() }));
         }
@@ -82,18 +85,15 @@ fn with_mutants(tree: &Prog, mutants: &[(usize, Label, String, Fn)]) -> Prog {
     out
 }
 
-/// A value made of zeros, if there is one with something in it.
+/// A value made of zeros, if there is one.
 fn zero(t: &Ty) -> Option<Exp> {
-    fn value(t: &Ty) -> Option<Exp> {
-        match t {
-            Ty::Unit => Some(Exp::Unit),
-            Ty::Int(..) => Some(Exp::Lit(0)),
-            Ty::Arr(..) => None,
-            Ty::Pair(a, b) => Some(Exp::Pair(value(a)?.into(), value(b)?.into())),
-            Ty::Sum(a, b) => Some(Exp::Inl((**b).clone(), value(a)?.into())),
-        }
+    match t {
+        Ty::Unit => Some(Exp::Unit),
+        Ty::Int(..) => Some(Exp::Lit(0)),
+        Ty::Arr(..) => None,
+        Ty::Pair(a, b) => Some(Exp::Pair(zero(a)?.into(), zero(b)?.into())),
+        Ty::Sum(a, b) => Some(Exp::Inl((**b).clone(), zero(a)?.into())),
     }
-    value(t).filter(|_| !t.leaves().is_empty())
 }
 
 /// Every expression that differs from `e` by one change, with the position of the change. `label` is the position of
@@ -122,6 +122,8 @@ fn here(e: &Exp) -> Vec<(String, Exp)> {
         Exp::Lit(n) => [n - 1, n + 1].map(|m| (format!("{n} becomes {m}"), Exp::Lit(m))).into(),
         Exp::Assign(..) => vec![("remove this assignment".into(), Exp::Unit)],
         Exp::Store(..) => vec![("remove this store".into(), Exp::Unit)],
+        // It is ill-typed, and left out, if something needs the result.
+        Exp::Call(_, _, p) if *p != Place::Unit => vec![("remove this call".into(), Exp::Unit)],
         Exp::Prim(Prim::Bin(op, lo, hi), a) => {
             let (name, other, new) = match op {
                 Op::Add => ("+", Op::Sub, "-"),

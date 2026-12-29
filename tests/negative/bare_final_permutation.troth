@@ -1,0 +1,2 @@
+// error: bare-final
+fn f(a: &mut [i64]) ensures { permutation(a, old(a)) } { }

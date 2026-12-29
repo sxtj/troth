@@ -54,6 +54,9 @@ pub enum ExprKind {
     Name(String),
     Result,
     Old(Ident),
+    Final(Ident),
+    /// `&mut a.b`
+    Borrow(Box<Expr>),
     Neg(Box<Expr>),
     Not(Box<Expr>),
     Bin(BinOp, Box<Expr>, Box<Expr>),
@@ -136,6 +139,8 @@ pub enum StmtKind {
 #[derive(Clone, Debug)]
 pub struct Param {
     pub mutable: bool,
+    /// `&mut` before the type.
+    pub by_ref: bool,
     pub name: Ident,
     pub ty: Type,
 }

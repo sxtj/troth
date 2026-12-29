@@ -93,14 +93,18 @@ pub enum Exp {
     Ret(Ty, Box<Exp>),
     Assert(Box<Exp>),
     Prove(Spec),
-    Call(usize, Box<Exp>),
+    /// The function, the arguments by value, and the places for the `&mut` parameters.
+    Call(usize, Box<Exp>, Place),
     At(u32, Box<Exp>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fn {
     pub name: String,
+    /// First those by value, then the `&mut` ones.
     pub params: Vec<Ty>,
+    /// The number of parameters by value.
+    pub vals: usize,
     pub locals: Vec<Ty>,
     pub ret: Ty,
     pub req: Spec,
@@ -132,7 +136,7 @@ impl Exp {
         match self {
             Exp::Unit | Exp::Lit(_) | Exp::Var(_) | Exp::Prove(_) => vec![],
             Exp::Fst(a) | Exp::Snd(a) | Exp::Prim(_, a) | Exp::Assign(_, a) | Exp::Store(_, a) => vec![a],
-            Exp::Ret(_, a) | Exp::Assert(a) | Exp::Call(_, a) | Exp::At(_, a) => vec![a],
+            Exp::Ret(_, a) | Exp::Assert(a) | Exp::Call(_, a, _) | Exp::At(_, a) => vec![a],
             Exp::Inl(_, a) | Exp::Inr(_, a) => vec![a],
             Exp::Pair(a, b) | Exp::And(a, b) | Exp::Or(a, b) | Exp::Seq(a, b) => vec![a, b],
             Exp::Loop(a, _, _, b) => vec![a, b],
@@ -144,7 +148,7 @@ impl Exp {
         match self {
             Exp::Unit | Exp::Lit(_) | Exp::Var(_) | Exp::Prove(_) => vec![],
             Exp::Fst(a) | Exp::Snd(a) | Exp::Prim(_, a) | Exp::Assign(_, a) | Exp::Store(_, a) => vec![a],
-            Exp::Ret(_, a) | Exp::Assert(a) | Exp::Call(_, a) | Exp::At(_, a) => vec![a],
+            Exp::Ret(_, a) | Exp::Assert(a) | Exp::Call(_, a, _) | Exp::At(_, a) => vec![a],
             Exp::Inl(_, a) | Exp::Inr(_, a) => vec![a],
             Exp::Pair(a, b) | Exp::And(a, b) | Exp::Or(a, b) | Exp::Seq(a, b) => vec![a, b],
             Exp::Loop(a, _, _, b) => vec![a, b],
@@ -155,7 +159,7 @@ impl Exp {
     /// The functions that this calls.
     pub fn callees(&self) -> Vec<usize> {
         let mut out: Vec<usize> = self.parts().into_iter().flat_map(Exp::callees).collect();
-        if let Exp::Call(f, _) = self {
+        if let Exp::Call(f, ..) = self {
             out.push(*f);
         }
         out
@@ -163,7 +167,7 @@ impl Exp {
 
     /// Replaces the function index of every call.
     pub fn renumber(&mut self, new_index: &dyn std::ops::Fn(usize) -> usize) {
-        if let Exp::Call(f, _) = self {
+        if let Exp::Call(f, ..) = self {
             *f = new_index(*f);
         }
         self.parts_mut().into_iter().for_each(|e| e.renumber(new_index));
@@ -268,7 +272,7 @@ impl Display for Exp {
             Exp::Ret(t, a) => node(f, &"ret", &[t, a]),
             Exp::Assert(c) => node(f, &"assert", &[c]),
             Exp::Prove(p) => node(f, &"prove", &[p]),
-            Exp::Call(g, a) => node(f, &"call", &[g, a]),
+            Exp::Call(g, a, p) => node(f, &"call", &[g, a, p]),
             Exp::At(l, a) => node(f, &"at", &[l, a]),
         }
     }
@@ -276,11 +280,14 @@ impl Display for Exp {
 
 impl Display for Fn {
     fn fmt(&self, f: &mut Formatter) -> fmt::Result {
-        write!(f, "(fn {}\n(params", self.name)?;
-        self.params.iter().try_for_each(|t| write!(f, " {t}"))?;
-        write!(f, ")\n(locals")?;
-        self.locals.iter().try_for_each(|t| write!(f, " {t}"))?;
-        write!(f, ")\n(ret {})\n(req {})\n(ens {})\n", self.ret, self.req, self.ens)?;
+        write!(f, "(fn {}", self.name)?;
+        let (vals, muts) = self.params.split_at(self.vals);
+        for (head, tys) in [("params", vals), ("muts", muts), ("locals", &self.locals)] {
+            write!(f, "\n({head}")?;
+            tys.iter().try_for_each(|t| write!(f, " {t}"))?;
+            f.write_str(")")?;
+        }
+        write!(f, "\n(ret {})\n(req {})\n(ens {})\n", self.ret, self.req, self.ens)?;
         if let Some((rank, d)) = &self.dec {
             writeln!(f, "(dec {rank} {d})")?;
         }

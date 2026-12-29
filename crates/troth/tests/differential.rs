@@ -3,13 +3,15 @@
 
 use troth::checker::{self, Checker};
 use troth::interp::{self, Outcome, Value, core_text};
-use troth::types::{Program, Ty};
+use troth::types::{Fn, Program};
 
 const FUEL: u64 = 20_000;
 
 #[derive(Default, Debug)]
 struct Counts {
     done: usize,
+    /// Calls with `&mut` arguments that returned inside of these.
+    borrows: usize,
     faults: usize,
     /// Lean refused to create an array, because it is too large.
     limits: usize,
@@ -23,7 +25,7 @@ struct Counts {
 /// Compares one run. `Err` describes a difference.
 fn compare(
     p: &Program,
-    ret: &Ty,
+    f: &Fn,
     ours: &interp::Run,
     lean: &checker::Run,
     n: &mut Counts,
@@ -47,12 +49,14 @@ fn compare(
     }
     same(ours.requires, lean.req, n)?;
     match (&ours.outcome, &lean.outcome) {
-        (Outcome::Done(v), checker::Outcome::Done(text, ens)) => {
-            let ours_text = core_text(p, [(v, ret)]);
+        (Outcome::Done(v, finals), checker::Outcome::Done(text, ens)) => {
+            let finals = finals.iter().zip(&f.vars[f.vals..]).map(|(v, x)| (v, &x.ty));
+            let ours_text = core_text(p, [(v, &f.ret)].into_iter().chain(finals));
             if ours_text != *text {
                 return Err(format!("result: {ours_text} here, {text} in Lean"));
             }
             n.done += 1;
+            n.borrows += ours.borrows;
             same(ours.ensures.expect("it returned"), *ens, n)
         }
         (Outcome::Fault(fault, _), checker::Outcome::Fault(name)) if fault.to_string() == *name => {
@@ -70,7 +74,7 @@ fn compare(
 fn check_seed(lean: &Checker, seed: u64, n: &mut Counts) {
     let (src, calls) = troth::r#gen::generate(seed);
     let compiled = match troth::compile(&src) {
-        // Several calls or enums inside each other can be too much.
+        // Several calls, enums or large structs inside each other can be too much.
         Err(d) if ["spec-too-large", "type-too-large"].contains(&d[0].code) => return n.too_large += 1,
         compiled => compiled.unwrap_or_else(|d| panic!("seed {seed}: {d:?}\n{src}")),
     };
@@ -84,7 +88,7 @@ fn check_seed(lean: &Checker, seed: u64, n: &mut Counts) {
     for ((f, args), run) in calls.into_iter().zip(runs) {
         let run = run.expect("the arguments have the right types");
         let ours = interp::run(p, f, args.clone(), FUEL, false);
-        if let Err(difference) = compare(p, &p.fns[f].ret, &ours, &run, n) {
+        if let Err(difference) = compare(p, &p.fns[f], &ours, &run, n) {
             panic!("seed {seed}, f{f}({args:?})\n{difference}\n{src}");
         }
     }
@@ -111,10 +115,14 @@ fn interpreter_agrees_with_lean() {
     let (done, faults) = (sum(|n| n.done), sum(|n| n.faults));
     let (inconclusive, contracts) = (sum(|n| n.inconclusive), sum(|n| n.contracts));
     let limits = sum(|n| n.limits);
-    println!("{done} returned, {faults} faulted, {limits} too large, {inconclusive} inconclusive");
+    let borrows = sum(|n| n.borrows);
+    println!(
+        "{done} returned, with {borrows} calls with `&mut` arguments inside, {faults} faulted, {limits} too large, {inconclusive} inconclusive"
+    );
     let too_large = sum(|n| n.too_large);
     println!("{contracts} contracts, {too_large} programs too large");
     // Otherwise the generator has stopped testing anything.
     assert!(done > 1000 && faults > 1000 && limits > 10 && inconclusive < (done + faults) / 10);
+    assert!(borrows > 300);
     assert!((too_large as u64) < programs / 100);
 }

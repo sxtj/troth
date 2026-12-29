@@ -131,6 +131,113 @@ fn orders() {
 }
 
 #[test]
+fn buffer() {
+    let wrong_contract = ("final(b).len == old(b).len + result,", "final(b).len == result,");
+    let forgets_the_length = ("    b.len = b.len + 1;\n", "");
+    let overwrites = ("b.bytes[b.len] = x;", "b.bytes[0] = x;");
+    let changes_a_full_one = ("{ return false; }", "{ b.len = 0; return false; }");
+    let ignores_a_full_one = ("if !push(&mut b, from[i]) { return i; }", "push(&mut b, from[i]);");
+    example(
+        "buffer",
+        &[wrong_contract, forgets_the_length, overwrites, changes_a_full_one, ignores_a_full_one],
+    );
+}
+
+/// What is known about a `&mut` parameter and its argument. Each program holds with the first claim, and not with the
+/// second.
+#[test]
+fn mutable_parameters() {
+    let functions = "struct S { x: i64, y: i64 }
+        fn inc(x: &mut i64) requires { x < 100 } ensures { final(x) == old(x) + 1 } { x = x + 1; }
+        fn swap(x: &mut i64, y: &mut i64) ensures { final(x) == old(y), final(y) == old(x) }
+            { let t = x; x = y; y = t; }
+        fn silent(x: &mut i64) { }";
+    let cases = [
+        (
+            "fn f(x: &mut i64) requires { x < 100 } ensures { CLAIM } { x = x + 1; }",
+            "final(x) == old(x) + 1",
+            "final(x) == old(x)",
+        ),
+        (
+            "fn f(x: &mut i64, y: &mut i64) ensures { CLAIM } { let t = x; x = y; y = t; }",
+            "final(x) == old(y) && final(y) == old(x)",
+            "final(x) == old(x)",
+        ),
+        // By value and `&mut` between each other.
+        (
+            "fn f(x: &mut i64, n: i64, y: &mut i64) ensures { CLAIM } { x = n; y = 2; }",
+            "final(x) == n && final(y) == 2",
+            "final(y) == n",
+        ),
+        (
+            "fn f(x: &mut i64) -> i64 requires { x < 100 } ensures { CLAIM } { let r = x; x = x + 1; r }",
+            "result == old(x) && final(x) == result + 1",
+            "result == final(x)",
+        ),
+        // Also after an early return.
+        (
+            "fn f(x: &mut i64, b: bool) ensures { CLAIM } { x = 1; if b { return; } x = 2; }",
+            "final(x) == (if b { 1 } else { 2 })",
+            "final(x) == 2",
+        ),
+        (
+            "fn f(s: &mut S) requires { s.x < 100 } ensures { CLAIM } { inc(&mut s.x); }",
+            "final(s).x == old(s).x + 1 && final(s).y == old(s).y",
+            "final(s) == old(s)",
+        ),
+        (
+            "fn f(a: &mut [i64]) requires { a.len() > 1 } ensures { CLAIM } { a[0] = 7; }",
+            "final(a).len() == old(a).len() && final(a)[0] == 7 && final(a)[1] == old(a)[1]",
+            "final(a)[1] == 7",
+        ),
+        // The length can change.
+        (
+            "fn f(a: &mut [i64]) ensures { CLAIM } { a = [0; 3]; }",
+            "final(a).len() == 3",
+            "final(a).len() == old(a).len()",
+        ),
+        // What the caller knows.
+        ("fn f(mut x: i64) requires { x == 3 } { inc(&mut x); prove CLAIM; }", "x == 4", "x == 3"),
+        ("fn f() { let mut x = 1; silent(&mut x); prove CLAIM; }", "x == x", "x == 1"),
+        (
+            "fn f() { let mut a = 1; let mut b = 2; let c = a; swap(&mut a, &mut b); prove CLAIM; }",
+            "a == 2 && b == 1 && c == 1",
+            "a == 1",
+        ),
+        (
+            "fn f() { let mut s = S { x: 1, y: 2 }; let t = s; swap(&mut s.y, &mut s.x); prove CLAIM; }",
+            "s == S { x: 2, y: 1 } && t.x == 1",
+            "s == t",
+        ),
+        (
+            "fn f(x: &mut i64) requires { x == 3 } { inc(&mut x); inc(&mut x); prove CLAIM; }",
+            "x == old(x) + 2",
+            "x == old(x)",
+        ),
+        // `requires` of the callee sees the current value.
+        ("fn f(mut x: i64) requires { CLAIM } { x = x / 2; inc(&mut x); }", "x < 200", "x < 201"),
+        (
+            "fn f(n: u8) { let mut x = 0; let mut i: u8 = 0;
+             while i < n && i < 9 invariant { CLAIM } decreases n - i { inc(&mut x); i = i + 1; } }",
+            "x == i && i <= 9",
+            "x == 0 && i <= 9",
+        ),
+    ];
+    for (src, holds, fails) in cases {
+        let with = |claim: &str| verify(&format!("{functions}\n{}", src.replace("CLAIM", claim)));
+        let (report, total) = with(holds);
+        assert!(report.accepted && total, "{src} {holds}");
+        assert!(!with(fails).0.accepted, "{src} {fails}");
+    }
+    let measure =
+        "fn f(n: &mut u64) ensures { final(n) == 0 } decreases old(n) { if n > 0 { n = n - 1; f(&mut n); } }";
+    let (report, total) = verify(measure);
+    assert!(report.accepted && total);
+    let (report, _) = verify(&measure.replace("n = n - 1; ", ""));
+    assert!(!report.accepted);
+}
+
+#[test]
 fn enums() {
     let e = "enum E { A, B(i64), C(i64, bool), D([i64]) } spec fn n(e: E) -> i64 { match e { E::B(x) => x, _ => 0 } }";
     let accepted = [

@@ -195,11 +195,15 @@ fn certificates_belong_to_one_program() {
 }
 
 /// Exit code of `trothck check` on a function `f(a: [0..=9], n: 0..=9) -> [0..=9]`, without certificates. 2 means
-/// that it doesn't type check.
+/// that it doesn't type check. After it come functions with `&mut` parameters that it can call.
 fn check_fn(name: &str, req: &str, ens: &str, measure: &str, body: &str) -> i32 {
     let tree = format!(
-        "(program (fn f (params (arr 0 9) (int 0 9)) (locals (int 0 9) (pair (int 0 9) unit) (sum (int 0 9) (arr 0 9))) (ret (arr 0 9))
-            (req {req}) (ens {ens}) (dec 0 {measure}) {body}))"
+        "(program (fn f (params (arr 0 9) (int 0 9)) (muts) (locals (int 0 9) (pair (int 0 9) unit) (sum (int 0 9) (arr 0 9))) (ret (arr 0 9))
+            (req {req}) (ens {ens}) (dec 0 {measure}) {body})
+            {})",
+        ["(int 0 9) (int 0 9)", "(pair (int 0 9) unit) (int 0 9)", "(int 0 10)", "(int 0 8)"].map(|muts| format!(
+            "(fn g (params (int 0 9)) (muts {muts}) (locals) (ret unit) (req 1) (ens 1) unit)"
+        )).concat()
     );
     check(name, &tree, "(certs)")
 }
@@ -272,6 +276,9 @@ fn ill_typed_code_is_rejected() {
         "(assign (var 4) (inl (arr 0 9) 1))",
         "(assign (var 4) (inr (int 0 9) (var 0)))",
         "(case unit (var 4) (var 2) (var 0) unit (assign (var 2) 1))",
+        "(call 0 (pair (var 0) (pair 1 unit)) unit)",
+        "(call 1 (pair (var 1) unit) (pair (var 1) (pair (fst (var 3)) unit)))",
+        "(call 2 (pair 5 unit) (pair (var 3) (pair (var 2) unit)))",
     ]
     .iter()
     .enumerate()
@@ -316,11 +323,24 @@ fn ill_typed_code_is_rejected() {
         "(ite unit 1 2 unit)",
         "(ret unit unit)",
         "(ret (arr 0 9) (var 1))",
-        "(call 1 unit)",
-        "(call 0 (pair (var 0) unit))",
-        "(call 0 (pair (var 1) (pair (var 0) unit)))",
+        "(call 5 unit unit)",
+        "(call 0 (pair (var 0) unit) unit)",
+        "(call 0 (pair (var 1) (pair (var 0) unit)) unit)",
+        "(call 0 (pair (var 0) (pair 1 unit)) (pair (var 2) unit))",
+        "(call 1 (pair 5 unit) unit)",
+        "(call 1 (pair 5 unit) (pair (var 1) unit))",
+        "(call 1 (pair 5 unit) (pair (var 1) (pair (var 2) (pair (fst (var 3)) unit))))",
+        "(call 1 (pair 5 unit) (pair (var 1) (pair (var 9) unit)))",
+        "(call 1 (pair 5 unit) (pair (var 1) (pair (var 0) unit)))",
+        // Places that overlap.
+        "(call 1 (pair 5 unit) (pair (var 1) (pair (var 1) unit)))",
+        "(call 1 (pair 5 unit) (pair (fst (var 3)) (pair (fst (var 3)) unit)))",
+        "(call 2 (pair 5 unit) (pair (var 3) (pair (fst (var 3)) unit)))",
+        // The parameter is wider and narrower than the variable.
+        "(call 3 (pair 5 unit) (pair (var 1) unit))",
+        "(call 4 (pair 5 unit) (pair (var 1) unit))",
         "(loop (var 0) 1 unit)",
-        "(loop (call 0 (pair (var 0) (pair 1 unit))) 1 unit)",
+        "(loop (call 0 (pair (var 0) (pair 1 unit)) unit) 1 unit)",
         "(assert (var 0))",
         "(assert unit)",
         "(and 1 (var 0))",
@@ -534,6 +554,23 @@ fn messages_name_the_values_of_the_source() {
             &["to prove: n == 1\n", "known: old(n) < 9\n", "known: n <= old(n)\n", "returns 0, which breaks"],
             &["?"],
         ),
+        (
+            "fn f(n: &mut u64) requires { n < 9 } ensures { final(n) == 1 } {
+                while n > 0 invariant { n <= old(n) } decreases n { n = n - 1; } }",
+            &[
+                "to prove: final(n) == 1\n",
+                "known: old(n) < 9\n",
+                "known: final(n) <= old(n)\n",
+                "returns (), final(n) = 0, which breaks",
+            ],
+            &["?"],
+        ),
+        // Arguments in the order of the source, as `troth run` takes them.
+        (
+            "fn f(a: &mut bool, b: bool) ensures { !final(a) || !b } { }",
+            &["counterexample: a = true, b = true: returns (), final(a) = true, which breaks"],
+            &["?"],
+        ),
     ];
     for (src, has, has_not) in programs {
         std::fs::write(dir.join("a"), format!("{types} {src}")).unwrap();
@@ -548,13 +585,31 @@ fn messages_name_the_values_of_the_source() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// Arguments and final values are in the order of the source.
+#[test]
+fn run_prints_final_values() {
+    let dir = scratch("run");
+    let src = "fn f(a: &mut i64, b: i64, c: &mut i64) -> i64 { a = a + b; c = 7; b }
+        fn g(a: i64, b: bool) { }";
+    std::fs::write(dir.join("a"), src).unwrap();
+    let results =
+        [&["1", "20", "300"][..], &["1", "20"]].map(|args| troth(&dir, &[&["run", "a", "f"], args].concat()));
+    let other = troth(&dir, &["run", "a", "g", "1", "true"]);
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(results[0], (0, "20\nfinal(a) = 21\nfinal(c) = 7\n".into()));
+    assert!(results[1].0 == 2 && results[1].1.contains("`f` takes 3 arguments, not 2"), "{results:?}");
+    assert_eq!(other, (0, "()\n".into()));
+}
+
 /// Mutants of a function that breaks its contract say nothing about the contract.
 #[test]
 fn only_proved_functions_are_mutated() {
     let dir = scratch("mutate");
     let two = "fn f(x: i32) -> i32 requires { x < 9 } ensures { result == x + 1 } { x + 2 }
         fn g(x: i32) -> i32 ensures { result == x } { x }
-        fn h(x: i32) -> i32 requires { x > 1, x < 1 } ensures { result == x } { x }";
+        fn h(x: i32) -> i32 requires { x > 1, x < 1 } ensures { result == x } { x }
+        fn set(x: &mut i32) ensures { final(x) >= 0 } { x = 0; }
+        fn call(mut x: i32) -> i32 ensures { result >= 0 } { set(&mut x); if x > 9 { x } else { 9 } }";
     std::fs::write(dir.join("a"), two).unwrap();
     let (code, text) = troth(&dir, &["mutate", "a"]);
     std::fs::remove_dir_all(dir).unwrap();
@@ -563,4 +618,7 @@ fn only_proved_functions_are_mutated() {
         text.contains("f: skipped") && text.contains("g: 1 mutants") && text.contains("h: skipped"),
         "{text}"
     );
+    // One less, one more, no assignment, and an empty body.
+    assert!(text.contains("set: 4 mutants, 3 killed by a run, 1 still"), "{text}");
+    assert!(text.contains("remove this call"), "{text}");
 }

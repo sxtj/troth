@@ -196,7 +196,7 @@ partial def readExp : Sexpr → Read Src.Exp
   | .list [.atom "ret", t, a] => return .ret (← readSrcTy t) (← readExp a)
   | .list [.atom "assert", c] => return .assert (← readExp c)
   | .list [.atom "prove", p] => return .prove (← readSpec p)
-  | .list [.atom "call", f, a] => return .call (← nat f) (← readExp a)
+  | .list [.atom "call", f, a, p] => return .call (← nat f) (← readExp a) (← readPlace p)
   | .list [.atom "at", l, a] => return .at (← nat l) (← readExp a)
   | .list [.atom c, a] =>
     match cmp? c with
@@ -210,14 +210,14 @@ partial def readExp : Sexpr → Read Src.Exp
   | s => bad "expression" s
 
 def readFn : Sexpr → Read Src.Fn
-  | .list (.atom "fn" :: .atom name :: .list (.atom "params" :: ps) :: .list (.atom "locals" :: ls) ::
+  | .list (.atom "fn" :: .atom name :: .list (.atom "params" :: ps) :: .list (.atom "muts" :: ms) :: .list (.atom "locals" :: ls) ::
       .list [.atom "ret", r] :: .list [.atom "req", p] :: .list [.atom "ens", q] :: rest) => do
     let (dec, body) ← match rest with
       | [.list [.atom "dec", k, d], b] => pure (some (← nat k, ← readSpec d), b)
       | [b] => pure (none, b)
       | _ => bad "function" (.atom name)
-    return { name, params := ← ps.mapM readSrcTy, locals := ← ls.mapM readSrcTy, ret := ← readSrcTy r,
-             req := ← readSpec p, ens := ← readSpec q, dec, body := ← readExp body }
+    return { name, params := ← (ps ++ ms).mapM readSrcTy, vals := ps.length, locals := ← ls.mapM readSrcTy,
+             ret := ← readSrcTy r, req := ← readSpec p, ens := ← readSpec q, dec, body := ← readExp body }
   | s => bad "function" s
 
 def readProg (text : String) : Read Src.Prog := do
