@@ -1,6 +1,6 @@
 //! Random well-typed programs, for comparing the interpreter with the Lean semantics.
 //!
-//! They favour what is easy to lower wrongly: operands that fault next to calls, `if` blocks that
+//! They favour what is easy to lower wrongly: operands that fault next to calls, `if` blocks and `&mut` arguments that
 //! change variables which were already read, and assignments that read what they overwrite.
 //! Arrays are tiny or too large to exist. In between, Lean would spend too long on the contracts.
 //! Contracts are only there to be evaluated. They are often false.
@@ -16,7 +16,7 @@ const PRELUDE: &str = "spec fn below(a: [i64], n: i64) -> bool { forall q in 0..
 spec fn pick(c: bool, x: i64, y: i64) -> i64 { if c { x } else { y - 1 } }
 ";
 
-/// The source, and calls to its functions with arguments of the right types.
+/// The source, and calls to its functions with arguments of the right types, those for `&mut` parameters last.
 pub fn generate(seed: u64) -> (String, Vec<(String, Vec<Value>)>) {
     let mut g = Gen { state: seed, ..Gen::default() };
     let mut src = String::from(PRELUDE);
@@ -58,7 +58,9 @@ pub fn generate(seed: u64) -> (String, Vec<(String, Vec<Value>)>) {
     for f in 0..2 + g.below(3) {
         src += &g.function(f);
         for _ in 0..3 {
-            let params = g.fns[f].0.clone();
+            let mut params = g.fns[f].0.clone();
+            params.sort_by_key(|p| p.0);
+            let params: Vec<Ty> = params.into_iter().map(|p| p.1).collect();
             let mut args: Vec<Value> = params.iter().map(|t| g.value(t)).collect();
             for i in 1..args.len() {
                 // Otherwise `permutation` would hardly ever hold for different arrays.
@@ -88,9 +90,11 @@ struct Gen {
     structs: Vec<Vec<(String, Ty)>>,
     /// The fields of the variants of each.
     enums: Vec<Vec<Vec<Ty>>>,
-    /// Parameters and result of the functions so far.
-    fns: Vec<(Vec<Ty>, Ty)>,
+    /// Parameters and result of the functions so far. The flag is `&mut`.
+    fns: Vec<(Vec<(bool, Ty)>, Ty)>,
     vars: Vec<Var>,
+    /// Places that the code around is about to change. They are used more often.
+    hot: Vec<String>,
     ret: Option<Ty>,
     names: usize,
     /// Expressions left before only leaves are used.
@@ -111,6 +115,12 @@ fn show(ty: &Ty) -> String {
         Ty::Tuple(tys) => format!("({})", tys.iter().map(show).collect::<Vec<_>>().join(", ")),
         ty => INTS.iter().find(|i| i.1 == *ty).expect("an integer type").0.into(),
     }
+}
+
+/// Whether neither place is a part of the other.
+fn apart(a: &str, b: &str) -> bool {
+    let (a, b) = (format!("{a}."), format!("{b}."));
+    !a.starts_with(&b) && !b.starts_with(&a)
 }
 
 impl Gen {
@@ -227,18 +237,74 @@ impl Gen {
 
     fn path(&mut self, ok: impl Fn(&Var) -> bool) -> Option<Var> {
         let paths: Vec<Var> = self.paths().into_iter().filter(ok).collect();
-        self.pick(&paths)
+        let hot = |p: &&Var| self.hot.iter().any(|h| !apart(h, &p.name));
+        let hot: Vec<Var> = paths.iter().filter(hot).cloned().collect();
+        if !hot.is_empty() && self.chance(50) { self.pick(&hot) } else { self.pick(&paths) }
     }
 
-    fn call(&mut self, want: Option<&Ty>) -> Option<String> {
+    fn call(&mut self, want: &Ty) -> Option<String> {
         if self.no_call || self.pure {
             return None;
         }
-        let fns: Vec<usize> =
-            (0..self.fns.len()).filter(|f| want.is_none_or(|t| *t == self.fns[*f].1)).collect();
+        let fns: Vec<usize> = (0..self.fns.len()).filter(|f| *want == self.fns[*f].1).collect();
         let f = self.pick(&fns)?;
-        let params = self.fns[f].0.clone();
-        Some(format!("f{f}({})", self.list(&params, |g, t| g.expr(t))))
+        self.call_of(f)
+    }
+
+    /// `None` if there is no place for a `&mut` parameter.
+    fn call_of(&mut self, f: usize) -> Option<String> {
+        let (params, ret) = self.fns[f].clone();
+        let mut places: Vec<String> = vec![];
+        // A place with the type of the result.
+        let mut like = None;
+        for (_, ty) in params.iter().filter(|p| p.0) {
+            let p = self.path(|p| p.mutable && p.ty == *ty && places.iter().all(|q| apart(q, &p.name)))?;
+            if *ty == ret {
+                like = Some(p.name.clone());
+            }
+            places.push(p.name);
+        }
+        let outer = std::mem::replace(&mut self.hot, places.clone());
+        let mut places = places.into_iter();
+        let args = self.list(&params, |g, (by_ref, t)| {
+            if *by_ref {
+                return format!("&mut {}", places.next().expect("one for each"));
+            }
+            // Another call, which often changes the same places.
+            g.budget = g.budget.saturating_sub(1);
+            let inner = if g.budget > 0 && g.chance(40) { g.call(t) } else { None };
+            inner.unwrap_or_else(|| g.expr(t))
+        });
+        self.hot = outer;
+        Some(match like {
+            // The left side is read before the call changes it.
+            Some(p) if matches!(ret, Ty::Int(..)) && self.chance(30) => format!("({p} - f{f}({args}))"),
+            _ => format!("f{f}({args})"),
+        })
+    }
+
+    /// A call as a statement, after new variables for `&mut` parameters that have no place yet.
+    fn call_stmt(&mut self) -> String {
+        if self.fns.is_empty() || self.no_call || self.pure {
+            return String::new();
+        }
+        let f = self.below(self.fns.len());
+        let mut text = String::new();
+        for (by_ref, ty) in self.fns[f].0.clone() {
+            if by_ref && (self.chance(20) || self.path(|p| p.mutable && p.ty == ty).is_none()) {
+                // Often a field.
+                let around: Vec<Ty> = (0..self.structs.len())
+                    .filter(|s| self.structs[*s].iter().any(|field| field.1 == ty))
+                    .map(Ty::Struct)
+                    .collect();
+                let around = if self.chance(60) { self.pick(&around) } else { None };
+                let ty = around.unwrap_or(ty);
+                let (init, name) = (self.expr(&ty), self.fresh());
+                text += &format!("let mut {name}: {} = {init};\n", show(&ty));
+                self.vars.push(Var { name, ty, mutable: true });
+            }
+        }
+        text + &self.call_of(f).map_or(String::new(), |call| call + ";\n")
     }
 
     fn if_expr(&mut self, value: impl Fn(&mut Self) -> String) -> String {
@@ -357,7 +423,7 @@ impl Gen {
         }
         match self.below(10) {
             0 | 1 => {
-                if let Some(call) = self.call(Some(ty)) {
+                if let Some(call) = self.call(ty) {
                     return call;
                 }
             }
@@ -487,7 +553,7 @@ impl Gen {
                 }
                 if self.budget > 0
                     && self.chance(30)
-                    && let Some(call) = self.call(Some(ty))
+                    && let Some(call) = self.call(ty)
                 {
                     return call;
                 }
@@ -528,7 +594,7 @@ impl Gen {
     fn stmt(&mut self) -> String {
         self.budget = self.budget.saturating_sub(1);
         let unit = |_: &mut Self| String::new();
-        match self.below(if self.budget == 0 { 7 } else { 18 }) {
+        match self.below(if self.budget == 0 { 7 } else { 20 }) {
             0 | 1 => {
                 // Sometimes shadows a local of the same type.
                 let ty = self.ty(2);
@@ -547,12 +613,15 @@ impl Gen {
                 let Some(p) = self.path(|p| p.mutable) else {
                     return String::new();
                 };
-                match &p.ty {
-                    Ty::Arr(elem) if self.chance(80) => {
-                        format!("{}[{}] = {};\n", p.name, self.index(), self.expr(elem))
-                    }
-                    ty => format!("{} = {};\n", p.name, self.expr(ty)),
-                }
+                let outer = std::mem::replace(&mut self.hot, vec![p.name.clone()]);
+                let (index, ty) = match &p.ty {
+                    Ty::Arr(elem) if self.chance(80) => (format!("[{}]", self.index()), &**elem),
+                    ty => (String::new(), ty),
+                };
+                let call = if self.chance(30) { self.call(ty) } else { None };
+                let value = call.unwrap_or_else(|| self.expr(ty));
+                self.hot = outer;
+                format!("{}{index} = {value};\n", p.name)
             }
             5 => {
                 let ty = self.ty(2);
@@ -609,10 +678,7 @@ impl Gen {
                 let ret = self.ret.clone().expect("inside a function");
                 format!("if {cond} {{ return {}; }}\n", self.expr(&ret))
             }
-            11 => match self.call(None) {
-                Some(call) => format!("{call};\n"),
-                None => String::new(),
-            },
+            11 | 18 | 19 => self.call_stmt(),
             12 if self.chance(30) => format!("assert {};\n", self.expr(&Ty::Bool)),
             12 => {
                 let vars: Vec<Var> = self.paths();
@@ -763,12 +829,23 @@ impl Gen {
 
     fn function(&mut self, f: usize) -> String {
         self.vars.clear();
+        let mut refs = vec![];
         for i in 0..1 + self.below(4) {
-            let (ty, mutable) = (self.ty(2), self.chance(40));
+            let by_ref = self.chance(40);
+            let ty = match self.below(10) {
+                // Often the same types, so that calls find places.
+                0..=3 if by_ref => INTS[3].1.clone(),
+                4 | 5 if by_ref => Ty::Arr(INTS[3].1.clone().into()),
+                _ => self.ty(2),
+            };
+            refs.push(by_ref);
+            let mutable = by_ref || self.chance(40);
             self.vars.push(Var { name: format!("p{i}"), ty, mutable });
         }
-        let params = self.vars.clone();
-        let ret = self.ty(2);
+        let params: Vec<(bool, Var)> = refs.into_iter().zip(self.vars.clone()).collect();
+        // Often fits a place that the function changes, for `x = f(&mut x)`.
+        let changed: Vec<Ty> = params.iter().filter(|p| p.0).map(|p| p.1.ty.clone()).collect();
+        let ret = if self.chance(40) { self.pick(&changed) } else { None }.unwrap_or_else(|| self.ty(2));
         self.ret = Some(ret.clone());
 
         let before = self.paths();
@@ -776,7 +853,10 @@ impl Gen {
         let mut after = vec![];
         let result = Var { name: "result".into(), ty: ret.clone(), mutable: false };
         self.paths_in(&result, &mut after);
-        for p in &params {
+        for (by_ref, p) in &params {
+            if *by_ref {
+                self.paths_in(&Var { name: format!("final({})", p.name), ..p.clone() }, &mut after);
+            }
             let name = if p.mutable { format!("old({})", p.name) } else { p.name.clone() };
             self.paths_in(&Var { name, ..p.clone() }, &mut after);
         }
@@ -784,9 +864,11 @@ impl Gen {
 
         self.budget = 25 + self.below(40);
         let mut body = String::new();
-        if matches!(params[0].ty, Ty::Int(..)) && self.chance(30) {
+        if !params[0].0 && matches!(params[0].1.ty, Ty::Int(..)) && self.chance(30) {
             // Recursion that ends, on the first parameter.
-            let rest: String = params[1..].iter().map(|p| format!(", {}", p.name)).collect();
+            let rest =
+                params[1..].iter().map(|(r, p)| format!(", {}{}", if *r { "&mut " } else { "" }, p.name));
+            let rest: String = rest.collect();
             let name = self.fresh();
             body += &format!(
                 "if p0 > 0 && p0 < 4 {{ let {name} = f{f}(p0 - 1{rest}); if {} {{ return {name}; }} }}\n",
@@ -797,11 +879,13 @@ impl Gen {
             body += &self.stmt();
         }
         body += &self.expr(&ret);
-        let text = self.list(&params, |_, p| {
-            format!("{}{}: {}", if p.mutable { "mut " } else { "" }, p.name, show(&p.ty))
+        let text = self.list(&params, |_, (by_ref, p)| {
+            let (before, after) =
+                if *by_ref { ("", "&mut ") } else { (if p.mutable { "mut " } else { "" }, "") };
+            format!("{before}{}: {after}{}", p.name, show(&p.ty))
         });
         let ret_text = show(&ret);
-        self.fns.push((params.into_iter().map(|p| p.ty).collect(), ret));
+        self.fns.push((params.into_iter().map(|(by_ref, p)| (by_ref, p.ty)).collect(), ret));
         format!(
             "fn f{f}({text}) -> {ret_text}\nrequires {{ {requires} }}\nensures {{ {ensures} }}\n{{\n{body}\n}}\n"
         )

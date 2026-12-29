@@ -124,5 +124,6 @@ fn interpreter_agrees_with_lean() {
     println!("{contracts} contracts, {too_large} programs too large");
     // Otherwise the generator has stopped testing anything.
     assert!(done > 1000 && faults > 1000 && limits > 10 && inconclusive < (done + faults) / 10);
+    assert!(changed > 300);
     assert!((too_large as u64) < programs / 100);
 }
