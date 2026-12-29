@@ -121,6 +121,9 @@ wasn't the author of the rest. The fixes themselves have been tested, but nobody
 **Enums and `match`**, with their semantics, lowering and proof, have been tested, but nobody except their author has
 reviewed them yet.
 
+**Joined branches** ([decision 8](docs/decisions/0008-branches-join.md)). Proved and tested, but nobody except the author
+has reviewed the new rule and its proof.
+
 ## Known bugs and gaps
 
 - The Rust copy of the certificate check rejects a few certificates that Lean accepts, for products above the size

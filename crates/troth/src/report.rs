@@ -8,6 +8,7 @@ use crate::sha256;
 use crate::tree::halves;
 use crate::types::{self, Program};
 use crate::verify::{Checked, Report, Status};
+use std::collections::BTreeSet;
 use std::ops::Range;
 use std::path::Path;
 use troth_core::sexpr::{self, Sexpr};
@@ -88,11 +89,13 @@ impl Proof<'_> {
         let mut out = render(self.file, self.src, &Diag { code, message, span });
         let show = self.show(c);
         out += &format!("    to prove: {}\n", show.form(&c.ob.goal, 0));
-        let hidden = c.ob.hyps.len().saturating_sub(SHOWN);
+        let known: Vec<_> = related(&c.ob);
+        let shown = &known[known.len().saturating_sub(SHOWN)..];
+        let hidden = c.ob.hyps.len() - shown.len();
         if hidden > 0 {
             out += &format!("    known: ({hidden} more with --json)\n");
         }
-        for h in &c.ob.hyps[hidden..] {
+        for h in shown {
             out += &format!("    known: {}\n", show.form(h, 0));
         }
         out
@@ -304,6 +307,34 @@ fn array(items: impl Iterator<Item = String>) -> String {
 fn id(ob: &Ob) -> String {
     let text: String = ob.hyps.iter().chain([&ob.goal]).map(|p| format!("{p}\n")).collect();
     format!("{}-{}", ob.kind, &sha256::hex(text.as_bytes())[..12])
+}
+
+/// The hypotheses without types and conditional facts of variables that have nothing to do with the goal. An `if` or
+/// `match` adds many of these, about every variable that it may change.
+fn related(ob: &Ob) -> Vec<&Form> {
+    let vars = |p: &Form| -> BTreeSet<Var> {
+        let claim = std::iter::successors(Some(p), |p| if let Form::Imp(_, q) = p { Some(q) } else { None });
+        let text = claim.last().expect("at least the formula itself").to_string();
+        let number = |s: &str| s.split(')').next().and_then(|n| n.parse().ok());
+        text.split("(var ").skip(1).filter_map(number).collect()
+    };
+    // Not under a condition here, so that the condition of a goal counts too.
+    let mut goal = vars(&Form::And(Box::new(ob.goal.clone()), Box::new(Form::Lit(true))));
+    let hyps: Vec<_> = ob.hyps.iter().map(|p| (p, vars(p))).collect();
+    loop {
+        let before = goal.len();
+        for (_, vars) in &hyps {
+            if !vars.is_disjoint(&goal) {
+                goal.extend(vars);
+            }
+        }
+        if goal.len() == before {
+            let keep = |(p, vars): &&(&Form, _)| {
+                !matches!(p, Form::Imp(..) | Form::HasTy(..)) || !goal.is_disjoint(vars)
+            };
+            return hyps.iter().filter(keep).map(|(p, _)| *p).collect();
+        }
+    }
 }
 
 fn status_name(s: Status) -> &'static str {

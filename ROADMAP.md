@@ -26,11 +26,9 @@ check again. One rule stays the same throughout: anything may propose, and only 
 3. **A proof cache** keyed by the tree of the function and the contracts that it uses. `trothck` rechecks the
    certificates, so a stale entry can cost time but not soundness.
 4. **Native code** through Cranelift, tested against both interpreters, with all checks kept.
-5. **Join points** after an `if` or `match` in the obligation generator, before programs get large: today the code after it is
-   walked once per branch. The rule needs its own proof (`vogels2010vcg`, `flanagan2001compact`).
-6. **A held-out copy of approved contracts** that `prove` compares with, because agents tend to weaken a
+5. **A held-out copy of approved contracts** that `prove` compares with, because agents tend to weaken a
    contract that they can't prove.
-7. **The matching engine** as the first larger program. It should decide the order of what follows.
+6. **The matching engine** as the first larger program. It should decide the order of what follows.
 
 ## Later
 

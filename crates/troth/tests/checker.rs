@@ -482,10 +482,12 @@ fn messages_name_the_values_of_the_source() {
             "fn f(s: Step) -> Step ensures { result == s } {
                 match s { Step::Stop => Step::At(P { x: 1, on: true }), _ => s } }",
             &[
-                "known: s is Stop\n",
+                "to prove: s is Stop ==> result is Stop\n",
+                "known: s is Stop ==> result is Stop == 1\n",
                 "counterexample: s = Step::Stop: returns Step::At(P { x: 1, on: true }), which breaks",
             ][..],
-            &["isn't"][..],
+            // Nothing about what the arms made for themselves.
+            &["match"][..],
         ),
         (
             "fn f(s: Step) requires { match s { Step::Stop => false, _ => true } } { match s {
@@ -495,7 +497,7 @@ fn messages_name_the_values_of_the_source() {
         ),
         // The value on entry has a name after every assignment, also when a loop forgets the value.
         (
-            "fn f(mut n: i64) requires { 0 <= n, n < 10 } ensures { old(n) == 4 } { if n > 3 { n = 3; } }",
+            "fn f(mut n: i64) requires { 0 <= n, n < 10 } ensures { old(n) == 4 } { if n > 3 { n = 3; return; } }",
             &[
                 "to prove: old(n) == 4\n",
                 "known: 3 < old(n)\n",

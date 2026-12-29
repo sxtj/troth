@@ -91,8 +91,8 @@ reference.
 | [orders](examples/orders.troth) | 88 | 389 | 208 ms |
 | [ring_buffer](examples/ring_buffer.troth) | 81 | 68 | 247 ms |
 
-These programs are small, and nothing larger has been verified. Some things grow badly: the obligations double with each
-`if` in a row, and an array literal with 200 elements takes 12 seconds. There is no compiled code to measure, and
+These programs are small, and nothing larger has been verified. Some things grow badly: an array literal
+with 200 elements takes 12 seconds, and claims about arrays that many `if`s in a row change need a `prove` in between. There is no compiled code to measure, and
 no comparison with other verifiers. [BENCHMARKS.md](BENCHMARKS.md) has the details and how to repeat them.
 
 ## What is proved

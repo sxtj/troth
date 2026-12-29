@@ -189,11 +189,22 @@ Lemma arguments may contain any terms.
 ## Obligations for a function
 
 The hypotheses start with `(hasty (var i) ty)` for each parameter, then `req`. The checker walks the
-body, keeping for each program variable a term for its current value, and creates new logical variables
+body once, keeping for each program variable a term for its current value, and creates new logical variables
 where a value becomes unknown: at a loop for each variable that its body assigns, for the results of a
-call, and for the value of a condition that is assigned to a variable. A branch splits the walk, and the code
-after an `if` is walked once per branch. Every top-level conjunct of a contract clause, invariant or `prove`
-is an obligation of its own, and may use the earlier ones.
+call, for the value of a condition that is assigned to a variable, and where branches join. Every top-level
+conjunct of a contract clause, invariant or `prove` is an obligation of its own, and may use the earlier ones.
+
+**After an `if`** with the condition `c`. The branches are walked from the same state, one with `c` and one with
+`(not c)`. If only one of them can reach the end, the walk goes on with its state. If both can, their states are
+joined, and the hypotheses are, in this order:
+
+1. those from before the `if`;
+2. `(imp c p)` for each formula `p` that the first branch learned, then `(imp (not c) p)` for each from the second.
+   These are the hypotheses that the branch added after its condition, joined in pairs eight times: each time, `(and p q)`
+   replaces the first two, the next two, and so on. So up to 256 of them end up in one formula;
+3. `(hasty x ty)` with a new logical variable `x`, for each program variable whose terms `a` and `b` at the ends of
+   the branches differ, the last declared one first;
+4. `(imp c (eq x a))` and `(imp (not c) (eq x b))` for each of these, with `aeq` for an array.
 
 **Termination** (`decreases`). In a loop with a measure `t`, an iteration must start with `0 ≤ t` and end with a
 smaller `t`. If the function has a `dec`, every loop that can be reached must have a measure, and every call must go to a function

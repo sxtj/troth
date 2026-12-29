@@ -260,6 +260,92 @@ fn old_is_the_value_on_entry() {
     assert!(report.accepted && total);
 }
 
+/// The code after an `if` is walked once, so obligations grow with the program and not with its paths.
+#[test]
+fn branches_in_a_row() {
+    let count = |steps: [u64; 30]| {
+        let ifs: String = (0..30).map(|i| format!("if a[{i}] > 0 {{ n = n + {}; }}\n", steps[i])).collect();
+        verify(&format!(
+            "fn count(a: [i64]) -> u64 requires {{ a.len() == 30 }} ensures {{ result <= 30 }}
+             {{ let mut n: u64 = 0;\n{ifs} n }}"
+        ))
+        .0
+    };
+    let mut steps = [1; 30];
+    let report = count(steps);
+    assert!(report.accepted);
+    assert!(report.obs.len() < 100, "{}", report.obs.len());
+    steps[17] = 2;
+    assert!(!count(steps).accepted);
+}
+
+/// What is known after an `if`. Each program holds with the first claim or statement, and not with the second.
+#[test]
+fn joined_branches() {
+    let small =
+        "fn small(x: i64) -> i64 ensures { 0 <= result, result <= 10 } { if x < 0 { 0 } else { x % 10 } }";
+    let cases = [
+        // What a branch learned, here from a contract.
+        (
+            "fn f(x: i64, b: bool) { let mut y = 0; if b { y = small(x); } HERE }",
+            "prove y <= 10;",
+            "prove y <= 9;",
+        ),
+        // It holds only in that branch.
+        ("fn f(x: i64) { if x > 0 { prove x >= 1; } HERE }", "prove x > 0 ==> x >= 1;", "prove x >= 1;"),
+        // Both sides create variables.
+        (
+            "fn f(x: i64, b: bool) { let mut y = 0; let mut z = 0;
+             if b { y = small(x); } else { z = small(x); } HERE }",
+            "prove y == 0 || z == 0;",
+            "prove y == z;",
+        ),
+        (
+            "fn f(b: bool, c: bool) { let mut y = 0; if b { if c { y = 1; } else { y = 2; } } HERE }",
+            "prove b && !c ==> y == 2;",
+            "prove !c ==> y == 2;",
+        ),
+        (
+            "fn f(mut a: [i64], b: bool) requires { a.len() == 3 } { if b { a[0] = 7; } HERE }",
+            "prove a.len() == 3 && a[1] == old(a)[1] && (a[0] == 7 || a[0] == old(a)[0]);",
+            "prove a[0] == 7;",
+        ),
+        // There is nothing to join if a branch returns.
+        ("fn f(x: i64) { if x > 0 { return; } HERE }", "prove x <= 0;", "prove x > 0;"),
+        ("fn f(x: i64) { if x > 0 { } else { return; } HERE }", "prove x > 0;", "prove x <= 0;"),
+        ("fn f(x: i64) { if x > 0 { return; } else { HERE } }", "prove x <= 0;", "prove x < 0;"),
+        ("fn f(x: i64) { if x > 0 { HERE } else { return; } }", "prove x > 0;", "prove x > 1;"),
+        ("fn f(x: i64) { if x > 0 { return; } else { HERE } prove false; }", "return;", ""),
+        (
+            "fn f(mut n: u64, b: bool) { while n > 0 decreases n { if b { HERE } else { n = n / 2; } } }",
+            "n = n - 1;",
+            "n = n;",
+        ),
+        (
+            "fn f(n: u64, b: bool) { let mut i: u64 = 0;
+             if b { while i < n invariant { i <= n } decreases n - i { i = i + 1; } } HERE }",
+            "prove b ==> i == n;",
+            "prove i == n;",
+        ),
+    ];
+    for (src, holds, fails) in cases {
+        let with = |code: &str| verify(&format!("{small}\n{}", src.replace("HERE", code))).0.accepted;
+        assert!(with(holds), "{src} {holds}");
+        assert!(!with(fails), "{src} {fails}");
+    }
+}
+
+/// The facts of a long branch don't make a formula that is too deep for the search.
+#[test]
+fn long_branch() {
+    let facts = "prove x == x;\n".repeat(1000);
+    let src = format!(
+        "fn f(x: i64, b: bool) -> i64 ensures {{ result <= 1 }}
+         {{ let mut y = 0; if b {{\n{facts} y = 1; }} y }}"
+    );
+    assert!(verify(&src).0.accepted);
+}
+
 /// A function is only total if everything that it needs is.
 #[test]
 fn totality() {
