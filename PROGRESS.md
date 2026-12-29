@@ -1,6 +1,6 @@
 # Progress
 
-State after `&mut` parameters, 2026-12-28. What is next: [ROADMAP.md](ROADMAP.md). Times: [BENCHMARKS.md](BENCHMARKS.md).
+State after `&mut` parameters and their reviews, 2026-12-29. What is next: [ROADMAP.md](ROADMAP.md). Times: [BENCHMARKS.md](BENCHMARKS.md).
 
 ## What runs
 
@@ -179,7 +179,8 @@ afterwards). No soundness bug. In Lean, the merged `source_run` implies the vers
   Giving up on products takes up to 8 times as long.
 - Open: `troth` can leave `trothck` running if it is killed in the moment after it started it.
 
-Each reviewer also fixed some of what they found. The author of the rest has read those fixes, and the tests cover them.
+Each reviewer also fixed some of what they found. Only the author of the rest has read those fixes. All have tests, except that
+obligations are read one at a time. What the author changed after this last review, a message and documents, nobody else has read.
 
 ## Known bugs and gaps
 

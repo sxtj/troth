@@ -37,6 +37,9 @@ what was changed afterwards. Done by an AI reviewer (Claude) that wrote none of 
    SIGKILL for `troth` in between leaves it running. In the first call, that is as long as it takes to start `sh`. And if reading the output fails, `call`
    returns without killing `trothck`, and waits for it without a limit. In all other cases that were read or that the tests cover, it is stopped.
 
+After the review, the author of the reviewed code fixed the first of the messages in 7: it now says which signal or exit code ended
+`trothck`. The other two are open.
+
 ## Program 5461
 
 The number belongs to the generator before `&mut`, `gen.rs` of `a366561`. The merged generator makes another, harmless program from it.

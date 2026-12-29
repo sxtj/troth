@@ -184,6 +184,8 @@ Programs where the number of obligations differs, or a time by more than a quart
 
 Joining branches turns the exponential cases into small ones: see `ifs-10` and `largest-10`. Where A could still manage
 the paths, B is often slower, and its certificates often larger: `compact`, `else-ifs-30`, `two-chains-30`, `limit-each`.
+**Two of these are worse at larger sizes, also in D.** A verifies `limit-each-10` in 1.2 s, and D gives up on 9 and 10 after 2.5 s. For
+190 `else if`s A takes 95 ms and D 1.5 s. A case for each path is simple for the search, and one obligation about all of them isn't.
 Why wasn't measured: the search changed too. `limit-each-8` verifies on A and not on B, so its smaller check time and
 certificates on B are those of a failure.
 

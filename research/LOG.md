@@ -121,7 +121,8 @@ entry says otherwise. "Commit" is where the change or the measurement can be rep
 - **Result.** Only the limit. With 50 times the steps, all six programs that had given up verify, in 0.9 to 6.5 s and under
   200 MB. Before branches joined, 1,022 small obligations each had the whole limit; now one obligation has it.
 - **Decision.** 100 million steps in place of 20 (about 3 s of work). Failing programs hardly notice: 46 programs, 30 of them with
-  a false claim, took 5.5 s together in place of 4.2, because most searches end by having nothing left to try.
+  a false claim, took 5.5 s together in place of 4.2, because most searches end by having nothing left to try. That doesn't
+  hold for goals with products, where both attempts can use up all their steps: a later review measured 7.2 s in place of 0.9.
 - **Not solved.** Time still grows by 2.5 for each such `if`.
 - **Repeat.** `python3 tools/scaling.py gen DIR limit-each:8,9,10 ifs:96 matches:96 largest:24`. Branch `next`.
 
