@@ -32,6 +32,12 @@ BUGS = {
         (SRC + "types.rs", "(Kind::Old(v), math(&self.vars[v].ty))", "(if self.mode == Mode::Ghost && self.is_ref(v) { Kind::Var(v) } else { Kind::Old(v) }, math(&self.vars[v].ty))")),
     "old-is-final": ("`old(x)` is the final value in `ensures` if the function has a result",
         (SRC + "types.rs", "(Kind::Old(v), math(&self.vars[v].ty))", "(if self.mode == Mode::Ensures && self.is_ref(v) && self.ret != UNIT { Kind::Final(v) } else { Kind::Old(v) }, math(&self.vars[v].ty))")),
+    "old-first": ("`old(x)` is always the first `&mut` parameter, if the types agree",
+        (SRC + "types.rs", "(Kind::Old(v), math(&self.vars[v].ty))", "(Kind::Old(if self.is_ref(v) && self.vars[v].ty == self.vars[self.vals].ty { self.vals } else { v }), math(&self.vars[v].ty))")),
+    "unit-ensures": ("`ensures` is lost if the function has no result",
+        (SRC + "tree.rs", "ens: self.clauses(&f.ensures)?,", "ens: self.clauses(if f.ret == UNIT { &[] } else { &f.ensures })?,")),
+    "arguments-order": ("`troth run` takes the arguments in the order of the variables",
+        (SRC + "types.rs", "order: f.params.iter().filter_map(number).collect(),", "order: (0..f.params.iter().filter_map(number).count()).collect(),")),
     # What is refused.
     "overlap-neighbour": ("a place is compared only with the one before it",
         (SRC + "types.rs", "others.iter().find(overlaps)", "others.last().filter(overlaps)")),
