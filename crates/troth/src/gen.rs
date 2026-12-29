@@ -23,8 +23,15 @@ pub fn generate(seed: u64) -> (String, Vec<(String, Vec<Value>)>) {
     for _ in 0..g.below(5) {
         if g.chance(50) {
             let e = g.enums.len();
-            let variants: Vec<Vec<Ty>> =
-                (0..1 + g.below(5)).map(|_| (0..g.below(3)).map(|_| g.ty(1)).collect()).collect();
+            let mut variants: Vec<Vec<Ty>> = vec![];
+            for _ in 0..1 + g.below(7) {
+                // Many fields have simple types, so that the enum doesn't get too large.
+                let n = g.below(5);
+                let depth = (n < 3) as usize;
+                // Fields of the same type can be mixed up. It takes three to see in which direction.
+                let same = if g.chance(50) { Some(g.ty(depth)) } else { None };
+                variants.push((0..n).map(|_| same.clone().unwrap_or_else(|| g.ty(depth))).collect());
+            }
             let all: Vec<_> = variants.iter().enumerate().collect();
             let text = g.list(&all, |g, (i, tys)| {
                 if tys.is_empty() {
