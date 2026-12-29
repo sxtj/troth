@@ -1,8 +1,8 @@
 # Review of the merged compiler
 
 Reviewed: `4bd816c`, the merge of the two lines that end in `32037c2` (joins, stronger `source_run`) and `b9f1caf` (`&mut`), with
-what was changed afterwards. Done by an AI reviewer (Claude) that wrote none of that code. It also wrote the four commits below, so
-nobody but their author has reviewed those. "Observed" means that a command showed it, "inferred" that it follows from reading.
+what was changed afterwards. Done by an AI reviewer (Claude) that wrote none of that code. It also wrote the fixes `f7910dd`, `146c05b` and
+`26cdb56`, with tests in `0b0a226`, so nobody but their author has reviewed those. "Observed" means that a command showed it, "inferred" that it follows from reading.
 
 **No false claim was accepted, and no statement got weaker by the merge.** What was found loses time, memory, proofs or answers.
 
@@ -22,7 +22,8 @@ nobody but their author has reviewed those. "Observed" means that a command show
    Seeds 2740 and 4641 are too large for the compiler, which `differential.rs` allows and `claims.rs` didn't.
 5. **The search lost some proofs with `*`, `/` and `%` after `if`s. Low, open** (observed). Of 24,346 obligations of `arith.py`, the merged
    search proves 151 that `32037c2` doesn't, and loses 13, such as `x % 6 <= a * a`. The cause is that `undecided_factor` waits for
-   `LATE`. Without that, all 13 are back, but 2 others of the same programs are lost. A third attempt would give both, for more time when all fail.
+   `LATE`. Without that, all 13 are back, but 4 others in the same files are lost, and in 100 more files 19 for 2 gained. So the
+   merged choice is the better one, and a third attempt would give both, for more time when all fail.
    That it only looks at factors if there were products loses nothing here: without that condition, the same are proved.
 6. **Giving up takes up to 8 times as long as before. Low, open** (observed). With products, both attempts use up 100 million steps: 7.2 s
    for one obligation against 0.9 s, and 18.6 s against 2.3 s for 12 of them. Memory stays small, 272 MB for those 12. Nothing limits
@@ -32,12 +33,16 @@ nobody but their author has reviewed those. "Observed" means that a command show
    after too much work" also stands for a context with more than 5,000 facts, however fast that was reached (inferred).
 8. **The time limit ends with the output. Low, open** (observed with a fake checker). If `trothck` closed its output and went on, `troth`
    would wait without a limit. The real one doesn't do that. The exit code still decides.
+9. **`troth` can leave `trothck` running in two rare cases. Low, open** (inferred). `trothck` starts before the watcher hears of it, so a
+   SIGKILL for `troth` in between leaves it running. In the first call, that is as long as it takes to start `sh`. And if reading the output fails, `call`
+   returns without killing `trothck`, and waits for it without a limit. In all other cases that were read or that the tests cover, it is stopped.
 
 ## Program 5461
 
 The number belongs to the generator before `&mut`, `gen.rs` of `a366561`. The merged generator makes another, harmless program from it.
 
-- **Process**: `troth` itself, or the test, not `trothck`, which needs 57 MB (observed).
+- **Process**: `troth` itself, or the test. `trothck` needs 12 MB for `core` and 57 MB for `vcgen`. `trothck check` wasn't measured for
+  5461, but for `nested.py 10` it needs 18 MB (observed).
 - **Phase**: reading what `trothck vcgen` prints. The program has 7 KB, its tree 40 KB, its core 713 KB and its obligations 562 MB.
 - **Construct**: `ensures { .. <= weigh2(e, weigh2(e, weigh2(e, n))) }`, where `weigh2` is a `spec fn` with a `match` that has 12 ways through
   it. The lowering moves an `if` or `match` out of a term by repeating the formula for each case, so this is 12^3 = 1,728 conjuncts. Each
@@ -55,7 +60,7 @@ The number belongs to the generator before `&mut`, `gen.rs` of `a366561`. The me
 A sum of n such calls costs a little more. `if`s and `match`es that are formulas themselves don't multiply: 12 of them in a
 conjunction, nested or as a chain give 1 to 36 obligations. `troth` now reads one obligation at a time instead of holding the parsed text of all. That is a third
 of the memory, not a cure: 5461 should still be too large (inferred). `PROGRAMS=6000` for `claims.rs` now passes in 57 s with a peak of
-1.8 GB. A cure would be an error of the front end when the cases of a formula multiply beyond a limit, since `spec-too-large` counts
+1.8 GB. That is no evidence of a cure either: the old program 5461 isn't among these, and before the change they took 4.3 GB with six threads. A cure would be an error of the front end when the cases of a formula multiply beyond a limit, since `spec-too-large` counts
 before they do, or obligations for the conjuncts of one formula that don't repeat each other, which changes `obsOf` and its proof.
 
 ## Checked
@@ -64,12 +69,12 @@ before they do, or obligations for the conjuncts of one formula that don't repea
 |---|---|---|
 | Statements against the parents | `Parents.lean` derives `source_run` of both parents from the merged one, for `32037c2` with functions without `&mut`. The other three were compared as text with `b9f1caf` | Not weaker |
 | "Determined by what core returns" in SOUNDNESS.md | `leaves_inj` in `Parents.lean` | Proved |
-| Definitions | Read `Source.lean`, `Fn.lower`, `Stmt.walk`, `Sym.join`, `mentions`, `Fn.obs` and what `trothck check` does, against SOUNDNESS.md, SOURCE.md and CORE.md | Nothing vacuous or weaker found |
+| Definitions | Read `Source.lean`, `Fn.lower`, `Stmt.walk`, `Sym.join`, `mentions`, `Fn.obs` and what `trothck check` does, and the definitions and theorems of `Check.lean`, `Syntax.lean` and `Semantics.lean`, against SOUNDNESS.md, SOURCE.md and CORE.md, with every lemma and rule in its tables | Nothing vacuous or weaker found |
 | `formal/audit.sh`, `formal/audit_test.sh` | Run on the merged tree | ok, all planted faults found |
 | `live` drops nothing about final values | `fixes/live.py` on 201 programs of `twins.py` with 62,396 obligations | 710,748 hypotheses left out, none about a variable that is still mentioned. With `.ret` planted as reading nothing, 30 of 30 programs are noticed |
 | `&mut` against values and tuples | `twins.py`: 206 pairs of files with 12 functions each, with `if`, loops, early `return`, `match`, calls, `old` and `final` | 62,076 of 63,901 obligations proved, the same ones in both |
 | Search | `arith.py` with 425 files; goals with up to 16 factors, 40 `if`s and 20 stores | No panic, nothing endless, no single goal above 8 s. See 5 and 6 |
-| A `trothck` that is killed after printing good verdicts | Fake checker | "not verified" |
+| A `trothck` that is killed after printing good verdicts | Fake checker | "not verified", exit code decides |
 | The whole of `tools/test.py` with the fixes | | ok |
 
 ## Not checked
