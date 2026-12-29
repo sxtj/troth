@@ -33,3 +33,4 @@
 {"name": "stops-if-second-returns", "proof": "fails", "where": ["walk_sound"], "output": "9d242a23", "tests": ["joined_branches"], "fuzz": "bug: 0 errors, proves 149 of 150 true, 47 of 172 false, 1.5 s"}
 {"name": "same-condition-twice", "proof": "fails", "where": ["walk_sound"], "output": "6ca2cdd9", "tests": ["binary_search", "bounded", "enums", "joined_branches", "messages_name_the_values_of_the_source", "old_is_the_value_on_entry", "orders", "ring_buffer", "totality"], "fuzz": "bug: 0 errors, proves 81 of 150 true, 10 of 172 false, 2.0 s"}
 {"name": "facts-without-condition", "proof": "fails", "where": ["join_sound"], "output": "6e16cdf6", "tests": ["joined_branches"], "fuzz": "bug: 0 errors, proves 149 of 150 true, 15 of 172 false, 1.9 s"}
+{"name": "join-shares-names", "proof": "fails", "where": ["havoc_sound", "join_sound"], "output": "08590cd3", "tests": [], "fuzz": "bug: 0 errors, proves 148 of 150 true, 14 of 172 false, 2.0 s"}

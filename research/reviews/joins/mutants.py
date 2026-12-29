@@ -33,6 +33,7 @@ BUGS = {
     "join-reuses-names": (".havoc (max (s.fresh B) (t.fresh B)) differ", ".havoc B differ"),
     "join-forgets-next": ("next := max s.next t.next", "next := s.next"),
     "join-reuses-names-and-next": None,
+    "join-shares-names": None,
     "wrong-type-of-joined": ("let differ := withTys Γ (", "let differ := (·.map fun d => (d.1, match d.2 with | .int _ _ => Ty.int 0 1 | t => t)) <| withTys Γ ("),
     "loop-measure-not-fresh": ("{ st4 with next := max st4.next t0.bound }", "st4"),
     "loop-exits-with-condition": ("some (st3.assume [.not r.1])", "some (st3.assume [r.1])"),
@@ -58,6 +59,8 @@ BUGS = {
     "wrong-kind": ('clauses "inv-entry"', 'clauses "inv-step"'),
     "old-names-in-messages": ('let cs := clauses "prove" (p.subst st.look)\n    (obsOf l st.vars', 'let cs := clauses "prove" (p.subst st.look)\n    (obsOf l []'),
 }
+# The two before change nothing or only numbers, because `Sym.fresh` looks at the hypotheses too.
+BUGS["join-shares-names"] = [BUGS["join-reuses-names"], BUGS["join-forgets-next"], ("let n := st.fresh B\n    ({", "let n := max B st.next\n    ({")]
 BUGS["join-reuses-names-and-next"] = [BUGS["join-reuses-names"], ("next := max s.next t.next", "next := 0")]
 CUT = ["obsOf_sound", "pairs_eval", "under_eval", "Ty.same_eval", "Rel.reserve", "join_sound", "havoc_sound", "walk_sound", "Fn.obs_sound", "bindT_spec"]
 

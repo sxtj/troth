@@ -9,7 +9,7 @@ search is `crates/prover/src/search.rs` from the same commit.
 |---|---|
 | `fuzz.py` | Generates programs whose claims are known to be true or false, and reports false ones that are accepted and true ones that one generator loses, reduced |
 | `one_if.troth`, `products.troth` | Correct functions with one or two `if`s. `compare.py` says which generator proves which |
-| `mutants.py` | Plants 34 bugs in the definitions of `SymExec.lean`, and reports whether the proofs, the tests and `fuzz.py` notice |
+| `mutants.py` | Plants 35 bugs in the definitions of `SymExec.lean`, and reports whether the proofs, the tests and `fuzz.py` notice |
 | `measure.rs` | Obligations, sizes and times for programs with n branches. Copy it to `crates/troth/examples/` |
 | `machine13.troth` | A `match` with 13 arms that the old generator proves and this one doesn't |
 | `adapted.py` | Which of the planted bugs leave `Fn.obs_sound` true, by changing the proofs along |

@@ -372,6 +372,11 @@ fn joins_around_other_statements() {
         ),
         // Calls on both sides, and recursion.
         (
+            "fn f(x: i64, b: bool) requires { x < 90 } { let mut y = x; let mut z = x; if b { } else { y = up(x); z = up(x); } HERE }",
+            "prove b ==> y == z;",
+            "prove !b ==> y == z;",
+        ),
+        (
             "fn f(x: i64, b: bool) requires { x < 90 } { let mut y = x; if b { y = up(y); y = up(y); } else { y = up(y); } HERE }",
             "prove y <= x + 4 && (!b ==> y <= x + 2);",
             "prove y <= x + 3;",
@@ -398,7 +403,7 @@ fn joins_around_other_statements() {
         // The condition is about the value before the branch changes it.
         ("fn f(mut x: i64) { if x > 0 { x = -5; } HERE }", "prove x <= 0;", "prove x == -5 || x < 0;"),
         ("fn f(mut b: bool, x: i64) { let mut y = x; if b { b = false; } else { b = true; y = 0; } HERE }", "prove b ==> y == 0;", "prove !b ==> y == 0;"),
-        // The condition itself can fail, on either side of `&&`, and what it takes not to is known afterwards.
+        // The condition itself can fail, on either side of `&&`.
         ("fn f(a: [i64], i: u64) requires { HERE } { if a[i] > 0 { } }", "i < a.len()", "i <= a.len()"),
         ("fn f(a: [i64], i: u64) { if HERE a[i] > 0 { } }", "i < a.len() &&", "i <= a.len() &&"),
         ("fn f(x: i64) requires { x >= 0 } { if x > 0 && 9 / x > 1 { } HERE }", "prove x >= 0;", "prove x > 0;"),
