@@ -168,7 +168,7 @@ also shows that it returns after finitely many steps. A measure is an integer: i
 the start of an iteration, or when a recursive call is made, and must be smaller at the end of the iteration, or for
 the arguments of the call. A function's measure can mention only its parameters, with `old(p)` for a `mut` one, as
 in `ensures`. It is evaluated only when a call in the function may lead back to it, so on a function without recursion
-it says nothing. A measure can't contain `if` or `match`.
+it says nothing. A measure can't contain `if`, or a `match` with more than one arm.
 
 A `decreases` on a function that isn't total is an error (`unchecked-measure`), since nothing would check it.
 

@@ -870,7 +870,7 @@ impl Checker<'_> {
                 }
                 let v = self.variable(&name.name, name.span)?;
                 if v >= self.params || !self.vars[v].mutable {
-                    let message = format!("`{}` isn't a `mut` parameter", name.name);
+                    let message = format!("`{}` doesn't refer to a `mut` parameter here", name.name);
                     return err("old-not-mut-param", name.span, message);
                 }
                 (Kind::Old(v), math(&self.vars[v].ty))

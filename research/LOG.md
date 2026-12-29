@@ -51,3 +51,49 @@ entry says otherwise. "Commit" is where the change or the measurement can be rep
   `prove`, invariants, `old` or `requires`. It didn't imply `ensures` of inner calls; the second version judges it. Still
   invisible: loop measures, and code that no run reaches.
 - **Repeat.** `formal/audit.sh`, `formal/audit_test.sh`. Branch `claims`.
+
+## 5. Did joining branches lose any proofs?
+
+- **Hypothesis.** Only the two kinds that decision 8 named.
+- **Method.** A reviewer kept the old generator and compared the two on 16,168 random functions whose claims are known to be
+  true or false ([report](reviews/joins/README.md)). `fuzz.py` reduces what one of them loses.
+- **Result.** The hypothesis was wrong. No false claim was accepted, but `let mut y = x; if b { y = 1; } y * y` didn't
+  verify any more, nor did a state machine with 13 states. Three causes, none of them in the generator's logic:
+  1. The search skips an implication if its model satisfies it. The model says nothing about products, so the
+     equation of a factor was never used. It now takes in what follows from a known condition, and splits on conditions
+     of facts about factors.
+  2. It didn't see that `not (not p)` is `p`, and split on such a condition again and again until it gave up.
+  3. After a join the hypotheses spoke about every variable that the branches had left different, mostly temporaries that
+     nothing reads. Leaving them out needed one new line in the proof, because the join is sound for any choice.
+- **Also added:** a lemma for equal factors, `(mulcong a b c)`. Without it, an equation about a factor needs two inequalities and
+  a case for the sign. One obligation went from 0.22 to 0.01 seconds.
+- **Effect.** Search time in milliseconds, one thread, release build:
+
+  | Shape | n | Before branches joined | Joined, as reviewed | Now |
+  |---|---|---|---|---|
+  | `match` whose arms assign the enum | 12 | 4 | 82 | 14 |
+  | the same | 24 | 15 | not proved | 45 |
+  | `match` with an `if` in each arm | 48 | 7 | 280 | 12 |
+  | `match` with arrays as payload | 24 | 12 | 1,474 | 53 |
+  | `if`s nested, code after each | 32 | not measured | 787 | 788 |
+
+- **Then compared again**, with 946 functions of known truth from new seeds: 431 of 450 true ones are proved now, 428 by the
+  version that was reviewed, 424 before branches joined, and every one that an older version proves is proved now. None of the 496 false ones is.
+- **What it doesn't solve.** Nested `if`s with code after each still grow with the cube of the depth.
+- **Repeat.** `cargo test -p troth --test proofs joins`; `research/reviews/joins/measure.rs` and `fuzz.py` (seeds 101 and 102).
+  Branch `joins-fixes`.
+
+## 6. Why isn't the square of a midpoint proved to fit?
+
+- **Question.** `let mid = lo + (hi - lo) / 2; mid * mid` with `hi <= 65536` failed with "a number was too large for the
+  search". Found by writing an integer square root as a benchmark.
+- **Hypothesis.** The numbers in the linear solver are too large for 128 bits.
+- **Result.** Partly. There were four causes, and fixing any one alone changed nothing:
+  1. Lemmas about a product used only bounds that are facts. `lo <= 65535` follows from two facts together. The solver's own
+     proof that `lo >= 2^62` is impossible gives such a bound: its multipliers say below what `lo` must be.
+  2. What is known about a quotient wasn't stated if the model satisfied it by chance.
+  3. Facts such as `x <= 2^64 - 1` were multiplied by a variable, which is useless and makes numbers of 128 bits.
+  4. Adding two fractions multiplied their denominators, also if they were equal.
+- **Cost.** The test with 4,000 random products takes 10 seconds instead of 7, because failing searches look for bounds first.
+  They are looked for again only when a condition or a certain fact is new; without that it took 31.
+- **Repeat.** `cargo test -p troth --test proofs bounds_of_factors`. Branch `joins-fixes`.

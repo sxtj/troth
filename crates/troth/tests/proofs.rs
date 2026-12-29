@@ -708,3 +708,32 @@ fn totality_of_matches() {
         }
     }
 }
+
+/// The bounds of a factor can follow from several facts together, and its value can depend on branches further back.
+#[test]
+fn bounds_of_factors() {
+    let midpoint = "fn f(lo: u64, hi: u64) -> u64 requires { lo < hi, hi <= 65536 }
+        { let mid = lo + (hi - lo) / 2; mid * mid }";
+    let after_two_ifs = "fn f(x: i64, p: bool, b: bool) requires { x <= 3 } {
+        let mut z = x;
+        if z < 3 { return; }
+        if x < z { } else { if p { z = 3; } }
+        prove !b ==> z * z == 9; }";
+    for (src, from, to) in [
+        (midpoint.to_string(), "65536", "8589934592"),
+        (
+            midpoint.replace("u64", "i64").replace("lo < hi", "0 <= lo, lo < hi"),
+            "0 <= lo",
+            "-5000000000 <= lo",
+        ),
+        (after_two_ifs.to_string(), "== 9", "== 6"),
+        (
+            "fn f(x: i64, m: i64) requires { m - x == 2, x <= 7, m >= 9 } { prove m * m == 81; }".into(),
+            "<= 7",
+            "<= 8",
+        ),
+    ] {
+        assert!(verify(&src).0.accepted, "{src}");
+        assert!(!verify(&src.replace(from, to)).0.accepted, "{src} is accepted with {to}");
+    }
+}

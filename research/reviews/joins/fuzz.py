@@ -156,7 +156,14 @@ def inner(body, name, value, s, seen):
     run(body, s, seen)
 
 
+def returns(ss):
+    """Whether every path returns. The compiler refuses code after that, so `text` leaves it out."""
+    return any(t[0] == "ret" or t[0] == "if" and returns(t[2]) and returns(t[3]) or
+               t[0] == "match" and returns(t[3]) and returns(t[4]) and returns(t[5] or []) for t in ss)
+
+
 def text(ss, claims, ind):
+    ss = ss[:next((i for i in range(len(ss)) if returns(ss[:i + 1])), len(ss)) + 1]
     out, p = [], "    " * ind
     for t in ss:
         k = t[0]

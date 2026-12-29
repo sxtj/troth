@@ -31,6 +31,8 @@ const MAX_GENERATION: u32 = 5;
 /// The generation of indices that are only tried after everything else.
 const LATE: u32 = 2;
 const SMALL_RANGE: Int = 16;
+/// Larger bounds are useless in a product, and could overflow when they are multiplied.
+const LARGE: u128 = 1 << 62;
 const MAX_BRANCH_DEPTH: u32 = 200;
 /// Bounds the recursion when a certificate is built and dropped.
 const MAX_FACTS: usize = 5000;
@@ -133,6 +135,8 @@ pub struct Search {
     /// Products that are multiplied out, by `Atom::term`.
     products: HashMap<Term, usize>,
     names: BTreeMap<usize, Term>,
+    /// How many facts without a lemma there were when no factor had a better bound.
+    bounded: Option<usize>,
     /// A fact was ignored because its numbers are too large.
     overflow: bool,
     model: Option<Model>,
@@ -155,6 +159,7 @@ pub fn refute(context: Vec<Form>, limits: &Limits) -> Result<Cert, (Reason, Opti
         lens: HashMap::new(),
         products: HashMap::new(),
         names: BTreeMap::new(),
+        bounded: None,
         overflow: false,
         model: None,
     };
@@ -619,6 +624,9 @@ impl Search {
             }
             let choice = self.choose()?;
             let certain = choice.is_some_and(|id| self.facts[id].generation == 0);
+            if !certain && self.bound_factors()? {
+                continue;
+            }
             let factor = if certain { None } else { self.undecided_factor()? };
             let (rule, [p, q], generation) = if let Some(c) = factor {
                 split(&c, 0)
@@ -752,22 +760,126 @@ impl Search {
                 variables(term, &mut factors);
             }
         }
-        for id in (0..self.facts.len()).rev() {
-            let fact = &self.facts[id];
-            if let Form::Imp(c, p) = &*fact.form
-                && fact.generation == 0
-                && !fact.duplicate
-                && self.literally(c).is_none()
-            {
+        loop {
+            let known = factors.len();
+            for id in (0..self.facts.len()).rev() {
+                let Fact { form, generation, duplicate } = &self.facts[id];
+                let (condition, p) = match &**form {
+                    Form::Imp(c, p) => (Some(c), &**p),
+                    p => (None, p),
+                };
+                if *generation > 0
+                    || *duplicate
+                    || condition.is_some_and(|c| self.literally(c) == Some(false))
+                {
+                    continue;
+                }
                 self.lp.tick(weight(p))?;
                 let mut found = HashSet::new();
                 terms(p, &mut |t| variables(t, &mut found));
-                if !found.is_disjoint(&factors) {
+                if found.is_disjoint(&factors) {
+                    continue;
+                }
+                if let Some(c) = condition
+                    && self.literally(c).is_none()
+                {
                     return Ok(Some((**c).clone()));
+                }
+                // The factor is defined by other variables.
+                if let Form::Cmp(Cmp::Eq, Term::Var(x), _) = p
+                    && factors.contains(x)
+                {
+                    factors.extend(found);
+                }
+            }
+            if factors.len() == known {
+                return Ok(None);
+            }
+        }
+    }
+
+    /// Adds a bound of a factor that follows from several facts together, because the lemmas about products only use
+    /// facts that are bounds.
+    fn bound_factors(&mut self) -> Res<bool> {
+        let certain = self.facts.iter().filter(|f| f.generation == 0).count();
+        if self.bounded == Some(certain) {
+            return Ok(false);
+        }
+        for n in 0..self.ground.len() {
+            let Ground { term, generation, .. } = self.ground[n].clone();
+            if !matches!(*term, Term::Bin(Op::Mul, ..)) {
+                continue;
+            }
+            for (u, _) in splits(&term) {
+                let mut e = Lin::default();
+                if e.add(&u, 1).is_none() || e.atoms.len() != 1 {
+                    continue;
+                }
+                let Some((atom, 1)) = e.atoms.first_key_value() else { continue };
+                let Some(x) = self.known_atom(atom) else { continue };
+                if let Term::Bin(Op::Div | Op::Mod, a, d) = &u {
+                    // Also if the model satisfies it, because the bound may need it.
+                    let lemma = division(a, d);
+                    if let Some(form) = statement(&lemma).filter(|p| !self.known[0].contains_key(p)) {
+                        self.step(Rule::Lem(lemma), vec![form], generation)?;
+                        return Ok(true);
+                    }
+                }
+                for upper in [false, true] {
+                    let Some(bound) = self.derived_bound(x, &u, upper)? else { continue };
+                    let mark = self.mark();
+                    self.push(not(bound.clone()), generation)?;
+                    let proof = self.settle_bound(&u, mark.facts)?.map(|p| self.finish(p, mark.steps));
+                    self.undo(&mark)?;
+                    if let Some(proof) = proof {
+                        self.record(Rule::Split(bound.clone()), 1, Some((1, proof)));
+                        self.push(bound, generation)?;
+                        return Ok(true);
+                    }
                 }
             }
         }
-        Ok(None)
+        self.bounded = Some(certain);
+        Ok(false)
+    }
+
+    /// Refutes the assumption `from` about the factor `u` by linear facts. What is known about a quotient stands in
+    /// implications, so these are used too.
+    fn settle_bound(&mut self, u: &Term, from: usize) -> Res<Option<Proof>> {
+        if matches!(u, Term::Bin(Op::Div | Op::Mod, ..)) { self.settle(0, 1) } else { self.settle(from, 0) }
+    }
+
+    /// A bound of `u`, the atom `x`, that is better than the one that a fact gives. If the linear facts contradict `u >= b`,
+    /// the multipliers that show it also show a bound below `b`.
+    fn derived_bound(&mut self, x: usize, u: &Term, upper: bool) -> Res<Option<Form>> {
+        let direct = self.lp.bounds(x)[usize::from(upper)].map(|b| b.0).filter(|b| b.unsigned_abs() <= LARGE);
+        let bound = |n: Int, above: bool| if above { le(u, &Term::Lit(n)) } else { le(&Term::Lit(n), u) };
+        let at = direct.unwrap_or(if upper { LARGE as Int } else { -(LARGE as Int) });
+        let mark = self.mark();
+        self.push(bound(at, !upper), 0)?;
+        let proof = self.settle_bound(u, mark.facts)?;
+        let mut sums = Some((0 as Int, 0 as Int));
+        if let Some(Proof { node: Node::Lin(multipliers), .. }) = &proof {
+            for (id, k) in multipliers {
+                let c = match constraint(&self.facts[*id as usize].form) {
+                    Constraint::Linear(e, _) => e.c,
+                    _ => return Err(Reason::Overflow),
+                };
+                sums = sums.and_then(|(others, ours)| {
+                    if *id as usize == mark.facts {
+                        Some((others, *k))
+                    } else {
+                        Some((others.checked_add(c.checked_mul(*k)?)?, ours))
+                    }
+                });
+            }
+        }
+        self.undo(&mark)?;
+        // `others + ours * u >= 0`, or with `-u` for an upper bound.
+        Ok(sums.filter(|(_, ours)| *ours > 0).map(|(others, ours)| {
+            let n = others.div_euclid(ours);
+            bound(if upper { n } else { -n }, upper)
+        }))
     }
 
     /// Splits on a sum that has a fractional value, if one side is refuted at once. Otherwise leaves
@@ -862,11 +974,7 @@ impl Search {
                     }
                 }
                 Term::Bin(Op::Div | Op::Mod, a, d) => {
-                    let lemma = match **d {
-                        Term::Lit(d) if d > 0 => Lemma::Div((**a).clone(), d),
-                        _ => Lemma::DivVar((**a).clone(), (**d).clone()),
-                    };
-                    added |= self.lemma(lemma, g)?;
+                    added |= self.lemma(division(a, d), g)?;
                 }
                 Term::Bin(Op::Mul, ..) => added |= self.multiply(term, &ground[..n], &facts, g, level)?,
                 _ => {}
@@ -902,8 +1010,7 @@ impl Search {
             {
                 for (b, fact) in self.lp.bounds(x).into_iter().flatten() {
                     // Not the bounds that come from splitting such a lemma, which would never end.
-                    // Large ones are useless, and could overflow when they are multiplied.
-                    if self.facts[fact as usize].generation <= g && b.unsigned_abs() <= 1 << 62 {
+                    if self.facts[fact as usize].generation <= g && b.unsigned_abs() <= LARGE {
                         others.push(Term::Lit(b));
                     }
                 }
@@ -913,8 +1020,10 @@ impl Search {
                         continue;
                     }
                     let Constraint::Linear(f, _) = constraint(fact) else { continue };
-                    let new = usize::from(level >= LATE && g == 0);
+                    // An equation may replace the factor by what it is equal to.
+                    let new = usize::from((is_eq || level >= LATE) && g == 0);
                     if f.atoms.len() > 1
+                        && f.c.unsigned_abs() <= LARGE
                         && f.atoms.contains_key(atom)
                         && self.missing_products(&f, &v)? <= new
                     {
@@ -1143,6 +1252,13 @@ fn signed(p: &Form) -> (usize, &Form) {
     match p {
         Form::Not(p) => (1, p),
         p => (0, p),
+    }
+}
+
+fn division(a: &Term, d: &Term) -> Lemma {
+    match d {
+        Term::Lit(d) if *d > 0 => Lemma::Div(a.clone(), *d),
+        _ => Lemma::DivVar(a.clone(), d.clone()),
     }
 }
 

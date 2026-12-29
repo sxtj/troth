@@ -1088,25 +1088,41 @@ theorem runFn_succ {S : Prog} {i : Nat} {f : Fn} (hf : S[i]? = some f) {n : Nat}
   simp only [runFn, runWith, hf, show f.admits false args = true from rfl, ite_true]
   cases (f.body.run (runWith false S n) (judge false args) n (f.entry args)).toEnd <;> rfl
 
-/-- **The lowering keeps every outcome**, also of programs that nobody has verified. A run that is still going when
-the fuel is used up is also still going in core, after at least as many steps. -/
+/-- **The lowering keeps every outcome**, also of programs that nobody has verified. A result has its type, so its
+leaves determine it, and no run is stuck. A run that is still going when the fuel is used up is also still going in core,
+after at least as many steps. -/
 theorem source_run {S : Prog} {P : Troth.Prog} (h : S.lower = some P) (ok : P.ok = true) {i : Nat} {f : Fn}
     (hf : S[i]? = some f) {args : List Val} (ha : argsFit args f.params = true) (n : Nat) :
     ∃ g, P[i]? = some g ∧
       match runFn S (n + 1) i args with
-      | .done v => ∃ m, runN P m (g.start ((tuple args).leaves (tupleTy f.params))) = .done (v.leaves f.ret)
-      | .fault e => ∃ m, runN P m (g.start ((tuple args).leaves (tupleTy f.params))) = .fault e
+      | .done v => v.hasTy f.ret = true ∧
+          ∃ m, runN P m (g.start ((tuple args).leaves (tupleTy f.params))) = .done (v.leaves f.ret)
+      | .fault e => e ≠ .stuck ∧ ∃ m, runN P m (g.start ((tuple args).leaves (tupleTy f.params))) = .fault e
       | .broken => False
       | .timeout => ∃ m s k σ, n ≤ m ∧ runN P m (g.start ((tuple args).leaves (tupleTy f.params))) = .run s k σ := by
-  obtain ⟨g, hg, _, L, hok⟩ := Prog.lower_get h ok hf
+  obtain ⟨g, hg, hm, L, hok⟩ := Prog.lower_get h ok hf
   refine ⟨g, hg, ?_⟩
+  have safe := type_safety ok hm (vs := (tuple args).leaves (tupleTy f.params))
+    (by rw [L.params.2]; exact argsFit_leaves (Fn.params_fine L hok) ha)
+  have typed : ∀ {w : Val}, w.like f.ret = true →
+      Reaches P (.run g.body .stop (g.entry ((tuple args).leaves (tupleTy f.params)))) (unwind (w.leaves f.ret) .stop) →
+      w.hasTy f.ret = true := by
+    rintro w hw ⟨m, hm⟩
+    have := safe m
+    rw [Troth.Fn.start, hm] at this
+    simp only [unwind] at this
+    rw [L.rets.2] at this
+    exact leaves_hasTy hw this
   have r := Fn.lower_run (calls_ok (audit := false) h ok (by simp) n) L hok (argsFit_like ha) .stop
   rw [comps_tuple] at r
   rw [runFn_succ hf]
   cases ho : f.body.run (runWith false S n) (judge false args) n (f.entry args) <;> rw [ho] at r
-  · exact r.2
-  · exact r.2
-  · exact r
+  · exact ⟨typed r.1 r.2, r.2⟩
+  · exact ⟨typed r.1 r.2, r.2⟩
+  · obtain ⟨m, hm⟩ := r
+    have := safe m
+    rw [Troth.Fn.start, hm] at this
+    exact ⟨this, m, hm⟩
   · exact Bool.noConfusion r.1
   · exact r
 

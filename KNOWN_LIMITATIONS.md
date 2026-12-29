@@ -25,7 +25,8 @@
   `else if` chains in a row, and not for array elements: a claim about all elements after eight `if`s that each
   change one isn't found. A `prove` after each `if` that says what holds so far makes both easy again
   ([BENCHMARKS.md](BENCHMARKS.md)). The search also gives up after very large `if`s: 400 calls in one
-  branch work and 500 don't, a chain of 100 `else if`s works and one of 190 doesn't.
+  branch work and 500 don't, a chain of 100 `else if`s works and one of 190 doesn't. `if`s nested 64 deep with code after each
+  take 8 seconds.
 - Obligations of `n` stores in a row, such as those of an array literal, grow with the square of `n`: a literal with 200
   elements takes 0.3 seconds. A claim about all of its elements needs a case for each store, which grows with the cube:
   100 elements take 2.5 seconds. `[x; n]` has neither problem.

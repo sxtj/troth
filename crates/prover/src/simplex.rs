@@ -59,14 +59,20 @@ impl Rat {
             return Ok(Rat::int(fit(a.n.checked_mul(b.n).and_then(|p| p.checked_add(self.n)))?));
         }
         let p = a.mul(b)?;
-        let sum = || self.n.checked_mul(p.d)?.checked_add(p.n.checked_mul(self.d)?);
-        Rat::new(fit(sum())?, fit(self.d.checked_mul(p.d))?)
+        // Fractions of one row mostly have the same denominator, so the smallest common one keeps numbers small.
+        let g = gcd(self.d, p.d) as Int;
+        let (u, v) = (p.d / g, self.d / g);
+        let sum = || self.n.checked_mul(u)?.checked_add(p.n.checked_mul(v)?);
+        Rat::new(fit(sum())?, fit(self.d.checked_mul(u))?)
     }
     pub fn mul(self, o: Rat) -> Res<Rat> {
-        Rat::new(fit(self.n.checked_mul(o.n))?, fit(self.d.checked_mul(o.d))?)
+        // Reduced first, so that only a result that is too large overflows. A denominator is above 0, and so is `g`.
+        let (g, h) = (gcd(self.n, o.d) as Int, gcd(o.n, self.d) as Int);
+        let n = (self.n / g).checked_mul(o.n / h);
+        Ok(Rat { n: fit(n)?, d: fit((self.d / h).checked_mul(o.d / g))? })
     }
     pub fn div(self, o: Rat) -> Res<Rat> {
-        Rat::new(fit(self.n.checked_mul(o.d))?, fit(self.d.checked_mul(o.n))?)
+        self.mul(Rat::new(o.d, o.n)?)
     }
     pub fn sub(self, o: Rat) -> Res<Rat> {
         self.add_mul(Rat::int(-1), o)
@@ -255,17 +261,17 @@ impl Simplex {
         Ok(None)
     }
 
-    /// Gives a variable without a row a new value.
+    /// Gives a variable without a row a new value, or changes nothing if a number would be too large.
     fn shift(&mut self, x: usize, to: Rat) -> Res<()> {
         let by = to.sub(self.columns[x].value)?;
-        self.columns[x].value = to;
         self.tick(self.rows.len())?;
+        let mut new = vec![(x, to)];
         for row in &self.rows {
             if let Some(k) = coefficient(&row.cols, x) {
-                let value = &mut self.columns[row.basic].value;
-                *value = value.add_mul(k, by)?;
+                new.push((row.basic, self.columns[row.basic].value.add_mul(k, by)?));
             }
         }
+        new.into_iter().for_each(|(x, value)| self.columns[x].value = value);
         Ok(())
     }
 
@@ -391,8 +397,14 @@ impl Simplex {
                 let above = |b: &Bound| Ok::<_, Reason>(to.cmp(b.at)? != Ordering::Less);
                 let below = |b: &Bound| Ok::<_, Reason>(to.cmp(b.at)? != Ordering::Greater);
                 if lower.as_ref().map_or(Ok(true), above)? && upper.as_ref().map_or(Ok(true), below)? {
-                    self.shift(x, to)?;
-                    moved = true;
+                    match self.shift(x, to) {
+                        // It stays a fraction, which is no error here.
+                        Err(Reason::Overflow) => {}
+                        result => {
+                            result?;
+                            moved = true;
+                        }
+                    }
                     break;
                 }
             }
