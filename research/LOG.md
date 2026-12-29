@@ -5,7 +5,7 @@ entry says otherwise. "Commit" is where the change or the measurement can be rep
 
 ## 1. Can a run still take the computer down?
 
-- **Question.** After the crash on 2026-12-27, can a heavy run outlive its supervisor or pass its limit?
+- **Question.** After the crash on 2026-12-28, can a heavy run outlive its supervisor or pass its limit?
 - **Hypothesis.** The first `limit.py` was enough.
 - **Method.** Kill `limit.py` and `troth` with SIGTERM, SIGINT, SIGHUP and SIGKILL while a child allocates memory or
   sleeps. Compare the resident size with the footprint of a process whose pages the system compresses.
