@@ -1,0 +1,27 @@
+// Correct functions that multiply a variable which an `if` changed, and some that don't multiply. For compare.py.
+fn smallest(x: i64, b: bool) -> i64 requires { 0 <= x, x <= 9 } { let mut y = x; if b { y = 1; } y * y }
+fn clamp_square(x: i64) -> i64 { let mut y = x; if x < 0 { y = 0; } if y > 100 { y = 100; } y * y }
+fn clamp_square_bounds(x: i64) -> i64 { let mut y = x; if x < 0 { y = 0; } if y > 100 { y = 100; } prove 0 <= y && y <= 100; y * y }
+fn square(x: i64) -> i64 requires { -9 <= x, x <= 9 } ensures { result == x * x } { let mut y = x; if x < 0 { y = 0 - x; } y * y }
+fn square_bounds(x: i64) -> i64 requires { -9 <= x, x <= 9 } ensures { result == x * x } { let mut y = x; if x < 0 { y = 0 - x; } prove 0 <= y && y <= 9; y * y }
+fn square_either(x: i64) -> i64 requires { -9 <= x, x <= 9 } ensures { result == x * x } { let mut y = x; if x < 0 { y = 0 - x; } prove y == x || y == 0 - x; y * y }
+fn square_inside(x: i64) -> i64 requires { -9 <= x, x <= 9 } ensures { result == x * x } { let mut y = x; if x < 0 { y = 0 - x; prove y * y == x * x; } y * y }
+fn times(n: u8, k: u8, b: bool) -> i64 ensures { result == n * k } {
+    let mut s: i64 = 0; let mut i: i64 = 0;
+    while i < n as i64 invariant { 0 <= i, i <= n, s == i * k } decreases n - i {
+        if b && i + 2 <= n as i64 { s = s + 2 * k as i64; i = i + 2; } else { s = s + k as i64; i = i + 1; }
+    }
+    s
+}
+fn area(w: u8, h: u8, turn: bool) -> i64 ensures { result == w * h } { let mut a = w as i64; let mut b = h as i64; if turn { a = h as i64; b = w as i64; } a * b }
+fn cell(a: [i64], rows: u8, cols: u8, r: u8, c: u8) -> i64 requires { r < rows, c < cols, a.len() == rows * cols } {
+    let mut i = r as i64; if i > 0 { i = i - 1; } a[i * cols as i64 + c as i64]
+}
+fn scale(p: u8, percent: u8, member: bool) -> i64 requires { percent <= 100 } ensures { 0 <= result, result <= p } { let mut q = percent as i64; if member { q = 100; } p as i64 * q / 100 }
+fn wrap(head: u64, cap: u64) -> u64 requires { 0 < cap, cap < 1000, head < cap } ensures { head + 1 < cap ==> result == head + 1, result < cap } { let mut h = head + 1; if h == cap { h = 0; } h }
+fn max3(a: i64, b: i64, c: i64) -> i64 ensures { result >= a, result >= b, result >= c, result == a || result == b || result == c } { let mut m = a; if b > m { m = b; } if c > m { m = c; } m }
+fn swaps(mut a: [i64]) -> [i64] requires { a.len() == 4 } ensures { permutation(result, old(a)) } {
+    if a[0] > a[1] { let t = a[0]; a[0] = a[1]; a[1] = t; } if a[2] > a[3] { let t = a[2]; a[2] = a[3]; a[3] = t; }
+    if a[0] > a[2] { let t = a[0]; a[0] = a[2]; a[2] = t; } if a[1] > a[3] { let t = a[1]; a[1] = a[3]; a[3] = t; }
+    if a[1] > a[2] { let t = a[1]; a[1] = a[2]; a[2] = t; } a
+}

@@ -1,0 +1,6 @@
+// The old generator proves this. The join doesn't, and it does with 12 variants.
+enum E { V0(i64), V1(i64), V2(i64), V3(i64), V4(i64), V5(i64), V6(i64), V7(i64), V8(i64), V9(i64), V10(i64), V11(i64), V12(i64) }
+fn f(mut s: E) -> E ensures { result != old(s) } {
+    match s { E::V0(v) => { s = E::V1(v / 2); } E::V1(v) => { s = E::V2(v / 2); } E::V2(v) => { s = E::V3(v / 2); } E::V3(v) => { s = E::V4(v / 2); } E::V4(v) => { s = E::V5(v / 2); } E::V5(v) => { s = E::V6(v / 2); } E::V6(v) => { s = E::V7(v / 2); } E::V7(v) => { s = E::V8(v / 2); } E::V8(v) => { s = E::V9(v / 2); } E::V9(v) => { s = E::V10(v / 2); } E::V10(v) => { s = E::V11(v / 2); } E::V11(v) => { s = E::V12(v / 2); } E::V12(v) => { s = E::V0(v / 2); } }
+    s
+}

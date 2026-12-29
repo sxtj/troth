@@ -334,6 +334,146 @@ fn joined_branches() {
     }
 }
 
+/// From the review of the join: branches around loops, returns, calls and matches. Each program holds with the first text
+/// in place of HERE, and not with the second.
+#[test]
+fn joins_around_other_statements() {
+    let before = "enum E { A, B(i64), C(i64, bool) }
+        fn up(x: i64) -> i64 requires { x < 100 } ensures { result > x, result <= x + 2 } { x + 1 }";
+    let cases = [
+        // Loops with branches in the body: invariant, measure, and what is known after an early return.
+        (
+            "fn f(a: [i64]) { let mut n: u64 = 0; let mut i: u64 = 0; while i < a.len() invariant { i <= a.len(), HERE }
+             decreases a.len() - i { if a[i] > 0 { n = n + 1; } else { if a[i] < -5 { n = 0; } } i = i + 1; } }",
+            "n <= i",
+            "n < i || i == 0",
+        ),
+        (
+            "fn f(mut n: u64, b: bool) { while n > 0 decreases n { if n > 5 { if b { n = n - 5; } else { n = n - 1; } }
+             else { HERE } } }",
+            "n = n - 1;",
+            "if b { n = n - 1; }",
+        ),
+        (
+            "fn f(a: [i64]) -> bool ensures { result == (exists k in 0..a.len(): a[k] == 0) } { let mut i: u64 = 0;
+             while i < a.len() invariant { i <= a.len(), forall k in 0..i: a[k] != 0 } decreases a.len() - i
+             { if a[i] == 0 { return true; } else { i = i + 1; } } HERE }",
+            "false",
+            "true",
+        ),
+        ("fn f(b: bool, i: i64) { while i < 3 { if b { return; } else { return; } } HERE }", "prove i >= 3;", "prove i > 3;"),
+        // The loop has names of its own on one side only.
+        (
+            "fn f(n: u8, b: bool) { let mut i: u8 = 0; let mut j: u8 = 0;
+             if b { while i < n invariant { i <= n } { i = i + 1; } } else { while j < n invariant { j <= n } { j = j + 1; } } HERE }",
+            "prove i + j == n;",
+            "prove i == n || j == 0 && n == 0;",
+        ),
+        // Calls on both sides, and recursion.
+        (
+            "fn f(x: i64, b: bool) requires { x < 90 } { let mut y = x; let mut z = x; if b { } else { y = up(x); z = up(x); } HERE }",
+            "prove b ==> y == z;",
+            "prove !b ==> y == z;",
+        ),
+        (
+            "fn f(x: i64, b: bool) requires { x < 90 } { let mut y = x; if b { y = up(y); y = up(y); } else { y = up(y); } HERE }",
+            "prove y <= x + 4 && (!b ==> y <= x + 2);",
+            "prove y <= x + 3;",
+        ),
+        (
+            "fn f(n: u64, b: bool) -> u64 ensures { result <= n } decreases n
+             { let mut r = n; if n > 0 { if b { r = f(n - 1, !b); } else { r = f(HERE, b); } } r }",
+            "n / 2",
+            "n",
+        ),
+        (
+            "fn f(n: u64) -> u64 ensures { result == n } decreases n { let mut r: u64 = 0; if n > 0 { r = f(n - 1); HERE } r }",
+            "r = r + 1;",
+            "if r > 3 { r = r + 1; }",
+        ),
+        // Nothing comes after an `if` that always returns.
+        ("fn f(b: bool) -> i64 ensures { result > HERE } { if b { return 1; } else { return 2; } }", "0", "1"),
+        // Branches that aren't reached, and conditions that exclude each other.
+        ("fn f(x: i64) { if x > 0 { if x < 0 { prove false; } HERE } }", "prove x >= 1;", "prove false;"),
+        ("fn f(x: i64) { let mut y = 0; if x > 0 { y = 1; } if x <= 0 { y = 1; } HERE }", "prove y == 1;", "prove y == 0;"),
+        ("fn f(x: i64) { let mut y = 0; if x > 0 { y = 1; } if x < 0 { y = 1; } HERE }", "prove x != 0 ==> y == 1;", "prove y == 1;"),
+        ("fn f(x: i64) { let mut y = 0; if false { y = 1; } if true { y = y + 2; } HERE }", "prove y == 2;", "prove y == 3;"),
+        ("fn f(b: bool) { if b { return; } else { if HERE { } else { return; } prove false; } }", "b", "!b"),
+        // The condition is about the value before the branch changes it.
+        ("fn f(mut x: i64) { if x > 0 { x = -5; } HERE }", "prove x <= 0;", "prove x == -5 || x < 0;"),
+        ("fn f(mut b: bool, x: i64) { let mut y = x; if b { b = false; } else { b = true; y = 0; } HERE }", "prove b ==> y == 0;", "prove !b ==> y == 0;"),
+        // The condition itself can fail, on either side of `&&`.
+        ("fn f(a: [i64], i: u64) requires { HERE } { if a[i] > 0 { } }", "i < a.len()", "i <= a.len()"),
+        ("fn f(a: [i64], i: u64) { if HERE a[i] > 0 { } }", "i < a.len() &&", "i <= a.len() &&"),
+        ("fn f(x: i64) requires { x >= 0 } { if x > 0 && 9 / x > 1 { } HERE }", "prove x >= 0;", "prove x > 0;"),
+        // What is claimed on one side isn't known on the other.
+        ("fn f(x: i64, b: bool) requires { b ==> x > 3 } { if b { prove x > 2; } else { } HERE }", "prove b ==> x > 2;", "prove x > 2;"),
+        ("fn f(x: i64) { if x > 3 { assert x > 2; } else { assert x < 4; } HERE }", "prove x > 2 || x < 4 && x <= 3;", "prove x > 2;"),
+        // Arrays from both sides, of different lengths.
+        (
+            "fn f(n: u8, b: bool) { let mut a = [1, 2]; if b { a = [7; n]; } HERE }",
+            "prove (b ==> a.len() == n) && (!b ==> a[1] == 2);",
+            "prove a.len() == 2;",
+        ),
+        (
+            "fn f(mut a: [i64], i: u64, j: u64) requires { i < a.len(), j < a.len() }
+             { if a[i] > a[j] { a[i] = a[j]; } HERE }",
+            "prove a[i] <= a[j] && a[j] == old(a)[j];",
+            "prove a[i] < a[j];",
+        ),
+        // Matches, one after the other and in each other.
+        (
+            "fn f(e: E, x: i64) { let mut g = e; match e { E::B(v) => { if v > 0 { g = E::A; } } E::A => { return; } _ => { g = E::B(x); } }
+             match g { E::A => { HERE } E::B(w) => { prove w <= 0 || w == x; } E::C(_, _) => { prove false; } } }",
+            "prove match e { E::B(v) => v > 0, _ => false };",
+            "prove false;",
+        ),
+        (
+            "fn f(e: E, b: bool) { let mut r = 0; match e { E::C(v, on) => { if on { r = v; } else { return; } } E::B(v) => { r = v; } _ => {} } HERE }",
+            "prove e == E::A ==> r == 0; prove match e { E::C(v, on) => on && r == v, _ => true };",
+            "prove e != E::A ==> r != 0;",
+        ),
+    ];
+    for (src, holds, fails) in cases {
+        let with = |code: &str| verify(&format!("{before}\n{}", src.replace("HERE", code))).0.accepted;
+        assert!(with(holds), "{src} {holds}");
+        assert!(!with(fails), "{src} {fails}");
+    }
+}
+
+/// The kind and the place of each obligation that fails. No theorem is about them, only messages use them.
+#[test]
+fn kinds_and_places() {
+    let cases = [
+        ("fn f(a: [i64]) { if «a[0] > 0» { } }", "bounds"),
+        ("fn f(x: i64) { if «x > 0 && 1 / (x - 1) > 0» { } else { } }", "div-zero"),
+        ("fn f(x: i64) { if x > 0 { } else { «assert x < 0;» } }", "assert"),
+        ("fn f(x: i64) { if x > 0 { «prove x > 1;» } }", "prove"),
+        ("fn f(x: i64) { «while x > 0 invariant { x > 5 }» { return; } }", "inv-entry"),
+        (
+            "fn f(b: bool) { let mut x = 9; «while b invariant { x > 5 }» { if x > 7 { x = x - 3; } } }",
+            "inv-step",
+        ),
+        ("fn f(n: u64) { «while n > 0 decreases n» { } }", "decreases"),
+        ("fn g(x: i64) requires { x > 0 } { } fn f(x: i64) { if x >= 0 { «g(x)»; } }", "precondition"),
+        ("fn f(x: i64) -> i64 ensures { result > 0 } { if x >= 0 { «return x;» } 1 }", "postcondition"),
+    ];
+    for (marked, kind) in cases {
+        let (start, end) = (marked.find('«').unwrap(), marked.find('»').unwrap() - '«'.len_utf8());
+        let src = marked.replace(['«', '»'], "");
+        let spans = troth::compile(&src).unwrap_or_else(|d| panic!("{d:?}\n{src}")).spans;
+        let failed: Vec<_> = verify(&src).0.obs.into_iter().filter(|o| o.reason.is_some()).collect();
+        let found: Vec<_> = failed
+            .iter()
+            .map(|o| {
+                let span = &spans[o.ob.label as usize];
+                (o.ob.kind.as_str(), &src[span.start..span.end])
+            })
+            .collect();
+        assert_eq!(found, [(kind, &src[start..end])], "{src}");
+    }
+}
+
 /// The facts of a long branch don't make a formula that is too deep for the search.
 #[test]
 fn long_branch() {
