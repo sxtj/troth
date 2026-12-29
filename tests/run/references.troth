@@ -25,9 +25,13 @@
 // run: flips => (5, 0, 3)
 // run: narrow 200 100 => overflow
 // run: narrow 200 55 => (); x = 255
+// run: inner_variable 5 => (5, 101)
+// run: hidden_parameter 5 => 40; x = 6
+// run: three_deep => (((1, 3, [3]), 4), 5)
 
 struct S { x: i64, y: i64, a: [i64] }
 struct T { s: S, n: i64 }
+struct U { t: T, n: i64 }
 enum E { A, B(i64) }
 
 /// Parameters of both kinds between each other, all of one type.
@@ -110,3 +114,20 @@ fn flip(e: &mut E) -> i64 { match e { E::B(x) => { e = E::A; x } E::A => { e = E
 fn flips() -> (i64, i64, i64) { let mut e = E::B(5); (flip(&mut e), flip(&mut e), flip(&mut e)) }
 
 fn narrow(x: &mut u8, y: u8) { x = x + y; }
+
+/// The place is the inner `x`.
+fn inner_variable(n: i64) -> (i64, i64) {
+    let mut x = n;
+    let mut y = 0;
+    if n > 0 { let mut x = 100; bump(&mut x); y = x; }
+    (x, y)
+}
+
+/// The final value is that of the parameter, not of the variable that hides it.
+fn hidden_parameter(x: &mut i64) -> i64 { x = x + 1; let mut x = 3; add(&mut x, 10); x }
+
+fn three_deep() -> U {
+    let mut u = U { t: T { s: S { x: 1, y: 2, a: [3] }, n: 4 }, n: 5 };
+    bump(&mut u.t.s.y);
+    u
+}
