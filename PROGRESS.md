@@ -54,7 +54,19 @@ overwrites an element instead of swapping met it. `permutation(result, old(a))` 
 
 ## Reviews
 
-The reviewer was an AI agent that wrote none of the code. No person has reviewed Troth yet.
+The reviewers were AI agents that wrote none of the code. Nobody independent has reviewed Troth yet.
+
+**What the owner has decided.** On 2026-12-29 the owner of the project accepted these seven rules, from a summary of them. That
+isn't a review of the definitions in Lean:
+
+1. A result outside of its type is a fault, and so is dividing by zero. `%` also faults if the quotient doesn't fit.
+2. Contracts use unlimited integers and never fault. An index outside of an array gives 0. To come next: a check that every index
+   in a contract is inside of its array.
+3. An invariant holds whenever the loop is about to evaluate its condition, also the last time.
+4. `&mut` arguments are copied in after the other arguments are evaluated, and copied back when the call returns.
+5. In `ensures`, a parameter by value means its value on entry.
+6. A verified function never faults, and `ensures` holds if it returns.
+7. If it also has a measure, it does return.
 
 **The Lean core and `trothck`** (all attacks before commit `57a073e`, and most of them again at `a4c4e78`). No
 soundness bug: 540,000 random programs, of which 87,000 were accepted, with 1.65 million runs and no contradiction; 21 programs written to misbehave, with thousands of

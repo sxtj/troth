@@ -112,7 +112,7 @@ trusted too. [SOUNDNESS.md](SOUNDNESS.md) has the exact statements and what they
 None of the ingredients is new. [RESEARCH.md](RESEARCH.md) names the related work.
 
 **How it was made.** AI agents (Claude) wrote most of the code, the proofs and the documents, directed by the owner of this
-repository. The reviews in [PROGRESS.md](PROGRESS.md#reviews) were done by agents too. No person has reviewed the
+repository. The reviews in [PROGRESS.md](PROGRESS.md#reviews) were done by agents too. Nobody independent has reviewed the
 definitions that the theorems rest on. If you know Lean, that is the most useful thing that you could do here.
 
 ## Contribute

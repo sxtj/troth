@@ -13,7 +13,7 @@ Thanks for looking. Questions, reports, programs that don't verify, and changes 
 Good places to start:
 
 - Read `formal/Troth/Source.lean`, which defines what a program means, and say where it differs from
-  [LANGUAGE_SPEC.md](LANGUAGE_SPEC.md) or from what you would expect. No person has reviewed it yet.
+  [LANGUAGE_SPEC.md](LANGUAGE_SPEC.md) or from what you would expect. Nobody independent has reviewed it yet.
 - Write a program with a contract, and report what was confusing or didn't verify.
 - Try `troth` on Linux or Windows.
 - Pick something from [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) or [ROADMAP.md](ROADMAP.md).
