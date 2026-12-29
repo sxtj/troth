@@ -63,7 +63,7 @@ None is about soundness.
 
 ## Planted bugs
 
-"Before" is with the tests of `b9f1caf`. The first eleven are in code that the interpreter and the tree share.
+"Before" is with the tests of `b9f1caf`. The first eleven, except `unit-ensures`, are in code that the interpreter and the tree share.
 
 | Bug | Noticed before | Now |
 |---|---|---|
@@ -97,8 +97,9 @@ None is about soundness.
 | `outs-untyped` | doesn't prove: `LowerSound.lean`, `approves_iff` | |
 | `twice-assigned` | doesn't prove: `Typing.lean`, `Store.wt_setMany` | |
 
-Of the six that nothing noticed, only `outer-variable` could make a false claim pass. For `array-type` and `last-step`, `trothck` should refuse the
-tree (inferred). The other three only accept what the documents say is refused.
+Of the six that nothing noticed, only `outer-variable` made a false claim pass: `troth prove` said "verified" for `prove x == 3` about a variable that
+holds 1 (observed). With `array-type` and `last-step`, `trothck` can't lower the tree, and the answer is "not verified" (observed). The other three
+only accept what the documents say is refused (inferred).
 
 ## Not checked
 
