@@ -1,0 +1,39 @@
+// Correct functions with one or two `if`s. compare.py says which generator proves which.
+fn inc_or_dec(x: i64, b: bool) -> i64 requires { -9 <= x, x <= 9 } ensures { b ==> result == x + 1, !b ==> result == x - 1 } { let mut y = x; if b { y = y + 1; } else { y = y - 1; } y }
+fn mul_joined(x: i64, b: bool) -> i64 requires { -9 <= x, x <= 9 } ensures { b ==> result == 3 * x, !b ==> result == 2 * x } { let mut k = 2; if b { k = 3; } x * k }
+fn mul_fits(x: i64, b: bool) -> i64 requires { -9 <= x, x <= 9 } { let mut k = 2; if b { k = 3; } x * k }
+fn mul_var(x: i64, z: i64, b: bool) -> i64 requires { -9 <= x, x <= 9, -9 <= z, z <= 9 } ensures { b ==> result == z * x, !b ==> result == 2 * x } { let mut k = 2; if b { k = z; } x * k }
+fn mul_square(x: i64, b: bool) -> i64 requires { -9 <= x, x <= 9 } ensures { result == x * x } { let mut k = x; if b { k = 0 - x; } k * k }
+fn mul_both(x: i64, z: i64, b: bool) -> i64 requires { -9 <= x, x <= 9, -9 <= z, z <= 9 } ensures { result == x * z } { let mut u = x; let mut v = z; if b { u = z; v = x; } u * v }
+fn mul_bound(x: i64, z: i64, b: bool) requires { -2 <= x, x <= 3, -2 <= z, z <= 3 } { let mut u = x; if b { u = z; } prove u * z <= 9; }
+fn div_joined(x: i64, b: bool) -> i64 requires { 0 <= x, x <= 99 } ensures { b ==> result == x / 3, !b ==> result == x / 2 } { let mut d = 2; if b { d = 3; } x / d }
+fn mod_joined(x: i64, b: bool) -> i64 requires { 0 <= x, x <= 99 } ensures { b ==> result == x % 3, !b ==> result == x % 2 } { let mut d = 2; if b { d = 3; } x % d }
+fn div_dividend(x: i64, b: bool) -> i64 requires { 0 <= x, x <= 99 } ensures { b ==> result == (x + 1) / 2, !b ==> result == x / 2 } { let mut y = x; if b { y = x + 1; } y / 2 }
+fn div_var(x: i64, z: i64, b: bool) -> i64 requires { 0 <= x, x <= 99, 1 <= z, z <= 9 } { let mut d = z; if b { d = 1; } x / d }
+fn div_var_bound(x: i64, z: i64, b: bool) -> i64 requires { 0 <= x, x <= 99, 1 <= z, z <= 9 } ensures { 0 <= result, result <= x } { let mut d = 1; if b { d = 2; } x / d }
+fn index_joined(a: [i64], b: bool) -> i64 requires { a.len() == 2 } ensures { b ==> result == a[1], !b ==> result == a[0] } { let mut i: u64 = 0; if b { i = 1; } a[i] }
+fn swap_perm(mut a: [i64]) -> [i64] requires { a.len() == 2 } ensures { permutation(result, old(a)), result[0] <= result[1] } { if a[0] > a[1] { let t = a[0]; a[0] = a[1]; a[1] = t; } a }
+fn swap_perm2(mut a: [i64]) -> [i64] requires { a.len() == 3 } ensures { permutation(result, old(a)) } { if a[0] > a[1] { let t = a[0]; a[0] = a[1]; a[1] = t; } if a[1] > a[2] { let t = a[1]; a[1] = a[2]; a[2] = t; } a }
+fn swap_perm3(mut a: [i64]) -> [i64] requires { a.len() == 3 } ensures { permutation(result, old(a)), result[0] <= result[1], result[1] <= result[2] } { if a[0] > a[1] { let t = a[0]; a[0] = a[1]; a[1] = t; } if a[1] > a[2] { let t = a[1]; a[1] = a[2]; a[2] = t; } if a[0] > a[1] { let t = a[0]; a[0] = a[1]; a[1] = t; } a }
+fn store_forall(mut a: [i64], b: bool) -> [i64] requires { forall k in 0..a.len(): a[k] <= 5, a.len() == 4 } ensures { forall k in 0..result.len(): result[k] <= 7 } { if b { a[2] = 7; } a }
+fn store_both(mut a: [i64], b: bool) -> [i64] requires { a.len() == 4 } ensures { result[2] == old(a)[2], b ==> result[0] == 1, !b ==> result[0] == old(a)[0] } { if b { a[0] = 1; } else { a[1] = 2; } a }
+fn aeq(mut a: [i64], b: bool) -> [i64] requires { a.len() == 4 } ensures { !b ==> result == old(a) } { if b { a[0] = 1; } a }
+fn aeq_same(mut a: [i64], b: bool) -> [i64] requires { a.len() == 4, a[0] == 1 } ensures { result == old(a) } { if b { a[0] = 1; } a }
+fn new_array(n: u8, b: bool) -> [i64] ensures { forall k in 0..result.len(): result[k] <= 1, result.len() == n } { let mut a = [0; n]; if b { a = [1; n]; } a }
+fn not_not(x: i64, b: bool) -> i64 ensures { b ==> result == 1, !b ==> result == 2 } { let mut y = 2; if !(!b) { y = 1; } y }
+fn or_cond(b: bool, c: bool) -> i64 ensures { (b || c) ==> result == 1, !b && !c ==> result == 2 } { let mut y = 2; if !(!b && !c) { y = 1; } y }
+fn bool_eq(b: bool, c: bool) -> bool ensures { result == (b && c) } { let mut y = false; if b { if c { y = true; } } y }
+fn const_cond(x: i64) -> i64 ensures { result == x } { let mut y = 0; if true { y = x; } y }
+fn const_cond2(x: i64) -> i64 ensures { result == x } { let mut y = x; if false { y = 0; } y }
+fn same_cond(x: i64, b: bool) -> i64 ensures { result == x } { let mut y = 0; if b { y = x; } if !b { y = x; } y }
+fn dep_cond(x: i64) -> i64 requires { x < 100 } ensures { result >= 5 } { let mut y = x; if y < 5 { y = 5; } if y < 5 { return 0; } y }
+fn cond_mul(x: i64, z: i64) -> i64 requires { 0 <= x, x <= 99, 0 <= z, z <= 99 } ensures { 0 <= result } { let mut y = 0; if x * z > 5 { y = x * z; } y }
+fn mul_after_two(x: i64, b: bool, c: bool) -> i64 requires { -9 <= x, x <= 9 } ensures { !b && !c ==> result == x * x } { let mut u = x; let mut v = x; if b { u = 1; } if c { v = 1; } u * v }
+fn mul_two_bound(x: i64, b: bool, c: bool) requires { 0 <= x, x <= 9 } { let mut u = x; let mut v = x; if b { u = 1; } if c { v = 1; } prove u * v <= 81; }
+fn abs_mul(x: i64) -> i64 requires { -9 <= x, x <= 9 } ensures { result == x * x } { let mut y = x; if x < 0 { y = 0 - x; } y * y }
+fn early(x: i64, b: bool) -> i64 ensures { b ==> result == 0 } { if b { if x > 0 { return 0; } } else { return 1; } 0 }
+fn nested_same(x: i64, b: bool, c: bool) -> i64 ensures { result == x } { let mut y = x; if b { if c { y = 1; } else { y = 2; } y = x; } y }
+fn sel_upd(mut a: [i64], i: u64, j: u64, b: bool) -> i64 requires { i < a.len(), j < a.len(), i != j } ensures { result == old(a)[j] } { if b { a[i] = 3; } a[j] }
+fn nonlinear_after(x: i64, z: i64, b: bool) -> i64 requires { 0 <= x, x <= 9, 0 <= z, z <= 9 } ensures { result >= 0 } { let mut u = x; if b { u = z; } u * z * x }
+fn measure(mut n: u64, b: bool) decreases old(n) { if n == 0 { return; } if b { n = n - 1; } else { n = n / 2; } measure(n, b); }
+fn loop_div(mut n: u64, b: bool) { while n > 0 decreases n { let mut d: u64 = 2; if b { d = 3; } n = n / d; } }
