@@ -302,10 +302,17 @@ fn copies_that_cost_nothing() {
         fn other(d: u64, a: [i64]) -> u64 { turns(a, d) }
         fn item(x: i64, n: u64, d: u64) -> u64 { if d == 0 { return 0; } let a = [x; n]; item(a[0], n, d - 1) }
         fn arm(n: u64, d: u64) -> u64 { if d == 0 { return 0; } let a = [1; n]; if a[0] == 1 { arm(n, d - 1) } else { a.len() } }
+        fn before(n: u64, d: u64) -> u64 {
+            let a = [1; n];
+            let x = a[0];
+            let mut r: u64 = 0;
+            if x != 1 || d == 0 { } else { r = before(n, d - 1); }
+            r
+        }
         fn deep(n: u64) -> u64 {
             let mut a = [1; n];
             let zero = below(a, 1000) + change(&mut a, 1000) + done(n, 1000) + stages(a, 1000) + turns(a, 999)
-                + item(1, n, 1000) + arm(n, 1000);
+                + item(1, n, 1000) + arm(n, 1000) + circle(a, 1000) + before(n, 1000);
             zero + a.len()
         }";
     // Before a loop, and in it.
@@ -326,15 +333,29 @@ fn copies_that_cost_nothing() {
         ("", "step(a, &mut a, i);"),
         ("", "two(a, &mut a, i);"),
         ("", "let was = a; look(was, &mut a, i);"),
+        ("", "let was = a; long0(was, &mut a, i);"),
         ("", "let was = a; a[i] = was[i];"),
         ("", "let was = a; a = ends(&mut a, i, was[i]);"),
         ("", "let b = ends(&mut a, i, 1); a[i] = 2;"),
+        ("", "a[i] = 1; let b = a; k = b.len();"),
         ("let c = [0; 1];", "let mut b = a; x = b[i]; b = c; a[i] = 1;"),
         ("", "let b = a; if b[i] == 7 { x = b[0]; } else { a[i] = 1; }"),
         ("", "let b = a; let mut j = 0; while j < 2 { x = b[j]; j = j + 1; } a[i] = 1;"),
         ("let mut last = [0; 1];", "a[i] = 1; last = a; if i + 1 == n { k = last.len(); }"),
     ];
     let mut src = help.to_string();
+    // The arrays pass through more functions than the printer has rounds.
+    for i in 0..12 {
+        let to = |last: &str| if i < 11 { format!("{last}{}", i + 1) } else { last.into() };
+        src += &format!(
+            "fn long{i}(was: [i64], a: &mut [i64], i: u64) {{ {}(was, &mut a, i); }}
+            fn circle{i}(a: [i64], d: u64) -> u64 {{ {}(a, d) }}\n",
+            to("long"),
+            to("circle"),
+        );
+    }
+    src += "fn long(was: [i64], a: &mut [i64], i: u64) { a[i] = was[i]; }
+        fn circle(a: [i64], d: u64) -> u64 { if d == 0 { return 0; } let b = next(a); circle0(b, d - 1) }\n";
     for (i, (before, body)) in loops.iter().enumerate() {
         src += &format!(
             "fn loop{i}(n: u64) -> u64 {{ let mut a = [1; n]; {before}
