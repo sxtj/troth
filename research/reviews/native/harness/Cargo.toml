@@ -1,0 +1,15 @@
+[package]
+name = "native-review"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "native-review"
+path = "main.rs"
+
+[dependencies]
+troth = { path = "../../../../crates/troth" }
+
+# Not a part of the compiler's workspace.
+[workspace]
