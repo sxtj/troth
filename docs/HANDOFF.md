@@ -117,10 +117,10 @@ people who come from outside.
 
 ## Work packages
 
-A to E are in the order of the roadmap. A is done. **If the owner hasn't said otherwise, go on with B.**
+A to E are in the order of the roadmap. **Finish A first, see below. If the owner hasn't said otherwise, go on with B then.**
 F needs nobody and is a good way to get to know the code. Two packages that both change `formal/` shouldn't run at the same time.
 
-### A. `&mut` to elements of arrays: done
+### A. `&mut` to elements of arrays: built, not finished
 
 `swap(&mut a[i], &mut a[j])` works, and `i != j` is an obligation. [Decision 14](decisions/0014-elements-as-mutable-arguments.md) says how, and
 [PROGRESS.md](../PROGRESS.md) what was tested. What this entry didn't say, in case you do something similar:
@@ -131,9 +131,21 @@ F needs nobody and is a good way to get to know the code. Two packages that both
 - The typed tree kept the values and the places of a call apart, and so lost their order. Now it keeps the arguments as written.
 - `mutate.rs`, `report.rs` and `Expr::leaves` in `types.rs` also look at the arguments of a call.
 
+**What is left**, since work paused on 2026-12-29:
+
+- `research/reviews/elements/planted.py` plants 40 bugs. The tests or proofs notice 33. These seven aren't noticed yet: `types-outer-array` (the one that
+  matters, since a false claim could pass: `&mut a[i]` takes an outer `a` of the same type), `sem-one-way`, `sem-next`, `tree-position`,
+  `says-overlap`, `mutates-hidden`, and `reader-index`. For the last one, look at the script first: such a bug should break nearly every test.
+  For the two in `apart`, an `example` in `Statements.lean` about `apart` itself should do.
+- The review by a fresh agent was stopped early. Its scripts are on branch `review-elements`, without a report or a result.
+- PROGRESS.md still has the state and the numbers from before A.
+
 **After it:** moves, so that arrays aren't copied. That has no design yet. Write one first, and ask the owner before building it.
 
 ### B. Native code
+
+**Started** on branch `native`: `native.rs` (core to Rust text) and `native_runtime.rs` (what every native program needs). Never compiled so far. Missing: the
+command `troth build FILE OUTPUT`, all tests, and the documents. The commit there says what was decided.
 
 **Goal.** `troth build FILE` turns a verified program into a program that runs fast. Tested, not proved, and it says so.
 
