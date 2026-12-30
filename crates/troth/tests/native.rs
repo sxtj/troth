@@ -279,7 +279,8 @@ fn copies_that_cost_nothing() {
         fn set(mut a: [i64], i: u64) -> [i64] { a[i] = 1; a }
         fn step(was: [i64], a: &mut [i64], i: u64) { let x = get(was, i); a[i] = x; }
         fn look(was: [i64], a: &mut [i64], i: u64) { a[i] = was[i]; }
-        fn two(was: [i64], a: &mut [i64], i: u64) { step(was, &mut a, i); }
+        fn one(was: [i64], a: &mut [i64], i: u64) { a[i] = was[i]; }
+        fn two(was: [i64], a: &mut [i64], i: u64) { one(was, &mut a, i); }
         fn ends(a: &mut [i64], i: u64, x: i64) -> [i64] { a[i] = x; a }
         enum E { None, Some([i64], [i64]) }
         struct S { items: [i64], k: u64 }
