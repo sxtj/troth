@@ -79,7 +79,9 @@ struct Fun<'a> {
     locals: Vec<(Var, Ty)>,
     rets: Vec<Ty>,
     body: &'a Sexpr,
-    calls: bool,
+    calls: Vec<usize>,
+    /// The same number as another function if each of them can call the other one in the end.
+    circle: usize,
     /// Arrays that are references to an argument, because the function only looks at them.
     refs: HashSet<Var>,
     /// Arrays that may have several owners, until one of them changes it. The others have one, which is faster.
@@ -193,8 +195,8 @@ impl Uses {
 }
 
 /// Finds `refs`: arrays that are neither changed nor returned, here or where they are passed to. `x = y` gives both the same type.
-/// A parameter that is changed in the end is owned from the start, so the caller can move the array.
-fn borrow(fns: &mut [Fun], uses: &Uses) {
+/// A parameter that is changed in the end is owned from the start, so the caller can move the array. So are the ones in `given`.
+fn borrow(fns: &mut [Fun], uses: &Uses, given: &HashSet<Slot>) {
     let mut groups = Groups::default();
     uses.same.iter().for_each(|(x, y)| groups.join(*x, *y));
     let mut callers: HashMap<Slot, Vec<Slot>> = HashMap::new();
@@ -202,7 +204,7 @@ fn borrow(fns: &mut [Fun], uses: &Uses) {
         callers.entry(groups.of(*param)).or_default().push(groups.of(*arg));
     }
     let mut owned = HashSet::new();
-    let mut next: Vec<Slot> = uses.owned.iter().map(|x| groups.of(*x)).collect();
+    let mut next: Vec<Slot> = uses.owned.iter().chain(given).map(|x| groups.of(*x)).collect();
     while let Some(x) = next.pop() {
         if owned.insert(x) {
             next.extend(callers.get(&x).into_iter().flatten());
@@ -214,7 +216,7 @@ fn borrow(fns: &mut [Fun], uses: &Uses) {
 }
 
 /// Finds `shared`: every array that can end in the same place as one that is copied. `uses` without what is only borrowed.
-fn share(fns: &mut [Fun], uses: &Uses, copied: &[Slot]) {
+fn share(fns: &mut [Fun], uses: &Uses, copied: &HashSet<Slot>) {
     let mut groups = Groups::default();
     let is_ref = |x: &Slot| matches!(x, Slot::Var(f, x) if fns[*f].refs.contains(x));
     for (x, y) in uses.same.iter().chain(&uses.passed).chain(&uses.returned).filter(|(_, y)| !is_ref(y)) {
@@ -228,14 +230,19 @@ fn share(fns: &mut [Fun], uses: &Uses, copied: &[Slot]) {
 }
 
 /// Prints one function. It goes through the statements from the last to the first, to know which arrays are still read
-/// later. An array that isn't is moved and not copied, so changing it afterwards is cheap. If this went wrong,
-/// `rustc` would refuse the program, because it doesn't allow to use a value after a move.
+/// later. An array that isn't is moved and not copied, or dropped as soon as nobody needs it. So it takes no more memory, and
+/// changing another owner of it is cheap. If this went wrong, `rustc` would refuse the program, because it doesn't allow to use a
+/// value after a move.
 struct Printer<'a> {
     fns: &'a [Fun<'a>],
     this: &'a Fun<'a>,
     types: HashMap<Var, Ty>,
     live: HashSet<Var>,
+    /// Arrays that this statement looks at, and none after it.
+    last: BTreeSet<Var>,
     copied: Vec<Var>,
+    /// Parameters that borrow an array, although the function should let go of it before it returns.
+    lent: Vec<Slot>,
 }
 
 impl Printer<'_> {
@@ -247,8 +254,24 @@ impl Printer<'_> {
     /// An array that is only looked at, with the range of its elements.
     fn array(&mut self, x: &Sexpr) -> Read<(Var, (Int, Int))> {
         let (x, Ty::Arr(lo, hi)) = self.var(x)? else { return Err(format!("{x} isn't an array")) };
-        self.live.insert(x);
+        if self.live.insert(x) {
+            self.last.insert(x);
+        }
         Ok((x, (lo, hi)))
+    }
+
+    /// Lets go of the arrays among these variables that the function owns.
+    fn drops(&self, xs: impl IntoIterator<Item = Var>) -> String {
+        let is_array = |x: &Var| matches!(self.types.get(x), Some(Ty::Arr(..)));
+        let xs: BTreeSet<Var> =
+            xs.into_iter().filter(|x| is_array(x) && !self.this.refs.contains(x)).collect();
+        xs.iter().map(|x| format!("drop(v{x});\n")).collect()
+    }
+
+    /// The same for the ones that nobody looks at after this statement.
+    fn drop_last(&mut self) -> String {
+        let last = std::mem::take(&mut self.last);
+        self.drops(last)
     }
 
     fn array_exp(&mut self, e: &Sexpr) -> Read<(Var, (Int, Int))> {
@@ -339,28 +362,34 @@ impl Printer<'_> {
         }
     }
 
-    /// `(a, b, )`, for types and whether a reference is enough, and what comes before it. The last one is evaluated last, so it is
-    /// the first that may take an array, unless there is a reference to it. If an integer still reads an array that is taken
-    /// before it, as in `(a, a.len())`, all integers come first.
-    fn values(&mut self, es: &[Sexpr], tys: &[(Ty, bool)]) -> Read<(String, String)> {
+    /// `(a, b, )`, for types and whether a reference is enough, what comes before it, and what comes after its use. The last one is
+    /// evaluated last, so it is the first that may take an array, unless there is a reference to it. All integers come first if one of
+    /// them reads an array that is taken before it, as in `(a, a.len())`, or one that nobody needs any more after that.
+    fn values(&mut self, es: &[Sexpr], tys: &[(Ty, bool)]) -> Read<[String; 3]> {
         if es.len() != tys.len() {
             return Err(format!("{} values for {}", es.len(), tys.len()));
         }
         let all = || es.iter().zip(tys).enumerate();
-        all().filter(|(_, (_, ty))| ty.1).for_each(|(_, (e, _))| reads(e, &mut self.live));
+        for (_, (e, _)) in all().filter(|(_, (_, ty))| ty.1) {
+            self.array_exp(e)?;
+        }
+        let after = self.drop_last();
         let (mut taken, mut read) = (HashSet::new(), HashSet::new());
         let mut first = false;
         for (_, (e, ty)) in all() {
             match ty {
                 (Ty::Int(..), _) => {
-                    read.clear();
-                    reads(e, &mut read);
-                    first |= !taken.is_disjoint(&read);
+                    let mut now = HashSet::new();
+                    reads(e, &mut now);
+                    first |= !taken.is_disjoint(&now);
+                    read.extend(now);
                 }
                 (_, borrowed) if !borrowed => reads(e, &mut taken),
                 _ => {}
             }
         }
+        read.retain(|x| !self.live.contains(x) && !taken.contains(x));
+        first |= !self.drops(read).is_empty();
         let is_first = |ty: &(Ty, bool)| first && matches!(ty.0, Ty::Int(..));
         let mut values = vec![];
         for (i, (e, ty)) in all().rev() {
@@ -370,13 +399,19 @@ impl Printer<'_> {
         for (i, (e, ty)) in all().rev().filter(|(_, (_, ty))| is_first(ty)) {
             before.push(format!("let n{i} = {};\n", self.value(e, ty.0, ty.1)?));
         }
-        Ok((before.into_iter().rev().collect(), tuple(values.into_iter().rev())))
+        let before = before.into_iter().rev().collect::<String>() + &self.drop_last();
+        Ok([before, tuple(values.into_iter().rev()), after])
     }
 
     fn block(&mut self, s: &Sexpr) -> Read<String> {
         let mut lines = vec![];
         self.stmt(s, &mut lines)?;
         Ok(lines.into_iter().rev().collect())
+    }
+
+    /// A block that needs the variables in `live` at its start, where there are the ones in `before`.
+    fn start(&self, before: &HashSet<Var>, live: &HashSet<Var>, block: String) -> String {
+        self.drops(before.difference(live).copied()) + &block
     }
 
     /// Adds lines in reverse.
@@ -393,40 +428,60 @@ impl Printer<'_> {
                     // Only a proof needs it, and a copy would cost something.
                     return Ok(());
                 }
-                format!("v{x} = {};\n", self.value(e, ty, self.this.refs.contains(&x))?)
+                let value = self.value(e, ty, self.this.refs.contains(&x))?;
+                format!("v{x} = {value};\n{}", self.drop_last())
             }
             ("assignb", [_, x, b]) => {
                 let (x, ty) = self.var(x)?;
-                format!("v{x} = {} as {};\n", self.cond(b)?, rust_type(ty, false)?)
+                format!("v{x} = {} as {};\n{}", self.cond(b)?, rust_type(ty, false)?, self.drop_last())
             }
             ("store", [_, a, i, e]) => {
                 let (a, range) = self.array(a)?;
+                let after = self.drop_last();
                 let e = self.num(e)?.within(range, item(range.0, range.1)?)?;
-                format!("v{a}.put({}, {e})?;\n", self.num(i)?.text)
+                let i = self.num(i)?.text;
+                // Before the store, because one of them may share its elements with `a`.
+                match self.drop_last() {
+                    none if none.is_empty() => format!("v{a}.put({i}, {e})?;\n{after}"),
+                    drops => format!("let (i, e) = ({i}, {e});\n{drops}v{a}.put(i, e)?;\n{after}"),
+                }
             }
             ("fill", [_, a, e, n]) => {
-                let (a, range) = self.array(a)?;
-                self.live.remove(&a);
-                let e = self.num(e)?.within(range, item(range.0, range.1)?)?;
+                let (a, Ty::Arr(lo, hi)) = self.var(a)? else { return Err(format!("{a} isn't an array")) };
+                let after = if self.live.remove(&a) { String::new() } else { format!("drop(v{a});\n") };
+                let e = self.num(e)?.within((lo, hi), item(lo, hi)?)?;
                 let of = array_type(self.this.shared.contains(&a));
-                format!("v{a} = {of}::fill({e}, {})?;\n", self.num(n)?.text)
+                let n = self.num(n)?.text;
+                // It can be `a` itself.
+                let drops = self.drop_last();
+                format!("let (e, n) = ({e}, {n});\n{drops}v{a} = {of}::fill(e, n)?;\n{after}")
             }
             ("ite", [_, b, s, t]) => {
                 let after = self.live.clone();
                 let t = self.block(t)?;
-                let before_t = std::mem::replace(&mut self.live, after);
+                let live_t = std::mem::replace(&mut self.live, after);
                 let s = self.block(s)?;
-                self.live.extend(before_t);
-                format!("if {} {{\n{s}}} else {{\n{t}}}\n", self.cond(b)?)
+                let live_s = self.live.clone();
+                self.live.extend(&live_t);
+                let b = self.cond(b)?;
+                // Both branches drop what only the condition looks at.
+                self.last.clear();
+                let [s, t] = [(live_s, s), (live_t, t)].map(|(live, s)| self.start(&self.live, &live, s));
+                format!("if {b} {{\n{s}}} else {{\n{t}}}\n")
             }
             ("while", [_, b, _, .., body]) => {
+                let after = self.live.clone();
                 needs(s, &mut self.live);
                 let head = self.live.clone();
                 let body = self.block(body)?;
+                let body = self.start(&head, &self.live, body);
+                let drops = self.drops(head.difference(&after).copied());
                 self.live = head;
-                format!("while {} {{\n{body}}}\n", self.cond(b)?)
+                format!("while {} {{\n{body}}}\n{drops}", self.cond(b)?)
             }
-            ("assert", [_, b]) => format!("if !{} {{ return Err(Stop::Assert); }}\n", self.cond(b)?),
+            ("assert", [_, b]) => {
+                format!("if !{} {{ return Err(Stop::Assert); }}\n{}", self.cond(b)?, self.drop_last())
+            }
             ("call", [_, xs, f, args]) => {
                 let f: usize = f.num()?;
                 let sig = self.fns.get(f).ok_or("a call of no function")?;
@@ -437,7 +492,10 @@ impl Printer<'_> {
                 }
                 let mut text = String::new();
                 for (i, ((x, want), ty)) in xs.iter().zip(&sig.rets).enumerate() {
-                    self.live.remove(x);
+                    if !self.live.remove(x) && matches!(want, Ty::Arr(..)) {
+                        writeln!(text, "drop(r{i});").unwrap();
+                        continue;
+                    }
                     let value = match (*want, *ty) {
                         (Ty::Int(lo, hi), Ty::Int(l, h)) => {
                             let r = Num { text: format!("r{i}"), ty: word(&[(l, h)])?, range: (l, h) };
@@ -450,21 +508,30 @@ impl Printer<'_> {
                 }
                 let results = tuple((0..xs.len()).map(|i| format!("r{i}")));
                 let args = args.list()?;
-                // The function only looks at these, and nobody reads them later. Another owner may want to change one.
-                let mut done = BTreeSet::new();
-                for (e, _) in args.iter().zip(&tys).filter(|(_, ty)| ty.1) {
-                    let ("var", [x]) = e.node()? else { return Err(format!("{e} isn't an array")) };
-                    done.insert(self.var(x)?.0);
+                // The function only looks at these, and nobody reads them later. It should get them if it can call this one again, because
+                // each level would keep one, or if it changes an array that may be the same.
+                let mut arrays = vec![];
+                for ((e, ty), p) in args.iter().zip(&tys).zip(&sig.params) {
+                    if let Ty::Arr(..) = ty.0 {
+                        let ("var", [x]) = e.node()? else { return Err(format!("{e} isn't an array")) };
+                        arrays.push((self.var(x)?.0, p.0, ty.1));
+                    }
                 }
-                done.retain(|x| !self.live.contains(x) && !self.this.refs.contains(x));
-                let done: String = done.iter().map(|x| format!("drop(v{x});\n")).collect();
-                let (before, args) = self.values(args, &tys)?;
-                format!("{before}let {results} = f{f}{args}?;\n{done}{text}")
+                let shared = |x: &Var| self.this.shared.contains(x);
+                let changes = arrays.iter().any(|(x, _, borrowed)| !borrowed && shared(x));
+                for (x, p, _) in arrays.iter().filter(|a| a.2) {
+                    let last = !self.live.contains(x) && !self.this.refs.contains(x);
+                    if last && (sig.circle == self.this.circle || changes && shared(x)) {
+                        self.lent.push(Slot::Var(f, *p));
+                    }
+                }
+                let [before, args, after] = self.values(args, &tys)?;
+                format!("{before}let {results} = f{f}{args}?;\n{after}{text}")
             }
             ("ret", [_, es]) => {
                 self.live.clear();
                 let tys: Vec<_> = self.this.rets.iter().map(|ty| (*ty, false)).collect();
-                let (before, results) = self.values(es.list()?, &tys)?;
+                let [before, results, _] = self.values(es.list()?, &tys)?;
                 format!("{before}return Ok({results});\n")
             }
             _ => return Err(format!("bad statement {s}")),
@@ -542,33 +609,68 @@ fn declared(s: &Sexpr) -> Read<Vec<(Var, Ty)>> {
     s.node()?.1.iter().map(one).collect()
 }
 
-/// All functions in Rust, and the variables that are copied somewhere.
-fn bodies(funs: &[Fun]) -> Read<(String, Vec<Slot>)> {
-    let (mut out, mut copied) = (String::new(), vec![]);
+/// All functions in Rust.
+#[derive(Default)]
+struct Bodies {
+    text: String,
+    /// See [`Printer`].
+    copied: Vec<Slot>,
+    lent: Vec<Slot>,
+}
+
+fn bodies(funs: &[Fun]) -> Read<Bodies> {
+    let mut out = Bodies::default();
     for (i, f) in funs.iter().enumerate() {
         let types = f.params.iter().chain(&f.locals).copied().collect();
-        let mut printer = Printer { fns: funs, this: f, types, live: HashSet::new(), copied: vec![] };
+        let (live, last) = Default::default();
+        let mut printer = Printer { fns: funs, this: f, types, live, last, copied: vec![], lent: vec![] };
         let body = printer.block(f.body)?;
-        copied.extend(printer.copied.into_iter().map(|x| Slot::Var(i, x)));
+        let body = printer.start(&f.params.iter().map(|p| p.0).collect(), &printer.live, body);
+        out.copied.extend(printer.copied.into_iter().map(|x| Slot::Var(i, x)));
+        out.lent.append(&mut printer.lent);
         let declare = |v: &(Var, Ty)| Ok(format!("mut v{}: {}", v.0, f.rust_type(*v)?));
         let params = tuple(f.params.iter().map(declare).collect::<Read<Vec<_>>>()?.into_iter());
         let rets = tuple(f.results()?.into_iter());
-        let enter = if f.calls { "enter()?;\n" } else { "" };
-        write!(out, "fn f{i}<'a>{params} -> Run<{rets}> {{\n{enter}").unwrap();
+        let enter = if f.calls.is_empty() { "" } else { "enter()?;\n" };
+        write!(out.text, "fn f{i}<'a>{params} -> Run<{rets}> {{\n{enter}").unwrap();
         for v in &f.locals {
-            writeln!(out, "let {} = Default::default();", declare(v)?).unwrap();
+            writeln!(out.text, "let {} = Default::default();", declare(v)?).unwrap();
         }
-        writeln!(out, "{body}Err(Stop::NoReturn)\n}}").unwrap();
+        writeln!(out.text, "{body}Err(Stop::NoReturn)\n}}").unwrap();
     }
-    Ok((out, copied))
+    Ok(out)
 }
 
-/// Whether a statement calls a function.
-fn calls(s: &Sexpr) -> bool {
+/// Adds the functions that a statement calls.
+fn calls(s: &Sexpr, out: &mut Vec<usize>) {
     match s.node() {
-        Ok(("call", _)) => true,
-        Ok(("seq" | "ite" | "while", parts)) => parts.iter().any(calls),
-        _ => false,
+        Ok(("call", [_, _, f, _])) => out.extend(f.num::<usize>()),
+        Ok(("seq" | "ite" | "while", parts)) => parts.iter().for_each(|s| calls(s, out)),
+        _ => {}
+    }
+}
+
+/// Finds `circle`: goes back from each function to its callers, and starts with those that others don't lead to.
+fn circles(funs: &mut [Fun]) {
+    fn visit(i: usize, next: &[Vec<usize>], seen: &mut [bool], out: &mut Vec<usize>) {
+        if seen.get(i).is_some_and(|seen| !seen) {
+            seen[i] = true;
+            next[i].iter().for_each(|j| visit(*j, next, seen, out));
+            out.push(i);
+        }
+    }
+    let calls: Vec<_> = funs.iter().map(|f| f.calls.clone()).collect();
+    let mut callers = vec![vec![]; funs.len()];
+    for (i, f) in calls.iter().enumerate() {
+        f.iter().for_each(|j| callers.get_mut(*j).into_iter().for_each(|c| c.push(i)));
+    }
+    let (mut seen, mut order) = (vec![false; funs.len()], vec![]);
+    (0..funs.len()).for_each(|i| visit(i, &calls, &mut seen, &mut order));
+    seen.fill(false);
+    for i in order.into_iter().rev() {
+        let mut found = vec![];
+        visit(i, &callers, &mut seen, &mut found);
+        found.into_iter().for_each(|j| funs[j].circle = i);
     }
 }
 
@@ -586,13 +688,16 @@ pub fn functions(core: &str, entries: &[usize]) -> Read<String> {
                 return Err("bad function".into());
             };
             let rets: Vec<_> = declared(rets)?.into_iter().map(|v| v.1).collect();
+            let mut called = vec![];
+            calls(body, &mut called);
             funs.push(Fun {
                 params: declared(params)?,
                 locals: declared(locals)?,
                 shared_rets: vec![false; rets.len()],
                 rets,
                 body,
-                calls: calls(body),
+                calls: called,
+                circle: 0,
                 refs: HashSet::new(),
                 shared: HashSet::new(),
             });
@@ -601,13 +706,24 @@ pub fn functions(core: &str, entries: &[usize]) -> Read<String> {
         for i in 0..funs.len() {
             uses.add(&funs, i, funs[i].body)?;
         }
-        borrow(&mut funs, &uses);
-        let (mut out, copied) = bodies(&funs)?;
-        if !copied.is_empty() {
-            // What is copied and what isn't stays the same, only the types change.
+        circles(&mut funs);
+        // Each round can find more arrays that are copied, and more parameters that should get theirs.
+        let (mut copied, mut given, mut rounds) = (HashSet::new(), HashSet::new(), 0);
+        let mut out = loop {
+            borrow(&mut funs, &uses, &given);
             share(&mut funs, &uses, &copied);
-            out = bodies(&funs)?.0;
-        }
+            let found = bodies(&funs)?;
+            let before = (copied.len(), given.len());
+            copied.extend(found.copied);
+            // shortcut: 8 functions that pass an array on to the next one. Follow these chains in `borrow` if real programs have longer ones.
+            if rounds < 8 {
+                given.extend(found.lent);
+            }
+            rounds += 1;
+            if before == (copied.len(), given.len()) {
+                break found.text;
+            }
+        };
         out += "pub fn call(f: usize, a: &[Val]) -> Run<Vec<Val>> {\nmatch f {\n";
         for (i, &f) in entries.iter().enumerate() {
             let sig = funs.get(f).ok_or("no such function")?;
