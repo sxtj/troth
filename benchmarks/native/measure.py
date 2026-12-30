@@ -9,7 +9,7 @@ import glob, os, statistics, subprocess, tempfile, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TROTH = f"{ROOT}/target/debug/troth"
-SIZES = {"primes": ("50000000", "9000"), "sort": ("20000", "300"), "calls": ("40", "20")}
+SIZES = {"primes": ("50000000", "9000"), "sort": ("20000", "300"), "calls": ("40", "20"), "search": ("20000000", "300")}
 
 
 def timed(*command, runs=5):

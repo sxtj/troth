@@ -3,7 +3,7 @@
 
 use std::fmt::{self, Display};
 use std::io::Write;
-use std::rc::Rc;
+use std::ops::Deref;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,7 +94,7 @@ static LIMIT: AtomicUsize = AtomicUsize::new(usize::MAX);
 static FLOOR: AtomicUsize = AtomicUsize::new(0);
 
 const STACK: usize = 256 << 20;
-/// More than one function needs.
+/// More than two functions need. Those that call nothing don't look.
 const MARGIN: usize = 16 << 20;
 
 /// Counts bytes before they are allocated. macOS and Linux promise more memory than there is, so asking them doesn't help.
@@ -108,7 +108,7 @@ fn reserve(bytes: Option<usize>) -> Run<()> {
     Ok(())
 }
 
-/// At the start of every function.
+/// At the start of every function that calls another one.
 pub fn enter() -> Run<()> {
     let here = 0u8;
     if (std::hint::black_box(&raw const here) as usize) < FLOOR.load(Relaxed) {
@@ -118,28 +118,26 @@ pub fn enter() -> Run<()> {
     }
 }
 
-/// An array. Copying one shares it until one of the owners changes it. `None` is empty.
-pub struct Arr<T>(Option<Rc<[T]>>);
+/// An array with one owner. A function that only looks at one gets `&[T]` instead.
+pub struct Arr<T>(Vec<T>);
 
 impl<T> Default for Arr<T> {
     fn default() -> Self {
-        Arr(None)
+        Arr(vec![])
     }
 }
 
-impl<T> Clone for Arr<T> {
-    fn clone(&self) -> Self {
-        Arr(self.0.clone())
+impl<T> Deref for Arr<T> {
+    type Target = [T];
+
+    fn deref(&self) -> &[T] {
+        &self.0
     }
 }
 
 impl<T> Drop for Arr<T> {
     fn drop(&mut self) {
-        if let Some(items) = &self.0
-            && Rc::strong_count(items) == 1
-        {
-            USED.store(USED.load(Relaxed) - size_of_val(&**items), Relaxed);
-        }
+        USED.store(USED.load(Relaxed) - size_of_val(&**self), Relaxed);
     }
 }
 
@@ -150,36 +148,37 @@ impl<T: Copy> Arr<T> {
     {
         let n = usize::try_from(n).map_err(|_| Stop::Resource)?;
         reserve(n.checked_mul(size_of::<T>()))?;
-        Ok(Arr(Some(std::iter::repeat_n(e, n).collect())))
-    }
-
-    pub fn items(&self) -> &[T] {
-        self.0.as_deref().unwrap_or(&[])
-    }
-
-    pub fn len(&self) -> usize {
-        self.items().len()
-    }
-
-    pub fn at<I>(&self, i: I) -> Run<T>
-    where
-        usize: TryFrom<I>,
-    {
-        usize::try_from(i).ok().and_then(|i| self.items().get(i)).copied().ok_or(Stop::Bounds)
+        Ok(Arr(vec![e; n]))
     }
 
     pub fn put<I>(&mut self, i: I, e: T) -> Run<()>
     where
         usize: TryFrom<I>,
     {
-        let i = usize::try_from(i).ok().filter(|i| *i < self.len()).ok_or(Stop::Bounds)?;
-        if self.0.as_mut().and_then(Rc::get_mut).is_none() {
-            reserve(Some(size_of_val(self.items())))?;
-            *self = Arr(Some(self.items().into()));
-        }
-        let items = self.0.as_mut().and_then(Rc::get_mut);
-        items.expect("it has no other owner")[i] = e;
+        *usize::try_from(i).ok().and_then(|i| self.0.get_mut(i)).ok_or(Stop::Bounds)? = e;
         Ok(())
+    }
+}
+
+/// What an array and a borrowed one can do.
+pub trait Items<T> {
+    fn at<I>(&self, i: I) -> Run<T>
+    where
+        usize: TryFrom<I>;
+    fn copy(&self) -> Run<Arr<T>>;
+}
+
+impl<T: Copy> Items<T> for [T] {
+    fn at<I>(&self, i: I) -> Run<T>
+    where
+        usize: TryFrom<I>,
+    {
+        usize::try_from(i).ok().and_then(|i| self.get(i)).copied().ok_or(Stop::Bounds)
+    }
+
+    fn copy(&self) -> Run<Arr<T>> {
+        reserve(Some(size_of_val(self)))?;
+        Ok(Arr(self.to_vec()))
     }
 }
 
@@ -205,12 +204,12 @@ impl Val {
     pub fn arr<T: TryFrom<i128>>(&self) -> Run<Arr<T>> {
         reserve(self.ints().len().checked_mul(size_of::<T>()))?;
         let item = |n: &i128| T::try_from(*n).ok().expect("it has the type of the parameter");
-        Ok(Arr(Some(self.ints().iter().map(item).collect())))
+        Ok(Arr(self.ints().iter().map(item).collect()))
     }
 
-    pub fn of<T: Copy + Into<i128>>(a: &Arr<T>) -> Run<Val> {
+    pub fn of<T: Copy + Into<i128>>(a: &[T]) -> Run<Val> {
         reserve(a.len().checked_mul(size_of::<i128>()))?;
-        Ok(Val::Arr(a.items().iter().map(|n| (*n).into()).collect()))
+        Ok(Val::Arr(a.iter().map(|n| (*n).into()).collect()))
     }
 
     /// Writes it as `troth run` prints it. Takes no memory, because nothing would count that.

@@ -14,13 +14,16 @@ collector, and needs no new dependency. [NATIVE_CODE.md](../design/NATIVE_CODE.m
   back end is more likely to stop the program than to give a wrong result.
 - Each operation is computed in the first of `i64`, `u64` and `i128` that has room for the ranges of its operands and of its result. An array
   has the smallest type that fits for its elements.
-- Arrays are shared until someone changes them. The printer goes backwards through a function to see which arrays are read later. Those that
-  aren't are moved, so `a = f(a)`, which is what a `&mut` argument is in core, copies nothing, also in a loop. If the printer gets that
-  wrong, `rustc` refuses the program, because safe Rust can't use a value after it was moved.
+- An array has one owner and is a plain `Vec`. The printer goes backwards through a function to see which arrays are read later. Those that
+  aren't are moved, so `a = f(a)`, which is what a `&mut` argument is in core, copies nothing, also in a loop. The others are copied at once.
+- A parameter that a function never changes, returns or passes to a function that does is a reference. So calling a function that only reads
+  an array copies nothing. The printer finds these for the whole program: first all, and then fewer until nothing changes.
+- If the printer gets moves or references wrong, `rustc` refuses the program, because safe Rust can't use a value after it was moved or
+  change one that is borrowed. A copy too many isn't noticed that way. The tests have programs that would copy terabytes.
 - The text has `#![forbid(unsafe_code)]`. Variables and functions have numbers in it. Names from the source are in it only as
   escaped strings, to print results.
 - **Out of memory or stack** is an outcome of its own, with exit code 3, and never a result. A program counts what its arrays take, up to
-  `TROTH_MEMORY_MB` (4096 unless set), and looks at the stack at the start of each function. Asking the system isn't enough, because macOS and
+  `TROTH_MEMORY_MB` (4096 unless set), and looks at the stack at the start of each function that calls another one. Asking the system isn't enough, because macOS and
   Linux promise more memory than there is.
 - `rustc` writes into a temporary folder, and the finished program is moved to its name in one step. It has no symbols, and folders of the
   computer that built it aren't named in it.
@@ -31,9 +34,12 @@ collector, and needs no new dependency. [NATIVE_CODE.md](../design/NATIVE_CODE.m
 but not its printing, the reader for it (`sexpr.rs`), the printer (`native.rs`), the runtime (`native_runtime.rs`), `rustc` with LLVM and
 the standard library, and the linker. `trothck check` never sees that text.
 
-**Given up.** `rustc` 1.88 or newer has to be installed, and takes about 0.3 s for a small program. With hundreds of arrays in one function it takes minutes. `Rc` counts owners at run time.
+**Given up.** `rustc` 1.88 or newer has to be installed, and takes about 0.3 s for a small program. With hundreds of arrays in one function it takes minutes. `let b = a` copies the whole array if `a` is read
+later, even if neither changes.
 
-**Alternatives.** `i128` for everything would be simpler, and slower. `Vec` with a copy at each assignment is what the interpreters do. Real
+**Alternatives.** `i128` for everything would be simpler, and slower. `Vec` with a copy at each assignment is what the interpreters do. Sharing with `Rc` until somebody changes
+an array was the first version. Each access asked for the number of owners, and a sort took ten times as long as in Rust ([times](../../BENCHMARKS.md#native-code)). A `Vec` that
+becomes an `Rc` when it is shared was tried too, and took half the time of the first version. Real
 pointers for `&mut` need a proof that they do the same as copies ([decision 12](0012-mutable-parameters.md)). Moving
 values needs none, because core only has values.
 
