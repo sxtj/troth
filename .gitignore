@@ -3,3 +3,4 @@ target/
 .lake/
 .DS_Store
 /artifacts/tmp/
+__pycache__/
