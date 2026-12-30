@@ -1,0 +1,8 @@
+struct S { last: [u8], count: u64 }
+fn eat(mut a: [u8], b: &mut [u8]) { if a.len() > 0 && b.len() > 0 { a[0] = b[0]; b[0] = 1; } }
+fn start() -> S { S { last: [0; 0], count: 0 } }
+fn step(s: S, input: [u8]) -> (S, [u8]) {
+    let mut c = input; let mut d = s.last; eat(c, &mut d); eat(d, &mut c);
+    let n = if s.count < 1000 { s.count + 1 } else { 0 };
+    (S { last: input, count: n }, if n % 2 == 0 { c } else { s.last })
+}

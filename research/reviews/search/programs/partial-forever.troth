@@ -1,0 +1,2 @@
+fn spin(n: u64) -> u64 { while n < 1 { } n }
+fn main(n: u64) -> u64 { let k = spin(n); 7 }

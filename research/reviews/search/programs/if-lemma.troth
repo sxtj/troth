@@ -1,0 +1,5 @@
+fn same(a: [i64], b: [i64]) requires { a.len() == b.len() } { }
+fn main(n: u64) -> u64 { if n > 1000000 { return 0; }
+  let mut a = [1; n]; let mut i: u64 = 0;
+  while i < a.len() decreases a.len() - i { let was = a; a[i] = 2; if i < was.len() && was.len() == a.len() { same(was, a); } i = i + 1; }
+  a.len() }

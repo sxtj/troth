@@ -1,0 +1,43 @@
+--- a/crates/prover/src/search.rs
++++ b/crates/prover/src/search.rs
+@@ -149,6 +149,7 @@
+     /// A fact was ignored because its numbers are too large.
+     overflow: bool,
+     model: Option<Model>,
++    keep: bool,
+ }
+ 
+ /// Finds a certificate for a context, or says why not, with a candidate model if a branch is open. Variables from `fresh` on are free.
+@@ -202,6 +203,7 @@
+         derived: vec![],
+         overflow: false,
+         model: None,
++        keep,
+     };
+     let n = context.len() as u32;
+     let proof = context.into_iter().try_for_each(|p| search.push(p, 0)).and_then(|()| search.solve(1, 0));
+@@ -1250,7 +1252,7 @@
+     fn instantiate(&mut self, level: u32) -> Res<bool> {
+         let facts: Vec<_> =
+             self.facts.iter().map(|f| (Rc::clone(&f.form), f.generation, f.duplicate)).collect();
+-        let classes = Classes::new(facts.iter().map(|f| &*f.0));
++        let classes = Classes::new(facts.iter().map(|f| &*f.0), !self.keep);
+         let indices: Vec<(Term, Term, u32)> = self
+             .ground
+             .iter()
+@@ -1470,13 +1472,13 @@
+ }
+ 
+ impl<'a> Classes<'a> {
+-    fn new(facts: impl Iterator<Item = &'a Form>) -> Self {
++    fn new(facts: impl Iterator<Item = &'a Form>, links: bool) -> Self {
+         let mut classes: Vec<Vec<&Term>> = vec![];
+         for fact in facts {
+             let same = match fact {
+                 Form::AEq(a, b) => Some((a, b)),
+                 // `forall k in x..y: a[k] == b[k]`
+-                Form::All(_, _, p) => match &**p {
++                Form::All(_, _, p) if links => match &**p {
+                     Form::Cmp(Cmp::Eq, Term::Sel(a, i), Term::Sel(b, j)) if i == j => Some((&**a, &**b)),
+                     _ => None,
+                 },

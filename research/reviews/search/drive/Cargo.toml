@@ -1,0 +1,22 @@
+[package]
+name = "drive"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "drive"
+path = "main.rs"
+
+[features]
+stats = []
+
+[dependencies]
+troth-core = { path = "../../crates/core" }
+troth-prover = { path = "../../crates/prover" }
+
+[profile.release]
+overflow-checks = true
+debug-assertions = true
+
+[workspace]

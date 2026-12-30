@@ -1,0 +1,5 @@
+fn next(a: [i64]) -> [i64] requires { a.len() > 0 } ensures { result.len() == a.len() } { let mut b = [1; a.len()]; b[0] = a[0] / 2; b }
+fn same(a: [i64], b: [i64]) { }
+fn run(s: [i64], d: u64) -> u64 requires { s.len() > 0 } decreases 2 * d { if d == 0 { return s.len(); } let b = next(s); let mut t = s; t[0] = 7; same(t, s);  mid(b, d) }
+fn mid(s: [i64], d: u64) -> u64 requires { s.len() > 0, d > 0 } decreases 2 * d - 1 { let b = next(s); let mut t = s; t[0] = 7; same(t, s);  run(b, d - 1) }
+fn main(n: u64) -> u64 { if n > 1000000 || n == 0 { return 0; } run([1; n], 500) }

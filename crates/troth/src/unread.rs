@@ -15,7 +15,7 @@ pub fn leave_out(program: &mut Sexpr) {
     for f in fns {
         let Sexpr::List(parts) = f else { continue };
         let Some(body) = parts.last_mut() else { continue };
-        let mut found = Found { total: &total, needed: vec![], sources: HashMap::new() };
+        let mut found = Found { total: &total, needed: vec![], reads: vec![], changed: HashMap::new() };
         found.look(body);
         let needed = found.needed();
         shorten(body, &total, &needed);
@@ -40,47 +40,72 @@ fn changes<'a>(s: &'a Sexpr, total: &[bool]) -> Option<&'a [Sexpr]> {
 struct Found<'a> {
     total: &'a [bool],
     needed: Vec<Var>,
-    /// What a variable is made of.
-    sources: HashMap<Var, Vec<Var>>,
+    /// What each statement reads that is only there for the variables that it changes, and for each variable the numbers of these statements.
+    reads: Vec<Vec<Var>>,
+    changed: HashMap<Var, Vec<usize>>,
 }
 
 impl Found<'_> {
-    fn look(&mut self, s: &Sexpr) {
-        let Ok((kind, parts)) = s.node() else { return };
+    /// Returns the variables that a statement changes if it does nothing else.
+    fn look(&mut self, s: &Sexpr) -> Option<Vec<Var>> {
+        let (kind, parts) = s.node().ok()?;
         if let Some(xs) = changes(s, self.total) {
-            let mut read = vec![];
+            let xs: Vec<Var> = xs.iter().filter_map(|x| x.num().ok()).collect();
             // Also the variables that it changes, which does no harm.
-            parts[1..].iter().for_each(|e| reads(e, &mut read));
-            for x in xs.iter().filter_map(|x| x.num().ok()) {
-                self.sources.entry(x).or_default().extend(&read);
-            }
-            return;
+            self.only_for(&xs, &parts[1..]);
+            return Some(xs);
         }
         match (kind, parts) {
-            ("seq", [s, t]) => {
-                self.look(s);
-                self.look(t);
-            }
+            ("skip" | "prove", _) => Some(vec![]),
+            ("seq", [s, t]) => self.both(s, t),
             ("ite", [_, b, s, t]) => {
-                reads(b, &mut self.needed);
-                self.look(s);
-                self.look(t);
+                let xs = self.both(s, t);
+                match &xs {
+                    Some(xs) => self.only_for(xs, std::slice::from_ref(b)),
+                    None => reads(b, &mut self.needed),
+                }
+                xs
             }
             // The invariant and the measure don't run.
             ("while", [_, b, .., body]) => {
                 reads(b, &mut self.needed);
                 self.look(body);
+                None
             }
-            ("skip" | "prove", _) => {}
-            _ => parts.iter().for_each(|e| reads(e, &mut self.needed)),
+            _ => {
+                parts.iter().for_each(|e| reads(e, &mut self.needed));
+                None
+            }
         }
     }
 
-    fn needed(self) -> HashSet<Var> {
-        let (mut next, mut out) = (self.needed, HashSet::new());
-        while let Some(x) = next.pop() {
+    fn both(&mut self, s: &Sexpr, t: &Sexpr) -> Option<Vec<Var>> {
+        let (xs, ys) = (self.look(s), self.look(t));
+        let (mut xs, mut ys) = (xs?, ys?);
+        // Long programs are nested to the right.
+        if xs.len() < ys.len() {
+            std::mem::swap(&mut xs, &mut ys);
+        }
+        xs.append(&mut ys);
+        Some(xs)
+    }
+
+    fn only_for(&mut self, xs: &[Var], read: &[Sexpr]) {
+        let mut found = vec![];
+        read.iter().for_each(|e| reads(e, &mut found));
+        for x in xs {
+            self.changed.entry(*x).or_default().push(self.reads.len());
+        }
+        self.reads.push(found);
+    }
+
+    fn needed(mut self) -> HashSet<Var> {
+        let mut out = HashSet::new();
+        while let Some(x) = self.needed.pop() {
             if out.insert(x) {
-                next.extend(self.sources.get(&x).into_iter().flatten());
+                for i in self.changed.get(&x).into_iter().flatten() {
+                    self.needed.append(&mut self.reads[*i]);
+                }
             }
         }
         out
@@ -95,19 +120,33 @@ fn reads(e: &Sexpr, out: &mut Vec<Var>) {
     }
 }
 
+/// Whether a statement does nothing.
+fn is_nothing(s: &Sexpr) -> bool {
+    match s.node() {
+        Ok(("skip" | "prove", _)) => true,
+        Ok(("seq", parts)) => parts.iter().all(is_nothing),
+        _ => false,
+    }
+}
+
 fn shorten(s: &mut Sexpr, total: &[bool], needed: &HashSet<Var>) {
     let is_needed = |x: &Sexpr| x.num().map_or(true, |x: Var| needed.contains(&x));
+    let skip = || Sexpr::List(vec![Sexpr::Atom("skip".into())]);
     if changes(s, total).is_some_and(|xs| !xs.iter().any(is_needed)) {
-        *s = Sexpr::List(vec![Sexpr::Atom("skip".into())]);
+        *s = skip();
     } else if let Sexpr::List(parts) = s {
         let kind = parts.first().and_then(|k| k.atom().ok());
-        // shortcut: an `if` that only calls lemmas still looks at its condition, and what that reads is needed.
+        // shortcut: a loop that only calls lemmas stays, and what its condition reads is needed.
         let inner = match (kind, parts.len()) {
             (Some("seq"), 3) => 1..3,
             (Some("ite"), 5) => 3..5,
             (Some("while"), n) => n - 1..n,
             _ => 0..0,
         };
+        let is_if = inner == (3..5);
         parts[inner].iter_mut().for_each(|s| shorten(s, total, needed));
+        if is_if && parts[3..].iter().all(is_nothing) {
+            *s = skip();
+        }
     }
 }

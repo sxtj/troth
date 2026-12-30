@@ -1,0 +1,28 @@
+fn look(a: &mut [i64]) ensures { final(a).len() == old(a).len(), forall k in 0..old(a).len(): final(a)[k] == old(a)[k] } { }
+fn main(n: u64) -> i64 {
+    if n < 1000 || n > 100000 { return 0; }
+    let mut a = [1; n]; let mut s: i64 = 0;
+    look(&mut a); if a[0] < 0 { return 1; } if a[1] < 0 { return 1; } if a[2] < 0 { return 1; } if a[3] < 0 { return 1; } if a[4] < 0 { return 1; }
+    look(&mut a); if a[5] < 0 { return 1; } if a[6] < 0 { return 1; } if a[7] < 0 { return 1; } if a[8] < 0 { return 1; } if a[9] < 0 { return 1; }
+    look(&mut a); if a[10] < 0 { return 1; } if a[11] < 0 { return 1; } if a[12] < 0 { return 1; } if a[13] < 0 { return 1; } if a[14] < 0 { return 1; }
+    look(&mut a); if a[15] < 0 { return 1; } if a[16] < 0 { return 1; } if a[17] < 0 { return 1; } if a[18] < 0 { return 1; } if a[19] < 0 { return 1; }
+    look(&mut a); if a[20] < 0 { return 1; } if a[21] < 0 { return 1; } if a[22] < 0 { return 1; } if a[23] < 0 { return 1; } if a[24] < 0 { return 1; }
+    look(&mut a); if a[25] < 0 { return 1; } if a[26] < 0 { return 1; } if a[27] < 0 { return 1; } if a[28] < 0 { return 1; } if a[29] < 0 { return 1; }
+    look(&mut a); if a[30] < 0 { return 1; } if a[31] < 0 { return 1; } if a[32] < 0 { return 1; } if a[33] < 0 { return 1; } if a[34] < 0 { return 1; }
+    look(&mut a); if a[35] < 0 { return 1; } if a[36] < 0 { return 1; } if a[37] < 0 { return 1; } if a[38] < 0 { return 1; } if a[39] < 0 { return 1; }
+    look(&mut a); if a[40] < 0 { return 1; } if a[41] < 0 { return 1; } if a[42] < 0 { return 1; } if a[43] < 0 { return 1; } if a[44] < 0 { return 1; }
+    look(&mut a); if a[45] < 0 { return 1; } if a[46] < 0 { return 1; } if a[47] < 0 { return 1; } if a[48] < 0 { return 1; } if a[49] < 0 { return 1; }
+    look(&mut a); if a[50] < 0 { return 1; } if a[51] < 0 { return 1; } if a[52] < 0 { return 1; } if a[53] < 0 { return 1; } if a[54] < 0 { return 1; }
+    look(&mut a); if a[55] < 0 { return 1; } if a[56] < 0 { return 1; } if a[57] < 0 { return 1; } if a[58] < 0 { return 1; } if a[59] < 0 { return 1; }
+    look(&mut a); if a[60] < 0 { return 1; } if a[61] < 0 { return 1; } if a[62] < 0 { return 1; } if a[63] < 0 { return 1; } if a[64] < 0 { return 1; }
+    look(&mut a); if a[65] < 0 { return 1; } if a[66] < 0 { return 1; } if a[67] < 0 { return 1; } if a[68] < 0 { return 1; } if a[69] < 0 { return 1; }
+    look(&mut a); if a[70] < 0 { return 1; } if a[71] < 0 { return 1; } if a[72] < 0 { return 1; } if a[73] < 0 { return 1; } if a[74] < 0 { return 1; }
+    look(&mut a); if a[75] < 0 { return 1; } if a[76] < 0 { return 1; } if a[77] < 0 { return 1; } if a[78] < 0 { return 1; } if a[79] < 0 { return 1; }
+    look(&mut a); if a[80] < 0 { return 1; } if a[81] < 0 { return 1; } if a[82] < 0 { return 1; } if a[83] < 0 { return 1; } if a[84] < 0 { return 1; }
+    look(&mut a); if a[85] < 0 { return 1; } if a[86] < 0 { return 1; } if a[87] < 0 { return 1; } if a[88] < 0 { return 1; } if a[89] < 0 { return 1; }
+    look(&mut a); if a[90] < 0 { return 1; } if a[91] < 0 { return 1; } if a[92] < 0 { return 1; } if a[93] < 0 { return 1; } if a[94] < 0 { return 1; }
+    look(&mut a); if a[95] < 0 { return 1; } if a[96] < 0 { return 1; } if a[97] < 0 { return 1; } if a[98] < 0 { return 1; } if a[99] < 0 { return 1; }
+    let before = a; look(&mut a);
+    prove a[100] == before[100];
+    a[0]
+}

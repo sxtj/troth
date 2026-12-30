@@ -1,0 +1,2 @@
+fn f(mut a: [i64], d: u64) -> u64 decreases d { if d == 0 { return a.len(); } let b = [1; a.len()]; let n = f(b, d - 1); if a.len() > 0 { a[0] = 1; } let k = a.len(); n }
+fn main(n: u64) -> u64 { if n > 1000000 { return 0; } f([0; n], 1000) }

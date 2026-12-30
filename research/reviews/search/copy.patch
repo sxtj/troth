@@ -1,0 +1,87 @@
+--- a/crates/prover/src/lib.rs
++++ b/crates/prover/src/lib.rs
+@@ -48,6 +48,16 @@
+     }
+ }
+ 
++/// REVIEW: counters, only in the copy for the review. Steps of this thread, certificates from `goal.rs`, and those that are rejected.
++pub mod stats {
++    use std::cell::Cell;
++    thread_local! {
++        pub static STEPS: Cell<u64> = const { Cell::new(0) };
++        pub static GOALS: Cell<[u64; 4]> = const { Cell::new([0; 4]) };
++    }
++    pub fn add(i: usize) { GOALS.with(|g| { let mut a = g.get(); a[i] += 1; g.set(a); }); }
++}
++
+ pub fn prove(ob: &Ob, limits: &Limits) -> Outcome {
+     // Before anything that recurses, such as `clone`.
+     if !ob.hyps.iter().chain([&ob.goal]).all(|p| checker::fits(p, checker::MAX_DEPTH - 1)) {
+@@ -73,11 +83,16 @@
+         Err((reason @ Reason::Saturated, model)) if !quantified => return Outcome::Failed { model, reason },
+         Err((reason, _)) => quantified && reason != Reason::Saturated,
+     };
+-    if many
+-        && let Some(cert) = Goals::new(limits.steps).refute(&mut context.clone(), HashSet::new(), fresh)
+-        && let proved @ Outcome::Proved(_) = judge(cert)
+-    {
+-        return proved;
++    if many {
++        stats::add(0);
++        if let Some(cert) = Goals::new(limits.steps).refute(&mut context.clone(), HashSet::new(), fresh) {
++            stats::add(1);
++            match judge(cert) {
++                proved @ Outcome::Proved(_) => return proved,
++                Outcome::Failed { reason: Reason::Overflow, .. } => stats::add(3),
++                _ => stats::add(2),
++            }
++        }
+     }
+     let (reason, model) = match search::refute(context.clone(), fresh, limits.steps, true).0 {
+         Ok(cert) => return judge(cert),
+--- a/crates/prover/src/search.rs
++++ b/crates/prover/src/search.rs
+@@ -170,6 +170,7 @@
+         }
+         result => result,
+     };
++    crate::stats::STEPS.with(|n| n.set(n.get() + used));
+     (result, used)
+ }
+ 
+--- a/crates/troth/src/native.rs
++++ b/crates/troth/src/native.rs
+@@ -941,7 +941,7 @@
+     let main = match entry {
+         Entry::Main(main) => main,
+         Entry::Loop(start, step) => {
+-            let part = print(core, Some((start, step)), true, |funs| serve(funs, start, step))?;
++            let part = print(core, Some((start, step)), leaves_out(), |funs| serve(funs, start, step))?;
+             let start = "fn main() -> std::process::ExitCode {\nstart(&[], |_| p0::serve())\n}\n";
+             return Ok(program(&[part], start));
+         }
+@@ -960,9 +960,14 @@
+         "fn show(r: &[Val], out: &mut dyn std::io::Write) -> std::io::Result<()> {{\n{lines}Ok(())\n}}\n\
+          fn main() -> std::process::ExitCode {{\nstart(&[{params}], |a| Ok(print(&p0::call(0, a)?, show)))\n}}\n"
+     );
+-    Ok(program(&[functions(core, &[main], true)?], &start))
++    Ok(program(&[functions(core, &[main], leaves_out())?], &start))
+ }
+ 
++/// REVIEW: only in the copy for the review.
++fn leaves_out() -> bool {
++    std::env::var_os("KEEP_ALL").is_none()
++}
++
+ /// Moves a finished program to `to`, which is replaced in one step or left as it was.
+ fn place(from: &Path, to: &Path) -> Read<()> {
+     let fail = |e: std::io::Error| format!("can't write {}: {e}", to.display());
+@@ -1016,5 +1021,8 @@
+ /// Compiles a program that `trothck` has accepted. Returns the version of `rustc`.
+ pub fn build(compiled: &Compiled, entry: Entry, checker: &Checker, out: &Path) -> Read<String> {
+     let core = checker.core(&compiled.tree)?;
++    if let Some(f) = std::env::var_os("SHOW_RUST") {
++        std::fs::write(f, text(&compiled.program, entry, &core)?.split_once("mod p0").unwrap().1).unwrap();
++    }
+     compile(&text(&compiled.program, entry, &core)?, &["-O"], checker.limits, out)
+ }

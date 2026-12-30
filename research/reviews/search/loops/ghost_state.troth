@@ -1,0 +1,11 @@
+struct S { seen: [u8], log: [i64], n: u64, spare: [u8] }
+fn same(a: [u8], b: [u8]) { }
+fn start() -> S { S { seen: [0; 4], log: [1; 3], n: 0, spare: [9; 2] } }
+fn step(s: S, input: [u8]) -> (S, [u8]) {
+    let before = s; let mut t = s; let mut copy = input;
+    if t.seen.len() > 0 && input.len() > 0 { t.seen[0] = input[0]; copy[0] = 7; }
+    same(before.seen, t.seen); same(copy, input);
+    let mut k: u64 = 0;
+    while k < 3 decreases 3 - k { same(before.spare, copy); let mut l = before.log; if k < l.len() { l[k] = 5; } k = k + 1; }
+    (t, before.seen)
+}

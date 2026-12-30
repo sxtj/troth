@@ -1,0 +1,14 @@
+fn next(a: [i64]) -> [i64] requires { a.len() > 0 } ensures { result.len() == a.len() } { let mut b = [1; a.len()]; b[0] = a[0] / 2; b }
+fn g11(s: [i64]) -> u64 requires { s.len() > 0 } { let b = next(s); let mut t = s; t[0] = 7; prove t.len() == s.len(); b.len() }
+fn g10(s: [i64]) -> u64 requires { s.len() > 0 } { let b = next(s); let mut t = s; t[0] = 7; prove t.len() == s.len(); g11(b) }
+fn g9(s: [i64]) -> u64 requires { s.len() > 0 } { let b = next(s); let mut t = s; t[0] = 7; prove t.len() == s.len(); g10(b) }
+fn g8(s: [i64]) -> u64 requires { s.len() > 0 } { let b = next(s); let mut t = s; t[0] = 7; prove t.len() == s.len(); g9(b) }
+fn g7(s: [i64]) -> u64 requires { s.len() > 0 } { let b = next(s); let mut t = s; t[0] = 7; prove t.len() == s.len(); g8(b) }
+fn g6(s: [i64]) -> u64 requires { s.len() > 0 } { let b = next(s); let mut t = s; t[0] = 7; prove t.len() == s.len(); g7(b) }
+fn g5(s: [i64]) -> u64 requires { s.len() > 0 } { let b = next(s); let mut t = s; t[0] = 7; prove t.len() == s.len(); g6(b) }
+fn g4(s: [i64]) -> u64 requires { s.len() > 0 } { let b = next(s); let mut t = s; t[0] = 7; prove t.len() == s.len(); g5(b) }
+fn g3(s: [i64]) -> u64 requires { s.len() > 0 } { let b = next(s); let mut t = s; t[0] = 7; prove t.len() == s.len(); g4(b) }
+fn g2(s: [i64]) -> u64 requires { s.len() > 0 } { let b = next(s); let mut t = s; t[0] = 7; prove t.len() == s.len(); g3(b) }
+fn g1(s: [i64]) -> u64 requires { s.len() > 0 } { let b = next(s); let mut t = s; t[0] = 7; prove t.len() == s.len(); g2(b) }
+fn g0(s: [i64]) -> u64 requires { s.len() > 0 } { let b = next(s); let mut t = s; t[0] = 7; prove t.len() == s.len(); g1(b) }
+fn main(n: u64) -> u64 { if n > 10000000 || n == 0 { return 0; } g0([1; n]) }

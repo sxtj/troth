@@ -427,7 +427,22 @@ fn what_only_proofs_need() {
         ("let b = a; a[0] = 5; lemma(a, b); x = b[0];", [0, 0, 0, 0], true),
         ("let n = count(a); let m = n + 1; let k = m / 2;", [0, 0, 0, 0], false),
         ("let n = count(a); if n > 1 { x = 4; }", [0, 1, 0, 0], false),
-        ("let n = count(a); if n > 1 { let y = n; } else { lemma(a, a); }", [0, 1, 0, 0], false),
+        ("let n = count(a); if n > 1 { let y = n; } else { lemma(a, a); }", [0, 0, 0, 0], false),
+        (
+            "let n = count(a); let mut y = x; if n > 1 { y = 2; if x > 0 { lemma(a, a); } } x = y;",
+            [0, 1, 0, 0],
+            false,
+        ),
+        (
+            "let n = count(a); if n > 1 { if x > 5 { return (a, 9); } } else { lemma(a, a); }",
+            [0, 1, 0, 0],
+            false,
+        ),
+        (
+            "let b = a; a[0] = 5; if b[1] > 0 && b.len() == a.len() { lemma(a, b); prove a.len() == b.len(); }",
+            [0; 4],
+            false,
+        ),
         ("let y = set(&mut a, 7);", [0, 0, 1, 0], false),
         ("let mut b = a; let y = set(&mut b, 7);", [0, 0, 0, 0], false),
         ("let mut b = a; x = set(&mut b, 7);", [0, 0, 1, 0], true),

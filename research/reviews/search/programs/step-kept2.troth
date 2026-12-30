@@ -1,0 +1,3 @@
+fn same(a: [i64], b: [i64]) { }
+fn step(was: [i64], a: &mut [i64], i: u64) requires { i < was.len(), i < a.len() } ensures { final(a).len() == old(a).len() } { let mut t = was; t[i] = 3; same(t, was); a[i] = was[i]; }
+fn main(n: u64) -> u64 { if n > 1000000 { return 0; } let mut a = [1; n]; let mut i: u64 = 0; while i < n invariant { a.len() == n } decreases n - i { let was = a; step(was, &mut a, i); let mut z = was; z[i] = 1; same(z, a); i = i + 1; } a.len() }

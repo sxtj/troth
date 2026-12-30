@@ -41,7 +41,7 @@ fn main() {
                 let [f, args, _] = line.split('|').collect::<Vec<_>>()[..] else { continue };
                 input += &format!("{} {} {f} {args}\n", path.file_stem().unwrap().display(), texts.len());
             }
-            texts.push(native::functions(&core, &all).unwrap_or_else(|e| panic!("{path:?}: {e}")));
+            texts.push(native::functions(&core, &all, false).unwrap_or_else(|e| panic!("{path:?}: {e}")));
         }
         let names: String = (0..texts.len()).map(|i| format!("p{i}::call, ")).collect();
         let text = native::program(

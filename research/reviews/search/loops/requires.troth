@@ -1,0 +1,8 @@
+struct S { a: [u8], b: [u8] }
+fn lemma(s: S) requires { s.a.len() == s.b.len() } { }
+fn start() -> S ensures { result.a.len() == result.b.len(), result.a.len() == 4 } { S { a: [1; 4], b: [2; 4] } }
+fn step(s: S, input: [u8]) -> (S, [u8]) requires { s.a.len() == s.b.len(), s.a.len() == 4 }
+  ensures { result.0.a.len() == result.0.b.len(), result.0.a.len() == 4 } {
+    let mut t = s; lemma(t); let old_a = t.a; if input.len() > 3 { t.a[1] = input[3]; } t.b[2] = old_a[1]; lemma(t);
+    let mut was = t; was.a[0] = 9; lemma(was); (S { a: t.b, b: t.a }, t.b)
+}
