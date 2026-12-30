@@ -40,18 +40,23 @@ planted.BUGS = {
     "no-assert": ("`assert` does nothing", (EMIT, '("skip", []) | ("prove", [_, _])', '("skip", []) | ("assert", [_, _]) | ("prove", [_, _])')),
     "no-return": ("a missing `return` is a failed `assert`", (EMIT, "{body}Err(Stop::NoReturn)", "{body}Err(Stop::Assert)")),
     # Arrays that are moved.
-    "always-moved": ("an array is moved although it is read later", (EMIT, 'format!("v{x}.clone()")', 'format!("std::mem::take(&mut v{x})")')),
-    "never-moved": ("arrays are always shared", (EMIT, "if self.live.insert(x)", "if self.live.insert(x) && false")),
+    "always-moved": ("an array is moved although it is read later", (EMIT, 'format!("v{x}.copy()?")', 'format!("std::mem::take(&mut v{x})")')),
+    "never-moved": ("arrays are always copied", (EMIT, "(false, false) if last =>", "(false, false) if last && false =>")),
     "call-live": ("a variable that a call assigns counts as read later", (EMIT, "                    self.live.remove(x);\n", "")),
     "branch-live": ("what the other branch reads counts as unread", (EMIT, "                self.live.extend(before_t);\n", "")),
     "loop-live": ("what the next round reads counts as unread", (EMIT, "            live.extend(round);\n", "")),
     "store-live": ("a store doesn't need the other elements", (EMIT, "            live.extend(x.num::<Var>());\n", "")),
     "loop-copies": ("whatever a loop reads counts as read in the next round", (EMIT, "            needs(body, &mut round);\n", "            reads(body, &mut round);\n")),
+    # Arrays that are borrowed.
+    "never-borrowed": ("a function that only reads an array gets a copy", (EMIT, "            refs.retain(|x| !u.owned.contains(x));\n", "            refs.clear();\n")),
+    "borrowed-live": ("an array is moved although another argument is a reference to it", (EMIT, "        borrowed.for_each(|(e, _)| reads(e, &mut self.live));\n", "")),
+    "passed-on": ("a parameter that is passed on to be changed is borrowed", (EMIT, ".filter(|(_, f, i)| !kept(*f, *i))", ".filter(|(_, f, i)| !kept(*f, *i) && false)")),
+    "same-owned": ("a parameter that is moved to a variable which is changed is borrowed", (EMIT, "            spread(&u.same, &mut u.owned);\n", "")),
     # Memory and stack.
     "results-free": ("the memory for results isn't counted", (RUN, "        reserve(a.len().checked_mul(size_of::<i128>()))?;\n", "")),
-    "no-enter": ("nothing looks at the stack", (EMIT, "{{\\nenter()?;", "{{")),
-    "never-freed": ("memory isn't given back", (RUN, "Rc::strong_count(items) == 1", "false")),
-    "freed-twice": ("every owner gives the memory back", (RUN, "Rc::strong_count(items) == 1", "true")),
+    "no-enter": ("nothing looks at the stack", (EMIT, "if uses.calls {", "if uses.calls && false {")),
+    "never-freed": ("memory isn't given back", (RUN, "        USED.store(USED.load(Relaxed) - size_of_val(&**self), Relaxed);\n", "")),
+    "copy-free": ("the memory for a copy isn't counted", (RUN, "        reserve(Some(size_of_val(self)))?;\n", "")),
     # The program around it.
     "unverified": ("programs are built without a proof", (MAIN, "    judge(file, &src, &compiled, false, None)?;\n    let built", "    let built")),
     "ignored-requires": ("`requires` of `main` is ignored", (EMIT, "if let Some(clause) = f.requires.first()", "if let Some(clause) = f.requires.first().filter(|_| false)")),

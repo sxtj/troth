@@ -1,0 +1,42 @@
+// Many calls of a function that only reads an array, with a change of the array after each.
+
+fn find(a: [i64], target: i64) -> u64
+    ensures { result <= a.len(), result < a.len() ==> a[result] == target }
+{
+    let mut lo: u64 = 0;
+    let mut hi: u64 = a.len();
+    while lo < hi
+        invariant { lo <= hi, hi <= a.len() }
+        decreases hi - lo
+    {
+        let mid = lo + (hi - lo) / 2;
+        if a[mid] == target { return mid; }
+        if a[mid] < target { lo = mid + 1; } else { hi = mid; }
+    }
+    a.len()
+}
+
+/// The sum of the places where 0, 1 and so on were found.
+fn main(n: u32) -> u64 {
+    let mut a = [0; 100000];
+    let mut i: u64 = 0;
+    while i < a.len()
+        invariant { a.len() == 100000, i <= a.len() }
+        decreases a.len() - i
+    {
+        a[i] = i as i64;
+        i = i + 1;
+    }
+    let mut sum: u64 = 0;
+    i = 0;
+    while i < n as u64
+        invariant { a.len() == 100000, i <= n, sum <= i * 100000 }
+        decreases n - i
+    {
+        let k = i % 100000;
+        sum = sum + find(a, k as i64);
+        a[k] = k as i64;
+        i = i + 1;
+    }
+    sum
+}

@@ -198,7 +198,8 @@ fn programs_with_known_results() {
     assert!(done > 100 && faults > 50);
 }
 
-/// More than the interpreters can run, so nothing to compare with. Without moving arrays, `big` would copy 8 TB.
+/// More than the interpreters can run, so nothing to compare with. Without moving arrays, `big` would copy 8 TB, and `looked`
+/// 2 TB if a function that only reads one got a copy.
 #[test]
 fn large_runs() {
     let src = "fn touch(a: &mut [i64], i: u64) { a[i] = a[i] + 1; }
@@ -215,9 +216,21 @@ fn large_runs() {
         fn assigned(n: u64) -> u64 {
             let mut a = [0; n];
             let mut i: u64 = 0;
-            while i < n && i < 300000 { a = set(a, i); i = i + 1; }
+            while i < n && i < 300000 { a = through(a, i); i = i + 1; }
             a.len()
         }
+        fn through(a: [i64], i: u64) -> [i64] { set(a, i) }
+        fn at(a: [i64], i: u64) -> i64 { a[i] }
+        fn either(a: [i64], b: [i64], i: u64) -> i64 { if i < 100 { at(b, i) } else { let c = a; at(c, i) } }
+        fn looked(n: u64) -> i64 {
+            let mut a = [1; n];
+            let mut i: u64 = 0;
+            let mut sum = 0;
+            while i < n && i < 300000 { sum = sum + either(a, a, i); a[i] = 2; i = i + 1; }
+            sum
+        }
+        fn count(a: [i64], i: u64) -> u64 { if i < 10000 { 1 + count(a, i + 1) } else { a.len() } }
+        fn counted(n: u64) -> u64 { let a = [0; n]; count(a, 0) }
         fn deep(n: u64) -> u64 { if n == 0 { 0 } else { 1 + deep(n - 1) } }
         fn length(n: u64) -> u64 { let a = [0; n]; a.len() }
         fn again(n: u64) -> u64 { let mut i: u64 = 0; while i < n { i = i + length(100000) / 100000; } i }
@@ -227,6 +240,9 @@ fn large_runs() {
         // This would copy 720 GB, and the second one doesn't fit twice.
         ("assigned", "300000", "done 300000"),
         ("assigned", "20000000", "done 20000000"),
+        ("looked", "1000000", "done 300000"),
+        ("looked", "20000000", "done 300000"),
+        ("counted", "20000000", "done 20010000"),
         ("deep", "10000", "done 10000"),
         ("deep", "1000000000000", "resource"),
         ("length", "10000000", "done 10000000"),
@@ -259,15 +275,27 @@ fn core_by_hand() {
             (ret 0 ((add 0 9 (var 0) 2))))
         (fn fill (params (0 (int 0 9))) (locals (2 (arr 0 9))) (rets (1 (arr 0 9))) (req true) (ens true) (dec 0 0)
             (seq (fill 0 2 (div 0 9 1 (var 0)) (sub 0 9 (var 0) 1)) (ret 0 ((var 2)))))
-        (fn falls (params (0 (int 0 9))) (locals) (rets (1 (int 0 9))) (req true) (ens true) (dec 0 0) (skip)))";
+        (fn falls (params (0 (int 0 9))) (locals) (rets (1 (int 0 9))) (req true) (ens true) (dec 0 0) (skip))
+        (fn next (params (0 (arr 0 9)) (1 (arr 0 9))) (locals) (rets (2 (arr 0 9))) (req true) (ens true) (dec 0 0)
+            (seq (store 0 1 0 (add 0 9 (idx (var 0) 0) 1)) (ret 0 ((var 1)))))
+        (fn twice (params (0 (arr 0 9))) (locals) (rets (1 (arr 0 9)) (2 (arr 0 9))) (req true) (ens true) (dec 0 0)
+            (seq (call 0 (0) 3 ((var 0) (var 0))) (ret 0 ((var 0) (var 0)))))
+        (fn joined (params (0 (arr 0 9)) (1 (arr 0 9))) (locals (3 (arr 0 9)) (4 (int 0 9))) (rets (2 (int 0 9)))
+            (req true) (ens true) (dec 0 0)
+            (seq (assign 0 4 (cast 0 9 (len (var 3)))) (seq (assign 0 3 (var 1)) (seq (assign 0 0 (var 3))
+                (ret 0 ((add 0 9 (var 4) (idx (var 0) 0)))))))))";
     let runs = [
         ("0 0 7", "done 9"),
         ("0 0 18446744073709551615", "overflow"),
         ("0 1 0", "div-zero"),
         ("0 1 3", "done (arr 0 0)"),
         ("0 2 0", "no-return"),
+        // One array as an argument that is borrowed and as one that is changed, and references assigned to parameters.
+        ("0 4 [3,7]", "done (arr 4 7) (arr 4 7)"),
+        ("0 5 [1] [2]", "done 2"),
+        ("0 5 [1] []", "bounds"),
     ];
-    let mut batch = Batch { parts: vec![native::functions(core, &every(3)).unwrap()], ..Batch::default() };
+    let mut batch = Batch { parts: vec![native::functions(core, &every(6)).unwrap()], ..Batch::default() };
     for (line, expected) in runs {
         batch.input += &format!("{line}\n");
         batch.expected.push((expected.into(), line.into()));
