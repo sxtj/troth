@@ -8,8 +8,9 @@
 // parallel arrays. A node has an operator, the tokens from `from` to before `to`, and up to three children `a`, `b` and `c`, which are
 // numbers of earlier nodes, or 0 for none. Names and literals are found by their position. The last node is the root.
 //
-// Proved: it returns and has no fault, an error is at a token, and a tree derives the whole text by the rules below, which are also about how
-// tightly operators bind. Only tested: that there is no other tree, that a text with an error has none, and which error it is.
+// Proved: it returns and has no fault, the position of an error is one of a token, and a tree derives the whole text by the rules below, which are
+// also about how tightly operators bind. Only tested: that there is no other tree, that each node belongs to it, that a text is only refused if it
+// has none, and which error that is. A parser that refuses every text would have the same contract.
 
 // Kinds of tokens, as in lexer.troth. A symbol of one byte is that byte.
 
@@ -1151,8 +1152,9 @@ fn parse(kind: [u8]) -> Parser
 // is about. This is much less to prove than that each function makes the right nodes, and says the same about what comes out.
 //
 // `is_..` says what a node of this kind consists of, if `f` is its first token and `t` the one after its last: every token in between belongs
-// to a child or stands here. So all of them together say that the tree derives the whole text. Not said: which `{` starts a block and not a
-// struct, and how high the tree may be.
+// to a child or stands here. So all of them together say that the tree below the last node derives the whole text. Not said: which `{` starts a
+// block and not a struct, how high the tree may be, and that there are no other nodes. As in the Rust, some of the rules allow more than the language,
+// such as any expression as the target of an assignment, or `old` in code. That is for the type checker.
 
 /// `x` is an earlier node with an operator from `low` to `high`, and starts at token `f`.
 spec fn is_child(kind: [u8], p: Parser, k: u64, x: u64, low: u8, high: u8, f: u64) -> bool {
@@ -1174,8 +1176,15 @@ spec fn is_known(op: u8) -> bool {
     AN_INT <= op && op <= A_QUANTIFIER || A_TYPE <= op && op <= A_TUPLE_TYPE || A_BLOCK <= op && op <= A_PROVE
         || AN_ARM <= op && op <= A_FILE || EXPRS <= op && op <= ITEMS
 }
+/// Whether nodes have a child `a`, `b` or `c`. If one of them is missing in such a node, it is 0 too.
+spec fn has_a(op: u8) -> bool { op > A_FINAL && op != A_TYPE && op != A_BINDING }
+spec fn has_b(op: u8) -> bool {
+    has_c(op) || op == A_FILL || op == A_MATCH || op == AN_INDEX || AN_AS <= op && op <= AN_IMPLICATION || op == A_BLOCK || op == AN_ASSIGNMENT
+        || op == AN_ARM || op == A_SIGNATURE || op == A_SPEC || op == A_CONSTANT || op >= EXPRS
+}
+spec fn has_c(op: u8) -> bool { op == AN_IF || op == A_QUANTIFIER || op == A_LET || op == A_WHILE || op == CLAUSES || op == A_FUNCTION }
 spec fn is_inside(kind: [u8], k: u64, op: u8, a: u64, b: u64, c: u64, f: u64, t: u64) -> bool {
-    is_known(op) && f <= t && t < kind.len()
+    is_known(op) && f <= t && t < kind.len() && (a == 0 || has_a(op)) && (b == 0 || has_b(op)) && (c == 0 || has_c(op))
 }
 spec fn is_leaf(kind: [u8], k: u64, op: u8, a: u64, b: u64, c: u64, f: u64, t: u64) -> bool {
     AN_INT <= op && op <= A_RESULT ==> t == f + 1
@@ -1270,12 +1279,16 @@ spec fn is_type(kind: [u8], p: Parser, k: u64, op: u8, a: u64, b: u64, c: u64, f
         && (op == A_TUPLE_TYPE ==> f + 2 <= t && kind[f] == b'(' && is_list(kind, p, k, a, TYPES, f + 1, t - 1) && kind[t - 1] == b')'
             && (a != 0 && p.b[a] == 0 ==> p.to[a] == t - 1))
 }
-/// Statements up to `m`, and then maybe an expression.
+/// A statement or the end of a block that starts with an `if` or `match` is nothing else.
+spec fn is_alone(kind: [u8], p: Parser, x: u64, f: u64) -> bool {
+    kind[f] == IF || kind[f] == MATCH ==> AN_IF <= p.op[x] && p.op[x] <= A_MATCH
+}
+/// Statements, and then maybe an expression.
 spec fn is_block(kind: [u8], p: Parser, k: u64, op: u8, a: u64, b: u64, c: u64, f: u64, t: u64) -> bool {
     op == A_BLOCK ==> f + 2 <= t && kind[f] == b'{' && kind[t - 1] == b'}'
         && (if a == 0 { true } else { is_child(kind, p, k, a, STATEMENTS, STATEMENTS, f + 1) })
         && (if b == 0 { t == 1 + (if a == 0 { f + 1 } else { p.to[a] }) } else {
-            is_child(kind, p, k, b, AN_INT, A_QUANTIFIER, if a == 0 { f + 1 } else { p.to[a] }) && t == p.to[b] + 1
+            is_child(kind, p, k, b, AN_INT, A_QUANTIFIER, if a == 0 { f + 1 } else { p.to[a] }) && t == p.to[b] + 1 && is_alone(kind, p, b, p.from[b])
         })
 }
 /// `let NAMES = c;` with one name and maybe `: b`, or with at least two in parentheses.
@@ -1291,11 +1304,12 @@ spec fn is_let(kind: [u8], p: Parser, k: u64, op: u8, a: u64, b: u64, c: u64, f:
                 })
         })
 }
-/// `a = b;`, `a;`, and an `if` or `match` alone
+/// `a = b;`, `a;`, and an `if` or `match` alone, which is the value of the block if it is the last thing there
 spec fn is_statement(kind: [u8], p: Parser, k: u64, op: u8, a: u64, b: u64, c: u64, f: u64, t: u64) -> bool {
     AN_ASSIGNMENT <= op && op <= A_BRANCH ==> is_child(kind, p, k, a, AN_INT, A_QUANTIFIER, f)
-        && (if op == A_BRANCH { AN_IF <= p.op[a] && p.op[a] <= A_MATCH && t == p.to[a] } else if op == A_VALUE { kind[p.to[a]] == b';' && t == p.to[a] + 1 } else {
-            kind[p.to[a]] == b'=' && is_child(kind, p, k, b, AN_INT, A_QUANTIFIER, p.to[a] + 1) && kind[p.to[b]] == b';' && t == p.to[b] + 1
+        && (if op == A_BRANCH { AN_IF <= p.op[a] && p.op[a] <= A_MATCH && t == p.to[a] && kind[t] != b'}' }
+            else if op == A_VALUE { kind[p.to[a]] == b';' && t == p.to[a] + 1 && is_alone(kind, p, a, f) } else {
+            kind[f] != IF && kind[f] != MATCH && kind[p.to[a]] == b'=' && is_child(kind, p, k, b, AN_INT, A_QUANTIFIER, p.to[a] + 1) && kind[p.to[b]] == b';' && t == p.to[b] + 1
         })
 }
 /// `return;`, `return a;`, `assert a;` and `prove a;`
@@ -1378,15 +1392,16 @@ spec fn is_constant(kind: [u8], p: Parser, k: u64, op: u8, a: u64, b: u64, c: u6
         && kind[p.to[b]] == b';' && t == p.to[b] + 1
 }
 spec fn is_file(kind: [u8], p: Parser, k: u64, op: u8, a: u64, b: u64, c: u64, f: u64, t: u64) -> bool {
-    op == A_FILE ==> f == 0 && t + 1 == kind.len() && (if a == 0 { t == 0 } else { is_child(kind, p, k, a, ITEMS, ITEMS, 0) && t == p.to[a] })
+    op == A_FILE ==> f == 0 && t + 1 == kind.len() && kind[t] == END && (if a == 0 { t == 0 } else { is_child(kind, p, k, a, ITEMS, ITEMS, 0) && t == p.to[a] })
 }
-/// The items from `f` to before `t`: the last one is `a`, and the list of those before it is `b`. Most have commas in between. Arms may have
-/// one, and it isn't checked that they need it after an expression.
+spec fn ends_with_block(p: Parser, k: u64, arm: u64) -> bool { arm < k && p.b[arm] < k && p.op[p.b[arm]] == A_BLOCK }
+/// The items from `f` to before `t`: the last one is `a`, and the list of those before it is `b`. Most have commas in between, and arms if
+/// the one before doesn't end with a block.
 spec fn is_row(kind: [u8], p: Parser, k: u64, op: u8, a: u64, b: u64, c: u64, f: u64, t: u64) -> bool {
     EXPRS <= op && op <= ITEMS ==> 0 < a && a < k && t == p.to[a]
         && (if b == 0 { p.from[a] == f } else {
             is_child(kind, p, k, b, op, op, f)
-                && (p.from[a] == p.to[b] + 1 && kind[p.to[b]] == b',' && op <= NAMES || p.from[a] == p.to[b] && (op >= STATEMENTS || op == ARMS))
+                && (p.from[a] == p.to[b] + 1 && kind[p.to[b]] == b',' && op <= NAMES || p.from[a] == p.to[b] && (op >= STATEMENTS || op == ARMS && ends_with_block(p, k, p.a[b])))
         })
 }
 /// What an item of each list is.
@@ -1681,7 +1696,7 @@ fn check_block(kind: [u8], p: Parser, k: u64) -> bool
     }
     if b == 0 { return t == m + 1; }
     if !child(kind, p, k, b, AN_INT, A_QUANTIFIER, m) { return false; }
-    t == p.to[b] + 1
+    t == p.to[b] + 1 && (kind[m] != IF && kind[m] != MATCH || AN_IF <= p.op[b] && p.op[b] <= A_MATCH)
 }
 
 fn check_let(kind: [u8], p: Parser, k: u64) -> bool
@@ -1714,9 +1729,11 @@ fn check_statement(kind: [u8], p: Parser, k: u64) -> bool
     let (op, a, b, c, f, t) = (p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]);
     if !child(kind, p, k, a, AN_INT, A_QUANTIFIER, f) { return false; }
     let m = p.to[a];
-    if op == A_BRANCH { return AN_IF <= p.op[a] && p.op[a] <= A_MATCH && t == m; }
-    if op == A_VALUE { return kind[m] == b';' && t == m + 1; }
-    if kind[m] != b'=' { return false; }
+    let branches = AN_IF <= p.op[a] && p.op[a] <= A_MATCH;
+    if op == A_BRANCH { return branches && t == m && kind[t] != b'}'; }
+    let starts = kind[f] == IF || kind[f] == MATCH;
+    if op == A_VALUE { return kind[m] == b';' && t == m + 1 && (branches || !starts); }
+    if kind[m] != b'=' || starts { return false; }
     if !child(kind, p, k, b, AN_INT, A_QUANTIFIER, m + 1) { return false; }
     kind[p.to[b]] == b';' && t == p.to[b] + 1
 }
@@ -1933,7 +1950,7 @@ fn check_file(kind: [u8], p: Parser, k: u64) -> bool
     ensures { result ==> is_file(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
 {
     let (op, a, b, c, f, t) = (p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]);
-    if f != 0 || t + 1 != kind.len() { return false; }
+    if f != 0 || t + 1 != kind.len() || kind[t] != END { return false; }
     if a == 0 { return t == 0; }
     if !child(kind, p, k, a, ITEMS, ITEMS, 0) { return false; }
     t == p.to[a]
@@ -1950,7 +1967,13 @@ fn check_row(kind: [u8], p: Parser, k: u64) -> bool
     if b == 0 { return start == f; }
     if !child(kind, p, k, b, op, op, f) { return false; }
     let m = p.to[b];
-    start == m + 1 && kind[m] == b',' && op <= NAMES || start == m && (op >= STATEMENTS || op == ARMS)
+    if op == ARMS && start == m {
+        let arm = p.a[b];
+        if arm >= k { return false; }
+        let body = p.b[arm];
+        return body < k && p.op[body] == A_BLOCK;
+    }
+    start == m + 1 && kind[m] == b',' && op <= NAMES || start == m && op >= STATEMENTS
 }
 
 fn check_item(kind: [u8], p: Parser, k: u64) -> bool
@@ -2024,6 +2047,10 @@ fn fits(kind: [u8], p: Parser, k: u64) -> bool
 {
     let op = p.op[k];
     if p.from[k] > p.to[k] || p.to[k] >= kind.len() { return false; }
+    let has_c = op == AN_IF || op == A_QUANTIFIER || op == A_LET || op == A_WHILE || op == CLAUSES || op == A_FUNCTION;
+    let has_b = has_c || op == A_FILL || op == A_MATCH || op == AN_INDEX || AN_AS <= op && op <= AN_IMPLICATION || op == A_BLOCK || op == AN_ASSIGNMENT
+        || op == AN_ARM || op == A_SIGNATURE || op == A_SPEC || op == A_CONSTANT || op >= EXPRS;
+    if p.c[k] != 0 && !has_c || p.b[k] != 0 && !has_b || p.a[k] != 0 && (op <= A_FINAL || op == A_TYPE || op == A_BINDING) { return false; }
     if op == 0 || op > A_QUANTIFIER && op < A_TYPE || op > A_TUPLE_TYPE && op < A_BLOCK || op > A_PROVE && op < AN_ARM || op > A_FILE && op < EXPRS || op > ITEMS { return false; }
     if op <= A_RESULT { return check_leaf(kind, p, k); }
     if op <= A_FINAL { return check_old(kind, p, k); }

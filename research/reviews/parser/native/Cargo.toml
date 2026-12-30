@@ -1,0 +1,20 @@
+[package]
+name = "review"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "ghost"
+path = "ghost.rs"
+
+[[bin]]
+name = "leave"
+path = "leave.rs"
+
+[dependencies]
+troth = { path = "../../crates/troth" }
+troth-core = { path = "../../crates/core" }
+troth-prover = { path = "../../crates/prover" }
+
+[workspace]
