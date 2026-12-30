@@ -239,13 +239,15 @@ The author compared the final version with both older ones on 1,746 new random p
 bugs in all, which the tests notice. Only the author has looked at the last fix.
 
 **Programs that run in a loop** ([decision 16](docs/decisions/0016-programs-that-run-in-a-loop.md), [review](research/reviews/serve/README.md) at `9b029d2`). No `step` ran without
-a proof or with a false `requires`, and `troth serve` and native programs never differed, in 662 random programs with 13,734 calls. What was wrong, and is fixed with tests:
+a proof or with a false `requires`, and `troth serve` and native programs never differed, in 662 random programs with 13,734 calls. What was wrong, and is fixed:
 
 - Input or output that can't be used was lost, with exit code 0. It ends with 2 now, except for what was closed before the program started ([limitations](KNOWN_LIMITATIONS.md)).
 - `serve_sound` said less than its comment: a loop that refuses every call would satisfy it. The reviewer proved what `serve` does exactly, and also that the two functions that `troth build`
   adds are enough. Both are part of the proofs now. The author of the first theorems has read them.
 - The tests missed five mistakes that the reviewer planted, such as a `requires` of `start` that nobody looks at. They notice all 31 planted bugs now.
-- An idle `troth serve` used 24 % of a processor. It uses 7 % now.
+- An idle `troth serve` used 24 % of a processor. It uses 7 % now. This was measured, and no test looks at it.
+
+Nobody but the author has read these fixes, apart from the theorems. Since the arrays changed again, 149 more random programs with 3,237 calls showed no difference.
 
 **The definitions and statements once more** (`Source.lean` and `Statements.lean` at `f9aceb7`), by another AI agent, which compared
 them with the documents and with about 45 small cases. No error in a definition or a theorem. Four comments and one sentence
