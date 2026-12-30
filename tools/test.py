@@ -11,14 +11,14 @@ from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-# Parts that need much memory, one of each group at a time, so that everything together fits into 3 GB. Those of the first start `rustc`.
-GROUPS = [("troth/native", "troth/serve", "troth/lexer"), ("troth/claims", "troth/hostile")]
-LOCKS = {name: lock for group in GROUPS for lock in [threading.Lock()] for name in group}
+# Parts that need much memory, up to 1.2 GB. One of them at a time, so that everything together fits into 3 GB.
+LARGE = {"troth/native", "troth/serve", "troth/lexer", "troth/claims", "troth/hostile"}
+LOCK = threading.Lock()
 
 
 def run(part):
     name, command, folder = part
-    with LOCKS.get(name, contextlib.nullcontext()):
+    with LOCK if name in LARGE else contextlib.nullcontext():
         start = time.time()
         p = subprocess.run(command, cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
         return name, p.returncode, time.time() - start, p.stdout
