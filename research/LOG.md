@@ -165,5 +165,7 @@ entry says otherwise. "Commit" is where the change or the measurement can be rep
   which `fill` evaluates its two parts. They have a test with core written by hand now.
 - **Moves.** The analysis of what is read later needs no test for safety: `rustc` refuses a program that uses a moved array. A mistake in the other direction
   only costs copies. One test would take 8 TB of copying with such a mistake, and so notices it.
+- **What planted bugs didn't show.** The review found that printing took memory that nothing counted, and that a loop with `a = f(a)` copied. Neither is a wrong
+  result, so no comparison of results can show it. Five more bugs of this kind are planted now, 42 together.
 - **Memory.** `try_reserve` wasn't tried again, because macOS and Linux can promise more than they have. The program counts instead.
 - **Repeat.** `research/reviews/native/planted.py`. Branch `native`.

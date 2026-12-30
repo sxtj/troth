@@ -29,7 +29,7 @@ The step from the text of a program to its tree isn't proved. The next section i
 
 | Test | Result |
 |---|---|
-| `cargo test` | 102 tests pass, 1 is skipped because it only prints times |
+| `cargo test` | 103 tests pass, 1 is skipped because it only prints times |
 | Programs that must be rejected, with their error codes | 273 of 273 |
 | Runs with a known result (`// run:` lines) | 283 of 283 |
 | Examples with a wrong contract or a broken implementation | 34 of 34 rejected |
@@ -207,6 +207,19 @@ as for `&mut` parameters before: with `&mut a[i]` taking an outer `a` of the sam
   sample runs slow ([limitations](KNOWN_LIMITATIONS.md)).
 
 The fixes have been tested, but only their author has looked at them.
+
+**Native code** ([decision 15](docs/decisions/0015-native-code-through-rust.md), [review](research/reviews/native/README.md) at `700f777`). No
+wrong result, no wrong fault, and nothing was built without an accepted proof: 5,004 random programs with 29,215 calls agreed with `trothck run` or with
+an evaluator written from `Semantics.lean`, each also under nine small memory limits. `troth prove` does exactly what it did before. What was wrong, and is fixed with tests:
+
+- Printing a result took up to 5.7 times the memory limit, because nothing counted it. It takes none now.
+- `troth build a.troth @args` made `rustc` read its options from a file, and could overwrite a source file. `rustc` never sees the name of the program now.
+- `a = f(a)` in a loop copied the array each time, although decision 15 said otherwise.
+- Results nested more than 64 levels deep couldn't be built, and programs named folders of the computer that built them.
+- Open: functions with many arrays take long to build ([limitations](KNOWN_LIMITATIONS.md)).
+
+After the fixes, the scripts of the review found no difference in 1,051 new programs with 5,903 calls. The fixes themselves have been reviewed by nobody but their author.
+The author planted 42 bugs in all, and the tests notice each of them. They missed eight at first.
 
 **The definitions and statements once more** (`Source.lean` and `Statements.lean` at `f9aceb7`), by another AI agent, which compared
 them with the documents and with about 45 small cases. No error in a definition or a theorem. Four comments and one sentence

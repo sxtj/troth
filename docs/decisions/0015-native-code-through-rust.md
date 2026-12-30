@@ -15,20 +15,23 @@ collector, and needs no new dependency. [NATIVE_CODE.md](../design/NATIVE_CODE.m
 - Each operation is computed in the first of `i64`, `u64` and `i128` that has room for the ranges of its operands and of its result. An array
   has the smallest type that fits for its elements.
 - Arrays are shared until someone changes them. The printer goes backwards through a function to see which arrays are read later. Those that
-  aren't are moved, so `a = f(a)`, which is what a `&mut` argument is in core, copies nothing. If the printer gets that
+  aren't are moved, so `a = f(a)`, which is what a `&mut` argument is in core, copies nothing, also in a loop. If the printer gets that
   wrong, `rustc` refuses the program, because safe Rust can't use a value after it was moved.
 - The text has `#![forbid(unsafe_code)]`. Variables and functions have numbers in it. Names from the source are in it only as
   escaped strings, to print results.
 - **Out of memory or stack** is an outcome of its own, with exit code 3, and never a result. A program counts what its arrays take, up to
   `TROTH_MEMORY_MB` (4096 unless set), and looks at the stack at the start of each function. Asking the system isn't enough, because macOS and
   Linux promise more memory than there is.
+- `rustc` writes into a temporary folder, and the finished program is moved to its name in one step. It has no symbols, and folders of the
+  computer that built it aren't named in it.
 - `requires` of `main` can't be checked in the native program, since nothing evaluates formulas there, so a `main` that has one is
   an error (`native-requires`).
 
-**Trusted in addition**, for the program that comes out, not for the verdict: the printer (`native.rs`), the runtime
-(`native_runtime.rs`), `rustc` with LLVM and the standard library, and the linker.
+**Trusted in addition**, for the program that comes out, not for the verdict: the text of core that `trothck core` prints, whose lowering is proved
+but not its printing, the reader for it (`sexpr.rs`), the printer (`native.rs`), the runtime (`native_runtime.rs`), `rustc` with LLVM and
+the standard library, and the linker. `trothck check` never sees that text.
 
-**Given up.** `rustc` 1.88 or newer has to be installed, and takes most of a second for a small program. `Rc` counts owners at run time.
+**Given up.** `rustc` 1.88 or newer has to be installed, and takes about 0.3 s for a small program. With hundreds of arrays in one function it takes minutes. `Rc` counts owners at run time.
 
 **Alternatives.** `i128` for everything would be simpler, and slower. `Vec` with a copy at each assignment is what the interpreters do. Real
 pointers for `&mut` need a proof that they do the same as copies ([decision 12](0012-mutable-parameters.md)). Moving

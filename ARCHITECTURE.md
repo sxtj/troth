@@ -15,7 +15,7 @@ One rule shapes everything: **anything may propose, only a small proved checker 
                                                                Lean, proved sound
 
  source tree ──► trothck core ──► crates/troth/src/native.rs: Rust text ──► rustc ──► program
-                 Lean, proved     tested                                  trusted
+                 lowering proved, printing tested ... tested              trusted
 ```
 
 ## Parts

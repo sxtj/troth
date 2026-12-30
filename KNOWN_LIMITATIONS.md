@@ -12,8 +12,9 @@
 - Patterns can't be nested, and enums can't be compared with `==` in code. Use `match`.
 - Native code is an experiment, **tested and not proved**. `troth build` needs `rustc`, and refuses a `main` with `requires`. The program does
   nothing but print the result of `main` for the arguments of the command line. Both interpreters are for reference, not speed.
-- A native program counts only the memory of its arrays. If the system has less than that, the program may be killed instead of ending
-  with exit code 3.
+- A native program counts only the memory of its arrays and of its result. If the system has less than `TROTH_MEMORY_MB` allows, the program may be killed
+  or abort instead of ending with exit code 3.
+- `troth build` is slow if one function has many variables with arrays, or `main` returns many: 9 s for 100 arrays, 34 s for 150.
 - No wrapping or saturating operators, shifts or bitwise operators.
 
 ## Verification
