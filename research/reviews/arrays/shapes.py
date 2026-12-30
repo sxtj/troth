@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verified programs in which native code copies an array although nobody changes it, and how long they take.
+"""Verified programs in which native code copies or keeps an array that nobody needs, and how long they take. `stages-between` is partial.
 
     python3 tools/limit.py --seconds 170 4 python3 research/reviews/arrays/shapes.py TROTH [NAME..]
 

@@ -11,9 +11,10 @@ quadratic, and a verified parser that needed 25 MB now ends with "out of memory"
 
 | File | What it does |
 |---|---|
-| `shapes.py` | Verified programs that copied or kept an array that nobody needs, with time and memory, to compare two versions (findings 1 to 3, 6 to 9 and 11) |
+| `shapes.py` | Verified programs that copied or kept an array that nobody needs, with time and memory, to compare two versions (findings 1 to 3, 6 to 9 and 11). `stages-between` is `partial` |
 | `hand.troth`, `shared.troth`, `drops.troth` | Programs with moves, references, shared arrays and arrays that are let go early, which the random ones seldom have |
 | `refs.py` | Random core programs in which most parameters are references, with the evaluator of [`../native/core.py`](../native/core.py) |
+| `merge_sort.troth` | A merge sort whose arrays are all shared because its caller reads one later, `partial` |
 | `lives.py` | Random source programs with few arrays that are read for the last time soon, also in recursion and loops |
 | `cost.py`, `cost/` | Compares how many bytes two versions count for random programs, in all and at once |
 
@@ -251,8 +252,10 @@ Not looked at: planted bugs, which the author ran at the same time, `measure.py`
 
 Commit reviewed: `9cabe4f`, by the same agent, which didn't write the fix. "Before" is `7555525`.
 
-**Result: findings 6 to 8 are fixed for the programs that showed them, and there is no wrong result, no wrong fault and no refusal by `rustc`. In random programs nothing is slower or hungrier than at `7555525` or
-`c961e17`. Findings 6 and 7 come back with seven or eight functions in between, and `rustc` takes much longer for functions with many arrays.**
+**Result: findings 6 to 8 are fixed for the programs that showed them, and there is no wrong result, no wrong fault and no refusal by `rustc`. No call of a random program counted more bytes than at
+`7555525` or `c961e17`, in all or at once. But findings 6 and 7 come back with seven or eight functions in between, and `rustc` takes much longer for functions with many arrays.**
+
+New with this commit are finding 10 and the first two points under "By a constant". Findings 9 and 11 are worse than before too, but no worse than at `c961e17`.
 
 ### 9. With more functions in between, 6 and 7 are as bad as before the fix (observed)
 
@@ -263,19 +266,28 @@ fn g0(s: [i64], steps: u64) -> u64 { g1(s, steps) }
 fn g11(s: [i64], steps: u64) -> u64 { run(s, steps) }
 ```
 
+**With n = 1,000,000, and zeros instead of ones, this ends with exit code 3, "out of memory or stack". Before, it returned after 0.07 s with 18 MB.** All its obligations are proved, but it is `partial`: these functions have no `decreases`.
+
 `functions` stops after 8 rounds, and each round gives an array only to the next function. The later ones still borrow it, so the last one that owns it keeps it. n = 200,000, with 12 functions in between:
 
 | Name in `shapes.py` | Before | `c961e17` | Now | Goes wrong from |
 |---|---|---|---|---|
-| `stages-between` | 5 MB | 1,618 MB | 1,618 MB | 8 functions in between |
-| `both-between`, `step(was, &mut a, i)` behind functions that pass both on | 0.01 s | 4.1 s | 4.1 s | 7, because the first round only finds what is copied |
+| `stages-between` | 5 MB | 1,618 MB | 1,618 MB | 8 functions in between, 1,617 MB. With 7, 5 MB |
+| `both-between`, `step(was, &mut a, i)` behind functions that pass both on | 0.01 s | 4.1 s | 4.1 s | 7, 4.1 s, because the first round only finds what is copied. With 6, 0.01 s |
 
-The comment in the code names this limit, but no document does. One function per level of precedence is a usual way to write a parser, so a circle of more than 8 functions isn't far-fetched. The parser of finding 1 isn't affected.
+The comment in the code names this limit, and the documents say otherwise:
+
+- KNOWN_LIMITATIONS.md: a copy is made "never if nobody reads the other one later". `both-between` copies then, and so does the loop with `p = q; q = a` below.
+- Decision 15: a parameter that a function never changes or returns "is a reference". It isn't if it is given away, and the rules for that and for `drop` aren't there.
+- PROGRESS.md: the paragraph on how arrays are stored ends in "TODO".
+
+One function per level of precedence is a usual way to write a parser, so a circle of more than 8 functions isn't far-fetched. The parser of finding 1 isn't affected.
 Raising the limit is cheap for the printer: a circle of 4,000 functions takes 0.27 s with all rounds, and 0.05 s at `c961e17`. Each round prints the whole program, so without a limit such a circle would be quadratic (inferred).
 
 ### 10. `rustc` takes much longer for functions with many arrays (observed)
 
-Each branch lets go of every array that it doesn't need, so there are as many `drop`s as arrays times branches. But a single `drop` for each array is slow as well. `rustc -O` alone:
+Each branch lets go of every array that it doesn't need, so there are as many `drop`s as arrays times branches. But a single `drop` for each array is slow as well. `rustc -O` alone. These programs went
+through the type checker and the printer, and weren't proved:
 
 | Function | `drop`s | Before | `c961e17` | Now |
 |---|---|---|---|---|
@@ -304,19 +316,19 @@ each program. `c961e17` has it too, and the review above missed it. `let b = nex
 
 ### By a constant
 
-- **Giving away makes arrays `Shared`** (observed). A merge sort of 2,000,000 numbers takes 0.61 s, at `c961e17` 0.34 s, and before 0.55 s, if its caller reads the unsorted array afterwards. `sort` calls itself with new arrays, so it owns its
+- **Giving away makes arrays `Shared`** (observed). `merge_sort.troth` with 2,000,000 numbers takes 0.61 s, at `c961e17` 0.34 s, and before 0.55 s, if its caller reads the unsorted array afterwards. `sort` calls itself with new arrays, so it owns its
   parameter now, and the caller has to share. If the caller doesn't read it, it takes 0.34 s and 51 MB, at `c961e17` 83 MB.
 - **Recursion** (observed) ends with exit code 3 after 820,000 levels, at `c961e17` after 869,000, and before after 1,113,000, for `run` in finding 6.
 - **Not worse, but slow in all three versions** (observed): `p = q; q = a; a[i] = 2;` in a loop, where only proofs read `p` and `q`, takes 4.1 s for n = 200,000. `needs` counts `p = q` as a use of `q`, so `q = a` is a copy each time.
 
 ### What was tried without finding anything
 
-- **Bytes** (observed): `cost.py` on 1,045 programs with 6,946 calls from `refs.py`, `core.py` and `arrays.py`, and on 600 with 1,800 calls from `lives.py`. The new version never counted more than `7555525` or `c961e17`, neither in all nor at once.
+- **Bytes** (observed): `cost.py` on 1,045 programs with 6,946 calls from `refs.py`, `core.py` and `arrays.py`, and on 600 with 1,800 calls from `lives.py`, seeds from 1,000 and 2,000 on. Random programs aren't proved. The new version never counted more than `7555525` or `c961e17`, neither in all nor at once.
   The older scripts didn't find 7 and 8, so `lives.py` is new. From `7555525` to `c961e17` it shows 6 calls of 1,800 with more in all (640 bytes became 13,440), and 124 with more at once. It doesn't find 9 and 11, because
   chains that long are too seldom in it.
 - **Results, faults and nine tiny limits** (observed): the same 1,045 programs in the harness, seeds from 50,000, 51,000 and 60,000 (`refs.py`), 620,000 (`core.py`) and 520,000 (`arrays.py`) on, and `cargo test -p troth --test native` with 500 programs from 760,000 on.
 - **`hand.troth`, `shared.troth` and `drops.troth`** (observed): 72 runs each, the same as `troth run`.
-- **`shapes.py`** (observed): all older lines take 0.01 to 0.02 s and at most 5 MB. The parser with 10,000 parentheses takes 15 MB and 0.13 s, as before, and also with 40,000 it is as fast as before.
+- **`shapes.py`** (observed): all older lines take 0.01 to 0.02 s and at most 5 MB. The parser with 10,000 parentheses takes 15 MB, before 25 MB, and it is as fast as before for 10,000, 20,000 and 40,000.
 - **Large programs** (observed): circles and chains of 4,000 functions, 2,000 functions that each give away new arrays, and 3,000 integers with 3,000 branches take at most 0.33 s in the printer. `rustc` takes the same as at `c961e17` for a circle of 300 functions.
 - **Order of integers and faults** (inferred): I read `values`, `store`, `fill`, `ite` and `while` for a `drop` before a read, and for integers that change places. None.
 
