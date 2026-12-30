@@ -19,13 +19,13 @@ check again. One rule stays the same throughout: anything may propose, and only 
 
 ## Next, in this order
 
-1. **Arrays of structs**, which [the matching engine](#what-the-matching-engine-said) missed most. There is a [design](docs/design/ARRAYS_OF_STRUCTS.md), which waits for the owner's yes. It also says that they wouldn't make the engine shorter, faster or easier to prove.
-   What they buy is contracts that can't forget a field.
-2. **Input and output**: a verified function `step(state, input) -> (state, output)` runs in a small trusted loop, in `trothck` or natively
+1. **Samples that satisfy `requires`**, so that `troth prove` and `troth mutate` can say something about functions like those of [the matching engine](#what-the-matching-engine-said). This changes nothing that has to be trusted.
+2. **Arrays of structs.** There is a [design](docs/design/ARRAYS_OF_STRUCTS.md), which waits for the owner's yes. It also found that they wouldn't make the matching engine shorter, faster or easier to prove. What they buy is contracts that can't forget a field.
+3. **Input and output**: a verified function `step(state, input) -> (state, output)` runs in a small trusted loop, in `trothck` or natively
    ([decision 16](docs/decisions/0016-programs-that-run-in-a-loop.md)). It reads and writes bytes and nothing else. Effects in signatures come after that, if at all ([design](docs/design/EFFECTS.md)).
-3. **A held-out copy of approved contracts** that `prove` compares with, because agents tend to weaken a
+4. **A held-out copy of approved contracts** that `prove` compares with, because agents tend to weaken a
    contract that they can't prove.
-4. **Moves** in the language, so that it is an error or at least visible where an array is copied. This has no design yet. Native code already moves
+5. **Moves** in the language, so that it is an error or at least visible where an array is copied. This has no design yet. Native code already moves
    an array that nothing reads later ([decision 15](docs/decisions/0015-native-code-through-rust.md)). `&mut` arguments work for variables, fields and elements of arrays, as in
    `swap(&mut a[i], &mut a[j])`, where `i != j` is an obligation ([decision 14](docs/decisions/0014-elements-as-mutable-arguments.md)).
 
@@ -35,7 +35,7 @@ check again. One rule stays the same throughout: anything may propose, and only 
 is missing. In this order:
 
 1. **Arrays of structs.** An order is a struct, but a list of orders has to be three arrays. So whatever moves orders does it three times, and every claim about them has three parts. All three arrays had to have
-   the same type, so that one function can move elements of each. That is the only reason why quantities and numbers of orders are signed.
+   the same type, so that one function can move elements of each. That is the only reason why quantities and numbers of orders are signed. [Measured since](research/LOG.md#17-what-would-arrays-of-structs-change-in-the-matching-engine): with them, the engine would have 293 lines about the book instead of 300, and as many obligations as before.
 2. **Samples that satisfy `requires`.** `troth prove` and `troth mutate` make up random arguments. A book that is sorted, with arrays of the right length, never comes up, so all functions about the book get
    the warning that nothing may satisfy their contract, and no run kills a mutant of them. Samples could come from calls instead: what `start` and `order` return is a book. This changes only tools that nobody has to trust.
 3. **Text.** Writing a number takes 30 lines, and its contract can't say that the digits are those of the number, because a contract has neither sums nor recursion. That is the main reason why nothing about the text is proved.

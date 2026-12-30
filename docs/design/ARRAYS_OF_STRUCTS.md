@@ -21,6 +21,8 @@ fn insert_at(a: &mut [Order], n: u64, p: u64, x: Order)
     }
 ```
 
+**Build step 1, but it isn't urgent.** It costs about as much as enums did, and what it buys is safer contracts, not speed or shorter proofs. [Samples that satisfy `requires`](../HANDOFF.md#e-the-matching-engine-done) cost less, need no change to Lean, and should come first or at the same time.
+
 **Why this way**
 
 1. **What has to be trusted grows little.** In a prototype, `Source.lean` gets 72 more lines and loses 1. `Syntax.lean`, `Semantics.lean`, the generator, the checker and the format of certificates don't change. The front end, whose step from text to tree is tested and not proved, grows by a few hundred lines.
@@ -31,7 +33,7 @@ fn insert_at(a: &mut [Order], n: u64, p: u64, x: Order)
 
 **What it buys is less than ROADMAP.md made it sound.** The matching engine doesn't get shorter, faster, or easier to prove:
 
-| Matching engine | Today | With arrays of structs |
+| Matching engine | Today | With arrays of structs, lowered by hand |
 |---|---|---|
 | Lines of code about the book, without comments | 300 | 293 |
 | Tokens in them | 5,110 | 4,934 |
@@ -52,7 +54,7 @@ And one thing gets worse: `insert_at` for `[Order]` can't be used for `[Trade]`.
 **What would change my mind**
 
 - Programs need `permutation` on structs, or arrays inside of elements, more than anything else here. Both point to rows in core ([alternatives](#alternatives)).
-- The generated facts about lengths ([below](#lengths)) can't always be proved. So far they were, each time.
+- The generated facts about lengths ([below](#lengths)) fail in programs that people write. So far that took 24 chains of `else if` in one function.
 - The proof about the lowering needs changes to core.
 
 ## What changes for a program
@@ -69,7 +71,7 @@ Elements can be structs and tuples whose parts are integers, booleans, and again
 | `a[i]` | The whole element. Faults with `bounds`, as today |
 | `a[i].x`, also in a loop condition | One field. Evaluates `a`, then `i`, then checks the bounds |
 | `a[i] = e;`, `a[i].x = e;` | Evaluates `i`, then `e`, then checks the bounds, as for `a[i] = e` today. The other fields stay |
-| `b = a;`, parameters, results, fields, `&mut a` for the whole array | As today: copies, and copy in and copy out |
+| `b = a;`, parameters except those of `main`, results, fields, `&mut a` for the whole array | As today: copies, and copy in and copy out |
 | In contracts: `a[i] == x`, `a == b`, `a[i].x`, `old(a)[i]`, `forall` | Equality of all fields. `a[i]` out of bounds has 0 in every field, and the front end asks for a proof that this doesn't happen ([decision 13](../decisions/0013-indices-in-contracts.md)) |
 
 The grammar doesn't change. Both parsers already accept any expression on the left of `=`, and the type checker refuses it.
@@ -83,6 +85,7 @@ The grammar doesn't change. Both parsers already accept any expression on the le
 | A struct without any integer or boolean | `array-element` | No. It has no column, so the length would be lost (`nothing_left` in the [model](../../research/models/Columns.lean)) |
 | `[x, y]` with structs | `array-element` | Step 2 |
 | `&mut a[i]` and `&mut a[i].x` for an array of structs | `mut-place` | Step 2. Until then: `let mut x = a[i]; f(&mut x); a[i] = x;` |
+| `[Order]` as a parameter of `main` | `main-params`, as for structs today | No |
 | `permutation(a, b)` for arrays of structs | `permutation-element`, new | Step 3 |
 
 **`permutation` is the one to know about.** It would be wrong to ask for it column by column. `(1, 1), (2, 2)` and `(1, 2), (2, 1)` agree in each column, up to the order, and yet the second isn't a rearrangement of the first
@@ -114,12 +117,23 @@ Core doesn't know that `key`, `id` and `qty` are equally long. In a run they alw
 
 - to `requires`, for each array of structs in a parameter,
 - to `ensures`, for each in a result or a `&mut` parameter,
-- to the invariant of a loop, for each that the loop changes.
+- to the invariant of a loop, for each that the loop changes,
+- as a `prove` after an `if` or `match`, for each that it changes.
 
-**This adds no assumption.** Each added fact is also an obligation: for the caller, at the return, before the loop and after each round. If the lowering added a wrong one, the program would be refused, and nothing false accepted. The proof about the lowering has to show that these
-facts hold in every run whose arguments are values of the source, and that is `columns_even` in the model.
+**Is that sound?** The facts in `ensures`, invariants and `prove` are obligations too, so a wrong one means that the program is refused. **The facts in `requires` are different.** A caller has to prove them, but nobody calls `main`, `start` or `step`, or a function of a library. There they are assumed, and a wrong one
+could make a false contract verify. What protects us is only the proof about the lowering: it has to show that whenever the arguments have their types and satisfy the `requires` of the source, core's `requires` holds, with these facts in it (`Fn.pre_core` in `LowerSound.lean`). In the model, that is `columns_even`.
+Without this proof, step 1 must not be merged.
 
-They should never fail to be proved: every array of structs comes from a parameter, a call, a fill or a store, and each of these keeps the lengths equal. If one fails anyway, the message has to say that this is a bug in Troth, and not in the program.
+**Can they fail to be proved?** Yes, in long functions. Every array of structs comes from a parameter, a call, a fill or a store, and each of these keeps the lengths equal, but the search has to find that across all branches. The programmer can't help with a `prove`, because the source has no name for a column.
+I tried functions with chains of `else if` in a row, where each arm stores to another of four fields ([branches.py](../../research/models/arrays_of_structs/branches.py)):
+
+| Chains in a row | 8 | 12 | 16 | 24 |
+|---|---|---|---|---|
+| Without the `prove` after each `if` | All proved, 1.9 s | Lengths fail | Lengths fail | Not tried |
+| With it | All proved, 1.1 s | Lengths proved, 1.9 s | Lengths proved, 2.8 s | Lengths fail |
+| With it, and `prove a.len() == old(a).len();`, which a programmer can write | All proved, 0.5 s | All proved, 1.0 s | All proved, 1.7 s | All proved, 4.4 s |
+
+In the second row, the function's own claim that the length stays the same fails from 12 chains on. For one array of integers it is still found there. So a claim about a length gets harder with more fields. The message for a fact that isn't proved has to name the array, say that Troth added the claim, and suggest that `prove`.
 
 ### What it costs per field
 
@@ -134,12 +148,12 @@ Ten more obligations for each field, and a time that grows faster than that. Fin
 
 ### In native code
 
-Nothing changes in `native.rs`. An array of structs is stored as one array for each field. Loops over one field are fast that way, and moving whole elements touches as many places in memory as there are fields. Each has its own bounds check. A layout with whole structs side by side would be a
+The printer of functions doesn't change, since it reads core. Only `show` in `native.rs`, which prints the result of `main`, needs a case for arrays of structs, like `Display` in `interp.rs`. An array of structs is stored as one array for each field. Loops over one field are fast that way, and moving whole elements touches as many places in memory as there are fields. Each has its own bounds check. A layout with whole structs side by side would be a
 later change of the printer, without any effect on what a program means.
 
 ## What changes in the repository
 
-I changed copies of two files ([prototype.diff](../../research/models/arrays_of_structs/prototype.diff)). They compile. Core's type checker accepts what comes out for three small programs, and source and core have the same outcome in all 735 runs, 277 of them faults. **The proofs aren't adapted.**
+I changed copies of two files ([prototype.diff](../../research/models/arrays_of_structs/prototype.diff)). They compile. Core's type checker accepts what comes out for three small programs, and source and core have the same outcome in all 735 runs, 277 of them faults. **The proofs aren't adapted.** The `prove` after an `if` or `match` isn't in it yet.
 
 | File | What | Size |
 |---|---|---|
@@ -149,7 +163,7 @@ I changed copies of two files ([prototype.diff](../../research/models/arrays_of_
 | `LowerExp.lean` | Six theorems break. The largest cases are reading an element, and leaving out columns | Compiled to see what breaks |
 | `LowerRun.lean`, `LowerCall.lean`, `LowerSound.lean`, `Link.lean`, `Serve.lean` | Stores, the added facts at calls, loops and returns | Not tried |
 | `Main.lean` | The reader of trees, and `serve` | Small |
-| `source.rs`, `tree.rs`, `types.rs`, `interp.rs`, `gen.rs`, `sample.rs`, `mutate.rs`, `report.rs` | The same language in Rust. `interp.rs` and `tree.rs` separately | A few hundred lines |
+| `source.rs`, `tree.rs`, `types.rs`, `interp.rs`, `gen.rs`, `sample.rs`, `mutate.rs`, `report.rs`, `native.rs` | The same language in Rust. `interp.rs` and `tree.rs` separately | A few hundred lines |
 | SOURCE.md, LANGUAGE_SPEC.md, SOUNDNESS.md, KNOWN_LIMITATIONS.md, a decision record | | |
 
 For comparison: enums took 635 new lines in the Lean files of the source and its lowering, and `&mut` to elements 771. I expect this to be of that size, or somewhat more.
@@ -166,7 +180,7 @@ For comparison: enums took 635 new lines in the Lean files of the source and its
 - The trees and numbers of obligations of every program in the repository are the same as before: 557 for the examples, 1,345 for the engine, 15,317 for the lexer and the parser.
 - `gen.rs` makes programs with arrays of structs, for the comparison of the two interpreters with Lean and with native code.
 - Each error in the table above has a test, and each new rule a true case and a similar false one. Among them: a program that would be right if a store to one field changed another, and two arrays that differ in the last field only.
-- 10 to 30 planted mistakes in the lowering and the front end are noticed. Some must be about lengths: a fact left out, a wrong column, a store with the index of another one.
+- 10 to 30 planted mistakes in the lowering and the front end are noticed. Some must be about lengths: a fact left out, a wrong column, a store with the index of another one, and **a wrong fact in the `requires` of a function that nobody calls**, which only the proof can notice.
 - The matching engine is changed to `[Order]` and `[Trade]`, passes its test against the second engine, and `unique.troth` still shows that its contract allows only one result.
 - An agent that didn't write it has tried to break it.
 
@@ -176,7 +190,7 @@ For comparison: enums took 635 new lines in the Lean files of the source and its
 |---|---|---|---|
 | What changes in Lean | Source, lowering, and its proof | Nothing | Everything about arrays: about 230 lines below the lowering mention them, in definitions, rules of the checker and proofs |
 | Who says what `[Order]` means | `Source.lean` | `tree.rs`, which isn't proved | `Source.lean` |
-| Equal lengths | Facts that are added and proved | The same, but the tree shows them as if the program had written them | Nothing to say |
+| Equal lengths | Facts that are added. Proved in the program, or for `requires` by the proof about the lowering | The same, but the tree shows them as if the program had written them | Nothing to say |
 | Obligations | Grow with the number of fields | The same | One for each read or store |
 | A store to one field | Other columns untouched | The same | A step in the proof for each later read of another field |
 | `permutation` | Needs a change to core | The same | Comes with it |
@@ -187,7 +201,7 @@ For comparison: enums took 635 new lines in the Lean files of the source and its
 - **One array with all fields one after the other**, `a[3 * i + 1]`: all fields get the same range, and every index in a contract has a factor, which our search handles worst. Not tried.
 - **Nothing.** Possible. The engine and the parser exist without it, and both are verified. Then the price is the one above: contracts that can forget a field, and functions with six parameters for one node.
 
-**What others do.** Blood has ordinary vectors of structs, and `@derive(std.SoA)` for one vector per field (`std/soa.blood` at `05e0a6f`). There the columns can get different lengths, so its `len` is the smallest one, and its other functions check each column. Here equal lengths are
+**What others do.** Blood has ordinary vectors of structs, and `@derive(std.SoA)` for one vector per field (`std/soa.blood` at `05e0a6f`). There the columns can get different lengths, so its `len` is the smallest one, and its other functions check each column. Here equal lengths would be
 proved. In Rattle I looked only at the guide, and found nothing on this. A web search found no machine-checked proof of exactly this translation. That is one search, and no claim that there is none.
 
 ## The part of the engine about the book
@@ -221,7 +235,7 @@ spec fn has_new(new: Side, before: Side, p: u64, order: Order) -> bool {
 }
 ```
 
-One contract is not the same. `taken` says today that the columns `key` and `id` don't change at all, also behind the last order. An array of structs has no name for a column, so the new one speaks only of the orders that are there.
+One contract is not the same. `taken` says today that the columns `key` and `id` don't change at all, also behind the last order. An array of structs has no name for a column, so the new one speaks only of the orders that are there. Whether it still allows only one result, as `unique.troth` shows for today's, wasn't tried.
 
 ## What was read
 

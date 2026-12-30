@@ -260,6 +260,8 @@ entry says otherwise. "Commit" is where the change or the measurement can be rep
   `benchmarks/native/orders.py`. The same function for structs with 1 to 16 fields. A script that rewrites the parser in Troth, where a node is six arrays, only to count.
 - **Result.** The hypothesis was wrong. 293 lines of code about the book instead of 300, 1,312 obligations instead of 1,345, and the same times, for proving and in native code. Without the facts about lengths, 14 obligations fail. A field costs ten obligations in a function
   that inserts an element: 32 with one field, 182 with 16. The parser would have 11 % fewer tokens.
+- **Lengths across branches.** With 12 chains of `else if` in a row that store to different fields, the search no longer finds that the arrays are equally long. With a `prove` of that after each chain, it does up to 16, and not with 24. A `prove` that the length is the old one, which
+  a programmer can write, makes all of them work.
 - **What is left as a reason.** A contract about whole orders can't forget a field, fields can have their own types, and functions can take and return an element. See [the design](../docs/design/ARRAYS_OF_STRUCTS.md).
 - **Limits.** Nothing can read the new syntax, so the translation by hand is the author's word. The rewritten parser was never compiled.
 - **Repeat.** `troth prove research/models/arrays_of_structs/columns.troth`; [the other files](models/arrays_of_structs/README.md).

@@ -119,8 +119,8 @@ people who come from outside.
 
 A, B, C and E are done. **If the owner hasn't said otherwise, go on in this order:**
 
-1. **Arrays of structs** (in H), step 1 of [the design](design/ARRAYS_OF_STRUCTS.md), **if the owner has said yes**. Otherwise go on with 2.
-2. **Samples that satisfy `requires`** (at the end of E). It needs no yes.
+1. **Samples that satisfy `requires`** (at the end of E). It needs no yes.
+2. **Arrays of structs** (in H), step 1 of [the design](design/ARRAYS_OF_STRUCTS.md), **if the owner has said yes**. Otherwise go on with 3.
 3. **The design document of D.** Build nothing of it either.
 4. **F**, in any order.
 
@@ -216,6 +216,7 @@ Arrays of structs, modules, generics, strings, effects in signatures. None has a
 **It waits for the owner's yes.** Until then, nothing of it is built.
 
 - **Start from** [the prototype](../research/models/arrays_of_structs/README.md): copies of `Source.lean` and `Lower.lean` that compile, without proofs. [Columns.lean](../research/models/Columns.lean) proves the same ideas in a small model.
+- **Trap:** the lowering adds facts about lengths to `requires`. For a function that nobody calls, only the proof about the lowering says that they are true. Don't merge without it.
 - **Trap:** a contract about equality of two arrays of structs says that their columns are equal. That is the same only if the columns of each array are equally long, so the proof has to carry this fact along.
 
 ## Questions for the owner
