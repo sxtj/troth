@@ -234,3 +234,18 @@ entry says otherwise. "Commit" is where the change or the measurement can be rep
   gaps was a list of all trees that the rules allow for short texts. The rules were extended, and that list agrees with them now. The five parsers still verify, since only the last check decides, but three of them return an error now instead of a wrong tree.
 - **What it doesn't say.** That a text which is refused has no tree, that a struct literal doesn't start in a condition, and that there are no nodes outside of the tree.
 - **Repeat.** `cargo test -p troth --test frontend`, with `PROGRAMS=1500` for more. Branch `prover`.
+
+## 16. What does a program with a state that has to stay valid cost?
+
+- **Question.** [The matching engine](../docs/design/MATCHING_ENGINE.md) keeps a sorted book in arrays, and every line of input changes it. Is Troth good for that, and what is missing? [ROADMAP.md](../ROADMAP.md#what-the-matching-engine-said) has the list.
+- **What was built.** 602 lines. The contracts and invariants hold without a lemma or a `prove`, and most functions verified at the first try. What helped was the layout: with minus the price for sellers, one function serves both sides, and with the best
+  order at the end, a trade changes a length and one number.
+- **Is the contract complete?** The [reviewer](reviews/matching/README.md) didn't stop at looking for wrong versions that verify. They wrote a function that takes two results which both meet the contract, and proved that they are equal.
+  That is a better answer than any number of planted bugs, it takes 138 lines, and it needs nothing new in the language. It works because the contract says exactly what comes out. The parser in section 15 couldn't have it.
+- **What was wrong.** The first version proved everything about `order` and `cancel`, and nothing about the function that calls them. Ten wrong versions of that one verified, while the documents spoke about the whole program. Now the function that
+  changes the book has the whole contract, and the one that writes doesn't get the book. Eight of the ten don't verify any more, and the test notices the other two.
+- **What tests are for then.** `troth mutate` makes 673 mutants, and the checker accepts 203 of them. In the part about the book these are two, and both do the same as the original. The other 201 are in the part that reads and writes text, where the contracts
+  say little. Each of the 203 was compiled and ran on the 200 inputs of the test: 167 write something else. The author looked at the other 36, and they do the same as the original, such as another start value for elements that are written before anybody reads them.
+  In the first version, two mutants of the reader did something wrong that the test didn't show, for a tab at the end of a line and for a byte 0. The test has such lines now.
+- **What the proof is for.** Of the 256 mutants of the part about the book that write something else on these inputs, the checker accepted none.
+- **Repeat.** `cargo test -p troth --test proofs matching`, `cargo test -p troth --test serve matching`, the scripts of the review. Branch `matching`.

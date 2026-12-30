@@ -20,7 +20,7 @@ Larger programs are the [lexer and the parser of Troth, in Troth](../frontend/RE
 |---|---|---|
 | [upper.troth](loops/upper.troth) | Makes small letters large | Every byte of the output |
 | [count.troth](loops/count.troth) | Counts lines and bytes | The number of bytes |
-| [matching.troth](loops/matching.troth) | A [matching engine](../docs/design/MATCHING_ENGINE.md): orders to buy and sell come in, and trades go out | The best price goes first and then the oldest order, nothing gets lost, nobody trades beyond their limit, and nobody waits who could trade. Not that it reads and writes text correctly |
+| [matching.troth](loops/matching.troth) | A [matching engine](../docs/design/MATCHING_ENGINE.md): orders to buy and sell come in, and trades go out | What a line does to the book: the best price goes first and then the oldest order, nothing gets lost, nobody trades beyond their limit, and nobody waits who could trade. Not that it reads lines correctly, and not what it writes |
 
 ```sh
 troth prove examples/sort.troth

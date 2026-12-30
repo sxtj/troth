@@ -365,7 +365,63 @@ fn the_checker_checks_again() {
     assert!(code == Some(1) && out.is_empty() && messages.contains("`requires` of `start`"), "{messages}");
 }
 
-/// Lines for the matching engine: orders with few or many prices, cancelled orders, and lines that make no sense.
+/// Lines that make no sense, or only just.
+const ODD: [&str; 52] = [
+    "",
+    "\r",
+    "\r\r",
+    "\r1",
+    "\0",
+    "\0B 1 1",
+    "\u{1} 1 1",
+    "é 1 1",
+    "X 1 1",
+    "b 1 1",
+    "s 1 1",
+    "c 1",
+    "BB 1 1",
+    "CC 1",
+    "S1 1",
+    " B 1 1",
+    "B",
+    "B 1",
+    "B 1 ",
+    "B 1 1 ",
+    "B  1 1",
+    "B 1  1",
+    "S 1 1 1",
+    "B\t1 1",
+    "B 1\t1",
+    "B 1 1\t",
+    "B 1 1\r\r",
+    "S 1\r1 1",
+    "B 1\r1",
+    "B 1 \u{7f}",
+    "B 1 \u{ff}",
+    "B 0 1",
+    "S 1 0",
+    "S 1 00",
+    "B 1 +1",
+    "S 1 -1",
+    "B 1 1/",
+    "S 1 1:",
+    "B 1 0001",
+    "B 1 1000000000000000",
+    "S 1 1000000000000001",
+    "B 1000000000000001 1",
+    "B 99999999999999999999999999 1",
+    "S 1 18446744073709551617",
+    "C",
+    "C ",
+    "C 0",
+    "C 1 1",
+    "C 1 ",
+    "C 0001",
+    "C 1000000000000001",
+    "B 1 0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001",
+];
+
+/// Lines for the matching engine: orders with few or many prices, cancelled orders, and odd ones.
 fn orders(seed: u32, lines: usize) -> Vec<u8> {
     let mut x = seed.wrapping_mul(2_654_435_761).wrapping_add(1);
     let mut below = |n: u64| {
@@ -383,48 +439,8 @@ fn orders(seed: u32, lines: usize) -> Vec<u8> {
     for _ in 0..lines {
         let price = 1000 + below(prices);
         let line = match below(20) {
-            0 => {
-                let odd = [
-                    "",
-                    "\r",
-                    "\r\r",
-                    "B",
-                    "b 1 1",
-                    "B 1",
-                    "B 1 ",
-                    "B 1 1 ",
-                    "B  1 1",
-                    " B 1 1",
-                    "S1 1",
-                    "S 1 1 1",
-                    "S 1\r1 1",
-                    "B 0 1",
-                    "S 1 0",
-                    "B 1 +1",
-                    "S 1 -1",
-                    "B 1 1/",
-                    "S 1 1:",
-                    "C",
-                    "C ",
-                    "C 0",
-                    "C 1 1",
-                    "C 1 ",
-                    "X 1 1",
-                    "B\t1 1",
-                    "\u{1} 1 1",
-                    "é 1 1",
-                    "B 1000000000000001 1",
-                    "S 1 1000000000000001",
-                    "B 99999999999999999999999999 1",
-                    "S 1 18446744073709551617",
-                    "\r1",
-                    "BB 1 1",
-                    "CC 1",
-                    "C 1000000000000001",
-                ];
-                odd[below(odd.len() as u64) as usize].into()
-            }
-            1 => format!("B {} {}", MAX, 1 + below(sizes)),
+            0 => ODD[below(ODD.len() as u64) as usize].into(),
+            1 => format!("B {MAX} {}", 1 + below(sizes)),
             2 => format!("S 0001 {}", 1 + below(3) * (MAX / 2 - 1)),
             // Mostly of the newest, which are still there.
             3..7 => {
@@ -433,8 +449,8 @@ fn orders(seed: u32, lines: usize) -> Vec<u8> {
             }
             n => {
                 given += 1;
-                let side = if n % 2 == 0 { "B" } else { "S" };
-                format!("{side} {} {}", if n % 2 == 0 { price } else { price + gap }, 1 + below(sizes))
+                let (side, price) = if n % 2 == 0 { ("B", price) } else { ("S", price + gap) };
+                format!("{side} {price} {}", 1 + below(sizes))
             }
         };
         out += &line;
@@ -463,40 +479,25 @@ fn matching() {
     for kind in b"ATRFCE" {
         assert!(kinds[*kind as usize] > 2000, "{kinds:?}");
     }
-    // Every part of the input ends anywhere in a line, and the next one waits for the answers to this one. So it is read alone.
-    let (mut child, input) = (spawn(&mut Command::new(&exe)), orders(1, 600));
-    let (mut stdin, mut stdout) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
-    let (mut at, mut seen) = (0, 0);
-    let mut sizes = bytes(20_000).into_iter().map(|b| 1 + b as usize % 30);
-    while at < input.len() {
-        let mut end = at;
-        let answers = loop {
-            end = input.len().min(end + sizes.next().unwrap_or(30));
-            let answers = engine(&input[..end]);
-            if answers.len() > seen || end == input.len() {
-                break answers;
-            }
-        };
-        stdin.write_all(&input[at..end]).unwrap();
-        let mut answer = vec![0; answers.len() - seen];
-        stdout.read_exact(&mut answer).unwrap();
-        assert_eq!(
-            String::from_utf8_lossy(&answer),
-            String::from_utf8_lossy(&answers[seen..]),
-            "after {end} bytes"
-        );
-        (at, seen) = (end, answers.len());
+    let same = |out: std::process::Output, input: &[u8]| {
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&engine(input)));
+    };
+    // The largest pieces that a program reads, and in Lean, which checks `requires` before each call, smaller ones.
+    for (mut command, lines) in [(Command::new(&exe), 20_000), (troth(&["serve", file]), 500)] {
+        let input = orders(2, lines);
+        std::fs::write(dir.0.join("input"), &input).unwrap();
+        same(command.stdin(std::fs::File::open(dir.0.join("input")).unwrap()).output().unwrap(), &input);
+    }
+    // Single bytes. If the program is slow, it reads several at once, which has to give the same.
+    let mut input = ODD.map(|line| format!("B 1 7\r\n{line}\nS 1 1\n{line}\r\n")).concat().into_bytes();
+    input.extend(b"B 1 \x801\nB 1 1\xff\n\xff\n");
+    let mut child = spawn(&mut Command::new(&exe));
+    let mut stdin = child.stdin.take().unwrap();
+    for byte in &input {
+        stdin.write_all(&[*byte]).unwrap();
+        std::thread::sleep(Duration::from_micros(100));
     }
     drop(stdin);
-    let mut rest = vec![];
-    stdout.read_to_end(&mut rest).unwrap();
-    assert!(rest.is_empty() && child.wait().unwrap().success());
-    // The meaning in Lean, which checks `requires` before each call.
-    let input = orders(2, 500);
-    let (code, out, messages) = run(&mut troth(&["serve", file]), &input);
-    assert_eq!(
-        (code, String::from_utf8_lossy(&out)),
-        (Some(0), String::from_utf8_lossy(&engine(&input))),
-        "{messages}"
-    );
+    same(child.wait_with_output().unwrap(), &input);
 }

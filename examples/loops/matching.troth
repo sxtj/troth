@@ -5,9 +5,10 @@
 // Each line in is an order to buy (`B PRICE QUANTITY`) or to sell (`S PRICE QUANTITY`), or cancels one (`C NUMBER`).
 // Lines out are `A NUMBER` for a new order, `T NUMBER PRICE QUANTITY` for its trade with an order that waited, `R QUANTITY` if so
 // much is left and waits, `F QUANTITY` if so much is left and there is no room, `C QUANTITY` for so much that is cancelled, and `E`
-// for a line that makes no sense. docs/design/MATCHING_ENGINE.md says it exactly.
+// if a line makes no sense or there is no such order. docs/design/MATCHING_ENGINE.md says it exactly.
 //
-// What it does with the book is proved: see `order` and `cancel`. How it reads and writes text is only tested.
+// What a line does with the book is proved: see `apply`, `order` and `cancel`. How text becomes a `Line`, and what is written, is
+// only tested.
 
 /// How many orders can wait on each side.
 const PLACES: u64 = 100;
@@ -260,17 +261,19 @@ spec fn is_book(b: Book) -> bool {
         && apart(b.buy, b.sell)
 }
 
-/// A new order to buy for at most `price` each, or to sell for at least that. Its number is `b.next`.
+/// What a new order does to the book: to buy for at most `price` each, or to sell for at least that. Its number is `before.next`.
+spec fn ordered(b: Book, before: Book, t: Trades, rest: Rest, buys: bool, price: i64, qty: i64) -> bool {
+    b.next == before.next + 1
+        && (if buys {
+            matched(b.buy, before.buy, b.sell, before.sell, t, rest, price, before.next, qty)
+        } else {
+            matched(b.sell, before.sell, b.buy, before.buy, t, rest, -price, before.next, qty)
+        })
+}
+
 fn order(b: &mut Book, t: &mut Trades, buys: bool, price: i64, qty: i64) -> Rest
     requires { is_book(b), has_room(t), 0 < price, price <= LARGEST, 0 < qty, qty <= LARGEST, b.next <= LARGEST }
-    ensures {
-        is_book(final(b)), has_room(final(t)), final(b).next == old(b).next + 1,
-        if buys {
-            matched(final(b).buy, old(b).buy, final(b).sell, old(b).sell, final(t), result, price, old(b).next, qty)
-        } else {
-            matched(final(b).sell, old(b).sell, final(b).buy, old(b).buy, final(t), result, -price, old(b).next, qty)
-        },
-    }
+    ensures { is_book(final(b)), has_room(final(t)), ordered(final(b), old(b), final(t), result, buys, price, qty) }
 {
     let id = b.next;
     b.next = id + 1;
@@ -298,19 +301,21 @@ fn find(s: Side, id: i64) -> u64
 /// Where a cancelled order was, and how much was left of it.
 enum Gone { Nowhere, Buy(u64, i64), Sell(u64, i64) }
 
-/// Takes the order with this number out of the book. Nothing else changes.
+/// The order with this number isn't in the book any more, and nothing else has changed.
+spec fn cancelled(b: Book, before: Book, gone: Gone, id: i64) -> bool {
+    b.next == before.next && is_absent(b.buy, id) && is_absent(b.sell, id)
+        && (match gone {
+            Gone::Nowhere => b == before,
+            Gone::Buy(p, qty) => lost_one(b.buy, before.buy, p) && before.buy.id[p] == id && before.buy.qty[p] == qty
+                && b.sell == before.sell,
+            Gone::Sell(p, qty) => lost_one(b.sell, before.sell, p) && before.sell.id[p] == id && before.sell.qty[p] == qty
+                && b.buy == before.buy,
+        })
+}
+
 fn cancel(b: &mut Book, id: i64) -> Gone
     requires { is_book(b) }
-    ensures {
-        is_book(final(b)), final(b).next == old(b).next, is_absent(final(b).buy, id), is_absent(final(b).sell, id),
-        match result {
-            Gone::Nowhere => final(b) == old(b),
-            Gone::Buy(p, qty) => lost_one(final(b).buy, old(b).buy, p) && old(b).buy.id[p] == id && old(b).buy.qty[p] == qty
-                && final(b).sell == old(b).sell,
-            Gone::Sell(p, qty) => lost_one(final(b).sell, old(b).sell, p) && old(b).sell.id[p] == id && old(b).sell.qty[p] == qty
-                && final(b).buy == old(b).buy,
-        },
-    }
+    ensures { is_book(final(b)), cancelled(final(b), old(b), result, id) }
 {
     let next = b.next;
     let p = find(b.buy, id);
@@ -328,15 +333,62 @@ fn cancel(b: &mut Book, id: i64) -> Gone
     Gone::Nowhere
 }
 
-// From here on, only the lengths and the ranges of numbers are proved, and that the book stays one.
+const WRONG: u8 = 1;
+
+/// The part of a line that was read: its letter, which is 0 before there is one and `WRONG` if the line makes no sense, the number of
+/// spaces, the number after each of them, and whether there was a carriage return.
+struct Line { kind: u8, spaces: u8, a: i64, b: i64, ends: bool }
+
+spec fn is_line(l: Line) -> bool { l.spaces <= 2 && 0 <= l.a && l.a <= LARGEST && 0 <= l.b && l.b <= LARGEST }
+
+spec fn is_order(l: Line) -> bool { (l.kind == b'B' || l.kind == b'S') && l.a > 0 && l.b > 0 }
+
+/// What a line did.
+enum Done { Nothing, New(i64, Rest), Cancelled(Gone) }
+
+/// What `write` needs to know about numbers.
+spec fn writable(t: Trades, done: Done) -> bool {
+    match done {
+        Done::Nothing => true,
+        Done::New(id, rest) => 0 < id && t.count <= PLACES && 0 <= t.left[t.count]
+            && (forall k in 0..t.count: 0 < t.id[k] && -LARGEST <= t.key[k] && t.key[k] <= LARGEST && 0 < t.qty[k]),
+        Done::Cancelled(gone) => match gone {
+            Gone::Nowhere => true,
+            Gone::Buy(p, qty) => 0 < qty,
+            Gone::Sell(p, qty) => 0 < qty,
+        },
+    }
+}
+
+/// Does what a line says. It does nothing only if the line makes no sense, or if there are no more numbers for orders.
+fn apply(b: &mut Book, t: &mut Trades, l: Line) -> Done
+    requires { is_book(b), has_room(t), is_line(l) }
+    ensures {
+        is_book(final(b)), has_room(final(t)), writable(final(t), result),
+        match result {
+            Done::Nothing => final(b) == old(b) && l.kind != b'C' && (is_order(l) ==> old(b).next > LARGEST),
+            Done::New(id, rest) => is_order(l) && id == old(b).next
+                && ordered(final(b), old(b), final(t), rest, l.kind == b'B', l.a, l.b),
+            Done::Cancelled(gone) => l.kind == b'C' && cancelled(final(b), old(b), gone, l.a),
+        },
+    }
+{
+    if l.kind == b'C' { return Done::Cancelled(cancel(&mut b, l.a)); }
+    if l.kind != b'B' && l.kind != b'S' || l.a == 0 || l.b == 0 || b.next > LARGEST { return Done::Nothing; }
+    let id = b.next;
+    Done::New(id, order(&mut b, &mut t, l.kind == b'B', l.a, l.b))
+}
+
+// From here on, the contracts are about lengths and ranges of numbers, and not about what the text says.
+
 
 /// Bytes to write: the first `len` of `bytes`.
 struct Out { bytes: [u8], len: u64 }
 
 /// More than a line has.
 const LINE: u64 = 70;
-/// More bytes than one call of `step` is ever given.
-const LONGEST: u64 = 1000000000000;
+/// More bytes than one call of `step` is ever given: `troth serve` gives it 1,024, and a native program 65,536.
+const LONGEST: u64 = 1000000000;
 /// More bytes than one call of `step` writes.
 const MOST: u64 = 1000000000000000000;
 
@@ -443,16 +495,6 @@ fn put_error(o: &mut Out)
     put(&mut o, b'\n');
 }
 
-const WRONG: u8 = 1;
-
-/// The part of a line that was read: its letter, which is 0 before there is one and `WRONG` if the line makes no sense, the number of
-/// spaces, the number after each of them, and whether there was a carriage return.
-struct Line { kind: u8, spaces: u8, a: i64, b: i64, ends: bool }
-
-spec fn is_line(l: Line) -> bool { l.spaces <= 2 && 0 <= l.a && l.a <= LARGEST && 0 <= l.b && l.b <= LARGEST }
-
-spec fn is_order(l: Line) -> bool { (l.kind == b'B' || l.kind == b'S') && l.a > 0 && l.b > 0 }
-
 fn no_line() -> Line
     ensures { is_line(result), result.kind == 0 }
 {
@@ -479,42 +521,36 @@ fn read(mut l: Line, x: u8) -> Line
     l
 }
 
-/// Does what a line says, and writes what came of it.
-fn act(b: &mut Book, t: &mut Trades, o: &mut Out, l: Line)
-    requires { is_book(b), has_room(t), is_line(l), o.len <= o.bytes.len(), o.len <= MOST / 2 }
-    ensures {
-        is_book(final(b)), has_room(final(t)), grows(final(o), old(o), (PLACES + 2) * LINE),
-        l.kind == b'C' ==> is_absent(final(b).buy, l.a) && is_absent(final(b).sell, l.a),
-        final(b).next == (if is_order(l) && old(b).next <= LARGEST { old(b).next + 1 } else { old(b).next }),
-        l.kind != b'C' && final(b).next == old(b).next ==> final(b) == old(b),
-    }
+/// Writes what came of a line.
+fn write(o: &mut Out, t: Trades, done: Done)
+    requires { o.len <= o.bytes.len(), o.len <= MOST / 2, has_room(t), writable(t, done) }
+    ensures { grows(final(o), old(o), (PLACES + 2) * LINE) }
 {
-    if l.kind == b'C' {
-        match cancel(&mut b, l.a) {
-            Gone::Nowhere => { put_error(&mut o); }
-            Gone::Buy(p, qty) => { put_line(&mut o, b'C', qty); }
-            Gone::Sell(p, qty) => { put_line(&mut o, b'C', qty); }
+    match done {
+        Done::Nothing => { put_error(&mut o); }
+        Done::Cancelled(gone) => {
+            match gone {
+                Gone::Nowhere => { put_error(&mut o); }
+                Gone::Buy(p, qty) => { put_line(&mut o, b'C', qty); }
+                Gone::Sell(p, qty) => { put_line(&mut o, b'C', qty); }
+            }
         }
-        return;
-    }
-    if l.kind != b'B' && l.kind != b'S' || l.a == 0 || l.b == 0 || b.next > LARGEST { put_error(&mut o); return; }
-    put_line(&mut o, b'A', b.next);
-    let rest = order(&mut b, &mut t, l.kind == b'B', l.a, l.b);
-    let mut i: u64 = 0;
-    while i < t.count
-        invariant {
-            i <= t.count, t.count <= PLACES, grows(o, old(o), (i + 1) * LINE),
-            forall k in 0..t.count: 0 < t.id[k] && -LARGEST <= t.key[k] && t.key[k] <= LARGEST && 0 < t.qty[k],
+        Done::New(id, rest) => {
+            put_line(&mut o, b'A', id);
+            let mut i: u64 = 0;
+            while i < t.count
+                invariant { i <= t.count, grows(o, old(o), (i + 1) * LINE) }
+                decreases t.count - i
+            {
+                put_trade(&mut o, t.id[i], if t.key[i] < 0 { -t.key[i] } else { t.key[i] }, t.qty[i]);
+                i = i + 1;
+            }
+            match rest {
+                Rest::Nothing => { }
+                Rest::Waits(p) => { put_line(&mut o, b'R', t.left[t.count]); }
+                Rest::Refused => { put_line(&mut o, b'F', t.left[t.count]); }
+            }
         }
-        decreases t.count - i
-    {
-        put_trade(&mut o, t.id[i], if t.key[i] < 0 { -t.key[i] } else { t.key[i] }, t.qty[i]);
-        i = i + 1;
-    }
-    match rest {
-        Rest::Nothing => { }
-        Rest::Waits(p) => { put_line(&mut o, b'R', t.left[t.count]); }
-        Rest::Refused => { put_line(&mut o, b'F', t.left[t.count]); }
     }
 }
 
@@ -529,14 +565,15 @@ fn nobody() -> Side
 }
 
 fn start() -> State
-    ensures { valid(result), result.book.buy.len == 0, result.book.sell.len == 0 }
+    ensures { valid(result), result.book.buy.len == 0, result.book.sell.len == 0, result.book.next == 1 }
 {
     State { book: Book { buy: nobody(), sell: nobody(), next: 1 }, line: no_line() }
 }
 
 fn step(mut s: State, input: [u8]) -> (State, [u8])
     requires { valid(s) }
-    ensures { valid(result.0) }
+    // This doesn't say that each line is applied.
+    ensures { valid(result.0), old(s).book.next <= result.0.book.next }
 {
     if input.len() > LONGEST { return (s, [b'E', b'\n']); }
     let mut t = Trades { id: [0; PLACES], key: [0; PLACES], qty: [0; PLACES], left: [0; PLACES + 1], count: 0 };
@@ -544,14 +581,17 @@ fn step(mut s: State, input: [u8]) -> (State, [u8])
     let mut i: u64 = 0;
     while i < input.len()
         invariant {
-            i <= input.len(), input.len() <= LONGEST, valid(s), has_room(t),
+            i <= input.len(), input.len() <= LONGEST, valid(s), old(s).book.next <= s.book.next, has_room(t),
             o.len <= i * ((PLACES + 2) * LINE), o.len <= o.bytes.len(),
         }
         decreases input.len() - i
     {
         if input[i] == b'\n' {
             // A line without anything says nothing.
-            if s.line.kind != 0 { act(&mut s.book, &mut t, &mut o, s.line); }
+            if s.line.kind != 0 {
+                let done = apply(&mut s.book, &mut t, s.line);
+                write(&mut o, t, done);
+            }
             s.line = no_line();
         } else {
             s.line = read(s.line, input[i]);

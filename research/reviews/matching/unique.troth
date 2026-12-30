@@ -1,0 +1,138 @@
+// The test `matching_has_one_result` puts this behind examples/loops/matching.troth. It takes two results that both meet the contract
+// of `apply` for the same book and line, and proves that they are the same, except for what is in the arrays beyond `len` and `count`.
+
+/// What can be seen of a side.
+spec fn same_side(a: Side, b: Side) -> bool {
+    a.len == b.len && a.len <= a.id.len() && a.len <= a.key.len() && a.len <= a.qty.len() && a.len <= b.id.len() && a.len <= b.key.len()
+        && a.len <= b.qty.len() && (forall k in 0..a.len: a.key[k] == b.key[k] && a.id[k] == b.id[k] && a.qty[k] == b.qty[k])
+}
+
+spec fn same_book(a: Book, b: Book) -> bool { a.next == b.next && same_side(a.buy, b.buy) && same_side(a.sell, b.sell) }
+
+spec fn same_trades(t: Trades, u: Trades) -> bool {
+    t.count == u.count
+        && (forall i in 0..t.count: t.id[i] == u.id[i] && t.key[i] == u.key[i] && t.qty[i] == u.qty[i] && t.left[i + 1] == u.left[i + 1])
+}
+
+/// Something is left before every trade.
+fn before_each(t: Trades, qty: i64)
+    requires { has_room(t), t.count <= PLACES, adds_up(t, qty) }
+    ensures { forall i in 0..t.count: t.left[i] > 0, forall i in 0..t.count + 1: t.left[i] >= 0 }
+{
+    let mut i = t.count;
+    while i > 0
+        invariant { i <= t.count, forall k in i..t.count: t.left[k] > 0, t.left[i] >= 0, forall k in i..t.count + 1: t.left[k] >= 0 }
+        decreases i
+    {
+        i = i - 1;
+    }
+}
+
+spec fn traded(s: Side, before: Side, t: Trades, key: i64, qty: i64) -> bool {
+    has_room(t) && by_priority(t, before, key) && adds_up(t, qty) && taken(s, before, t) && (t.left[t.count] > 0 ==> nobody_agrees(s, key))
+}
+
+fn trade_once(before: Side, s: Side, t: Trades, r: Side, u: Trades, key: i64, qty: i64, next: i64, low: i64, high: i64)
+    requires {
+        is_side(before, next, low, high), is_side(s, next + 1, low, high), is_side(r, next + 1, low, high),
+        traded(s, before, t, key, qty), traded(r, before, u, key, qty),
+    }
+    ensures { same_trades(t, u), same_side(s, r) }
+{
+    before_each(t, qty);
+    before_each(u, qty);
+    let mut i: u64 = 0;
+    while i < t.count && i < u.count
+        invariant {
+            i <= t.count, i <= u.count, t.left[i] == u.left[i],
+            forall k in 0..i: t.qty[k] == u.qty[k] && t.left[k + 1] == u.left[k + 1],
+        }
+        decreases t.count - i
+    {
+        prove t.left[i + 1] >= 0 && u.left[i + 1] >= 0;
+        prove t.qty[i] == u.qty[i];
+        i = i + 1;
+    }
+    prove t.count == u.count;
+}
+
+fn insert_once(before: Side, a: Side, p: u64, b: Side, q: u64, key: i64, id: i64, qty: i64, low: i64, high: i64)
+    requires {
+        is_side(before, id, low, high), is_side(a, id + 1, low, high), is_side(b, id + 1, low, high),
+        has_new(a, before, p, key, id, qty), has_new(b, before, q, key, id, qty),
+    }
+    ensures { p == q, same_side(a, b) }
+{
+    if p < q { prove a.key[p + 1] == before.key[p] && b.key[p] == before.key[p]; prove 1 > 2; }
+    if q < p { prove b.key[q + 1] == before.key[q] && a.key[q] == before.key[q]; prove 1 > 2; }
+}
+
+fn matched_once(
+    own: Side, other: Side, a: Side, c: Side, t: Trades, x: Rest, b: Side, d: Side, u: Trades, y: Rest, key: i64, id: i64, qty: i64, low: i64,
+    high: i64,
+)
+    requires {
+        is_side(own, id, low, high), is_side(other, id, -high, -low), 0 < qty, -LARGEST <= low, high <= LARGEST, low <= high,
+        is_side(a, id + 1, low, high), is_side(c, id + 1, -high, -low), has_room(t), matched(a, own, c, other, t, x, key, id, qty),
+        is_side(b, id + 1, low, high), is_side(d, id + 1, -high, -low), has_room(u), matched(b, own, d, other, u, y, key, id, qty),
+    }
+    ensures { same_trades(t, u), same_side(c, d), same_side(a, b), x == y }
+{
+    trade_once(other, c, t, d, u, key, qty, id, -high, -low);
+    let left = t.left[t.count];
+    prove left == u.left[u.count];
+    match x {
+        Rest::Waits(p) => { match y { Rest::Waits(q) => { insert_once(own, a, p, b, q, key, id, left, low, high); } _ => { } } }
+        _ => { }
+    }
+}
+
+fn order_once(before: Book, a: Book, t: Trades, x: Rest, b: Book, u: Trades, y: Rest, buys: bool, price: i64, qty: i64)
+    requires {
+        is_book(before), 0 < price, price <= LARGEST, 0 < qty, qty <= LARGEST, before.next <= LARGEST,
+        is_book(a), has_room(t), ordered(a, before, t, x, buys, price, qty),
+        is_book(b), has_room(u), ordered(b, before, u, y, buys, price, qty),
+    }
+    ensures { same_book(a, b), same_trades(t, u), x == y }
+{
+    let id = before.next;
+    if buys {
+        matched_once(before.buy, before.sell, a.buy, a.sell, t, x, b.buy, b.sell, u, y, price, id, qty, 1, LARGEST);
+    } else {
+        matched_once(before.sell, before.buy, a.sell, a.buy, t, x, b.sell, b.buy, u, y, -price, id, qty, -LARGEST, -1);
+    }
+}
+
+fn cancel_once(before: Book, a: Book, x: Gone, b: Book, y: Gone, id: i64)
+    requires { is_book(before), is_book(a), cancelled(a, before, x, id), is_book(b), cancelled(b, before, y, id) }
+    ensures { same_book(a, b), x == y }
+{ }
+
+/// The contract of `apply`, copied. `apply_says` proves that nothing was added.
+spec fn applied(b: Book, before: Book, t: Trades, done: Done, l: Line) -> bool {
+    is_book(b) && has_room(t)
+        && (match done {
+            Done::Nothing => b == before && l.kind != b'C' && (is_order(l) ==> before.next > LARGEST),
+            Done::New(id, rest) => is_order(l) && id == before.next && ordered(b, before, t, rest, l.kind == b'B', l.a, l.b),
+            Done::Cancelled(gone) => l.kind == b'C' && cancelled(b, before, gone, l.a),
+        })
+}
+
+fn apply_says(b: &mut Book, t: &mut Trades, l: Line) -> Done
+    requires { is_book(b), has_room(t), is_line(l) }
+    ensures { applied(final(b), old(b), final(t), result, l) }
+{ apply(&mut b, &mut t, l) }
+
+fn apply_once(before: Book, a: Book, t: Trades, x: Done, b: Book, u: Trades, y: Done, l: Line)
+    requires { is_book(before), is_line(l), applied(a, before, t, x, l), applied(b, before, u, y, l) }
+    ensures {
+        same_book(a, b), x == y,
+        match x { Done::New(id, rest) => same_trades(t, u), _ => true },
+    }
+{
+    match x {
+        Done::New(i, p) => { match y { Done::New(j, q) => { order_once(before, a, t, p, b, u, q, l.kind == b'B', l.a, l.b); } _ => { } } }
+        Done::Cancelled(p) => { match y { Done::Cancelled(q) => { cancel_once(before, a, p, b, q, l.a); } _ => { } } }
+        Done::Nothing => { }
+    }
+}

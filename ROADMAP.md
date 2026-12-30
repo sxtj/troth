@@ -26,7 +26,23 @@ check again. One rule stays the same throughout: anything may propose, and only 
    ([decision 16](docs/decisions/0016-programs-that-run-in-a-loop.md)). It reads and writes bytes and nothing else. Effects in signatures come after that, if at all ([design](docs/design/EFFECTS.md)).
 3. **A held-out copy of approved contracts** that `prove` compares with, because agents tend to weaken a
    contract that they can't prove.
-4. **The matching engine** as the first larger program. It should decide the order of what follows.
+4. **Arrays of structs**, see below. No design yet, and the owner decides.
+
+### What the matching engine said
+
+[The matching engine](docs/design/MATCHING_ENGINE.md) was the first larger program that isn't a compiler: 602 lines, 1,345 obligations, and no lemma or `prove` in it. It was written to find out what
+is missing. In this order:
+
+1. **Arrays of structs.** An order is a struct, but a list of orders has to be three arrays. So whatever moves orders does it three times, and every claim about them has three parts. All three arrays had to have
+   the same type, so that one function can move elements of each. That is the only reason why quantities and numbers of orders are signed.
+2. **Samples that satisfy `requires`.** `troth prove` and `troth mutate` make up random arguments. A book that is sorted, with arrays of the right length, never comes up, so all functions about the book get
+   the warning that nothing may satisfy their contract, and no run kills a mutant of them. Samples could come from calls instead: what `start` and `order` return is a book. This changes only tools that nobody has to trust.
+3. **Text.** Writing a number takes 30 lines, and its contract can't say that the digits are those of the number, because a contract has neither sums nor recursion. That is why nothing about the text is proved.
+   A copy of a part of an array is a loop with an invariant every time.
+4. **What a function leaves alone.** A function that adds bytes to a buffer has to promise that the length of the array stays, and each loop that calls it has to say it again.
+5. **Parameters for contracts.** One function serves both sides of the book, and gets the range of prices as two arguments that it uses only in its contract.
+
+What didn't hurt: mutable arguments for two sides of one struct, constants, `match` in contracts, and termination, where every measure was obvious. Moves would have changed nothing: `troth build` finds that no array has to be copied.
 
 Also open: a **type checker in Lean**. 2,500 lines of Rust would go out of what has to be trusted, and 1,500 to 2,500 lines of Lean definitions would come in, which somebody has to read. The lexer and the parser exist in [Troth](frontend/README.md) as a test of the
 language. [The comparison](docs/design/FRONT_END_IN_TROTH.md#the-decision-about-the-rest) advises against a type checker there. The owner decides.

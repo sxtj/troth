@@ -36,7 +36,7 @@ One side of the book is a struct of three arrays of `i64` and a length: what is 
 price for orders to buy, and minus the price for orders to sell. So **the best order has the largest key on both sides**, it is the last one, and one piece of code does
 both sides. A buyer and a seller agree if the sum of their keys is at least 0. All arrays have the same type because there are no generics.
 
-## What is to be proved
+## What is proved
 
 About the book, before and after every line:
 
@@ -55,10 +55,15 @@ About an order that comes in:
 
 About cancelling: that order goes, no other one changes, and the answer says how much was left. It fails only if no order in the book has that number.
 
-Not to be proved, only tested against [a second engine](../../crates/troth/tests/engine/mod.rs), which an agent wrote from this description without seeing the program: reading and writing numbers and lines. A `step` that ignores its input would have
+1 to 3 are in the contract of `step`, so they always hold. The rest is in the contract of `apply`, which takes a line that was read (a letter and two numbers) and changes the book. That contract **allows only one
+result**: two books, lists of trades and answers that meet it for the same line are the same. A [reviewer](../../research/reviews/matching/README.md) had the idea, and proved it in Troth for `order` and `cancel`. The test
+`matching_has_one_result` checks that proof, for `apply` too. So an engine that meets the contract does what this one does.
+
+**Not proved**, only tested against [a second engine](../../crates/troth/tests/engine/mod.rs), which an agent wrote from this description without seeing the program: how bytes become a line, that `step` calls `apply` for each line, and what is written. A `step` that ignores its input would have
 the same contract. A sum over an array can't be said in a contract, so number 5 speaks about what is left after each trade, as reports of real exchanges do.
 
-The input comes in pieces that are cut anywhere, so the state has the part of a line that was read. The same input has to give the same output however it is cut, which is tested too.
+The input comes in pieces that are cut anywhere, so the state has the part of a line that was read. The same input has to give the same output however it is cut, which is tested with pieces of 1, 1,024 and
+65,536 bytes. The answer to a line comes before more input is read.
 
 ## Left out
 

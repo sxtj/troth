@@ -49,6 +49,29 @@ fn matching() {
     );
 }
 
+/// The contracts of `order` and `cancel` in the matching engine allow only one result, so no wrong engine meets them.
+#[test]
+fn matching_has_one_result() {
+    let read =
+        |path: &str| std::fs::read_to_string(format!("{}/../../{path}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let engine = read("examples/loops/matching.troth");
+    let engine = engine.split("// From here on").next().unwrap();
+    let both = format!("{engine}\n{}", read("research/reviews/matching/unique.troth"));
+    let (report, total) = verify(&both);
+    assert!(report.accepted && total);
+    // A contract that says less allows more.
+    for (from, to) in [
+        ("(t.left[t.count] > 0 ==> nobody_agrees(other, key))", "true"),
+        (
+            "Rest::Refused => t.left[t.count] > 0 && own == own_before && own.len == PLACES",
+            "Rest::Refused => t.left[t.count] > 0 && own == own_before",
+        ),
+    ] {
+        assert_eq!(both.matches(from).count(), 1, "{from}");
+        assert!(!verify(&both.replace(from, to)).0.accepted, "{to}");
+    }
+}
+
 #[test]
 fn bounded() {
     let rounds_up = ("result == (a + b) / 2", "result == (a + b + 1) / 2");
