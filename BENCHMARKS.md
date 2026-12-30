@@ -233,7 +233,8 @@ median of 5 runs, and of 3 for the examples. The Rust programs do the same by ha
 | [calls](benchmarks/native/calls.troth), recursion | 40 | 0.57 s | 0.40 s | 20 | 10 ms | 2.2 ms |
 | [search](benchmarks/native/search.troth), calls that read an array of 10,000 | 20,000,000 | 0.33 s | 0.28 s | 300 | 6 ms | 2.2 ms |
 
-All checks are in these programs. Until arrays had one owner, `primes` took 0.57 s and `sort` 0.68 s. Without the look at the stack, `calls` took
+All checks are in these programs. Until arrays had one owner, `primes` took 0.57 s and `sort` 0.68 s, and a program that copies its array anywhere still takes that long: one `let first = a;`
+that is read at the end makes it 0.60 s and 0.69 s. Without the look at the stack, `calls` took
 0.47 s in a trial. The small inputs mostly measure how long a program takes to start.
 
 `troth build` takes 0.37 to 0.55 s for seven examples, and `troth prove` 0.03 to 0.20 s of that. A program has 0.4 MB. `bounded` and `ledger` are

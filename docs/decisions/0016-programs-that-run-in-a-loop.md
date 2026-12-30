@@ -12,7 +12,7 @@ It comes exactly once, and after that call the program ends. `troth serve FILE` 
 program of it if there is no `main`.
 
 **Why.** Functions stay functions, so neither the semantics nor any proof about programs changed. `Src.serve` in `Serve.lean` is this loop over a
-list of inputs, and `serve_sound` says that the contract of `step` allows every output, call by call ([SOUNDNESS.md](../../SOUNDNESS.md)).
+list of inputs. `serve_sound` says that the contract of `step` allows every output, call by call, and `serve_exact` that each call gets the state of the one before ([SOUNDNESS.md](../../SOUNDNESS.md)).
 [EFFECTS.md](../design/EFFECTS.md) compares it with capabilities and with a trace in the semantics, which can come later.
 
 **How.**
@@ -24,8 +24,9 @@ list of inputs, and `serve_sound` says that the contract of `step` allows every 
   to 64 kB. **No contract can say how the input is cut**, and a program must not rely on it.
 - A `step` that isn't proved to return is refused, unless there is `--partial`. `troth build` prints `partial` and goes on, as for `main`.
 - A native program can't evaluate `requires`. If `start` or `step` has one, `troth build` adds two functions to a copy of the tree, one that calls `step` after `start`
-  and one that calls `step` after `step`, each with any input, and `trothck` has to accept that copy too. Otherwise the error is `step-requires`. That two calls are enough for the
-  whole loop is an argument by induction on paper, and not a theorem in Lean.
+  and one that calls `step` after `step`, each with any input, and `trothck` has to accept that copy too. Otherwise the error is `step-requires`. `Src.linked_enough` says that
+  the loop then never comes to a call where `requires` is false ([SOUNDNESS.md](../../SOUNDNESS.md)).
+- Input or output that can't be used ends the program with exit code 2. What was closed before the program started doesn't count, because the library of Rust opens `/dev/null` for it.
 - A limit on memory applies to `troth serve`, and none on time.
 
 **Trusted in addition.** For `troth serve`: `serve` in `Main.lean`, about 50 lines, and the two functions in `checker.rs` that pass bytes on. For a native program: the loop that

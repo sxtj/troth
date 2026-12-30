@@ -8,15 +8,18 @@
   `if i != j { .. }` around it, or pass the whole array.
 - No borrowing beyond that, moves, recursive types, generics, modules, closures, effects, error handling, strings,
   floating point or concurrency. Arrays hold only integers and booleans, and assigning one copies it. Native code
-  leaves the copy out if the original isn't read later, and for a parameter that a function only reads.
+  does that only when one of two copies changes, and never if nobody reads the other one later.
 - Patterns can't be nested, and enums can't be compared with `==` in code. Use `match`.
 - Native code is an experiment, **tested and not proved**. `troth build` needs `rustc`, and refuses a `main` with `requires`. The program
   prints the result of `main` for the arguments of the command line, or runs `start` and `step`. Both interpreters are for reference, not speed.
 - A native program counts only the memory of its arrays and of its result. If the system has less than `TROTH_MEMORY_MB` allows, the program may be killed
   or abort instead of ending with exit code 3.
 - `troth build` is slow if one function has many variables with arrays, or `main` returns many: 11 s for 100 arrays, 40 s for 150.
-- Input and output are bytes on standard input and output, for `start` and `step`. A program can't end before its input does. `troth serve` handles some
-  hundred kB per second, or less if the state is large. A loop with some ten million rounds in one call ends it with "Stack overflow detected" and exit code 2.
+- Input and output are bytes on standard input and output, for `start` and `step`. A program can't end before its input does. If standard input or output is closed before the program starts, it runs as if
+  there were no input, or as if somebody read the output, and ends with exit code 0.
+- `troth serve` handles some hundred kB per second, or less if the state is large. A loop with some ten million rounds in one call ends it with "Stack overflow detected" and exit code 2.
+  It evaluates `requires` before each call, which can cost far more than the call: a `forall` over a state of 30,000 elements takes half a second, and one over 100,000 takes 6 s.
+- `troth serve` uses about 7 % of a processor while it waits, because it looks at its memory five times a second.
 - No wrapping or saturating operators, shifts or bitwise operators.
 
 ## Verification

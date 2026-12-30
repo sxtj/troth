@@ -86,9 +86,9 @@ theorem serveOne_sound {S : Prog} {cs : List Cert} (h : S.check cs = true) {i : 
     | timeout => exact .inr rfl
   · simp [hc]
 
-/-- **A verified step in a loop.** If the checker accepts the program, then the contract of the step allows every output, and
-the loop ends only after the last input, before a call that `requires` or the types refuse, or without fuel. If it comes to
-the end, there is one output for each input. -/
+/-- **A verified step in a loop.** If the checker accepts the program, then there are states for which the contract of the step allows
+every output, call by call, and no call ends in a fault. If the loop comes to the end, there is one output for each input. That the
+states are the ones that the step returned, and why a loop stops early, is `serve_exact`. -/
 theorem serve_sound {S : Prog} {cs : List Cert} (h : S.check cs = true) {i : Nat} {f : Fn} (hf : S[i]? = some f)
     (hs : f.stepShape = true) (n : Nat) (s : Val) (xs : List Val) :
     Allowed f s xs (serve S i f n s xs).1 ∧
@@ -141,5 +141,70 @@ theorem serve_total {S : Prog} {cs : List Cert} (h : S.check cs = true) {i : Nat
         simp only [serveOne, hc, ite_true, hv] at ho
         split at ho <;> simp_all
     · exact ⟨0, fun m _ => by simp [serve, serveOne, hc]⟩
+
+/-- The calls that a loop made: each of these inputs, in this order, gave this output, in the state that the call before returned. The last
+one is the state at the end. -/
+inductive Ran (S : Prog) (i : Nat) (f : Fn) (n : Nat) : Val → List Val → List Val → Val → Prop where
+  | nil {s} : Ran S i f n s [] [] s
+  | step {s x t y xs ys u} : argsFit [s, x] f.params = true → f.pre [s, x] →
+      runFn S n i [s, x] = .done (.pair t (.pair y .unit)) [] → Ran S i f n t xs ys u → Ran S i f n s (x :: xs) (y :: ys) u
+
+/-- **What a loop does, exactly.** The outputs are those of the calls in this order, each in the state of the one before. It stops as
+`refused` only in front of an input that the types or `requires` refuse in the state that was reached. -/
+theorem serve_exact {S : Prog} {cs : List Cert} (h : S.check cs = true) {i : Nat} {f : Fn} (hf : S[i]? = some f)
+    (hs : f.stepShape = true) (n : Nat) (s : Val) (xs : List Val) :
+    ∃ done rest u, xs = done ++ rest ∧ Ran S i f n s done (serve S i f n s xs).1 u ∧
+      match (serve S i f n s xs).2 with
+      | .finished => rest = []
+      | .refused => ∃ x r, rest = x :: r ∧ ¬ (argsFit [u, x] f.params = true ∧ f.pre [u, x])
+      | .timeout => ∃ x r, rest = x :: r ∧ runFn S n i [u, x] = .timeout
+      | .failed _ => False := by
+  induction xs generalizing s with
+  | nil => exact ⟨[], [], s, rfl, .nil, rfl⟩
+  | cons x xs ih =>
+    by_cases hc : f.admits true [s, x] = true
+    · obtain ⟨h1, h2⟩ := admits_iff.mp hc
+      have r := source_sound h hf h1 h2 n
+      cases hr : runFn S n i [s, x] with
+      | done v outs =>
+        rw [hr] at r
+        obtain ⟨t, y, rfl, rfl⟩ := Fn.stepShape_result hs r.1 r.2.1
+        obtain ⟨d, rest, u, e, a, b⟩ := ih t
+        have ho : serveOne S i f n s x = .ok (t, y) := by simp only [serveOne, hc, ite_true, hr]
+        refine ⟨x :: d, rest, u, by simp [e], ?_, ?_⟩
+        · simp only [serve, ho]; exact .step h1 h2 hr a
+        · simp only [serve, ho]; exact b
+      | fault e | broken => rw [hr] at r; exact r.elim
+      | timeout =>
+        have ho : serveOne S i f n s x = .error .timeout := by simp only [serveOne, hc, ite_true, hr]
+        exact ⟨[], x :: xs, s, rfl, by simp only [serve, ho]; exact .nil, by simp only [serve, ho]; exact ⟨x, xs, rfl, hr⟩⟩
+    · have ho : serveOne S i f n s x = .error .refused := by simp [serveOne, hc]
+      exact ⟨[], x :: xs, s, rfl, by simp only [serve, ho]; exact .nil,
+        by simp only [serve, ho]; exact ⟨x, xs, rfl, fun hh => hc (admits_iff.mpr hh)⟩⟩
+
+/-- If every state that `start` or `step` can return is allowed with any input, no call is refused. -/
+theorem never_refused {S : Prog} {i : Nat} {f : Fn} {n : Nat}
+    (next : ∀ s x t y, f.admits true [s, x] = true → runFn S n i [s, x] = .done (.pair t (.pair y .unit)) [] →
+      ∀ z, z.hasTy (.arr 0 255) = true → f.admits true [t, z] = true)
+    (xs : List Val) (hx : ∀ x ∈ xs, x.hasTy (.arr 0 255) = true)
+    (s : Val) (first : ∀ z, z.hasTy (.arr 0 255) = true → f.admits true [s, z] = true) :
+    (serve S i f n s xs).2 ≠ .refused := by
+  induction xs generalizing s with
+  | nil => simp [serve]
+  | cons x xs ih =>
+    have hc := first x (hx x (by simp))
+    cases ho : serveOne S i f n s x with
+    | ok p =>
+      obtain ⟨t, y⟩ := p
+      have hr : runFn S n i [s, x] = .done (.pair t (.pair y .unit)) [] := by
+        simp only [serveOne, hc, ite_true] at ho
+        split at ho <;> simp_all
+      simp only [serve, ho]
+      exact ih (fun z hz => hx z (by simp [hz])) t (next s x t y hc hr)
+    | error e =>
+      simp only [serve, ho]
+      rintro rfl
+      simp only [serveOne, hc, ite_true] at ho
+      split at ho <;> simp_all
 
 end Troth.Src

@@ -2,7 +2,9 @@
 
 use crate::limits::{self, Limits};
 use crate::step::CHUNK;
+use std::fs::File;
 use std::io::{self, ErrorKind, Read, Write};
+use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
 use std::process::{ChildStdin, ChildStdout, Command, Output};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -218,9 +220,14 @@ impl Checker {
 /// Passes on what there is to read as soon as it is there: the number of bytes on a line, and then the bytes. If reading
 /// fails, `trothck` misses the empty chunk at the end.
 fn send(mut trothck: ChildStdin) {
+    // `io::stdin` hides the error if it can't be used at all, and so does `io::stdout` below. Files don't.
+    let mut stdin = match io::stdin().as_fd().try_clone_to_owned() {
+        Ok(fd) => File::from(fd),
+        Err(e) => return eprintln!("can't read the input: {e}"),
+    };
     let mut chunk = [0; CHUNK];
     loop {
-        let n = match io::stdin().read(&mut chunk) {
+        let n = match stdin.read(&mut chunk) {
             Ok(n) => n,
             Err(e) if e.kind() == ErrorKind::Interrupted => continue,
             Err(e) => return eprintln!("can't read the input: {e}"),
@@ -234,13 +241,13 @@ fn send(mut trothck: ChildStdin) {
 
 /// Writes what `step` returns as soon as it is there.
 fn receive(mut trothck: ChildStdout) -> io::Result<Vec<u8>> {
-    let (mut chunk, mut out) = ([0; 1 << 16], io::stdout().lock());
+    let mut chunk = [0; 1 << 16];
+    let mut out = File::from(io::stdout().as_fd().try_clone_to_owned()?);
     loop {
         match trothck.read(&mut chunk)? {
             0 => return Ok(vec![]),
             n => out
                 .write_all(&chunk[..n])
-                .and_then(|()| out.flush())
                 .map_err(|e| io::Error::new(e.kind(), format!("can't write the output: {e}")))?,
         }
     }

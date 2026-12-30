@@ -7,7 +7,8 @@ theorem in `Troth/` starts to say something else. What the words mean is still d
   (`Prog.ok`, `valsFit`, `Fn.start`, ...) in `Typing.lean`.
 - `Fn.post`, `Fn.verified` and `Config.broken` in `Hoare.lean`, `holdAll` and `allValid` in `VCGen.lean`, `Fn.obs` in
   `SymExec.lean`, and `erase` in `Erasure.lean`.
-- A step function in a loop (`Src.serve`, `Src.Allowed`, `Src.Fn.stepShape`) in `Serve.lean`.
+- A step function in a loop (`Src.serve`, `Src.Allowed`, `Src.Ran`, `Src.Fn.stepShape`) in `Serve.lean`, and the two functions that `troth build`
+  adds (`Src.startStep`, `Src.stepStep`, `Src.Spec.within`) in `Link.lean`.
 - How source and core values correspond (`Src.Prog.lower`, `leaves`, `Src.tupleTy`) in `Lower.lean` and `LowerExp.lean`.
 - The checker: `Cert.check` and `Prog.check` in `Check.lean`, and `Src.Prog.check` in `LowerSound.lean`.
 -/
@@ -67,6 +68,23 @@ example : ∀ {S : Src.Prog} {cs : List Cert}, S.check cs = true → ∀ {i : Na
     f.dec.isSome = true → ∀ (s : Src.Val) (xs : List Src.Val),
     ∃ n, ∀ m, n ≤ m → (Src.serve S i f m s xs).2 ≠ .timeout :=
   @Troth.Src.serve_total
+
+example : ∀ {S : Src.Prog} {cs : List Cert}, S.check cs = true → ∀ {i : Nat} {f : Src.Fn}, S[i]? = some f →
+    f.stepShape = true → ∀ (n : Nat) (s : Src.Val) (xs : List Src.Val),
+    ∃ made rest u, xs = made ++ rest ∧ Src.Ran S i f n s made (Src.serve S i f n s xs).1 u ∧
+      match (Src.serve S i f n s xs).2 with
+      | .finished => rest = []
+      | .refused => ∃ x r, rest = x :: r ∧ ¬ (Src.argsFit [u, x] f.params = true ∧ f.pre [u, x])
+      | .timeout => ∃ x r, rest = x :: r ∧ Src.runFn S n i [u, x] = .timeout
+      | .failed _ => False :=
+  @Troth.Src.serve_exact
+
+/-- `j` is `step`, `i` is `start`, and `k` and `l` are the two functions that `troth build` adds. -/
+example : ∀ {S : Src.Prog} {cs : List Cert}, S.check cs = true → ∀ {i j k l : Nat} {g f : Src.Fn} {t : Src.Ty},
+    S[j]? = some f → S[k]? = some (Src.startStep i j f) → S[l]? = some (Src.stepStep j f t) → S[i]? = some g →
+    f.params = [t, .arr 0 255] → f.req.within 2 = true → ∀ {n : Nat} {s : Src.Val}, Src.runFn S n i [] = .done s [] →
+    ∀ (m : Nat) (xs : List Src.Val), (∀ x ∈ xs, x.hasTy (.arr 0 255) = true) → (Src.serve S j f m s xs).2 ≠ .refused :=
+  @Troth.Src.linked_enough
 
 /-! ## Core programs -/
 

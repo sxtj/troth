@@ -48,26 +48,44 @@ fn output(command: &str, args: &[&str]) -> String {
         .unwrap_or_default()
 }
 
-/// The memory that a process uses now, or 0 if nothing tells.
-pub fn memory(pid: u32) -> u64 {
-    let pid = pid.to_string();
-    let resident = output("ps", &["-o", "rss=", "-p", &pid]).trim().parse::<u64>().unwrap_or(0) * 1024;
-    if !cfg!(target_os = "macos") {
-        return resident;
+/// Looks at the memory of one process again and again.
+struct Meter {
+    pid: String,
+    /// What `footprint` said the last time, and the digits of the time that the process had run for, such as 123 for 0:01.23.
+    footprint: u64,
+    ran: u64,
+}
+
+impl Meter {
+    fn new(pid: u32) -> Meter {
+        Meter { pid: pid.to_string(), footprint: 0, ran: 0 }
     }
-    // Resident memory leaves out what macOS has compressed, so on a full computer it stops growing.
-    let text = output("footprint", &["-f", "bytes", "--noCategories", "-p", &pid]);
-    let footprint =
-        text.lines().find_map(|l| l.trim().strip_prefix("phys_footprint: ")?.split(' ').next()?.parse().ok());
-    resident.max(footprint.unwrap_or(0))
+
+    /// The memory that the process uses now, or 0 if nothing tells.
+    fn memory(&mut self) -> u64 {
+        let line = output("ps", &["-o", "rss=,time=", "-p", &self.pid]);
+        let (resident, ran) = line.trim().split_once(' ').unwrap_or_default();
+        let ran = ran.chars().filter(char::is_ascii_digit).collect::<String>().parse().unwrap_or(0);
+        // Resident memory leaves out what macOS has compressed, so on a full computer it stops growing. `footprint` doesn't, but
+        // takes ten times as long as `ps`. A process that has run for 0.02 s since then can't have much more memory, and starting
+        // `ps` takes that long after a while. A server may wait for days.
+        if cfg!(target_os = "macos") && ran > self.ran + 2 {
+            let text = output("footprint", &["-f", "bytes", "--noCategories", "-p", &self.pid]);
+            let bytes = |l: &str| l.trim().strip_prefix("phys_footprint: ")?.split(' ').next()?.parse().ok();
+            self.footprint = text.lines().find_map(bytes).unwrap_or(0);
+            self.ran = ran;
+        }
+        self.footprint.max(resident.parse::<u64>().unwrap_or(0) * 1024)
+    }
 }
 
 /// Ends this program with exit code 2 when it uses too much memory itself.
 pub fn watch_self(limits: Limits) {
     std::thread::spawn(move || {
+        let mut meter = Meter::new(std::process::id());
         loop {
             std::thread::sleep(INTERVAL);
-            if memory(std::process::id()) > limits.memory {
+            if meter.memory() > limits.memory {
                 eprintln!("troth: stopped, because it used more than {} MB", limits.memory >> 20);
                 std::process::exit(2);
             }
@@ -162,7 +180,7 @@ pub fn connect(
     let fail = |e: io::Error| format!("can't run {program}: {e}");
     command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let (mut child, watched) = Watched::spawn(command).map_err(fail)?;
-    let start = Instant::now();
+    let (start, mut meter) = (Instant::now(), Meter::new(child.id()));
     let stdin = child.stdin.take().unwrap();
     std::thread::spawn(move || send(stdin));
     let (stdout, stderr) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
@@ -181,7 +199,7 @@ pub fn connect(
                 }
                 Err(_) => {
                     let Limits { memory: most, time } = limits;
-                    let why = if memory(child.id()) > most {
+                    let why = if meter.memory() > most {
                         format!("used more than {} MB", most >> 20)
                     } else if start.elapsed() > time {
                         format!("ran for more than {} s", time.as_secs())
@@ -209,7 +227,7 @@ mod tests {
     fn one_process_is_started_at_a_time() {
         let pipe = PIPE.lock().unwrap();
         let (send, done) = std::sync::mpsc::channel();
-        std::thread::spawn(move || send.send(memory(std::process::id())));
+        std::thread::spawn(move || send.send(Meter::new(std::process::id()).memory()));
         assert!(done.recv_timeout(Duration::from_secs(1)).is_err());
         drop(pipe);
         assert!(done.recv().unwrap() > 0);

@@ -36,10 +36,15 @@ All are in `formal/Troth/`. The first seven are about the **source tree** that `
 - **`Src.serve_sound`** (`Serve.lean`). `serve` is a loop that calls a function `step(state, input) -> (state, output)` once
   for each input in a list. Before each call it checks the types and evaluates `requires`, and it stops if that fails. If
   `S.check certs = true` and `step` has the right shape (`Fn.stepShape`, which excludes `&mut` parameters), then the contract of
-  `step` allows every output, call by call, starting from the state of the call before. No call faults or returns
+  `step` allows every output, call by call, for some states in between. No call faults or returns
   something else than a state and an output. If the loop finishes, there is one output for each input.
-- **`Src.serve_total`** (`Serve.lean`). If also `step` has a measure, then with enough fuel each call returns, so the
+- **`Src.serve_exact`** (`Serve.lean`). For the same programs, what the loop does exactly: the outputs are those of the calls in the order of the inputs, each in
+  the state that the call before returned, and the loop refuses an input only if the types or `requires` are false for it and the state that was reached.
+- **`Src.serve_total`** (`Serve.lean`). If also `step` has a measure, then with enough fuel no call runs out of it. With the two theorems above, the
   loop gets through every finite list of inputs, or up to the first one that it refuses. For a `partial` step, nothing says so.
+- **`Src.linked_enough`** (`Link.lean`). If the checker accepts a program with two more functions, one that calls `step` after `start` and one that calls `step` after
+  `step`, each with any input, then the loop never refuses a call, for any list of inputs that are bytes. `troth build` makes these functions for native programs,
+  which can't evaluate `requires`.
 
 The others are about **core**, and the first three above rest on them.
 
@@ -69,11 +74,10 @@ the core program, computes the obligations and checks the certificates.
   doesn't pass pointers. It moves values, as core does.
 - Nothing about **real input and output**. `serve` is a function on lists. `trothck serve` calls the same `serveOne` for each piece of its input, but the loop
   around it is trusted, and so is the part of `troth` that passes bytes on: that they are the right ones in the right order, that the state is kept, and that
-  the output is written. "Written" means that the operating system was asked to. The theorems about `serve` have been reviewed only by their author.
-- Nothing about a **native program** that runs in a loop. It doesn't evaluate `requires`. `troth build` has `trothck` accept two more functions, which call `step` after `start` and
-  after `step`. That this covers every call follows by induction, which isn't proved in Lean.
-- Nothing about whether `serve` gets to the end. It may stop at any call because `requires` is false for the state that `step` returned.
-  That a second function such as `step_link` in [EFFECTS.md](docs/design/EFFECTS.md) rules this out is proved for one call in a model, and not for the loop.
+  the output is written. "Written" means that the operating system was asked to and reported no error.
+- Nothing about the **native program** that runs in a loop. `linked_enough` is about `serve` and a program that has the two extra functions. The one that is built doesn't have them. They
+  come last and nobody calls them, so the others do the same, but that isn't proved, and neither is that `step.rs` makes the two functions that the theorem names.
+- Nothing about whether `troth serve` gets to the end. It may stop at any call because `requires` is false for the state that `step` returned.
 - Nothing about **all outputs together**. `serve_sound` relates the outputs only through the state. A claim about their sum holds only if
   the state carries the sum and the contract says so.
 - Nothing about **native code**. `troth build` prints core as Rust, and `rustc` compiles it. That this does the same is tested
@@ -93,10 +97,11 @@ the core program, computes the obligations and checks the certificates.
 
 1. Lean's kernel for the proofs, and Lean's compiler and runtime for the binary `trothck`. The runtime uses GMP
    for large integers.
-2. `formal/Main.lean`: reading source trees, and the exit code.
+2. `formal/Main.lean`: reading source trees, and the exit code. For `troth serve` also the loop that reads each input and writes each output.
 3. `formal/Troth/Source.lean`: that it defines what a Troth program is meant to do.
 4. `crates/troth`: lexer, parser, type checker, the step to the source tree (`tree.rs`), and the way results are
-   reported.
+   reported. For `troth serve` also the two functions in `checker.rs` that pass bytes on. What native programs need in addition is in
+   [decision 15](docs/decisions/0015-native-code-through-rust.md) and [decision 16](docs/decisions/0016-programs-that-run-in-a-loop.md).
 5. `crates/core/src/source.rs` and `sexpr.rs`: printing source trees, and reading what `trothck` answers. A mistake in the
    reading can't turn a refusal into a yes, because the exit code must agree.
 6. The operating system and the hardware.

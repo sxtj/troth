@@ -225,8 +225,18 @@ an evaluator written from `Semantics.lean`, each also under nine small memory li
 After the fixes, the scripts of the review found no difference in 1,051 new programs with 5,903 calls. The fixes themselves have been reviewed by nobody but their author.
 The author planted 42 bugs in all, and the tests notice each of them. They missed eight at first.
 
-**How native code stores arrays** changed after that review. An array has one owner now, and parameters that are only read are references. The scripts of the
-review found no difference in 1,220 new programs with 7,184 calls, and the tests notice 46 planted bugs.
+**How native code stores arrays** changed twice after that review ([second review](research/reviews/arrays/README.md) at `dc81c42`). First each array got one owner. No result was wrong in 4,638 random programs
+with 30,300 calls, but usual ways to write a call copied whole arrays, and a verified parser ran out of memory. Now arrays that are copied somewhere are shared until one of the owners changes
+them, and the others still have one owner. TODO
+
+**Programs that run in a loop** ([decision 16](docs/decisions/0016-programs-that-run-in-a-loop.md), [review](research/reviews/serve/README.md) at `9b029d2`). No `step` ran without
+a proof or with a false `requires`, and `troth serve` and native programs never differed, in 662 random programs with 13,734 calls. What was wrong, and is fixed with tests:
+
+- Input or output that can't be used was lost, with exit code 0. It ends with 2 now, except for what was closed before the program started ([limitations](KNOWN_LIMITATIONS.md)).
+- `serve_sound` said less than its comment: a loop that refuses every call would satisfy it. The reviewer proved what `serve` does exactly, and also that the two functions that `troth build`
+  adds are enough. Both are part of the proofs now. The author of the first theorems has read them.
+- The tests missed five mistakes that the reviewer planted, such as a `requires` of `start` that nobody looks at. They notice all 31 planted bugs now.
+- An idle `troth serve` used 24 % of a processor. It uses 7 % now.
 
 **The definitions and statements once more** (`Source.lean` and `Statements.lean` at `f9aceb7`), by another AI agent, which compared
 them with the documents and with about 45 small cases. No error in a definition or a theorem. Four comments and one sentence

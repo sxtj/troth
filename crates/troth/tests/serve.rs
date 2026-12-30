@@ -73,6 +73,16 @@ const LATE: &str = "struct S { last: [u8], calls: u8 }
         (S { last: input, calls: calls }, s.last)
     }";
 
+/// Writes what it reads, and `!` at the end. The arrays of the state have several owners in a native program, and the input has one.
+const SHARED: &str = "struct S { a: [u8], b: [u8] }
+    fn start() -> S { let x: [u8] = [33]; S { a: x, b: x } }
+    fn step(s: S, input: [u8]) -> (S, [u8]) {
+        if input.len() == 0 { return (s, s.a); }
+        let mut b = s.b;
+        if b.len() > 0 { b[0] = 33; }
+        (S { a: b, b: s.a }, input)
+    }";
+
 #[test]
 fn filters() {
     let dir = Folder::new();
@@ -90,10 +100,12 @@ fn filters() {
         }
     };
     type Expected<'a> = &'a dyn Fn(&[u8]) -> Vec<u8>;
-    let programs: [(PathBuf, Expected, Expected); 3] = [
+    let shared = |input: &[u8]| [input, b"!"].concat();
+    let programs: [(PathBuf, Expected, Expected); 4] = [
         (format!("{examples}/upper.troth").into(), &upper, &upper),
         (format!("{examples}/count.troth").into(), &count, &count),
         (dir.file("late.troth", LATE), &late(1024), &late(1 << 16)),
+        (dir.file("shared.troth", SHARED), &shared, &shared),
     ];
     for (file, served, built) in programs {
         let file = file.to_str().unwrap();
@@ -132,7 +144,9 @@ fn dialogue() {
     let exe = dir.0.join("program");
     assert_eq!(run(&mut troth(&["build", file, exe.to_str().unwrap()]), b"").0, Some(0));
     for mut command in [troth(&["serve", file]), Command::new(&exe)] {
-        let mut child = spawn(&mut command);
+        // The limit on time is for the proof. The loop runs longer than that here.
+        let limit = Duration::from_secs(5);
+        let mut child = spawn(command.env("TROTH_SECONDS", limit.as_secs().to_string()));
         let (mut stdin, mut stdout) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
         let (send, answers) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
@@ -147,6 +161,9 @@ fn dialogue() {
         });
         let long = Duration::from_secs(20);
         for question in ["one\n", "two "] {
+            if question == "two " && command.get_program() != exe.as_os_str() {
+                std::thread::sleep(limit + Duration::from_secs(1));
+            }
             stdin.write_all(question.as_bytes()).unwrap();
             assert_eq!(answers.recv_timeout(long).unwrap(), question.to_uppercase().as_bytes());
         }
@@ -162,6 +179,36 @@ fn dialogue() {
         };
         assert_eq!(code, Some(2));
     }
+}
+
+/// What can't be read isn't the end of the input, and what can't be written isn't written.
+#[test]
+fn input_and_output_that_fail() {
+    let dir = Folder::new();
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/loops/upper.troth");
+    let (exe, main) = (dir.0.join("upper"), dir.0.join("main"));
+    let main_file = dir.file("main.troth", "fn main() -> u64 { 1 }");
+    for (file, exe) in [(file, &exe), (main_file.to_str().unwrap(), &main)] {
+        assert_eq!(run(&mut troth(&["build", file, exe.to_str().unwrap()]), b"").0, Some(0));
+    }
+    let input = dir.file("input", "hello");
+    let open = || std::fs::File::open(&input).unwrap();
+    let write_only = || std::fs::File::create(dir.0.join("other")).unwrap();
+    let code = |command: &mut Command| {
+        let out = command.stderr(Stdio::piped()).spawn().unwrap().wait_with_output().unwrap();
+        assert!(!out.stderr.is_empty());
+        out.status.code()
+    };
+    for command in [&|| troth(&["serve", file]), &|| Command::new(&exe)] as [&dyn Fn() -> Command; 2] {
+        // A folder.
+        assert_eq!(
+            code(command().stdin(std::fs::File::open(&dir.0).unwrap()).stdout(Stdio::null())),
+            Some(2)
+        );
+        assert_eq!(code(command().stdin(write_only()).stdout(Stdio::null())), Some(2));
+        assert_eq!(code(command().stdin(open()).stdout(open())), Some(2));
+    }
+    assert_eq!(code(Command::new(&main).stdout(open())), Some(2));
 }
 
 /// The state counts the calls, and only three are allowed.
@@ -190,7 +237,8 @@ fn requires_is_checked_before_each_call() {
     let same = "fn start() -> u64 ensures { result == 0 } { 0 }
         fn step(s: u64, input: [u8]) -> (u64, [u8]) requires { s <= input.len() } ensures { result.0 == input.len() }
         { (input.len(), input) }";
-    for src in [THREE, first, input, same] {
+    let never = "fn start() -> u64 requires { 1 > 2 } { 0 } fn step(s: u64, input: [u8]) -> (u64, [u8]) { (s, input) }";
+    for src in [THREE, first, input, same, never] {
         let (code, _, messages) = build(src);
         assert!(code == Some(1) && messages.contains("error[step-requires]"), "{messages}");
         assert!(!exe.exists());
@@ -231,6 +279,11 @@ fn refused_before_anything_is_read() {
             format!("fn start() -> u64 {{ 0 }} {step} {{ while true {{ }} (s, input) }}"),
             1,
             ":1:28: error[step-partial]",
+        ),
+        (
+            format!("fn start() -> u64 {{ while true {{ }} 0 }} {step} {{ (s, input) }}"),
+            1,
+            ":1:4: error[step-partial]",
         ),
     ];
     let dir = Folder::new();
