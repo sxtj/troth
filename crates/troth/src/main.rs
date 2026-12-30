@@ -2,7 +2,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use troth::Compiled;
 use troth::checker::Checker;
-use troth::diag::{Diag, json, line_col, render};
+use troth::diag::{Diag, Span, json, line_col, render};
 use troth::interp::{MAX_ARRAY, Outcome, parse_args, run};
 use troth::lexer::misleads;
 use troth::limits::{self, Limits};
@@ -202,22 +202,17 @@ fn build(file: &str, out: &str) -> Result<(), ExitCode> {
     let failed = |e: String| usage(&format!("{file}: not built: {e}"));
     let checker = Checker::find().map_err(failed)?;
     if let native::Entry::Loop(start, step) = entry
-        && let [start_requires, step_requires] =
-            [start, step].map(|f| compiled.program.fns[f].requires.first())
-        && let Some(clause) = step_requires.or(start_requires)
+        && let [start_requires, step_requires] = [start, step].map(|f| {
+            let clauses = &compiled.program.fns[f].requires;
+            Some(Span { start: clauses.first()?.span.start, end: clauses.last()?.span.end })
+        })
+        && let Some(span) = step_requires.or(start_requires)
     {
         // Nothing in a native program looks at `requires`.
         let linked = step::linked(&compiled.tree, start, step);
         if !verify::prove(&linked, &checker, &Default::default()).map_err(failed)?.accepted {
             let message = "couldn't prove this for every call. What `start` and `step` ensure has to imply it, for any input";
-            eprint!(
-                "{}",
-                render(
-                    file,
-                    &src,
-                    &Diag { code: "step-requires", message: message.into(), span: clause.span }
-                )
-            );
+            eprint!("{}", render(file, &src, &Diag { code: "step-requires", message: message.into(), span }));
             return Err(ExitCode::from(1));
         }
     }

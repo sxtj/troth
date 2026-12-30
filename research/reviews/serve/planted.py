@@ -33,7 +33,11 @@ planted.BUGS = {
     "step-shape": ("the front end takes any types for `step`", (STEP, "    if next.vals != 2\n", "    if false && next.vals != 2\n"), (STEP, "        || types != ", "        || false && types != "), (STEP, "        || next.ret != ", "        || false && next.ret != ")),
     "start-shape": ("`start` may have parameters", (STEP, "if first.params > 0 {", "if false {")),
     "end-unsaid": ("`trothck` isn't told that the input has ended", (TALK, "trothck.write_all(&frame).is_err() || n == 0", "n == 0 || trothck.write_all(&frame).is_err()")),
-    "waits": ("what `step` returns waits for a line break", (TALK, ".and_then(|()| out.flush())\n", "\n")),
+    "waits": ("what `step` returns waits for a line break", (TALK, "let mut out = File::from(io::stdout().as_fd().try_clone_to_owned()?);", "let mut out = io::stdout();")),
+    "bad-input": ("input that can't be read has ended", (TALK, 'Err(e) => return eprintln!("can\'t read the input: {e}"),\n        };\n        let frame', "Err(_) => 0,\n        };\n        let frame")),
+    "time-limit": ("the limit on time is also for the loop", (TALK, "Limits { time: Duration::MAX, ..self.limits }", "self.limits")),
+    "start-partial": ("a `start` that may never return needs no flag", (MAIN, "[start, step].into_iter().find(", "[step].into_iter().find(")),
+    "start-link": ("`requires` of `start` is ignored", (MAIN, "step_requires.or(start_requires)", "step_requires")),
     "lingers": ("`troth` waits for input when nobody reads the output", (LIMITS, "                    child.kill().and_then(|()| child.wait()).map_err(fail)?;\n                    return Err(format!(\"{name}: {e}\"));", "                    return Err(format!(\"{name}: {e}\"));")),
     # Native programs
     "unlinked": ("`requires` of `step` isn't proved for the loop", (MAIN, "!verify::prove(&linked, &checker, &Default::default()).map_err(failed)?.accepted", "linked.is_empty()")),
@@ -44,7 +48,8 @@ planted.BUGS = {
     "native-types": ("the state of `start` may have other types than that of `step`", (EMIT, "uses.returned.push((Slot::Ret(start, i), Slot::Ret(step, i)));", "")),
     "native-param": ("a state that `step` returns may have another type than its parameter", (EMIT, "uses.passed.push((Slot::Ret(step, i), Slot::Var(step, funs[step].params[i].0)));", "")),
     "native-end": ("a native program ends before the last call", (EMIT, "         let end = s{state}.is_empty();\\n", "         let end = s{state}.is_empty();\\nif end {{ return Ok(Ok(())); }}\\n")),
-    "native-flush": ("a native program keeps its output until there is a line break", (RUN, "    out.write_all(bytes)?;\n    out.flush()\n", "    out.write_all(bytes)\n")),
+    "native-flush": ("a native program keeps its output until there is a line break", (RUN, "    stdout()?.write_all(bytes)\n", "    io::stdout().write_all(bytes)\n")),
+    "native-bad-input": ("input that can't be read has ended, in a native program", (RUN, "            Err(e) => return Ok(Err(e)),\n", "            Err(_) => return Ok(Ok(Arr::default())),\n")),
     "native-half": ("a native program reads less than it takes from the input", (RUN, "Arr::copy(&chunk[..n])?", "Arr::copy(&chunk[..n.min(60000)])?")),
 }
 

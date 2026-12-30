@@ -2,8 +2,10 @@
 //! module of the compiler. Nothing here is proved. The meaning that it has to have is in `formal/Troth/Semantics.lean`.
 
 use std::fmt::{self, Display};
+use std::fs::File;
 use std::io::{self, ErrorKind, Read, Write};
 use std::ops::Deref;
+use std::os::fd::AsFd;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
@@ -335,9 +337,19 @@ pub fn on_stack<T: Send>(limit: usize, f: impl FnOnce() -> T + Send) -> std::thr
     })
 }
 
+// `io::stdin` and `io::stdout` hide the error if a program can't use them at all, as after `< in 1< in`. Files don't.
+
+fn stdin() -> io::Result<File> {
+    Ok(File::from(io::stdin().as_fd().try_clone_to_owned()?))
+}
+
+fn stdout() -> io::Result<File> {
+    Ok(File::from(io::stdout().as_fd().try_clone_to_owned()?))
+}
+
 /// Prints the result of `main`.
 pub fn print(results: &[Val], show: fn(&[Val], &mut dyn Write) -> io::Result<()>) -> io::Result<()> {
-    let mut out = io::BufWriter::new(io::stdout().lock());
+    let mut out = io::BufWriter::new(stdout()?);
     show(results, &mut out)?;
     writeln!(out)?;
     out.flush()
@@ -347,7 +359,7 @@ pub fn print(results: &[Val], show: fn(&[Val], &mut dyn Write) -> io::Result<()>
 pub fn read() -> Run<io::Result<Arr<u8>>> {
     let mut chunk = [0; 1 << 16];
     loop {
-        match io::stdin().read(&mut chunk) {
+        match stdin().and_then(|mut file| file.read(&mut chunk)) {
             Ok(n) => return Ok(Ok(Arr::copy(&chunk[..n])?)),
             Err(e) if e.kind() == ErrorKind::Interrupted => {}
             Err(e) => return Ok(Err(e)),
@@ -356,9 +368,7 @@ pub fn read() -> Run<io::Result<Arr<u8>>> {
 }
 
 pub fn write(bytes: &[u8]) -> io::Result<()> {
-    let mut out = io::stdout().lock();
-    out.write_all(bytes)?;
-    out.flush()
+    stdout()?.write_all(bytes)
 }
 
 /// The program itself. `run` gets the arguments and prints what comes out.
