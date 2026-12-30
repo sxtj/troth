@@ -1,0 +1,55 @@
+// More of these, for arrays that are shared: the last use of an owner in a branch, in a loop and before `return`, assignments that only a proof
+// needs, and integers after arrays that they read. As with hand.troth, also with N = 8 and 13 and the arrays [9, 9] and [999, 1, 2, 3, 4, 5].
+struct S { a: [i64], b: [bool], k: u64 }
+enum E { None, Some([i64], S) }
+fn get(a: [i64], i: u64) -> i64 { if i < a.len() { a[i] } else { -1 } }
+fn sum(a: [i64], b: [i64]) -> u64 { if a.len() < 1000 && b.len() < 1000 { a.len() + b.len() } else { 0 } }
+fn put(mut a: [i64], i: u64, x: i64) -> [i64] { if i < a.len() { a[i] = x; } a }
+// The last use is a call, in one branch, in a loop, or before a `return`.
+fn branch(c: bool, mut a: [i64]) -> ([i64], i64) {
+    let mut b = a; let mut x: i64 = 0;
+    if c { x = get(b, 0); } else { b = [5]; }
+    if a.len() > 1 { a[1] = 9; }
+    if x == 9 { let y = get(b, 0); return (b, y); }
+    b = a; b = put(b, 0, x);
+    (a, get(b, 0))
+}
+fn around(n: u64, mut a: [i64]) -> ([i64], [i64], u64, i64) {
+    let mut i: u64 = 0; let mut b = a; let mut c = [1, 2]; let mut x: i64 = 0;
+    while i < n decreases n - i {
+        let before = a;
+        let t = b; b = c; c = t;
+        x = get(c, i);
+        if i == 3 { c = a; } else { if i == 4 { return (c, b, c.len(), get(c, 0)); } }
+        a = put(a, i, x);
+        let k = sum(before, a);
+        prove before.len() == before.len();
+        c = b;
+        if k == 7 { b = before; }
+        i = i + 1;
+    }
+    (a, b, a.len(), x)
+}
+// Integers after arrays that they read.
+fn parts(s: S, a: [i64]) -> ([i64], u64, S, bool, [i64], i64) {
+    let first = s.b.len() > 0 && s.b[0];
+    (a, a.len(), s, first, s.a, if a.len() > 0 { a[a.len() - 1] } else { 0 })
+}
+fn mixed(a: [i64], n: u64, b: &mut [i64], m: u64) -> ([i64], u64) { if n < b.len() { b[n] = 1; } (a, m / 2) }
+fn next(e: &mut E, d: u64) -> i64 decreases d {
+    let was = e;
+    match e {
+        E::None => { e = E::Some([(d % 100) as i64; 2], S { a: [1], b: [true], k: d }); }
+        E::Some(a, s) => { let mut t = s; t.a = a; t.k = s.a.len(); e = E::Some(s.a, t); if get(a, 0) == 50 { e = was; } }
+    }
+    if d == 0 { return match was { E::None => 0, E::Some(a, s) => get(a, 1) }; }
+    let r = next(&mut e, d - 1);
+    match was { E::None => r, E::Some(a, s) => if get(s.a, 0) > 5 { get(a, 0) } else { r } }
+}
+fn main(n: u8, a: [i64]) -> (([i64], i64), ([i64], i64), ([i64], [i64], u64, i64), ([i64], u64, S, bool, [i64], i64), ([i64], u64), [i64], E, i64) {
+    let s = S { a: a, b: [n > 3; n as u64 % 3], k: n as u64 };
+    let mut b = a; let mut e = E::None;
+    let m = mixed(a, a.len() / 2, &mut b, a.len());
+    let r = next(&mut e, n as u64 % 60);
+    (branch(true, a), branch(n > 5, b), around(n as u64 % 9, a), parts(s, b), m, b, e, r)
+}

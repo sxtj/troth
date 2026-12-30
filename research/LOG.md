@@ -197,5 +197,7 @@ entry says otherwise. "Commit" is where the change or the measurement can be rep
   because the ones for copies passed only variables and constants beside an array.
 - **What was built.** The printer runs once to see where it copies. Only arrays that can end up in such a place share their elements until one of the owners changes them. All others stay a `Vec`.
   All shapes of the review take 0.01 s, the parser takes 14 MB, and the programs in section 12 are as fast as with `Vec` alone.
-- **Lesson.** Compare a faster version with the one before it on programs that nobody made fast on purpose, and measure memory too.
+- **Second try.** The reviewer looked at that too, and found three more shapes that were worse than before, all because an array stayed longer than needed: a caller kept what it had lent until the call returned, so recursion
+  that makes a new array at each level took 1.6 GB instead of 5 MB. Now arrays are dropped right after their last use, and a function gets the array instead of a reference where the caller would only keep it.
+- **Lesson.** Compare a faster version with the one before it on programs that nobody made fast on purpose, and measure memory too. A fix needs that as much as the change did.
 - **Repeat.** `research/reviews/arrays/shapes.py`, `cargo test -p troth --test native copies`. Branch `native-arrays`.
