@@ -12,7 +12,8 @@ instead of losing one of the two writes.
 **How.** The tree gets a place `(elem p i)`, where `i` is a variable that holds the index. The front end adds one for each index.
 The lowering copies each element to a new core variable, prints an `assert` for each pair with the same array, calls, and
 stores the elements back. Core didn't change, and neither did the lowering of a call without elements, so older programs give the same
-core program and certificates. `source_run` covers the new calls.
+core program and certificates (compared for all 26 in `examples/`, `tests/run/` and `benchmarks/programs/`). `source_run` covers the
+new calls.
 
 **Who refuses overlapping places?** Until now, core did, because a call can't assign one variable twice. With elements, that
 isn't enough: `f(&mut a, &mut a[0])` assigns `a` and a new variable. Now `apart` in `Source.lean` says which places a
