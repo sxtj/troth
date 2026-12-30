@@ -22,8 +22,8 @@ check again. One rule stays the same throughout: anything may propose, and only 
 1. **Moves** in the language, so that it is an error or at least visible where an array is copied. This has no design yet. Native code already moves
    an array that nothing reads later ([decision 15](docs/decisions/0015-native-code-through-rust.md)). `&mut` arguments work for variables, fields and elements of arrays, as in
    `swap(&mut a[i], &mut a[j])`, where `i != j` is an obligation ([decision 14](docs/decisions/0014-elements-as-mutable-arguments.md)).
-2. **Input and output**: a verified function `step(state, input) -> (state, output)`, and a small trusted loop that calls it. The
-   theorems about that loop are proved ([design](docs/design/EFFECTS.md)), and nothing runs it yet. Effects in signatures come after that, if at all.
+2. **Input and output**: a verified function `step(state, input) -> (state, output)` runs in a small trusted loop, in `trothck` or natively
+   ([decision 16](docs/decisions/0016-programs-that-run-in-a-loop.md)). It reads and writes bytes and nothing else. Effects in signatures come after that, if at all ([design](docs/design/EFFECTS.md)).
 3. **A held-out copy of approved contracts** that `prove` compares with, because agents tend to weaken a
    contract that they can't prove.
 4. **The matching engine** as the first larger program. It should decide the order of what follows.

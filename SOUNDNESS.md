@@ -67,8 +67,11 @@ the core program, computes the obligations and checks the certificates.
   returns. That a pointer to the variable or element of the caller would do the same, because the places of a call don't overlap, is
   tested: `interp.rs` passes references, and the differential test compares it with `trothck`. Native code
   doesn't pass pointers. It moves values, as core does.
-- Nothing about **real input and output**. `serve` is a function on lists, and no command runs it yet. Whoever runs it is trusted to pass the
-  right bytes in the right order, to keep the state, and to do what `serve` does. The theorems about `serve` have been reviewed only by their author.
+- Nothing about **real input and output**. `serve` is a function on lists. `trothck serve` calls the same `serveOne` for each piece of its input, but the loop
+  around it is trusted, and so is the part of `troth` that passes bytes on: that they are the right ones in the right order, that the state is kept, and that
+  the output is written. "Written" means that the operating system was asked to. The theorems about `serve` have been reviewed only by their author.
+- Nothing about a **native program** that runs in a loop. It doesn't evaluate `requires`. `troth build` has `trothck` accept two more functions, which call `step` after `start` and
+  after `step`. That this covers every call follows by induction, which isn't proved in Lean.
 - Nothing about whether `serve` gets to the end. It may stop at any call because `requires` is false for the state that `step` returned.
   That a second function such as `step_link` in [EFFECTS.md](docs/design/EFFECTS.md) rules this out is proved for one call in a model, and not for the loop.
 - Nothing about **all outputs together**. `serve_sound` relates the outputs only through the state. A claim about their sum holds only if

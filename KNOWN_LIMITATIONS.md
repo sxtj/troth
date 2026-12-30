@@ -10,11 +10,13 @@
   floating point or concurrency. Arrays hold only integers and booleans, and assigning one copies it. Native code
   leaves the copy out if the original isn't read later, and for a parameter that a function only reads.
 - Patterns can't be nested, and enums can't be compared with `==` in code. Use `match`.
-- Native code is an experiment, **tested and not proved**. `troth build` needs `rustc`, and refuses a `main` with `requires`. The program does
-  nothing but print the result of `main` for the arguments of the command line. Both interpreters are for reference, not speed.
+- Native code is an experiment, **tested and not proved**. `troth build` needs `rustc`, and refuses a `main` with `requires`. The program
+  prints the result of `main` for the arguments of the command line, or runs `start` and `step`. Both interpreters are for reference, not speed.
 - A native program counts only the memory of its arrays and of its result. If the system has less than `TROTH_MEMORY_MB` allows, the program may be killed
   or abort instead of ending with exit code 3.
 - `troth build` is slow if one function has many variables with arrays, or `main` returns many: 11 s for 100 arrays, 40 s for 150.
+- Input and output are bytes on standard input and output, for `start` and `step`. A program can't end before its input does. `troth serve` handles some
+  hundred kB per second, or less if the state is large. A loop with some ten million rounds in one call ends it with "Stack overflow detected" and exit code 2.
 - No wrapping or saturating operators, shifts or bitwise operators.
 
 ## Verification

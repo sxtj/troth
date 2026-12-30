@@ -74,6 +74,7 @@ troth run FILE [FUNCTION] [ARG..]     # run in the reference interpreter
 troth prove FILE [--json]             # verify every contract; exit code 0 only if trothck accepts all
 troth prove FILE --evidence DIR       # also write the source tree, the certificates and a manifest
 troth mutate FILE                     # which defects do the contracts miss?
+troth serve FILE                      # prove `start` and `step`, then run them on standard input and output
 troth build FILE PROGRAM              # an experiment: prove it, then compile it with rustc. Tested, not proved
 trothck check DIR/program.tree DIR/program.certs     # check exported evidence again
 ```
@@ -99,8 +100,8 @@ reference.
 | [ring_buffer](examples/ring_buffer.troth) | 81 | 66 | 197 ms |
 
 These programs are small, and nobody has written and verified a longer one. Some things grow badly: a claim about all
-elements of an array after nine `if`s that each change one needs a `prove` in between. Native code takes 1.5 to 10 times as long as
-Rust by hand in three small programs. There is no comparison with other verifiers. [BENCHMARKS.md](BENCHMARKS.md) has the details and how to repeat them.
+elements of an array after nine `if`s that each change one needs a `prove` in between. Native code takes 1 to 1.5 times as long as
+Rust by hand in four small programs. There is no comparison with other verifiers. [BENCHMARKS.md](BENCHMARKS.md) has the details and how to repeat them.
 
 ## What is proved
 

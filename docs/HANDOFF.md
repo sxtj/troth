@@ -84,7 +84,7 @@ The checker has taken down the owner's computer by filling its memory. So every 
 **The roadmap already covers this**, on a branch and without asking again:
 
 - B: the emitter and `rustc`, as an experiment that says "tested, not proved".
-- C: the small runner, as a command of its own that the documents call trusted.
+- C: the small loop, as a command of its own that the documents call trusted (done).
 - E and F, and the design document of D.
 - G, if the meaning of programs stays the same. It is under "Later" in the roadmap, so A to E come first.
 
@@ -148,21 +148,17 @@ and [BENCHMARKS.md](../BENCHMARKS.md#native-code) has first times.
 - **If speed matters:** three of the four programs in `benchmarks/native/` take as long as Rust, or up to a fifth longer. Recursion takes half as long again, for looking at the stack. Leaving out a check
   because it was proved is a new decision.
 
-### C. Input and output
+### C. Input and output: works for bytes
 
-**Goal.** A verified function `step(state, input) -> (state, output)` runs in a loop with real input and output.
+`troth serve FILE` proves a file and then runs its functions `start() -> S` and `step(s: S, input: [u8]) -> (S, [u8])` on standard input and output, in the Lean
+semantics. `troth build` makes a native program of them. [Decision 16](decisions/0016-programs-that-run-in-a-loop.md) says how it works and what is trusted.
 
-- **Read first:** [EFFECTS.md](design/EFFECTS.md), "Step 1".
-- **Done:** the theorems. `serve`, `serve_sound` and `serve_total` are in [Serve.lean](../formal/Troth/Serve.lean), and their statements in `Statements.lean`.
-  Nobody but their author has reviewed them.
-- **Do:** write the runner in `formal/Main.lean`, and a command in `troth`. Calling `serveOne` is closest to the theorem. `drive` and
-  `tryEval` have limits against too much memory, but no theorem is about them.
-  EFFECTS.md says what the runner has to check.
-- **Done when:** a small filter from standard input to standard output verifies and runs, a `step` whose `requires` is false stops with a message
-  before it is called, and a `partial` step is refused without a flag. SOUNDNESS.md says what is proved, and that the runner is trusted.
-- **Traps:** `research/models/Native.lean` compiles at commit `8bedcd4` and not today, because `End.done` now also carries the final values of the
-  `&mut` parameters. The other models compile. The runner must be a command of its own, so that `trothck check` doesn't grow.
-- **Open:** is the runner part of `trothck` (slow, close to the theorem) or of `troth`? The proposal is `trothck` first. How does a program say that it is done?
+- **Files:** `serve` in `formal/Main.lean`, the theorems in [Serve.lean](../formal/Troth/Serve.lean), `step.rs`, `Checker::serve`, `serve` in `native.rs`, `tests/serve.rs`,
+  [examples/loops/](../examples/loops). `research/reviews/serve/planted.py` plants bugs.
+- **Left out:** ending before the input does, files, exit codes, and a theorem that the two extra proofs for native programs cover the whole loop.
+  [EFFECTS.md](design/EFFECTS.md) guesses 120 to 150 lines for a similar one.
+- **Trap:** `research/models/Native.lean` compiles at commit `8bedcd4` and not today, because `End.done` now also carries the final values of the
+  `&mut` parameters. The other models compile.
 
 ### D. Approved contracts that can't be weakened unnoticed
 
@@ -214,7 +210,6 @@ Until there is an answer, do what the last column says.
 |---|---|
 | Moves in the language, or input and output (C) first? Moves have no design yet | C |
 | May `troth build` stay dependent on `rustc`? | Yes, as an experiment with a label |
-| Should the runner of C be in `trothck` first? | Yes |
 | Who that knows Lean, and isn't an AI, can read `Source.lean` and `Statements.lean`? | The documents say that nobody has |
 | Is Troth the final name? | It is provisional |
 

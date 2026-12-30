@@ -87,6 +87,7 @@ trothck core   TREE              prints the core program
 trothck vcgen  TREE              prints obligations, in order
 trothck check  TREE CERTS        prints a verdict per obligation; exit 0 only if all hold
 trothck run    TREE              reads runs from stdin, prints one result per line
+trothck serve  TREE CERTS        checks the program, then runs `start` and `step` on stdin
 trothck refute OBLIGATIONS CERTS prints a verdict for obligations that don't come from a program, for tests
 ```
 
@@ -112,6 +113,10 @@ the same values. The result is one of
 (ill-typed)                      the arguments don't have the parameters' types
 (limit)                          a `fill` or the quantifiers' ranges have more than 10000 elements (nested ones multiply)
 ```
+
+`serve` reads chunks: the number of bytes on a line, and then the bytes. An empty chunk (`0` on a line) is the end of the input. It writes what
+`step` returns for each chunk. Exit code 0 is the end of the input, 1 a `requires` that was false, and 2 anything else, such as a program
+that isn't proved or an input that was cut off. See [decision 16](../decisions/0016-programs-that-run-in-a-loop.md).
 
 ## Certificates
 

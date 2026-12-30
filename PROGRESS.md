@@ -1,6 +1,6 @@
 # Progress
 
-State with elements of arrays as `&mut` arguments and first native code, 2026-12-29. What is next: [ROADMAP.md](ROADMAP.md). Times: [BENCHMARKS.md](BENCHMARKS.md).
+State with elements of arrays as `&mut` arguments, first native code, and programs that read and write, 2026-12-30. What is next: [ROADMAP.md](ROADMAP.md). Times: [BENCHMARKS.md](BENCHMARKS.md).
 
 ## What runs
 
@@ -12,16 +12,16 @@ Lean code that the soundness theorems are about. All nine programs in [examples/
   functions with `&mut` parameters, also for elements as in `swap(&mut a[i], &mut a[j])`, loops, recursion, early return, `assert`.
 - **Contracts**: `requires`, `ensures`, `invariant`, `decreases`, `prove`, `spec fn`, `old`, `final`, bounded `forall`
   and `exists`, `permutation`.
-- **Commands**: `check`, `tree`, `core`, `run`, `prove` (with JSON and exported evidence), `mutate`, and as an experiment `build`, which makes a
-  native program through `rustc`. That is tested, not proved.
+- **Commands**: `check`, `tree`, `core`, `run`, `prove` (with JSON and exported evidence), `mutate`, `serve`, which runs a
+  function `step` on standard input and output, and as an experiment `build`, which makes a native program through `rustc`. That is tested, not proved.
 
 ## What is proved
 
 See [SOUNDNESS.md](SOUNDNESS.md) for the statements and what they leave out. In short: if `trothck` accepts a source
 tree, no run that satisfies `requires` faults, results satisfy `ensures`, and functions with a measure
 return. This includes the lowering to core, which was trusted Rust in the first milestone. Type safety of core and the
-erasure of ghost code are proved too. So is what a function `step(state, input) -> (state, output)` does in a loop, but no command runs
-such a loop yet, and only the author has reviewed these two theorems. `formal/audit.sh`: ok, with only `propext`,
+erasure of ghost code are proved too. So is what a function `step(state, input) -> (state, output)` does in a loop
+over a list of inputs. The code that reads and writes isn't. `formal/audit.sh`: ok, with only `propext`,
 `Classical.choice` and `Quot.sound`.
 
 The step from the text of a program to its tree isn't proved. The next section is all there is for it.
@@ -30,7 +30,7 @@ The step from the text of a program to its tree isn't proved. The next section i
 
 | Test | Result |
 |---|---|
-| `cargo test` | 103 tests pass, 1 is skipped because it only prints times |
+| `cargo test` | 108 tests pass, 1 is skipped because it only prints times |
 | Programs that must be rejected, with their error codes | 273 of 273 |
 | Runs with a known result (`// run:` lines) | 283 of 283 |
 | Examples with a wrong contract or a broken implementation | 34 of 34 rejected |

@@ -246,6 +246,15 @@ depend on them.
 `troth build` makes a program that has none of these limits, but stops with exit code 3 when it is out of memory or stack.
 Its `main` can't have `requires` (`native-requires`).
 
+## Programs that read and write
+
+A program with `fn start() -> S` and `fn step(s: S, input: [u8]) -> (S, [u8])`, for any type `S`, can run in a loop. `start` makes the first state. `step`
+gets the state and what was read, and returns the next state and what to write. An empty `input` is the end of the input. It comes exactly once, and then the
+program ends. How the input is cut into chunks isn't defined. Other types are the error `step-shape`.
+
+`troth serve` evaluates `requires` of `step` before each call and stops if it is false. It refuses a `step` or `start` that may never return (`step-partial`), unless there is
+`--partial`. `troth build` makes a native program of `main`, or of `start` and `step` if there is no `main`. It needs a proof that every call satisfies `requires` (`step-requires`).
+
 ## Not in 0.1
 
 Ownership, references that can be stored or returned, slices, recursive types, nested patterns,

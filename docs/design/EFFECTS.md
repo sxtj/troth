@@ -1,6 +1,6 @@
 # Effects
 
-Status: a proposal, 2026-12-28. Since 2026-12-29, the theorems of step 1 are in `formal/`. The runner and everything else aren't
+Status: a proposal, 2026-12-28. Since 2026-12-30, step 1 is built, and [decision 16](../decisions/0016-programs-that-run-in-a-loop.md) says how. Everything else isn't
 implemented, and only the authors have reviewed any of it. Keys such as
 `tan2019cakeml` refer to [REFERENCES.bib](../../research/REFERENCES.bib). [What was read](#what-was-read) says how much of
 each source was opened. **Inference** marks a conclusion of mine that no source and no proof backs.
@@ -19,7 +19,7 @@ programs as step functions turns out to hurt.
 
 | Effect | Today | Proposal |
 |---|---|---|
-| Output, input | `main` gets its arguments from the command line, and its result is printed at the end. The loop is proved, but nothing runs it | The runner |
+| Output, input | `main` gets its arguments from the command line, and its result is printed at the end. `start` and `step` read and write bytes | The runner |
 | Allocation | Arrays are values. `[x; n]` faults only if `n` isn't between 0 and 2^63 - 1. Running out of memory is outside of every theorem | No effect in signatures. Native code gets an outcome "out of resources" ([NATIVE_CODE.md](NATIVE_CODE.md)) |
 | Nontermination | `dec` in the tree. `troth prove` reports `total` or `partial` | Keep it. Nothing depends on a `partial` function being total, so it needs no type |
 | Capabilities | None | Values that only the runner can create, passed as parameters |
@@ -193,7 +193,7 @@ Lines, not days, because I have no basis for days. The measure is what earlier c
 | Step | Guess | Why |
 |---|---|---|
 | 1, theorems | Done: 145 lines. The rest of `step_link` isn't, see above | Counted |
-| 1, runner | 60–120 lines in `Main.lean`, 100 in `troth`, a few tests | The loop around `drive` and `fd.req.tryEval` that `trothck run` already has |
+| 1, runner | Done: 50 lines in `Main.lean`, and 230 in `troth` with native programs | Counted |
 | 2, after `&mut` | 200–400 lines in `formal/` | One operation in source and core, one term and a few lemmas. Similar to `permutation`, which I didn't measure |
 | 3 | 1,500–3,000 lines in `formal/` | Two to four times the largest commit above, because core and its logic change and not only the lowering. A weak guess |
 
@@ -214,11 +214,12 @@ Lines, not days, because I have no basis for days. The measure is what earlier c
 
 ## Open questions
 
-1. Is the runner part of `trothck` (Lean, slow, close to the theorem) or of `troth` (Rust, faster, further away)? I propose
-   Lean first.
-2. Does every program with a runner need `step_link`, or is the check at run time enough? I propose the check, and a warning
-   without the link.
-3. How does a program end by itself: with a field in its output, or a variant `Stop`?
+[Decision 16](../decisions/0016-programs-that-run-in-a-loop.md) has the first two answers.
+
+1. Is the runner part of `trothck` (Lean, slow, close to the theorem) or of `troth` (Rust, faster, further away)? Of `trothck`, and native programs have one too.
+2. Does every program with a runner need `step_link`, or is the check at run time enough? The check is enough in `trothck`. A native program can't
+   evaluate `requires`, so `troth build` makes such a function itself and has it proved.
+3. How does a program end by itself: with a field in its output, or a variant `Stop`? Open. For now, it ends when its input does.
 
 ## What was read
 
