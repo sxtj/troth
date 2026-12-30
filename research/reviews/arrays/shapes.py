@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""Verified programs in which native code copies an array that nobody changes, each in a loop, and how long they take.
+
+    python3 tools/limit.py --seconds 170 4 python3 research/reviews/arrays/shapes.py TROTH [NAME..]
+
+TROTH is the compiler, so that two versions can be compared. If TROTHCK is set, it is used for both.
+"""
+import os, subprocess, sys, tempfile, time
+
+HELP = """fn get(a: [i64], i: u64) -> i64 { if i < a.len() { a[i] } else { 0 } }
+fn half(i: u64) -> u64 { i / 2 }
+fn add(sum: &mut i64, a: [i64], i: u64) { if i < a.len() && sum < 1000 && a[i] < 1000 { sum = a[i]; } }
+fn rare(mut a: [i64], c: bool) -> u64 { if c && a.len() > 0 { a[0] = 1; } a.len() }
+fn first(a: [i64], c: bool) -> i64 { let mut b = a; if c { b = [0; 3]; } if b.len() > 0 { b[0] } else { 0 } }
+fn put(mut a: [i64], i: u64) -> ([i64], u64) { if i < a.len() { a[i] = 1; } (a, a.len()) }
+enum E { None, Some([i64]) }
+struct S { items: [i64], k: u64 }
+"""
+LOOP = """fn main(n: u64) -> u64 {{
+    if n > 1000000 {{ return 0; }}
+    let mut a = [1; n]; {before} let mut i: u64 = 0; let mut x: i64 = 0; let mut k: u64 = 0;
+    while i < n decreases n - i {{ {body} i = i + 1; }}
+    a.len()
+}}
+"""
+# What is before the loop, and what is in it.
+SHAPES = {
+    "call": ("", "x = get(a, half(i));"),
+    "call-let": ("", "let j = half(i); x = get(a, j);"),
+    "if": ("", "x = get(a, if i > 5 { i - 5 } else { 0 });"),
+    "element": ("let mut s = [0; 9];", "if s.len() == 9 { add(&mut s[i % 9], a, i); }"),
+    "element-let": ("let mut s = [0; 9];", "if s.len() == 9 { let mut t = s[i % 9]; add(&mut t, a, i); s[i % 9] = t; }"),
+    "match": ("let e = E::Some(a);", "match e { E::None => { } E::Some(b) => { if i < b.len() { x = b[i]; } } }"),
+    "struct": ("let s = S { items: a, k: 1 };", "let t = s; k = t.k;"),
+    "either": ("let b = a;", "let c = if x > 0 { a } else { b }; if i < c.len() { x = c[i]; }"),
+    "rare": ("", "k = rare(a, false);"),
+    "first": ("", "x = first(a, false);"),
+    "length": ("", "let (b, m) = put(a, i); a = b; k = m;"),
+}
+DEPTH = """fn f(mut a: [i64], d: u64) -> u64 decreases d {
+    if d == 0 { if a.len() > 0 { a[0] = 1; } return a.len(); }
+    let r = f(a, d - 1);
+    if r < a.len() { r } else { a.len() }
+}
+fn main(n: u64) -> u64 { if n > 1000000 { return 0; } f([0; n], 1000) }
+"""
+
+if __name__ == "__main__":
+    troth, *names = sys.argv[1:]
+    with tempfile.TemporaryDirectory() as d:
+        for name in names or [*SHAPES, "depth"]:
+            before, body = SHAPES.get(name, ("", ""))
+            with open(f"{d}/a", "w") as f: f.write(DEPTH if name == "depth" else HELP + LOOP.format(before=before, body=body))
+            built = subprocess.run([troth, "build", f"{d}/a", f"{d}/p"], capture_output=True, text=True)
+            assert built.returncode == 0, (name, built.stdout, built.stderr)
+            row = []
+            subprocess.run([f"{d}/p", "1"], capture_output=True)  # macOS looks at a new program first
+            for n in (100_000, 200_000):
+                start = time.time()
+                # The most memory of all children so far would be too much, so `time` starts it.
+                run = subprocess.run(["/usr/bin/time", "-l" if sys.platform == "darwin" else "-v", f"{d}/p", str(n)], capture_output=True, text=True)
+                took = time.time() - start
+                peak = next(int(w) for l in run.stderr.lower().splitlines() if "maximum resident" in l for w in l.split() if w.isdigit())
+                row.append(f"{took:5.2f} s {peak / (10**6 if sys.platform == 'darwin' else 10**3):6.0f} MB, exit code {run.returncode}")
+            print(f"{name:12}", " | ".join(row), flush=True)
