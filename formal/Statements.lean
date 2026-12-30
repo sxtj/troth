@@ -164,4 +164,11 @@ example : let bad p q := swapped p q 0 1 = .fault .stuck ∧ (swap p q).lower.is
     bad (.elem (.var 2) 0) (.var 2) ∧ bad (.var 0) (.elem (.var 2) 0) ∧ bad (.elem (.var 2) 0) (.var 0) ∧
       bad (.var 0) (.var 0) ∧ bad (.elem (.elem (.var 2) 0) 0) (.var 1) := by decide +kernel
 
+/-- Which places are apart: a whole and its part in either order, also with another place between them, and what has nothing in
+common. Elements of one array count as apart here, because that is up to their indices. -/
+example : let s : Place := .var 0
+    apart [s, s.fst] = false ∧ apart [s.fst, s] = false ∧ apart [s, .var 1, s.snd] = false ∧ apart [s.fst, .var 1, s.fst] = false ∧
+      apart [.elem s.fst 1, s] = false ∧ apart [s, .elem s.fst 1] = false ∧ apart [.elem s.fst 1, .var 2, .var 1] = false ∧
+      apart [s.fst, s.snd, .var 1] = true ∧ apart [.elem s.fst 1, .elem s.fst 2, .elem s.snd 1, .var 3] = true := by decide +kernel
+
 end Examples

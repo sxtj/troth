@@ -6,7 +6,7 @@
 The author of the change wrote this, not the reviewer. DIR is where the copies go. Three run side by side, and are used again
 the next time. Without names, all bugs. Run a few at a time, because each takes half a minute. Exit code 1 if nothing notices a bug.
 """
-import json, os, queue, re, shutil, subprocess, sys
+import json, os, queue, re, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
@@ -73,6 +73,12 @@ def sh(folder, *command):
     return subprocess.run(command, cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
 
 
+def restore(copy):
+    """Files that differ get the time of now, because cargo compares times."""
+    parts = [f"{ROOT}/{d}" for d in ("crates", "formal", "tests", "examples")]
+    subprocess.run(["rsync", "-rc", "--delete", "--exclude", ".lake", *parts, copy], check=True)
+
+
 def noticed(root, formal):
     """What fails first. An empty list if nothing does."""
     if formal and (b := sh(f"{root}/formal", "lake", "build")).returncode:
@@ -110,6 +116,7 @@ def main(folder, *names):
         if not os.path.exists(copy):
             subprocess.run(["cp", "-Rc", ROOT, copy], check=True)
             os.remove(f"{copy}/.git")
+        restore(copy)
         copies.put(copy)
 
     def plant(name):
@@ -121,8 +128,7 @@ def main(folder, *names):
                 text = text.replace(old, new) if g == f else text
             open(f"{copy}/{f}", "w").write(text)
         found = noticed(copy, any(f.startswith("formal/") for f, _, _ in changes))
-        for f in {f for f, _, _ in changes}:
-            shutil.copyfile(f"{ROOT}/{f}", f"{copy}/{f}")
+        restore(copy)
         if any(f.startswith("formal/") for f, _, _ in changes):
             assert sh(f"{copy}/formal", "lake", "build").returncode == 0
         copies.put(copy)

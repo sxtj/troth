@@ -640,6 +640,7 @@ fn messages_name_the_values_of_the_source() {
             &["counterexample: a = true, b = true: returns (), final(a) = true, which breaks"],
             &["?"],
         ),
+        ("fn f(x: i64) { assert x > 0; }", &["error[assert]: the assertion might fail"], &["mut-overlap", "?"]),
         // The index is also in a variable that nobody wrote.
         (
             "fn swap(x: &mut i64, y: &mut i64) { let t = x; x = y; y = t; }
@@ -708,7 +709,8 @@ fn only_proved_functions_are_mutated() {
         fn call(mut x: i32) -> i32 ensures { result >= 0 } { set(&mut x); if x > 9 { x } else { 9 } }
         fn get(a: [u8]) -> u8 requires { a.len() > 0, a[0] > 3 } ensures { result >= 0 } {
         a[0] }
-        fn first(a: &mut [i32]) requires { a.len() > 0 } ensures { final(a)[0] >= 0 } { set(&mut a[0]); }";
+        fn first(a: &mut [i32]) requires { a.len() > 1 } ensures { final(a).len() > 1 } {
+        set(&mut a[1]); }";
     std::fs::write(dir.join("a"), two).unwrap();
     let (code, text) = troth(&dir, &["mutate", "a"]);
     std::fs::remove_dir_all(dir).unwrap();
@@ -720,8 +722,8 @@ fn only_proved_functions_are_mutated() {
     // One less, one more, no assignment, and an empty body.
     assert!(text.contains("set: 4 mutants, 3 killed by a run, 1 still"), "{text}");
     assert!(text.contains("remove this call"), "{text}");
-    // The tree also assigns the index of `a[0]` to a variable.
-    assert!(text.contains("first: ") && text.matches("remove this assignment").count() <= 1, "{text}");
+    // The tree also assigns the index of `a[1]` to a variable, which nobody wrote. Without that, it would be 0.
+    assert!(text.contains("a:9:20: 1 becomes 0") && !text.contains("remove this assignment"), "{text}");
     // Not at the `requires`, for which the tree has a `prove`.
     assert!(text.contains("a:7:9: return zeros at once"), "{text}");
 }
