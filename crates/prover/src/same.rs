@@ -20,6 +20,8 @@ struct Same {
     /// How much one comparison, and all of them together, may work.
     each: u64,
     steps: u64,
+    /// Whether the last call of `with` has tried all of its facts in vain.
+    over: bool,
 }
 
 /// A refutation of the context, if its last formula is the negation of a claim about all elements. Variables from `fresh` on are free.
@@ -46,7 +48,7 @@ fn refute_one(context: Vec<Form>, element: Term, fresh: u64, steps: u64) -> Opti
     }
     let claim = shape(&context[last], &mut |_| {});
     let seen = context.iter().map(|p| is_atom(p) || is_link(p)).collect();
-    let mut same = Same { context, seen, element, claim, each: steps / 20, steps };
+    let mut same = Same { context, seen, element, claim, each: steps / 20, steps, over: false };
     let facts = (0..last).filter(|i| same.has_claim(&same.context[*i]));
     // Those about many elements say for which.
     let (many, one): (Vec<_>, Vec<_>) = facts.partition(|i| is_quantified(&same.context[*i]));
@@ -81,8 +83,18 @@ impl Same {
 
     /// Refutes formula `not`, the negated claim, with one of these facts.
     fn with(&mut self, facts: &[usize], not: usize, fresh: u64) -> Option<Cert> {
-        let one = |(n, i): (usize, &usize)| self.within(|s| s.with_one(*i, &facts[n + 1..], not, fresh));
-        facts.iter().enumerate().find_map(one).map(|c| *c)
+        for (n, i) in facts.iter().enumerate() {
+            self.over = false;
+            if let Some(cert) = self.within(|s| s.with_one(*i, &facts[n + 1..], not, fresh)) {
+                return Some(*cert);
+            }
+            // The other facts were tried already, and more was known then.
+            if self.over {
+                break;
+            }
+        }
+        self.over = true;
+        None
     }
 
     /// The same where a fact doesn't say anything because `unless` holds. That can be impossible. Otherwise the next facts are needed.
