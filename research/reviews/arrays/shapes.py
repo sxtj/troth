@@ -68,6 +68,16 @@ fn run(state: [i64], steps: u64) -> u64 decreases steps {
 fn main(n: u64) -> u64 { if n > 1000000 { return 0; } run([1; n], 1000) }
 """,
 }
+# The same as `both` and `stages`, with functions in between that pass the arrays on, and functions that each make an array for the next one.
+BETWEEN = 12
+DEEP["both-between"] = HELP + "".join(
+    f"fn g{i}(was: [i64], a: &mut [i64], i: u64) {{ {f'g{i + 1}' if i + 1 < BETWEEN else 'step'}(was, &mut a, i); }}\n" for i in range(BETWEEN)
+) + LOOP.format(before="", body="let was = a; g0(was, &mut a, i);")
+DEEP["stages-between"] = DEEP["stages"].replace("run(s, steps - 1)", "g0(s, steps - 1)").replace(" decreases steps", "") + "".join(
+    f"fn g{i}(s: [i64], steps: u64) -> u64 {{ {f'g{i + 1}' if i + 1 < BETWEEN else 'run'}(s, steps) }}\n" for i in range(BETWEEN))
+DEEP["pipeline"] = DEEP["stages"].split("\n")[0] + "\n" + "".join(
+    f"fn g{i}(a: [i64]) -> u64 {{ let b = next(a); {f'g{i + 1}(b)' if i + 1 < BETWEEN else 'b.len()'} }}\n" for i in range(BETWEEN)
+) + "fn main(n: u64) -> u64 { if n > 1000000 { return 0; } g0([1; n]) }\n"
 
 if __name__ == "__main__":
     troth, *names = sys.argv[1:]
