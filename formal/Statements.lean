@@ -7,6 +7,7 @@ theorem in `Troth/` starts to say something else. What the words mean is still d
   (`Prog.ok`, `valsFit`, `Fn.start`, ...) in `Typing.lean`.
 - `Fn.post`, `Fn.verified` and `Config.broken` in `Hoare.lean`, `holdAll` and `allValid` in `VCGen.lean`, `Fn.obs` in
   `SymExec.lean`, and `erase` in `Erasure.lean`.
+- A step function in a loop (`Src.serve`, `Src.Allowed`, `Src.Fn.stepShape`) in `Serve.lean`.
 - How source and core values correspond (`Src.Prog.lower`, `leaves`, `Src.tupleTy`) in `Lower.lean` and `LowerExp.lean`.
 - The checker: `Cert.check` and `Prog.check` in `Check.lean`, and `Src.Prog.check` in `LowerSound.lean`.
 -/
@@ -49,6 +50,23 @@ example : ∀ {S : Src.Prog} {P : Prog}, S.lower = some P → P.ok = true → �
       | .broken => False
       | .timeout => ∃ m s k σ, n ≤ m ∧ runN P m (g.start ((Src.tuple args).leaves (Src.tupleTy f.params))) = .run s k σ :=
   @Troth.Src.source_run
+
+/-! ## A step function in a loop -/
+
+example : ∀ {S : Src.Prog} {cs : List Cert}, S.check cs = true → ∀ {i : Nat} {f : Src.Fn}, S[i]? = some f →
+    f.stepShape = true → ∀ (n : Nat) (s : Src.Val) (xs : List Src.Val),
+    Src.Allowed f s xs (Src.serve S i f n s xs).1 ∧
+      match (Src.serve S i f n s xs).2 with
+      | .finished => (Src.serve S i f n s xs).1.length = xs.length
+      | .refused => True
+      | .timeout => True
+      | .failed _ => False :=
+  @Troth.Src.serve_sound
+
+example : ∀ {S : Src.Prog} {cs : List Cert}, S.check cs = true → ∀ {i : Nat} {f : Src.Fn}, S[i]? = some f →
+    f.dec.isSome = true → ∀ (s : Src.Val) (xs : List Src.Val),
+    ∃ n, ∀ m, n ≤ m → (Src.serve S i f m s xs).2 ≠ .timeout :=
+  @Troth.Src.serve_total
 
 /-! ## Core programs -/
 
@@ -170,5 +188,33 @@ example : let s : Place := .var 0
     apart [s, s.fst] = false ∧ apart [s.fst, s] = false ∧ apart [s, .var 1, s.snd] = false ∧ apart [s.fst, .var 1, s.fst] = false ∧
       apart [.elem s.fst 1, s] = false ∧ apart [s, .elem s.fst 1] = false ∧ apart [.elem s.fst 1, .var 2, .var 1] = false ∧
       apart [s.fst, s.snd, .var 1] = true ∧ apart [.elem s.fst 1, .elem s.fst 2, .elem s.snd 1, .var 3] = true := by decide +kernel
+
+/-! ## Loops
+
+`step(s, x)` returns `(s + x, s + x)`, so the outputs are the sums so far. -/
+
+private def sums (req : Spec) : Src.Fn :=
+  let sum := .prim (.bin .add 0 255) (.pair (.var 0) (.var 1))
+  { fn [] req (.pair sum (.pair sum .unit)) with params := [byte, byte], vals := 2, ret := .pair byte (.pair byte .unit) }
+private def loop (f : Src.Fn) (n : Nat) (xs : List Int) : List Src.Val × Stop := serve [f] 0 f n (.int 1) (xs.map .int)
+
+/-- With `requires s + x <= 200`, the loop stops before a call where that is false, or where the input doesn't have its type.
+Without it, the call faults, and `trothck` doesn't accept the function. -/
+example : let f := sums (.cmp .le (.bin .add (.var 0) (.var 1)) (.lit 200))
+    loop f 9 [2, 3] = ([.int 3, .int 6], .finished) ∧ loop f 9 [2, 198, 3] = ([.int 3], .refused) ∧
+      loop f 9 [2, -1, 3] = ([.int 3], .refused) ∧ loop f 0 [2] = ([], .timeout) ∧
+      loop (sums (.lit 1)) 9 [2, 253, 3] = ([.int 3], .failed (.fault .overflow)) := by decide +kernel
+
+/-- Which functions can be a step. Not one with an `&mut` parameter, with one or three parameters, with a result that isn't
+a tuple of two, or with another type for the new state. The last two are what a loop does with a result that isn't a state and an output. -/
+example : let f := sums (.lit 1)
+    f.stepShape = true ∧ { f with vals := 1 }.stepShape = false ∧ { f with params := [byte] }.stepShape = false ∧
+      { f with params := [byte, byte, byte], vals := 3 }.stepShape = false ∧ { f with ret := byte }.stepShape = false ∧
+      { f with ret := .pair byte byte }.stepShape = false ∧
+      { f with ret := .pair byte (.pair byte (.pair byte .unit)) }.stepShape = false ∧
+      { f with ret := .pair (.int 0 9) (.pair byte .unit) }.stepShape = false ∧
+      loop { f with ret := byte, body := .var 0 } 9 [2, 3] = ([], .failed (.done (.int 1) [])) ∧
+      loop { f with vals := 1, body := .pair (.var 0) (.pair (.var 1) .unit) } 9 [2, 3] =
+        ([], .failed (.done (.pair (.int 1) (.pair (.int 2) .unit)) [.int 2])) := by decide +kernel
 
 end Examples
