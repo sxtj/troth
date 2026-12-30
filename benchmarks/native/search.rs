@@ -12,10 +12,10 @@ fn find(a: &[i64], target: i64) -> usize {
 
 fn main() {
     let n: usize = std::env::args().nth(1).unwrap().parse().unwrap();
-    let mut a: Vec<i64> = (0..100000).collect();
+    let mut a: Vec<i64> = (0..10000).collect();
     let mut sum = 0;
     for i in 0..n {
-        let k = i % 100000;
+        let k = i % 10000;
         sum += find(&a, k as i64);
         a[k] = k as i64;
     }

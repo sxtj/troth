@@ -83,7 +83,7 @@ fn main() {
                 expected.push((path, line.to_string(), want.to_string()));
             }
             count("programs", 1);
-            count("arrays shared", text.matches(".clone()").count());
+            count("arrays copied", text.matches(".copy()?").count());
             texts.push(text);
         }
         if let Err(e) = build(&texts, &exe) {

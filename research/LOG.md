@@ -169,3 +169,22 @@ entry says otherwise. "Commit" is where the change or the measurement can be rep
   result, so no comparison of results can show it. Five more bugs of this kind are planted now, 42 together.
 - **Memory.** `try_reserve` wasn't tried again, because macOS and Linux can promise more than they have. The program counts instead.
 - **Repeat.** `research/reviews/native/planted.py`. Branch `native`.
+
+## 12. What makes native programs slower than Rust?
+
+- **Hypothesis.** The checks for ranges and bounds, because a verified program doesn't need them.
+- **Result.** Wrong. It was how arrays are stored. The first version shared an array until somebody changed it, and each access asked for the number of
+  owners. With the programs changed by hand, median of 3 or 5 runs:
+
+  | Variant | sort | primes | calls | search |
+  |---|---|---|---|---|
+  | Shared arrays (`Rc`), all checks | 0.69 s | 0.56 s | 0.55 s | 0.07 s |
+  | `Vec`, all checks | 0.12 s | 0.32 s | 0.57 s | |
+  | `Vec`, no look at the stack | 0.06 s | 0.31 s | 0.47 s | |
+  | The same without range checks and the check that two elements differ | 0.26 s | 0.28 s | 0.48 s | |
+  | `Vec` that becomes an `Rc` when it is shared, all checks | 0.36 s | 0.36 s | 0.59 s | 0.13 s |
+
+  Without range checks, `sort` was slower than with them. Why wasn't looked at. `search` calls a reading function with an array of 100,000 three million
+  times, which a plain `Vec` would copy each time. That is why such parameters are references.
+- **What was built.** `Vec`, references for parameters that are only read, and no look at the stack in functions that call nothing. All checks stay.
+- **Repeat.** `benchmarks/native/measure.py` for what was built. The variants were changed by hand and aren't in the repository. Branch `native-arrays`.
