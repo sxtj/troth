@@ -7,8 +7,8 @@ If this file and the code disagree, the code is right. Fix the file in the same 
 
 ## Where things stand
 
-- `troth prove` works from the text of a program to a verdict by a checker that is proved sound in Lean. All nine
-  [examples](../examples) verify, 557 obligations. [PROGRESS.md](../PROGRESS.md) has the tests, reviews and known gaps.
+- `troth prove` works from the text of a program to a verdict by a checker that is proved sound in Lean. All ten
+  [examples](../examples) verify, 800 obligations. [PROGRESS.md](../PROGRESS.md) has the tests, reviews and known gaps.
 - The last three things that were added: the check that no index in a contract is out of bounds
   ([decision 13](decisions/0013-indices-in-contracts.md)), the logo, and `&mut` arguments that are elements of arrays
   ([decision 14](decisions/0014-elements-as-mutable-arguments.md)). Run `gh pr list` to see whether something still waits.
@@ -209,6 +209,7 @@ Until there is an answer, do what the last column says.
 | Question | Until then |
 |---|---|
 | Moves in the language, or input and output (C) first? Moves have no design yet | C |
+| Should lexer and parser be written in Troth, as a test of the language? [The design](design/FRONT_END_IN_TROTH.md) says yes, after work on the prover | Only [lexer.troth](../examples/lexer.troth), which needs nothing new |
 | May `troth build` stay dependent on `rustc`? | Yes, as an experiment with a label |
 | Who that knows Lean, and isn't an AI, can read `Source.lean` and `Statements.lean`? | The documents say that nobody has |
 | Is Troth the final name? | It is provisional |

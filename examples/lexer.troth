@@ -1,20 +1,20 @@
-// run: main [120,61,49,47,47] => Lexed::Ok(([4, 61, 3, 2, 0], [0, 1, 2, 3, 0], [1, 2, 3, 5, 0], 4))
-// run: main [32,61,61,62,61,62] => Lexed::Ok(([1, 254, 253, 0, 0, 0], [0, 1, 4, 0, 0, 0], [1, 4, 6, 0, 0, 0], 3))
-// run: main [120,124] => Lexed::Unexpected(1)
-// run: main [] => Lexed::Ok(([], [], [], 0))
-// EXPERIMENT for docs/design/FRONT_END_IN_TROTH.md, not part of the compiler.
+// run: main [120,61,49,47,47] => ([4, 61, 3, 2, 0], [0, 1, 2, 3, 0], [1, 2, 3, 5, 0], 4, 5)
+// run: main [32,61,61,62,61,62] => ([1, 254, 253, 0, 0, 0], [0, 1, 4, 0, 0, 0], [1, 4, 6, 0, 0, 0], 3, 6)
+// run: main [120,124] => ([4, 0], [0, 0], [1, 0], 1, 1)
+// run: main [] => ([], [], [], 0, 0)
+// The lexer of Troth, in Troth. `crates/troth/tests/lexer.rs` compares it with the one in Rust, which the compiler uses.
 //
-// The lexer of Troth, without what makes keywords different from names, the values of integers, and errors about control characters.
-// White space and comments are tokens too, so that "no byte is skipped" can be said without a sum. Kinds are numbers, because an enum
-// can't be an element of an array, and there are no named constants:
+// It leaves out the difference between keywords and names, the values of integers, and errors about control characters. White space and
+// comments are tokens too, so that "no byte is skipped" can be said without a sum. Kinds are numbers, because an enum can't be an
+// element of an array, and there are no named constants:
 //   1 space, 2 comment, 3 integer, 4 name, 254 `==>`, 253 `=>`, a symbol of one byte is that byte, and one of two bytes is its first
 //   byte plus 128.
 //
-// Proved: it returns and has no fault, the tokens lie side by side and cover the input, each is what its kind says, and none could be
-// longer. The last isn't said of white space. Not proved: that `Unexpected` comes only if there is an error. It promises a byte where
-// no token starts, and there are such bytes inside of comments.
+// Proved: it returns and has no fault, the tokens lie side by side from the start, each is what its kind says, none but white space could be
+// longer, and they end only at the end of the text or at a byte where no token can start.
 
-struct Tokens { kind: [u8], start: [u64], end: [u64], count: u64 }
+/// `count` tokens cover the first `upto` bytes.
+struct Tokens { kind: [u8], start: [u64], end: [u64], count: u64, upto: u64 }
 
 spec fn is_space(c: u8) -> bool { c == 32 || c == 9 || c == 10 || c == 13 }
 spec fn is_digit(c: u8) -> bool { 48 <= c && c <= 57 }
@@ -74,10 +74,10 @@ spec fn is_wrong(src: [u8], a: u64) -> bool {
 }
 
 /// The tokens lie side by side from 0 to `upto`.
-spec fn covers(t: Tokens, src: [u8], upto: u64) -> bool {
-    t.count <= t.kind.len() && t.start.len() == t.kind.len() && t.end.len() == t.kind.len() && upto <= src.len()
-        && (t.count == 0 ==> upto == 0)
-        && (t.count > 0 ==> t.start[0] == 0 && t.end[t.count - 1] == upto)
+spec fn covers(t: Tokens, src: [u8]) -> bool {
+    t.count <= t.kind.len() && t.start.len() == t.kind.len() && t.end.len() == t.kind.len() && t.upto <= src.len()
+        && (t.count == 0 ==> t.upto == 0)
+        && (t.count > 0 ==> t.start[0] == 0 && t.end[t.count - 1] == t.upto)
         && (forall k in 1..t.count: t.start[k] == t.end[k - 1])
         && (forall k in 0..t.count: t.start[k] < t.end[k] && t.end[k] <= src.len())
 }
@@ -158,34 +158,29 @@ fn token(src: [u8], at: u64) -> (u8, u64)
     (0, at)
 }
 
-enum Lexed { Ok(Tokens), Unexpected(u64) }
-
-fn main(src: [u8]) -> Lexed
+fn main(src: [u8]) -> Tokens
     ensures {
-        match result {
-            Lexed::Ok(t) => covers(t, src, src.len()) && blanks(t, src) && comments(t, src) && longs(t, src) && wholes(t, src)
-                && singles(t, src) && alones(t, src) && lonelies(t, src) && doubles(t, src) && triples(t, src),
-            Lexed::Unexpected(at) => is_wrong(src, at),
-        }
+        covers(result, src), blanks(result, src), comments(result, src), longs(result, src), wholes(result, src),
+        singles(result, src), alones(result, src), lonelies(result, src), doubles(result, src), triples(result, src),
+        result.upto == src.len() || is_wrong(src, result.upto),
     }
 {
     let n = src.len();
-    let mut t = Tokens { kind: [0; n], start: [0; n], end: [0; n], count: 0 };
-    let mut at: u64 = 0;
-    while at < src.len()
+    let mut t = Tokens { kind: [0; n], start: [0; n], end: [0; n], count: 0, upto: 0 };
+    while t.upto < src.len()
         invariant {
-            covers(t, src, at), blanks(t, src), comments(t, src), longs(t, src), wholes(t, src),
-            singles(t, src), alones(t, src), lonelies(t, src), doubles(t, src), triples(t, src), t.kind.len() == src.len(), t.count <= at,
+            covers(t, src), blanks(t, src), comments(t, src), longs(t, src), wholes(t, src),
+            singles(t, src), alones(t, src), lonelies(t, src), doubles(t, src), triples(t, src), t.kind.len() == src.len(), t.count <= t.upto,
         }
-        decreases src.len() - at
+        decreases src.len() - t.upto
     {
-        let (kind, end) = token(src, at);
-        if kind == 0 { return Lexed::Unexpected(at); }
+        let (kind, end) = token(src, t.upto);
+        if kind == 0 { return t; }
         t.kind[t.count] = kind;
-        t.start[t.count] = at;
+        t.start[t.count] = t.upto;
         t.end[t.count] = end;
         t.count = t.count + 1;
-        at = end;
+        t.upto = end;
     }
-    Lexed::Ok(t)
+    t
 }

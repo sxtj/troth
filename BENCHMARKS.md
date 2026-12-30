@@ -55,7 +55,8 @@ round may take 30 s (20 s in `grow`) and 1.5 GB.
 
 ## Examples and realistic programs, C
 
-The first nine are in `examples/`, the rest in [benchmarks/programs/](benchmarks/programs/). All verify.
+The first nine are in `examples/`, the rest in [benchmarks/programs/](benchmarks/programs/). All verify. `examples/lexer.troth` came later and isn't in these
+tables. It has 243 obligations and takes 3.5 s, most of it for seven that carry many quantified facts (one run on a busy computer).
 
 | Program | Obl. | vcgen | Search | Check | `troth prove` | Obl., kB | Cert., kB | Peak, MB: trothck / search | Rounds |
 |---|---|---|---|---|---|---|---|---|---|

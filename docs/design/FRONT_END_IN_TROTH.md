@@ -1,6 +1,7 @@
 # A front end in Troth
 
-Status: a proposal, 2026-12-29. Nothing here is implemented. Reviewed only by its author, apart from one round of comments by
+Status: a proposal, 2026-12-29. Since then, the lexer has moved to [examples/](../../examples/lexer.troth) with a stronger contract, and
+[a test](../../crates/troth/tests/lexer.rs) compares it with the one in Rust. Nothing else here is implemented. Reviewed only by its author, apart from one round of comments by
 another AI model. The question: which features are missing to write lexer, parser, type checker and tree printer in Troth
 itself, with the ones in Rust as a second opinion? The experiments are in
 [research/models/frontend](../../research/models/frontend). **Inference** marks a conclusion of mine that no measurement backs,
@@ -52,7 +53,7 @@ samples the memory, so the true peak is a bit higher.
 
 | File | Lines, of these contracts | Obligations | Time | Memory | Proved, besides termination and no fault |
 |---|---|---|---|---|---|
-| `lexer.troth` | 191, 96 | 193 of 193 | 3.0 s | 84 MB | The tokens cover the input side by side, each is what its kind says, and no word, comment or symbol could be longer. An error is at a byte where no token starts, but the contract doesn't exclude a false error |
+| `lexer.troth` | 191, 96 | 193 of 193 | 3.0 s | 84 MB | The tokens cover the input side by side, each is what its kind says, and no word, comment or symbol could be longer. An error is at a byte where no token starts. This version didn't exclude a false error, the one in `examples/` does |
 | `parser.troth` | 320, 136 | 1984 of 1984 | 6.5 s | 707 MB | Expressions with 4 operators, minus and parentheses: each node is one that the grammar allows, with precedence, grouping to the left and exact positions |
 | `names.troth` | 62, 18 | 60 of 60 | 0.3 s | 11 MB | The first word of a list that equals a range of the input, or that there is none |
 | `typing.troth` | 79, 34 | 86 of 86 | 0.2 s | 21 MB | Each node has the type that its rule gives. One loop, no recursion, since children come first |
@@ -65,7 +66,8 @@ check that a difference is seen: a no-break space between two tokens gives one, 
 
 **Native speed is fine, with one exception.** The lexer takes 15 ms for 100,000 bytes. A parser without claims about the grammar
 takes 5 ms for 40,001 tokens. `parser.troth` takes 1,001 ms, and time grows with the square: its lemmas need the state before a
-change, so it keeps a copy, and the next store copies whole arrays.
+change, so it keeps a copy, and the next store copies whole arrays. All this is from before native arrays became plain
+`Vec`s ([decision 15](../decisions/0015-native-code-through-rust.md)), and `parser.troth` wasn't measured again.
 
 ### What didn't work at first
 
@@ -182,14 +184,14 @@ reports when it is full, and the caller can try again with twice as much. A `pus
 ### Reading files: a wrapper for now
 
 `main` takes its input from the command line. For the comparison, a Rust program passes the bytes, and 200,000 of them worked. A
-tool that people use needs package C (step 1 of EFFECTS.md).
+tool that people use needs `start` and `step` ([decision 16](../decisions/0016-programs-that-run-in-a-loop.md)), which came after this was written.
 
 ## Contracts
 
 | | Claim | State |
 |---|---|---|
 | Lexer | No fault, terminates, no byte skipped, kinds correct, longest match | Proved in the experiment |
-| Lexer | An error only if there is one | Not proved: the contract allows an error at the `#` in `// #`. In reach: say that tokens cover everything before the error |
+| Lexer | An error only if there is one | Proved since: tokens cover everything before the error |
 | Lexer | Values of integers, keywords | In reach: a loop invariant, and `names.troth` |
 | Parser | No fault, terminates, positions in range, children before parents | Proved for expressions |
 | Parser | Each node is allowed by the grammar, with precedence | Proved for expressions, one step down for each claim. That all steps together make it *the* tree of the text needs an induction, which I didn't do |
@@ -225,7 +227,7 @@ part of `tree.rs`, out of the trusted base, which stage 5 doesn't.
 
 - **Inputs:** every `.troth` file in the repository, programs from `gen.rs`, and both with bytes changed, removed or swapped.
   `gen.rs` makes only well-typed programs, so without changes it never tests an error.
-- **Lexer:** kinds and positions. [compare/main.rs](../../research/models/frontend/compare/main.rs) does this already.
+- **Lexer:** kinds and positions. [tests/lexer.rs](../../crates/troth/tests/lexer.rs) does this already.
 - **Parser:** both print the same plain list of nodes. Rust needs a printer for `ast.rs` for that.
 - **Tree:** the text of `troth tree` byte for byte, and the table of positions, which that text doesn't contain.
 - **Errors:** the code and the position, not the message. Decide first what counts as the first error if there are two.
@@ -235,7 +237,7 @@ part of `tree.rs`, out of the trusted base, which stage 5 doesn't.
 
 ## Found on the way
 
-LANGUAGE_SPEC.md doesn't settle these, so two front ends would differ:
+LANGUAGE_SPEC.md didn't settle these, so two front ends would have differed. It does now, and white space beyond ASCII is an error:
 
 - The Rust lexer accepts white space beyond ASCII between tokens, such as U+00A0 and U+3000. The document doesn't say what white
   space is.

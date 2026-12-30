@@ -80,6 +80,15 @@ fn sort() {
     example("sort", &[strictly, sorts_downwards, swaps_too_little, stops_early, loses_an_element]);
 }
 
+/// `lexer.rs` compares it with the one in Rust, so two wrong ones are enough here. Each takes seconds.
+#[test]
+fn lexer() {
+    let wrong_contract =
+        ("result.upto == src.len() || is_wrong(src, result.upto)", "result.upto == src.len()");
+    let loses_a_token = ("        t.count = t.count + 1;\n", "");
+    example("lexer", &[wrong_contract, loses_a_token]);
+}
+
 #[test]
 fn products() {
     let squares = "fn squares(n: u16) -> [i64]
