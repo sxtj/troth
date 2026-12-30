@@ -1,0 +1,2217 @@
+// run: main [0] => ([0, 75], [0, 0], [0, 0], [0, 0], [0, 0], [0, 0], 2, 0, 0, 0, 0)
+// run: main [64,4,40,123,125,0] => ([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 1, 3, 0, 1, 3)
+// run: main [64,4,40,41,123,4,43,4,42,5,125,0] => ([0, 66, 67, 3, 3, 1, 25, 26, 50, 70, 90, 75, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 4, 3, 0, 1, 9, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 5, 6, 7, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 2, 4, 5, 7, 9, 7, 5, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 4, 4, 6, 8, 10, 10, 10, 11, 11, 11, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 12, 11, 4, 0, 0)
+// run: main [63] => ([], [], [], [], [], [], 0, 0, 0, 8, 0)
+// The parser of Troth, in Troth. `crates/troth/tests/frontend.rs` compares it with the one in Rust, which the compiler uses.
+//
+// Its input are the kinds of the tokens as in lexer.troth, without white space and comments, and with a 0 at the end. A tree is a set of
+// parallel arrays. A node has an operator, the tokens from `from` to before `to`, and up to three children `a`, `b` and `c`, which are
+// numbers of earlier nodes, or 0 for none. Names and literals are found by their position. The last node is the root.
+//
+// Proved: it returns and has no fault, an error is at a token, and a tree derives the whole text by the rules below, which are also about how
+// tightly operators bind. Only tested: that there is no other tree, that a text with an error has none, and which error it is.
+
+// Kinds of tokens, as in lexer.troth. A symbol of one byte is that byte.
+
+/// After the last token.
+const END: u8 = 0;
+/// A number that can be the name of a field.
+const PLAIN: u8 = 3;
+const NAME: u8 = 4;
+/// Any other number.
+const NUMBER: u8 = 5;
+const BYTE: u8 = 6;
+/// The name `len`.
+const LEN: u8 = 7;
+const CONST: u8 = 63; const FN: u8 = 64; const SPEC: u8 = 65; const STRUCT: u8 = 66;
+const ENUM: u8 = 67; const LET: u8 = 68; const MUT: u8 = 69; const IF: u8 = 70;
+const ELSE: u8 = 71; const MATCH: u8 = 72; const WHILE: u8 = 73; const RETURN: u8 = 74;
+const ASSERT: u8 = 75; const PROVE: u8 = 76; const TRUE: u8 = 77; const FALSE: u8 = 78;
+const AS: u8 = 79; const REQUIRES: u8 = 80; const ENSURES: u8 = 81; const INVARIANT: u8 = 82;
+const DECREASES: u8 = 83; const FORALL: u8 = 84; const EXISTS: u8 = 85; const IN: u8 = 86;
+const RESULT: u8 = 87; const OLD: u8 = 88; const FINAL: u8 = 89; const PERMUTATION: u8 = 90;
+/// `!=`
+const DIFFERS: u8 = 161;
+/// `&&`
+const BOTH: u8 = 166;
+/// `->`
+const GIVES: u8 = 173;
+/// `..`
+const UPTO: u8 = 174;
+/// `::`
+const PATH: u8 = 186;
+/// `<=`
+const ATMOST: u8 = 188;
+/// `==`
+const EQUALS: u8 = 189;
+/// `>=`
+const ATLEAST: u8 = 190;
+/// `||`
+const EITHER: u8 = 252;
+/// `=>`
+const ARROW: u8 = 253;
+/// `==>`
+const IMPLIES: u8 = 254;
+
+// Operators of nodes. For expressions, those that bind more tightly come first. The comment says what `a`, `b` and `c` are.
+
+/// A number: one token.
+const AN_INT: u8 = 1;
+/// `true` or `false`
+const A_BOOL: u8 = 2;
+const A_NAME: u8 = 3;
+const A_RESULT: u8 = 4;
+/// `old(NAME)`
+const AN_OLD: u8 = 5;
+/// `final(NAME)`
+const A_FINAL: u8 = 6;
+/// `(a)`
+const A_GROUP: u8 = 7;
+/// `NAME(EXPRS)`
+const A_CALL: u8 = 8;
+/// `NAME { INITS }`
+const A_STRUCT: u8 = 9;
+/// `NAME::NAME(EXPRS)`
+const A_VARIANT: u8 = 10;
+/// `(EXPRS)`
+const A_TUPLE: u8 = 11;
+/// `[EXPRS]`
+const AN_ARRAY: u8 = 12;
+/// `[a; b]`
+const A_FILL: u8 = 13;
+/// `permutation(EXPRS)`
+const A_PERMUTATION: u8 = 14;
+/// `if a b else c`, where `c` is another `if` or a block
+const AN_IF: u8 = 15;
+/// `match a { ARMS }`
+const A_MATCH: u8 = 16;
+/// `a.NAME`
+const A_FIELD: u8 = 17;
+/// `a.0`
+const A_COMPONENT: u8 = 18;
+/// `a[b]`
+const AN_INDEX: u8 = 19;
+/// `a.len()`
+const A_LENGTH: u8 = 20;
+const A_MINUS: u8 = 21;
+const A_NOT: u8 = 22;
+/// `&mut a`
+const A_BORROW: u8 = 23;
+/// `a as b`
+const AN_AS: u8 = 24;
+const A_PRODUCT: u8 = 25;
+const A_SUM: u8 = 26;
+const A_COMPARISON: u8 = 27;
+const AN_AND: u8 = 28;
+const AN_OR: u8 = 29;
+const AN_IMPLICATION: u8 = 30;
+/// `forall NAME in a..b: c`, or `exists`
+const A_QUANTIFIER: u8 = 31;
+/// `NAME`, `[a]` or `(TYPES)`
+const A_TYPE: u8 = 40;
+const AN_ARRAY_TYPE: u8 = 41;
+const A_TUPLE_TYPE: u8 = 42;
+/// `{ STATEMENTS b }`
+const A_BLOCK: u8 = 50;
+/// `let NAMES: b = c;`
+const A_LET: u8 = 51;
+/// `a = b;`
+const AN_ASSIGNMENT: u8 = 52;
+/// `a;`
+const A_VALUE: u8 = 53;
+/// `a`, an `if` or `match` as a statement
+const A_BRANCH: u8 = 54;
+/// `while a CLAUSES c`
+const A_WHILE: u8 = 55;
+const A_RETURN: u8 = 56;
+const AN_ASSERT: u8 = 57;
+const A_PROVE: u8 = 58;
+/// `PATTERN => b`, or without `a` for `_`
+const AN_ARM: u8 = 60;
+/// `NAME::NAME(BINDINGS)`
+const A_PATTERN: u8 = 61;
+/// `NAME`, `mut NAME` or `_`
+const A_BINDING: u8 = 62;
+/// `NAME: a`, with `mut` or `&mut`
+const A_PARAMETER: u8 = 63;
+/// `NAME: a`
+const AN_INIT: u8 = 64;
+/// `NAME(TYPES)`
+const A_CASE: u8 = 65;
+/// `(PARAMETERS) -> b`
+const A_SIGNATURE: u8 = 66;
+/// `a b c`: what stands before the block of a function or a loop, without what is missing
+const CLAUSES: u8 = 67;
+/// `requires { EXPRS }`, `ensures { EXPRS }` or `invariant { EXPRS }`
+const A_CLAUSE: u8 = 68;
+/// `decreases a`
+const A_MEASURE: u8 = 69;
+/// `fn NAME SIGNATURE CLAUSES BLOCK`
+const A_FUNCTION: u8 = 70;
+/// `spec fn NAME SIGNATURE { b }`
+const A_SPEC: u8 = 71;
+/// `struct NAME { FIELDS }`
+const A_STRUCTURE: u8 = 72;
+/// `enum NAME { CASES }`
+const AN_ENUM: u8 = 73;
+/// `const NAME: a = b;`
+const A_CONSTANT: u8 = 74;
+/// `ITEMS`
+const A_FILE: u8 = 75;
+
+// Lists. The last item is `a`, and the list before it is `b`.
+const EXPRS: u8 = 80;
+const INITS: u8 = 81;
+const ARMS: u8 = 82;
+const BINDINGS: u8 = 83;
+const TYPES: u8 = 84;
+const PARAMETERS: u8 = 85;
+const FIELDS: u8 = 86;
+const CASES: u8 = 87;
+const NAMES: u8 = 88;
+const STATEMENTS: u8 = 89;
+const ITEMS: u8 = 90;
+
+// Errors.
+const SYNTAX: u8 = 1;
+const CONST_VALUE: u8 = 2;
+const NESTING: u8 = 3;
+const MUT_POSITION: u8 = 4;
+const CHAINED: u8 = 5;
+const UNKNOWN_METHOD: u8 = 6;
+const ARGUMENTS: u8 = 7;
+const TOO_LONG: u8 = 8;
+/// A bug: the tree isn't one of the grammar.
+const WRONG_TREE: u8 = 9;
+
+/// No tree is higher.
+const HIGHEST: u64 = 200;
+/// Longer inputs aren't read.
+const LONGEST: u64 = 1_000_000_000;
+
+/// The next token is `pos`, and the next node `count`. If `error` isn't 0, it is the error at token `at`, and the rest means nothing.
+struct Parser { op: [u8], a: [u64], b: [u64], c: [u64], from: [u64], to: [u64], count: u64, pos: u64, height: u64, error: u8, at: u64 }
+
+/// There is no error. The last token is the end, and there is room for two nodes for each token.
+spec fn valid(kind: [u8], p: Parser) -> bool {
+    p.error == 0 && p.pos < kind.len() && kind.len() <= LONGEST + 1 && kind[kind.len() - 1] == END
+        && 0 < p.count && p.count <= 2 * p.pos + 1 && p.height <= HIGHEST
+        && p.op.len() == 2 * kind.len() && p.a.len() == 2 * kind.len() && p.b.len() == 2 * kind.len() && p.c.len() == 2 * kind.len()
+        && p.from.len() == 2 * kind.len() && p.to.len() == 2 * kind.len()
+}
+/// Or there is an error, at a token.
+spec fn valid_or(kind: [u8], p: Parser) -> bool { if p.error == 0 { valid(kind, p) } else { p.at < kind.len() } }
+/// Nothing was read.
+spec fn stays(new: Parser, before: Parser) -> bool { new.error == 0 ==> new.pos == before.pos && new.count == before.count }
+/// At least `spare` fewer new nodes than twice the tokens that were read.
+spec fn thrifty(new: Parser, before: Parser, spare: u64) -> bool {
+    new.error == 0 ==> before.pos <= new.pos && before.count <= new.count && new.count + 2 * before.pos + spare <= before.count + 2 * new.pos
+}
+/// What a function says that reads a node.
+spec fn is_new(new: Parser, before: Parser, node: u64) -> bool { new.error == 0 ==> before.count <= node && node < new.count }
+
+spec fn is_name(k: u8) -> bool { k == NAME || k == LEN }
+
+fn fail(kind: [u8], p: &mut Parser, error: u8, at: u64)
+    requires { at < kind.len(), error != 0 }
+    ensures { final(p).error == error, final(p).at == at }
+{
+    p.error = error;
+    p.at = at;
+}
+
+/// Reads the token if it is `k`.
+fn eat(kind: [u8], p: &mut Parser, k: u8) -> bool
+    requires { valid(kind, p), k != END }
+    ensures {
+        valid(kind, final(p)), final(p).count == old(p).count, final(p).height == old(p).height,
+        result == (kind[old(p).pos] == k), final(p).pos == (if result { old(p).pos + 1 } else { old(p).pos }),
+    }
+{
+    if kind[p.pos] != k { return false; }
+    p.pos = p.pos + 1;
+    true
+}
+
+fn expect(kind: [u8], p: &mut Parser, k: u8)
+    requires { valid(kind, p), k != END }
+    ensures {
+        valid_or(kind, final(p)),
+        final(p).error == 0 ==> final(p).count == old(p).count && final(p).pos == old(p).pos + 1 && final(p).height == old(p).height,
+    }
+{
+    if kind[p.pos] == k { p.pos = p.pos + 1; } else { fail(kind, &mut p, SYNTAX, p.pos); }
+}
+
+fn name(kind: [u8], p: &mut Parser)
+    requires { valid(kind, p) }
+    ensures {
+        valid_or(kind, final(p)),
+        final(p).error == 0 ==> final(p).count == old(p).count && final(p).pos == old(p).pos + 1 && final(p).height == old(p).height,
+    }
+{
+    if kind[p.pos] == NAME || kind[p.pos] == LEN { p.pos = p.pos + 1; } else { fail(kind, &mut p, SYNTAX, p.pos); }
+}
+
+/// A node that ends before the next token.
+fn add(kind: [u8], p: &mut Parser, op: u8, a: u64, b: u64, c: u64, from: u64) -> u64
+    requires { valid(kind, p), p.count <= 2 * p.pos }
+    ensures { valid(kind, final(p)), final(p).pos == old(p).pos, final(p).count == old(p).count + 1, result == old(p).count }
+{
+    let node = p.count;
+    p.op[node] = op;
+    p.a[node] = a;
+    p.b[node] = b;
+    p.c[node] = c;
+    p.from[node] = from;
+    p.to[node] = p.pos;
+    p.count = node + 1;
+    node
+}
+
+// The height of a tree is counted while it is read, so that nothing gets nested too deeply. `height` is that of the highest one that is
+// finished in the innermost level, and `depth` is the number of levels around the next token.
+
+/// One more level on top of what is finished.
+fn grow(kind: [u8], p: &mut Parser)
+    requires { valid(kind, p) }
+    ensures { valid_or(kind, final(p)), stays(final(p), old(p)) }
+{
+    if p.height < HIGHEST { p.height = p.height + 1; } else { fail(kind, &mut p, NESTING, p.pos); }
+}
+
+/// Starts a level. `leave` ends it, and needs the result.
+fn enter(kind: [u8], p: &mut Parser, depth: u64) -> u64
+    requires { valid(kind, p) }
+    ensures { valid_or(kind, final(p)), stays(final(p), old(p)), final(p).error == 0 ==> depth < HIGHEST, result <= HIGHEST }
+{
+    let siblings = p.height;
+    p.height = 0;
+    if depth >= HIGHEST { fail(kind, &mut p, NESTING, p.pos); }
+    siblings
+}
+
+fn leave(kind: [u8], p: &mut Parser, siblings: u64)
+    requires { valid(kind, p), siblings <= HIGHEST }
+    ensures { valid_or(kind, final(p)), stays(final(p), old(p)) }
+{
+    grow(kind, &mut p);
+    if p.error == 0 && p.height < siblings { p.height = siblings; }
+}
+
+// Each function reads one thing, from the next token on. After an error it returns at once, and so does everything that called it.
+
+/// `NAME: type`, of a struct or a `spec fn`.
+fn field(kind: [u8], p: &mut Parser, depth: u64) -> u64
+    requires { valid(kind, p), depth <= HIGHEST }
+    ensures { valid_or(kind, final(p)), thrifty(final(p), old(p), 1), is_new(final(p), old(p), result) }
+    decreases 16 * (kind.len() - old(p).pos) + 10
+{
+    let from = p.pos;
+    name(kind, &mut p);
+    if p.error != 0 { return 0; }
+    let ty = annotation(kind, &mut p, depth);
+    if p.error != 0 { return 0; }
+    add(kind, &mut p, A_PARAMETER, ty, 0, 0, from)
+}
+
+fn annotation(kind: [u8], p: &mut Parser, depth: u64) -> u64
+    requires { valid(kind, p), depth <= HIGHEST }
+    ensures { valid_or(kind, final(p)), thrifty(final(p), old(p), 1), is_new(final(p), old(p), result) }
+    decreases 16 * (kind.len() - old(p).pos) + 10
+{
+    expect(kind, &mut p, b':');
+    if p.error != 0 { return 0; }
+    ty(kind, &mut p, depth)
+}
+
+fn parameter(kind: [u8], p: &mut Parser, depth: u64) -> u64
+    requires { valid(kind, p), depth <= HIGHEST }
+    ensures { valid_or(kind, final(p)), thrifty(final(p), old(p), 1), is_new(final(p), old(p), result) }
+    decreases 16 * (kind.len() - old(p).pos) + 10
+{
+    let from = p.pos;
+    let changes = eat(kind, &mut p, MUT);
+    let named = p.pos;
+    name(kind, &mut p);
+    if p.error != 0 { return 0; }
+    expect(kind, &mut p, b':');
+    if p.error != 0 { return 0; }
+    if eat(kind, &mut p, b'&') {
+        expect(kind, &mut p, MUT);
+        if p.error != 0 { return 0; }
+        if changes { fail(kind, &mut p, MUT_POSITION, named); return 0; }
+    }
+    let ty = ty(kind, &mut p, depth);
+    if p.error != 0 { return 0; }
+    add(kind, &mut p, A_PARAMETER, ty, 0, 0, from)
+}
+
+fn ty(kind: [u8], p: &mut Parser, depth: u64) -> u64
+    requires { valid(kind, p), depth <= HIGHEST }
+    ensures { valid_or(kind, final(p)), thrifty(final(p), old(p), 1), is_new(final(p), old(p), result) }
+    decreases 16 * (kind.len() - old(p).pos) + 9
+{
+    let siblings = enter(kind, &mut p, depth);
+    if p.error != 0 { return 0; }
+    let node = type_inside(kind, &mut p, depth + 1);
+    if p.error != 0 { return 0; }
+    leave(kind, &mut p, siblings);
+    node
+}
+
+fn type_inside(kind: [u8], p: &mut Parser, depth: u64) -> u64
+    requires { valid(kind, p), depth <= HIGHEST }
+    ensures { valid_or(kind, final(p)), thrifty(final(p), old(p), 1), is_new(final(p), old(p), result) }
+    decreases 16 * (kind.len() - old(p).pos) + 8
+{
+    let from = p.pos;
+    let k = kind[from];
+    if k == NAME || k == LEN {
+        p.pos = from + 1;
+        return add(kind, &mut p, A_TYPE, 0, 0, 0, from);
+    }
+    if eat(kind, &mut p, b'[') {
+        let element = ty(kind, &mut p, depth);
+        if p.error != 0 { return 0; }
+        expect(kind, &mut p, b']');
+        if p.error != 0 { return 0; }
+        return add(kind, &mut p, AN_ARRAY_TYPE, element, 0, 0, from);
+    }
+    if eat(kind, &mut p, b'(') {
+        let (types, n) = list(kind, &mut p, TYPES, b')', depth, 0, 0);
+        if p.error != 0 { return 0; }
+        // `(T)` is `T`, but `(T,)` looks like a tuple.
+        if n == 1 && kind[p.pos - 2] == b',' { fail(kind, &mut p, SYNTAX, from); return 0; }
+        return add(kind, &mut p, A_TUPLE_TYPE, types, 0, 0, from);
+    }
+    if eat(kind, &mut p, b'&') {
+        expect(kind, &mut p, MUT);
+        if p.error == 0 { fail(kind, &mut p, MUT_POSITION, from); }
+        return 0;
+    }
+    fail(kind, &mut p, SYNTAX, from);
+    0
+}
+
+/// One item of a list of this kind.
+fn item(kind: [u8], p: &mut Parser, what: u8, depth: u64) -> u64
+    requires { valid(kind, p), depth <= HIGHEST }
+    ensures { valid_or(kind, final(p)), thrifty(final(p), old(p), 1), is_new(final(p), old(p), result) }
+    decreases 16 * (kind.len() - old(p).pos) + 11
+{
+    let from = p.pos;
+    if what == EXPRS { return expr(kind, &mut p, depth, false); }
+    if what == TYPES { return ty(kind, &mut p, depth); }
+    if what == PARAMETERS { return parameter(kind, &mut p, depth); }
+    if what == FIELDS { return field(kind, &mut p, depth); }
+    if what == NAMES || what == BINDINGS {
+        if what == BINDINGS && kind[from] == b'_' { p.pos = from + 1; } else {
+            let changes = eat(kind, &mut p, MUT);
+            name(kind, &mut p);
+            if p.error != 0 { return 0; }
+        }
+        return add(kind, &mut p, A_BINDING, 0, 0, 0, from);
+    }
+    name(kind, &mut p);
+    if p.error != 0 { return 0; }
+    if what == INITS {
+        expect(kind, &mut p, b':');
+        if p.error != 0 { return 0; }
+        let value = expr(kind, &mut p, depth, false);
+        if p.error != 0 { return 0; }
+        return add(kind, &mut p, AN_INIT, value, 0, 0, from);
+    }
+    let types = payload(kind, &mut p, TYPES, depth);
+    if p.error != 0 { return 0; }
+    add(kind, &mut p, A_CASE, types, 0, 0, from)
+}
+
+/// Items separated by commas, up to and including `close`, after `n` that are already in the list `before`. Returns the list and its length.
+fn list(kind: [u8], p: &mut Parser, what: u8, close: u8, depth: u64, before: u64, n: u64) -> (u64, u64)
+    requires { valid(kind, p), depth <= HIGHEST, close != END, n <= p.pos, before < p.count }
+    ensures { valid_or(kind, final(p)), thrifty(final(p), old(p), 2), final(p).error == 0 ==> old(p).pos < final(p).pos }
+    decreases 16 * (kind.len() - old(p).pos) + 12
+{
+    let start = if before == 0 { p.pos } else { p.from[before] };
+    let mut all = before;
+    let mut count = n;
+    while kind[p.pos] != close
+        invariant { valid(kind, p), thrifty(p, old(p), 0), count <= p.pos }
+        decreases kind.len() - p.pos
+    {
+        let one = item(kind, &mut p, what, depth);
+        if p.error != 0 { return (0, 0); }
+        all = add(kind, &mut p, what, one, all, 0, start);
+        count = count + 1;
+        if kind[p.pos] != b',' {
+            expect(kind, &mut p, close);
+            return (all, count);
+        }
+        p.pos = p.pos + 1;
+    }
+    p.pos = p.pos + 1;
+    (all, count)
+}
+
+/// What comes after the name of a variant, in parentheses if it is anything.
+fn payload(kind: [u8], p: &mut Parser, what: u8, depth: u64) -> u64
+    requires { valid(kind, p), depth <= HIGHEST }
+    ensures { valid_or(kind, final(p)), thrifty(final(p), old(p), 0) }
+    decreases 16 * (kind.len() - old(p).pos) + 10
+{
+    let from = p.pos;
+    if !eat(kind, &mut p, b'(') { return 0; }
+    let (all, n) = list(kind, &mut p, what, b')', depth, 0, 0);
+    if p.error == 0 && n == 0 { fail(kind, &mut p, SYNTAX, from); }
+    all
+}
+
+/// `keyword { EXPRS }`, or 0 without the keyword.
+fn clauses(kind: [u8], p: &mut Parser, keyword: u8, depth: u64) -> u64
+    requires { valid(kind, p), depth <= HIGHEST, keyword != END }
+    ensures { valid_or(kind, final(p)), thrifty(final(p), old(p), 0) }
+    decreases 16 * (kind.len() - old(p).pos) + 10
+{
+    let from = p.pos;
+    if !eat(kind, &mut p, keyword) { return 0; }
+    expect(kind, &mut p, b'{');
+    if p.error != 0 { return 0; }
+    let (all, n) = list(kind, &mut p, EXPRS, b'}', depth, 0, 0);
+    if p.error != 0 { return 0; }
+    add(kind, &mut p, A_CLAUSE, all, 0, 0, from)
+}
+
+fn measure(kind: [u8], p: &mut Parser, depth: u64) -> u64
+    requires { valid(kind, p), depth <= HIGHEST }
+    ensures { valid_or(kind, final(p)), thrifty(final(p), old(p), 0) }
+    decreases 16 * (kind.len() - old(p).pos) + 10
+{
+    let from = p.pos;
+    if !eat(kind, &mut p, DECREASES) { return 0; }
+    let value = expr(kind, &mut p, depth, true);
+    if p.error != 0 { return 0; }
+    add(kind, &mut p, A_MEASURE, value, 0, 0, from)
+}
+
+/// If `bare`, a `{` after a name starts the next block and not a struct. Expressions in brackets don't care.
+fn expr(kind: [u8], p: &mut Parser, depth: u64, bare: bool) -> u64
+    requires { valid(kind, p), depth <= HIGHEST }
+    ensures { valid_or(kind, final(p)), thrifty(final(p), old(p), 1), is_new(final(p), old(p), result) }
+    decreases 16 * (kind.len() - old(p).pos) + 9
+{
+    let siblings = enter(kind, &mut p, depth);
+    if p.error != 0 { return 0; }
+    let k = kind[p.pos];
+    let node = if k == FORALL || k == EXISTS { quantifier(kind, &mut p, depth + 1, bare) } else { implication(kind, &mut p, depth + 1, bare) };
+    if p.error != 0 { return 0; }
+    leave(kind, &mut p, siblings);
+    node
+}
+
+fn quantifier(kind: [u8], p: &mut Parser, depth: u64, bare: bool) -> u64
+    requires { valid(kind, p), depth <= HIGHEST, kind[p.pos] != END }
+    ensures { valid_or(kind, final(p)), thrifty(final(p), old(p), 1), is_new(final(p), old(p), result) }
+    decreases 16 * (kind.len() - old(p).pos) + 8
+{
+    let from = p.pos;
+    p.pos = from + 1;
+    name(kind, &mut p);
+    if p.error != 0 { return 0; }
+    expect(kind, &mut p, IN);
+    if p.error != 0 { return 0; }
+    let low = binary(kind, &mut p, depth, bare, 1);
+    if p.error != 0 { return 0; }
+    expect(kind, &mut p, UPTO);
+    if p.error != 0 { return 0; }
+    let high = binary(kind, &mut p, depth, bare, 1);
+    if p.error != 0 { return 0; }
+    expect(kind, &mut p, b':');
+    if p.error != 0 { return 0; }
+    let body = expr(kind, &mut p, depth, bare);
+    if p.error != 0 { return 0; }
+    add(kind, &mut p, A_QUANTIFIER, low, high, body, from)
+}
+
+fn implication(kind: [u8], p: &mut Parser, depth: u64, bare: bool) -> u64
+    requires { valid(kind, p), depth <= HIGHEST }
+    ensures { valid_or(kind, final(p)), thrifty(final(p), old(p), 1), is_new(final(p), old(p), result) }
+    decreases 16 * (kind.len() - old(p).pos) + 8
+{
+    let from = p.pos;
+    let left = binary(kind, &mut p, depth, bare, 1);
+    if p.error != 0 { return 0; }
+    if !eat(kind, &mut p, IMPLIES) { return left; }
+    let right = expr(kind, &mut p, depth, bare);
+    if p.error != 0 { return 0; }
+    add(kind, &mut p, AN_IMPLICATION, left, right, 0, from)
+}
+
+/// How tightly the operator binds, or 0 if it is none.
+fn power(k: u8) -> u8
+    ensures { result == binds(k), result <= 5, result > 0 ==> k != END }
+{
+    if k == EITHER { return 1; }
+    if k == BOTH { return 2; }
+    if k == EQUALS || k == DIFFERS || k == b'<' || k == ATMOST || k == b'>' || k == ATLEAST { return 3; }
+    if k == b'+' || k == b'-' { return 4; }
+    if k == b'*' || k == b'/' || k == b'%' { return 5; }
+    0
+}
+
+/// Operators that bind at least as tightly as `least`.
+fn binary(kind: [u8], p: &mut Parser, depth: u64, bare: bool, least: u8) -> u64
+    requires { valid(kind, p), depth <= HIGHEST, 0 < least, least <= 6 }
+    ensures { valid_or(kind, final(p)), thrifty(final(p), old(p), 1), is_new(final(p), old(p), result) }
+    decreases 16 * (kind.len() - old(p).pos) + 7
+{
+    let from = p.pos;
+    let mut left = conversion(kind, &mut p, depth, bare);
+    if p.error != 0 { return 0; }
+    let mut bind = power(kind[p.pos]);
+    while bind >= least
+        invariant {
+            valid(kind, p), thrifty(p, old(p), 1), is_new(p, old(p), left), bind <= 5, bind > 0 ==> kind[p.pos] != END,
+        }
+        decreases kind.len() - p.pos
+    {
+        p.pos = p.pos + 1;
+        let right = binary(kind, &mut p, depth, bare, bind + 1);
+        if p.error != 0 { return 0; }
+        grow(kind, &mut p);
+        if p.error != 0 { return 0; }
+        // From `AN_OR` to `A_PRODUCT`.
+        left = add(kind, &mut p, 30 - bind, left, right, 0, from);
+        let next = power(kind[p.pos]);
+        if bind == 3 && next == 3 { fail(kind, &mut p, CHAINED, p.pos); return 0; }
+        bind = next;
+    }
+    left
+}
+
+fn conversion(kind: [u8], p: &mut Parser, depth: u64, bare: bool) -> u64
+    requires { valid(kind, p), depth <= HIGHEST }
+    ensures { valid_or(kind, final(p)), thrifty(final(p), old(p), 1), is_new(final(p), old(p), result) }
+    decreases 16 * (kind.len() - old(p).pos) + 6
+{
+    let from = p.pos;
+    let mut value = unary(kind, &mut p, depth, bare);
+    if p.error != 0 { return 0; }
+    while kind[p.pos] == AS
+        invariant { valid(kind, p), thrifty(p, old(p), 1), is_new(p, old(p), value) }
+        decreases kind.len() - p.pos
+    {
+        p.pos = p.pos + 1;
+        let to = ty(kind, &mut p, depth);
+        if p.error != 0 { return 0; }
+        grow(kind, &mut p);
+        if p.error != 0 { return 0; }
+        value = add(kind, &mut p, AN_AS, value, to, 0, from);
+    }
+    value
+}
+
+fn unary(kind: [u8], p: &mut Parser, depth: u64, bare: bool) -> u64
+    requires { valid(kind, p), depth <= HIGHEST }
+    ensures { valid_or(kind, final(p)), thrifty(final(p), old(p), 1), is_new(final(p), old(p), result) }
+    decreases 16 * (kind.len() - old(p).pos) + 5
+{
+    let from = p.pos;
+    let k = kind[from];
+    if k != b'&' && k != b'-' && k != b'!' { return postfix(kind, &mut p, depth, bare); }
+    p.pos = from + 1;
+    if k == b'&' {
+        expect(kind, &mut p, MUT);
+        if p.error != 0 { return 0; }
+    }
+    let siblings = enter(kind, &mut p, depth);
+    if p.error != 0 { return 0; }
+    let inner = if k == b'&' { postfix(kind, &mut p, depth + 1, bare) } else { unary(kind, &mut p, depth + 1, bare) };
+    if p.error != 0 { return 0; }
+    leave(kind, &mut p, siblings);
+    if p.error != 0 { return 0; }
+    add(kind, &mut p, if k == b'&' { A_BORROW } else if k == b'-' { A_MINUS } else { A_NOT }, inner, 0, 0, from)
+}
+
+fn postfix(kind: [u8], p: &mut Parser, depth: u64, bare: bool) -> u64
+    requires { valid(kind, p), depth <= HIGHEST }
+    ensures { valid_or(kind, final(p)), thrifty(final(p), old(p), 1), is_new(final(p), old(p), result) }
+    decreases 16 * (kind.len() - old(p).pos) + 4
+{
+    let from = p.pos;
+    let mut value = primary(kind, &mut p, depth, bare);
+    if p.error != 0 { return 0; }
+    while kind[p.pos] == b'[' || kind[p.pos] == b'.'
+        invariant { valid(kind, p), thrifty(p, old(p), 1), is_new(p, old(p), value) }
+        decreases kind.len() - p.pos
+    {
+        value = after(kind, &mut p, depth, from, value);
+        if p.error != 0 { return 0; }
+        grow(kind, &mut p);
+        if p.error != 0 { return 0; }
+    }
+    value
+}
+
+/// `[expr]`, `.NAME`, `.0` or `.len()` after `value`, which starts at `from`.
+fn after(kind: [u8], p: &mut Parser, depth: u64, from: u64, value: u64) -> u64
+    requires { valid(kind, p), depth <= HIGHEST, kind[p.pos] != END }
+    ensures { valid_or(kind, final(p)), thrifty(final(p), old(p), 1), is_new(final(p), old(p), result) }
+    decreases 16 * (kind.len() - old(p).pos) + 4
+{
+    if eat(kind, &mut p, b'[') {
+        let index = expr(kind, &mut p, depth, false);
+        if p.error != 0 { return 0; }
+        expect(kind, &mut p, b']');
+        if p.error != 0 { return 0; }
+        return add(kind, &mut p, AN_INDEX, value, index, 0, from);
+    }
+    p.pos = p.pos + 1;
+    let named = p.pos;
+    let k = kind[named];
+    if eat(kind, &mut p, PLAIN) { return add(kind, &mut p, A_COMPONENT, value, 0, 0, from); }
+    name(kind, &mut p);
+    if p.error != 0 { return 0; }
+    if !eat(kind, &mut p, b'(') { return add(kind, &mut p, A_FIELD, value, 0, 0, from); }
+    if k != LEN { fail(kind, &mut p, UNKNOWN_METHOD, named); return 0; }
+    expect(kind, &mut p, b')');
+    if p.error != 0 { return 0; }
+    add(kind, &mut p, A_LENGTH, value, 0, 0, from)
+}
+
+fn primary(kind: [u8], p: &mut Parser, depth: u64, bare: bool) -> u64
+    requires { valid(kind, p), depth <= HIGHEST }
+    ensures { valid_or(kind, final(p)), thrifty(final(p), old(p), 1), is_new(final(p), old(p), result) }
+    decreases 16 * (kind.len() - old(p).pos) + 3
+{
+    let from = p.pos;
+    let k = kind[from];
+    if k == NAME || k == LEN { return named(kind, &mut p, depth, bare); }
+    if k == PLAIN || k == NUMBER || k == BYTE || k == TRUE || k == FALSE || k == RESULT {
+        p.pos = from + 1;
+        return add(kind, &mut p, if k == RESULT { A_RESULT } else if k == TRUE || k == FALSE { A_BOOL } else { AN_INT }, 0, 0, 0, from);
+    }
+    if k == IF { return if_expr(kind, &mut p, depth); }
+    if k == MATCH { return match_expr(kind, &mut p, depth); }
+    if k == b'(' { return parentheses(kind, &mut p, depth); }
+    if k == b'[' { return array(kind, &mut p, depth); }
+    if k != OLD && k != FINAL && k != PERMUTATION { fail(kind, &mut p, SYNTAX, from); return 0; }
+    p.pos = from + 1;
+    expect(kind, &mut p, b'(');
+    if p.error != 0 { return 0; }
+    if k == PERMUTATION {
+        let (args, n) = list(kind, &mut p, EXPRS, b')', depth, 0, 0);
+        if p.error != 0 { return 0; }
+        if n != 2 { fail(kind, &mut p, ARGUMENTS, from); return 0; }
+        return add(kind, &mut p, A_PERMUTATION, args, 0, 0, from);
+    }
+    name(kind, &mut p);
+    if p.error != 0 { return 0; }
+    expect(kind, &mut p, b')');
+    if p.error != 0 { return 0; }
+    add(kind, &mut p, if k == OLD { AN_OLD } else { A_FINAL }, 0, 0, 0, from)
+}
+
+/// What starts with a name.
+fn named(kind: [u8], p: &mut Parser, depth: u64, bare: bool) -> u64
+    requires { valid(kind, p), depth <= HIGHEST }
+    ensures { valid_or(kind, final(p)), thrifty(final(p), old(p), 1), is_new(final(p), old(p), result) }
+    decreases 16 * (kind.len() - old(p).pos) + 2
+{
+    let from = p.pos;
+    name(kind, &mut p);
+    if p.error != 0 { return 0; }
+    let k = kind[p.pos];
+    if k == b'(' {
+        p.pos = p.pos + 1;
+        let (args, n) = list(kind, &mut p, EXPRS, b')', depth, 0, 0);
+        if p.error != 0 { return 0; }
+        return add(kind, &mut p, A_CALL, args, 0, 0, from);
+    }
+    if k == b'{' && !bare {
+        p.pos = p.pos + 1;
+        let (inits, n) = list(kind, &mut p, INITS, b'}', depth, 0, 0);
+        if p.error != 0 { return 0; }
+        return add(kind, &mut p, A_STRUCT, inits, 0, 0, from);
+    }
+    if k == PATH {
+        p.pos = p.pos + 1;
+        name(kind, &mut p);
+        if p.error != 0 { return 0; }
+        let args = payload(kind, &mut p, EXPRS, depth);
+        if p.error != 0 { return 0; }
+        return add(kind, &mut p, A_VARIANT, args, 0, 0, from);
+    }
+    add(kind, &mut p, A_NAME, 0, 0, 0, from)
+}
+
+fn parentheses(kind: [u8], p: &mut Parser, depth: u64) -> u64
+    requires { valid(kind, p), depth <= HIGHEST }
+    ensures { valid_or(kind, final(p)), thrifty(final(p), old(p), 1), is_new(final(p), old(p), result) }
+    decreases 16 * (kind.len() - old(p).pos) + 2
+{
+    let from = p.pos;
+    expect(kind, &mut p, b'(');
+    if p.error != 0 { return 0; }
+    let first = expr(kind, &mut p, depth, false);
+    if p.error != 0 { return 0; }
+    if eat(kind, &mut p, b')') {
+        if p.op[first] == A_BORROW { fail(kind, &mut p, MUT_POSITION, from + 1); return 0; }
+        return add(kind, &mut p, A_GROUP, first, 0, 0, from);
+    }
+    let one = add(kind, &mut p, EXPRS, first, 0, 0, from + 1);
+    expect(kind, &mut p, b',');
+    if p.error != 0 { return 0; }
+    let (all, n) = list(kind, &mut p, EXPRS, b')', depth, one, 1);
+    if p.error != 0 { return 0; }
+    if n < 2 { fail(kind, &mut p, SYNTAX, from); return 0; }
+    add(kind, &mut p, A_TUPLE, all, 0, 0, from)
+}
+
+fn array(kind: [u8], p: &mut Parser, depth: u64) -> u64
+    requires { valid(kind, p), depth <= HIGHEST }
+    ensures { valid_or(kind, final(p)), thrifty(final(p), old(p), 1), is_new(final(p), old(p), result) }
+    decreases 16 * (kind.len() - old(p).pos) + 2
+{
+    let from = p.pos;
+    expect(kind, &mut p, b'[');
+    if p.error != 0 { return 0; }
+    if kind[p.pos] == b']' { fail(kind, &mut p, SYNTAX, from); return 0; }
+    let first = expr(kind, &mut p, depth, false);
+    if p.error != 0 { return 0; }
+    if eat(kind, &mut p, b';') {
+        let length = expr(kind, &mut p, depth, false);
+        if p.error != 0 { return 0; }
+        expect(kind, &mut p, b']');
+        if p.error != 0 { return 0; }
+        return add(kind, &mut p, A_FILL, first, length, 0, from);
+    }
+    let one = add(kind, &mut p, EXPRS, first, 0, 0, from + 1);
+    if eat(kind, &mut p, b']') { return add(kind, &mut p, AN_ARRAY, one, 0, 0, from); }
+    expect(kind, &mut p, b',');
+    if p.error != 0 { return 0; }
+    let (all, n) = list(kind, &mut p, EXPRS, b']', depth, one, 1);
+    if p.error != 0 { return 0; }
+    add(kind, &mut p, AN_ARRAY, all, 0, 0, from)
+}
+
+fn if_expr(kind: [u8], p: &mut Parser, depth: u64) -> u64
+    requires { valid(kind, p), depth <= HIGHEST }
+    ensures { valid_or(kind, final(p)), thrifty(final(p), old(p), 2), is_new(final(p), old(p), result) }
+    decreases 16 * (kind.len() - old(p).pos) + 2
+{
+    let from = p.pos;
+    let siblings = enter(kind, &mut p, depth);
+    if p.error != 0 { return 0; }
+    expect(kind, &mut p, IF);
+    if p.error != 0 { return 0; }
+    let condition = expr(kind, &mut p, depth + 1, true);
+    if p.error != 0 { return 0; }
+    let then = block(kind, &mut p, depth + 1);
+    if p.error != 0 { return 0; }
+    let mut other: u64 = 0;
+    if eat(kind, &mut p, ELSE) {
+        other = if kind[p.pos] == IF { if_expr(kind, &mut p, depth + 1) } else { block(kind, &mut p, depth + 1) };
+        if p.error != 0 { return 0; }
+    }
+    leave(kind, &mut p, siblings);
+    if p.error != 0 { return 0; }
+    add(kind, &mut p, AN_IF, condition, then, other, from)
+}
+
+fn match_expr(kind: [u8], p: &mut Parser, depth: u64) -> u64
+    requires { valid(kind, p), depth <= HIGHEST }
+    ensures { valid_or(kind, final(p)), thrifty(final(p), old(p), 2), is_new(final(p), old(p), result) }
+    decreases 16 * (kind.len() - old(p).pos) + 2
+{
+    let from = p.pos;
+    let siblings = enter(kind, &mut p, depth);
+    if p.error != 0 { return 0; }
+    expect(kind, &mut p, MATCH);
+    if p.error != 0 { return 0; }
+    let value = expr(kind, &mut p, depth + 1, true);
+    if p.error != 0 { return 0; }
+    expect(kind, &mut p, b'{');
+    if p.error != 0 { return 0; }
+    let all = arms(kind, &mut p, depth + 1);
+    if p.error != 0 { return 0; }
+    leave(kind, &mut p, siblings);
+    if p.error != 0 { return 0; }
+    add(kind, &mut p, A_MATCH, value, all, 0, from)
+}
+
+/// Up to and including the `}`.
+fn arms(kind: [u8], p: &mut Parser, depth: u64) -> u64
+    requires { valid(kind, p), depth <= HIGHEST }
+    ensures { valid_or(kind, final(p)), thrifty(final(p), old(p), 0), final(p).error == 0 ==> old(p).pos < final(p).pos }
+    decreases 16 * (kind.len() - old(p).pos) + 12
+{
+    let start = p.pos;
+    let mut all: u64 = 0;
+    while kind[p.pos] != b'}'
+        invariant { valid(kind, p), thrifty(p, old(p), 0) }
+        decreases kind.len() - p.pos
+    {
+        let from = p.pos;
+        let mut left: u64 = 0;
+        if kind[from] == b'_' { p.pos = from + 1; } else {
+            left = pattern(kind, &mut p, depth);
+            if p.error != 0 { return 0; }
+        }
+        expect(kind, &mut p, ARROW);
+        if p.error != 0 { return 0; }
+        let is_block = kind[p.pos] == b'{';
+        let body = if is_block { block(kind, &mut p, depth) } else { expr(kind, &mut p, depth, false) };
+        if p.error != 0 { return 0; }
+        let arm = add(kind, &mut p, AN_ARM, left, body, 0, from);
+        all = add(kind, &mut p, ARMS, arm, all, 0, start);
+        if !eat(kind, &mut p, b',') && !is_block {
+            expect(kind, &mut p, b'}');
+            return all;
+        }
+    }
+    p.pos = p.pos + 1;
+    all
+}
+
+fn pattern(kind: [u8], p: &mut Parser, depth: u64) -> u64
+    requires { valid(kind, p), depth <= HIGHEST }
+    ensures { valid_or(kind, final(p)), thrifty(final(p), old(p), 1), is_new(final(p), old(p), result) }
+    decreases 16 * (kind.len() - old(p).pos) + 10
+{
+    let from = p.pos;
+    name(kind, &mut p);
+    if p.error != 0 { return 0; }
+    expect(kind, &mut p, PATH);
+    if p.error != 0 { return 0; }
+    name(kind, &mut p);
+    if p.error != 0 { return 0; }
+    let names = payload(kind, &mut p, BINDINGS, depth);
+    if p.error != 0 { return 0; }
+    add(kind, &mut p, A_PATTERN, names, 0, 0, from)
+}
+
+fn block(kind: [u8], p: &mut Parser, depth: u64) -> u64
+    requires { valid(kind, p), depth <= HIGHEST }
+    ensures { valid_or(kind, final(p)), thrifty(final(p), old(p), 1), is_new(final(p), old(p), result) }
+    decreases 16 * (kind.len() - old(p).pos) + 2
+{
+    let from = p.pos;
+    expect(kind, &mut p, b'{');
+    if p.error != 0 { return 0; }
+    let siblings = enter(kind, &mut p, depth);
+    if p.error != 0 { return 0; }
+    let start = p.pos;
+    let mut all: u64 = 0;
+    let mut tail: u64 = 0;
+    while tail == 0 && kind[p.pos] != b'}'
+        invariant { valid(kind, p), thrifty(p, old(p), 2) }
+        decreases kind.len() - p.pos
+    {
+        let (one, ends) = statement(kind, &mut p, depth + 1);
+        if p.error != 0 { return 0; }
+        if ends { tail = one; } else { all = add(kind, &mut p, STATEMENTS, one, all, 0, start); }
+    }
+    expect(kind, &mut p, b'}');
+    if p.error != 0 { return 0; }
+    leave(kind, &mut p, siblings);
+    if p.error != 0 { return 0; }
+    add(kind, &mut p, A_BLOCK, all, tail, 0, from)
+}
+
+/// One statement, or the expression that ends a block, and then `true`.
+fn statement(kind: [u8], p: &mut Parser, depth: u64) -> (u64, bool)
+    requires { valid(kind, p), depth <= HIGHEST }
+    ensures { valid_or(kind, final(p)), thrifty(final(p), old(p), 1), is_new(final(p), old(p), result.0) }
+    decreases 16 * (kind.len() - old(p).pos) + 10
+{
+    let from = p.pos;
+    let k = kind[from];
+    if k == WHILE { return (while_loop(kind, &mut p, depth), false); }
+    if k == LET { return (let_names(kind, &mut p, depth), false); }
+    if k == RETURN || k == ASSERT || k == PROVE {
+        p.pos = from + 1;
+        let mut value: u64 = 0;
+        if k != RETURN || kind[p.pos] != b';' {
+            value = expr(kind, &mut p, depth, false);
+            if p.error != 0 { return (0, false); }
+        }
+        expect(kind, &mut p, b';');
+        if p.error != 0 { return (0, false); }
+        let op = if k == RETURN { A_RETURN } else if k == ASSERT { AN_ASSERT } else { A_PROVE };
+        return (add(kind, &mut p, op, value, 0, 0, from), false);
+    }
+    if k == IF || k == MATCH {
+        let value = if k == IF { if_expr(kind, &mut p, depth) } else { match_expr(kind, &mut p, depth) };
+        if p.error != 0 { return (0, false); }
+        if kind[p.pos] == b'}' { return (value, true); }
+        let op = if eat(kind, &mut p, b';') { A_VALUE } else { A_BRANCH };
+        return (add(kind, &mut p, op, value, 0, 0, from), false);
+    }
+    let value = expr(kind, &mut p, depth, false);
+    if p.error != 0 { return (0, false); }
+    if kind[p.pos] == b'}' { return (value, true); }
+    if eat(kind, &mut p, b'=') {
+        let new = expr(kind, &mut p, depth, false);
+        if p.error != 0 { return (0, false); }
+        expect(kind, &mut p, b';');
+        if p.error != 0 { return (0, false); }
+        return (add(kind, &mut p, AN_ASSIGNMENT, value, new, 0, from), false);
+    }
+    expect(kind, &mut p, b';');
+    if p.error != 0 { return (0, false); }
+    (add(kind, &mut p, A_VALUE, value, 0, 0, from), false)
+}
+
+fn while_loop(kind: [u8], p: &mut Parser, depth: u64) -> u64
+    requires { valid(kind, p), depth <= HIGHEST }
+    ensures { valid_or(kind, final(p)), thrifty(final(p), old(p), 1), is_new(final(p), old(p), result) }
+    decreases 16 * (kind.len() - old(p).pos) + 2
+{
+    let from = p.pos;
+    expect(kind, &mut p, WHILE);
+    if p.error != 0 { return 0; }
+    let condition = expr(kind, &mut p, depth, true);
+    if p.error != 0 { return 0; }
+    let start = p.pos;
+    let invariants = clauses(kind, &mut p, INVARIANT, depth);
+    if p.error != 0 { return 0; }
+    let less = measure(kind, &mut p, depth);
+    if p.error != 0 { return 0; }
+    let head = add(kind, &mut p, CLAUSES, invariants, 0, less, start);
+    let body = block(kind, &mut p, depth);
+    if p.error != 0 { return 0; }
+    add(kind, &mut p, A_WHILE, condition, head, body, from)
+}
+
+fn let_names(kind: [u8], p: &mut Parser, depth: u64) -> u64
+    requires { valid(kind, p), depth <= HIGHEST }
+    ensures { valid_or(kind, final(p)), thrifty(final(p), old(p), 1), is_new(final(p), old(p), result) }
+    decreases 16 * (kind.len() - old(p).pos) + 2
+{
+    let from = p.pos;
+    expect(kind, &mut p, LET);
+    if p.error != 0 { return 0; }
+    let start = p.pos;
+    let mut names: u64 = 0;
+    let mut ty: u64 = 0;
+    if eat(kind, &mut p, b'(') {
+        let (all, n) = list(kind, &mut p, NAMES, b')', depth, 0, 0);
+        if p.error != 0 { return 0; }
+        if n < 2 { fail(kind, &mut p, SYNTAX, from); return 0; }
+        names = all;
+    } else {
+        let one = item(kind, &mut p, NAMES, depth);
+        if p.error != 0 { return 0; }
+        names = add(kind, &mut p, NAMES, one, 0, 0, start);
+        if kind[p.pos] == b':' {
+            ty = annotation(kind, &mut p, depth);
+            if p.error != 0 { return 0; }
+        }
+    }
+    expect(kind, &mut p, b'=');
+    if p.error != 0 { return 0; }
+    let value = expr(kind, &mut p, depth, false);
+    if p.error != 0 { return 0; }
+    expect(kind, &mut p, b';');
+    if p.error != 0 { return 0; }
+    add(kind, &mut p, A_LET, names, ty, value, from)
+}
+
+/// After `fn` and the name.
+fn function(kind: [u8], p: &mut Parser, from: u64) -> u64
+    requires { valid(kind, p) }
+    ensures { valid_or(kind, final(p)), thrifty(final(p), old(p), 1), is_new(final(p), old(p), result) }
+{
+    let start = p.pos;
+    expect(kind, &mut p, b'(');
+    if p.error != 0 { return 0; }
+    let (parameters, n) = list(kind, &mut p, PARAMETERS, b')', 0, 0, 0);
+    if p.error != 0 { return 0; }
+    let mut returned: u64 = 0;
+    if eat(kind, &mut p, GIVES) {
+        returned = ty(kind, &mut p, 0);
+        if p.error != 0 { return 0; }
+    }
+    let signature = add(kind, &mut p, A_SIGNATURE, parameters, returned, 0, start);
+    let contract = p.pos;
+    let requires_ = clauses(kind, &mut p, REQUIRES, 0);
+    if p.error != 0 { return 0; }
+    let ensures_ = clauses(kind, &mut p, ENSURES, 0);
+    if p.error != 0 { return 0; }
+    let less = measure(kind, &mut p, 0);
+    if p.error != 0 { return 0; }
+    let head = add(kind, &mut p, CLAUSES, requires_, ensures_, less, contract);
+    let body = block(kind, &mut p, 0);
+    if p.error != 0 { return 0; }
+    add(kind, &mut p, A_FUNCTION, signature, head, body, from)
+}
+
+/// After `spec fn` and the name.
+fn spec_function(kind: [u8], p: &mut Parser, from: u64) -> u64
+    requires { valid(kind, p) }
+    ensures { valid_or(kind, final(p)), thrifty(final(p), old(p), 1), is_new(final(p), old(p), result) }
+{
+    let start = p.pos;
+    expect(kind, &mut p, b'(');
+    if p.error != 0 { return 0; }
+    let (parameters, n) = list(kind, &mut p, FIELDS, b')', 0, 0, 0);
+    if p.error != 0 { return 0; }
+    expect(kind, &mut p, GIVES);
+    if p.error != 0 { return 0; }
+    let returned = ty(kind, &mut p, 0);
+    if p.error != 0 { return 0; }
+    let signature = add(kind, &mut p, A_SIGNATURE, parameters, returned, 0, start);
+    expect(kind, &mut p, b'{');
+    if p.error != 0 { return 0; }
+    let body = expr(kind, &mut p, 0, false);
+    if p.error != 0 { return 0; }
+    expect(kind, &mut p, b'}');
+    if p.error != 0 { return 0; }
+    add(kind, &mut p, A_SPEC, signature, body, 0, from)
+}
+
+/// After `const` and the name.
+fn constant(kind: [u8], p: &mut Parser, from: u64) -> u64
+    requires { valid(kind, p) }
+    ensures { valid_or(kind, final(p)), thrifty(final(p), old(p), 1), is_new(final(p), old(p), result) }
+{
+    let ty = annotation(kind, &mut p, 0);
+    if p.error != 0 { return 0; }
+    expect(kind, &mut p, b'=');
+    if p.error != 0 { return 0; }
+    let start = p.pos;
+    let minus = eat(kind, &mut p, b'-');
+    let k = kind[p.pos];
+    let number = k == PLAIN || k == NUMBER || k == BYTE;
+    if !number && (minus || k != TRUE && k != FALSE) { fail(kind, &mut p, CONST_VALUE, p.pos); return 0; }
+    p.pos = p.pos + 1;
+    let mut value = add(kind, &mut p, if number { AN_INT } else { A_BOOL }, 0, 0, 0, p.pos - 1);
+    if minus { value = add(kind, &mut p, A_MINUS, value, 0, 0, start); }
+    expect(kind, &mut p, b';');
+    if p.error != 0 { return 0; }
+    add(kind, &mut p, A_CONSTANT, ty, value, 0, from)
+}
+
+/// `struct`, `enum`, `const`, `fn` or `spec fn`.
+fn definition(kind: [u8], p: &mut Parser) -> u64
+    requires { valid(kind, p) }
+    ensures { valid_or(kind, final(p)), thrifty(final(p), old(p), 1), is_new(final(p), old(p), result) }
+{
+    let from = p.pos;
+    let k = kind[from];
+    if k != CONST && k != STRUCT && k != ENUM && k != SPEC && k != FN { fail(kind, &mut p, SYNTAX, from); return 0; }
+    p.pos = from + 1;
+    if k == SPEC {
+        expect(kind, &mut p, FN);
+        if p.error != 0 { return 0; }
+    }
+    name(kind, &mut p);
+    if p.error != 0 { return 0; }
+    if k == FN { return function(kind, &mut p, from); }
+    if k == SPEC { return spec_function(kind, &mut p, from); }
+    if k == CONST { return constant(kind, &mut p, from); }
+    expect(kind, &mut p, b'{');
+    if p.error != 0 { return 0; }
+    let (all, n) = list(kind, &mut p, if k == STRUCT { FIELDS } else { CASES }, b'}', 0, 0, 0);
+    if p.error != 0 { return 0; }
+    add(kind, &mut p, if k == STRUCT { A_STRUCTURE } else { AN_ENUM }, all, 0, 0, from)
+}
+
+/// Every token but the end.
+fn parse(kind: [u8]) -> Parser
+    requires { 0 < kind.len(), kind.len() <= LONGEST + 1, kind[kind.len() - 1] == END }
+    ensures {
+        if result.error == 0 { result.count <= 2 * kind.len() && is_whole(result, 2 * kind.len()) } else { result.at < kind.len() },
+    }
+{
+    let room = 2 * kind.len();
+    let mut p = Parser {
+        op: [0; room], a: [0; room], b: [0; room], c: [0; room], from: [0; room], to: [0; room],
+        count: 1, pos: 0, height: 0, error: 0, at: 0,
+    };
+    let mut all: u64 = 0;
+    while kind[p.pos] != END
+        invariant { valid(kind, p) }
+        decreases kind.len() - p.pos
+    {
+        let one = definition(kind, &mut p);
+        if p.error != 0 { return p; }
+        all = add(kind, &mut p, ITEMS, one, all, 0, 0);
+    }
+    let root = p.count;
+    p.op[root] = A_FILE;
+    p.a[root] = all;
+    p.to[root] = p.pos;
+    p.count = root + 1;
+    p
+}
+
+// The grammar. The functions above say nothing about the tree. Here, `main` checks it before it returns it, and that is what the contract
+// is about. This is much less to prove than that each function makes the right nodes, and says the same about what comes out.
+//
+// `is_..` says what a node of this kind consists of, if `f` is its first token and `t` the one after its last: every token in between belongs
+// to a child or stands here. So all of them together say that the tree derives the whole text. Not said: which `{` starts a block and not a
+// struct, and how high the tree may be.
+
+/// `x` is an earlier node with an operator from `low` to `high`, and starts at token `f`.
+spec fn is_child(kind: [u8], p: Parser, k: u64, x: u64, low: u8, high: u8, f: u64) -> bool {
+    0 < x && x < k && low <= p.op[x] && p.op[x] <= high && p.from[x] == f && f <= p.to[x] && p.to[x] < kind.len()
+}
+/// `x` is a list of this kind, maybe with a comma behind it, or 0 for an empty one, and has the tokens from `f` to before `t`.
+spec fn is_list(kind: [u8], p: Parser, k: u64, x: u64, what: u8, f: u64, t: u64) -> bool {
+    f <= t && t < kind.len()
+        && (if x == 0 { f == t } else { 0 < x && x < k && p.op[x] == what && p.from[x] == f && (p.to[x] == t || p.to[x] + 1 == t && kind[p.to[x]] == b',') })
+}
+spec fn is_number(k: u8) -> bool { k == PLAIN || k == NUMBER || k == BYTE }
+/// How tightly an operator binds, or 0 if it is none.
+spec fn binds(k: u8) -> u8 {
+    if k == EITHER { 1 } else if k == BOTH { 2 } else if k == EQUALS || k == DIFFERS || k == b'<' || k == ATMOST || k == b'>' || k == ATLEAST { 3 }
+        else if k == b'+' || k == b'-' { 4 } else if k == b'*' || k == b'/' || k == b'%' { 5 } else { 0 }
+}
+
+spec fn is_known(op: u8) -> bool {
+    AN_INT <= op && op <= A_QUANTIFIER || A_TYPE <= op && op <= A_TUPLE_TYPE || A_BLOCK <= op && op <= A_PROVE
+        || AN_ARM <= op && op <= A_FILE || EXPRS <= op && op <= ITEMS
+}
+spec fn is_inside(kind: [u8], k: u64, op: u8, a: u64, b: u64, c: u64, f: u64, t: u64) -> bool {
+    is_known(op) && f <= t && t < kind.len()
+}
+spec fn is_leaf(kind: [u8], k: u64, op: u8, a: u64, b: u64, c: u64, f: u64, t: u64) -> bool {
+    AN_INT <= op && op <= A_RESULT ==> t == f + 1
+        && (if op == AN_INT { is_number(kind[f]) } else if op == A_BOOL { kind[f] == TRUE || kind[f] == FALSE } else if op == A_NAME { is_name(kind[f]) } else { kind[f] == RESULT })
+}
+/// `old(NAME)` and `final(NAME)`
+spec fn is_old(kind: [u8], k: u64, op: u8, a: u64, b: u64, c: u64, f: u64, t: u64) -> bool {
+    op == AN_OLD || op == A_FINAL ==> t == f + 4 && kind[f] == (if op == AN_OLD { OLD } else { FINAL }) && kind[f + 1] == b'(' && is_name(kind[f + 2]) && kind[f + 3] == b')'
+}
+/// `(a)`, but not around a `&mut`
+spec fn is_group(kind: [u8], p: Parser, k: u64, op: u8, a: u64, b: u64, c: u64, f: u64, t: u64) -> bool {
+    op == A_GROUP ==> kind[f] == b'(' && is_child(kind, p, k, a, AN_INT, A_QUANTIFIER, f + 1) && p.op[a] != A_BORROW && p.to[a] + 1 == t && kind[p.to[a]] == b')'
+}
+spec fn is_call(kind: [u8], p: Parser, k: u64, op: u8, a: u64, b: u64, c: u64, f: u64, t: u64) -> bool {
+    op == A_CALL ==> f + 3 <= t && is_name(kind[f]) && kind[f + 1] == b'(' && is_list(kind, p, k, a, EXPRS, f + 2, t - 1) && kind[t - 1] == b')'
+}
+spec fn is_struct(kind: [u8], p: Parser, k: u64, op: u8, a: u64, b: u64, c: u64, f: u64, t: u64) -> bool {
+    op == A_STRUCT ==> f + 3 <= t && is_name(kind[f]) && kind[f + 1] == b'{' && is_list(kind, p, k, a, INITS, f + 2, t - 1) && kind[t - 1] == b'}'
+}
+/// `NAME::NAME`, and behind it `(a)` with at least one item, or nothing
+spec fn is_path(kind: [u8], p: Parser, k: u64, a: u64, what: u8, f: u64, t: u64) -> bool {
+    f + 3 <= t && is_name(kind[f]) && kind[f + 1] == PATH && is_name(kind[f + 2]) && is_payload(kind, p, k, a, what, f + 3, t)
+}
+spec fn is_payload(kind: [u8], p: Parser, k: u64, a: u64, what: u8, f: u64, t: u64) -> bool {
+    if a == 0 { f == t } else { f + 2 <= t && kind[f] == b'(' && is_list(kind, p, k, a, what, f + 1, t - 1) && kind[t - 1] == b')' }
+}
+spec fn is_variant(kind: [u8], p: Parser, k: u64, op: u8, a: u64, b: u64, c: u64, f: u64, t: u64) -> bool {
+    (op == A_VARIANT ==> is_path(kind, p, k, a, EXPRS, f, t)) && (op == A_PATTERN ==> is_path(kind, p, k, a, BINDINGS, f, t))
+}
+/// At least two values in parentheses, or one in square brackets.
+spec fn is_tuple(kind: [u8], p: Parser, k: u64, op: u8, a: u64, b: u64, c: u64, f: u64, t: u64) -> bool {
+    op == A_TUPLE || op == AN_ARRAY ==> f + 2 <= t && kind[f] == (if op == A_TUPLE { b'(' } else { b'[' }) && a != 0
+        && is_list(kind, p, k, a, EXPRS, f + 1, t - 1) && (op == A_TUPLE ==> p.b[a] != 0) && kind[t - 1] == (if op == A_TUPLE { b')' } else { b']' })
+}
+spec fn is_fill(kind: [u8], p: Parser, k: u64, op: u8, a: u64, b: u64, c: u64, f: u64, t: u64) -> bool {
+    op == A_FILL ==> kind[f] == b'[' && is_child(kind, p, k, a, AN_INT, A_QUANTIFIER, f + 1) && kind[p.to[a]] == b';'
+        && is_child(kind, p, k, b, AN_INT, A_QUANTIFIER, p.to[a] + 1) && kind[p.to[b]] == b']' && t == p.to[b] + 1
+}
+/// `permutation(a, b)`, with exactly two
+spec fn is_permutation(kind: [u8], p: Parser, k: u64, op: u8, a: u64, b: u64, c: u64, f: u64, t: u64) -> bool {
+    op == A_PERMUTATION ==> f + 3 <= t && kind[f] == PERMUTATION && kind[f + 1] == b'(' && a != 0 && is_list(kind, p, k, a, EXPRS, f + 2, t - 1)
+        && 0 < p.b[a] && p.b[a] < k && p.b[p.b[a]] == 0 && kind[t - 1] == b')'
+}
+spec fn is_if(kind: [u8], p: Parser, k: u64, op: u8, a: u64, b: u64, c: u64, f: u64, t: u64) -> bool {
+    op == AN_IF ==> kind[f] == IF && is_child(kind, p, k, a, AN_INT, A_QUANTIFIER, f + 1) && is_child(kind, p, k, b, A_BLOCK, A_BLOCK, p.to[a])
+        && (if c == 0 { t == p.to[b] } else {
+            kind[p.to[b]] == ELSE && is_child(kind, p, k, c, AN_IF, A_BLOCK, p.to[b] + 1) && (p.op[c] == AN_IF || p.op[c] == A_BLOCK) && t == p.to[c]
+        })
+}
+spec fn is_match(kind: [u8], p: Parser, k: u64, op: u8, a: u64, b: u64, c: u64, f: u64, t: u64) -> bool {
+    op == A_MATCH ==> kind[f] == MATCH && is_child(kind, p, k, a, AN_INT, A_QUANTIFIER, f + 1) && kind[p.to[a]] == b'{' && 0 < t
+        && is_list(kind, p, k, b, ARMS, p.to[a] + 1, t - 1) && kind[t - 1] == b'}'
+}
+/// `.NAME`, `.0` or `.len()`
+spec fn is_field(kind: [u8], p: Parser, k: u64, op: u8, a: u64, b: u64, c: u64, f: u64, t: u64) -> bool {
+    op == A_FIELD || op == A_COMPONENT || op == A_LENGTH ==> is_child(kind, p, k, a, AN_INT, A_LENGTH, f) && kind[p.to[a]] == b'.'
+        && t == p.to[a] + (if op == A_LENGTH { 4 } else { 2 })
+        && (if op == A_FIELD { is_name(kind[p.to[a] + 1]) } else if op == A_COMPONENT { kind[p.to[a] + 1] == PLAIN } else {
+            kind[p.to[a] + 1] == LEN && kind[p.to[a] + 2] == b'(' && kind[p.to[a] + 3] == b')'
+        })
+}
+spec fn is_index(kind: [u8], p: Parser, k: u64, op: u8, a: u64, b: u64, c: u64, f: u64, t: u64) -> bool {
+    op == AN_INDEX ==> is_child(kind, p, k, a, AN_INT, A_LENGTH, f) && kind[p.to[a]] == b'[' && is_child(kind, p, k, b, AN_INT, A_QUANTIFIER, p.to[a] + 1)
+        && kind[p.to[b]] == b']' && t == p.to[b] + 1
+}
+spec fn is_prefix(kind: [u8], p: Parser, k: u64, op: u8, a: u64, b: u64, c: u64, f: u64, t: u64) -> bool {
+    A_MINUS <= op && op <= A_BORROW ==> f + 1 < kind.len() && kind[f] == (if op == A_MINUS { b'-' } else if op == A_NOT { b'!' } else { b'&' })
+        && (op == A_BORROW ==> kind[f + 1] == MUT) && t == p.to[a]
+        && is_child(kind, p, k, a, AN_INT, if op == A_BORROW { A_LENGTH } else { A_BORROW }, if op == A_BORROW { f + 2 } else { f + 1 })
+}
+spec fn is_as(kind: [u8], p: Parser, k: u64, op: u8, a: u64, b: u64, c: u64, f: u64, t: u64) -> bool {
+    op == AN_AS ==> is_child(kind, p, k, a, AN_INT, AN_AS, f) && kind[p.to[a]] == AS && is_child(kind, p, k, b, A_TYPE, A_TUPLE_TYPE, p.to[a] + 1) && t == p.to[b]
+}
+/// Operators of the same kind group to the left. Comparisons don't at all.
+spec fn is_binary(kind: [u8], p: Parser, k: u64, op: u8, a: u64, b: u64, c: u64, f: u64, t: u64) -> bool {
+    A_PRODUCT <= op && op <= AN_OR ==> is_child(kind, p, k, a, AN_INT, if op == A_COMPARISON { op - 1 } else { op }, f)
+        && binds(kind[p.to[a]]) == 30 - op && is_child(kind, p, k, b, AN_INT, op - 1, p.to[a] + 1) && t == p.to[b]
+}
+spec fn is_implication(kind: [u8], p: Parser, k: u64, op: u8, a: u64, b: u64, c: u64, f: u64, t: u64) -> bool {
+    op == AN_IMPLICATION ==> is_child(kind, p, k, a, AN_INT, AN_OR, f) && kind[p.to[a]] == IMPLIES
+        && is_child(kind, p, k, b, AN_INT, A_QUANTIFIER, p.to[a] + 1) && t == p.to[b]
+}
+/// `forall NAME in a..b: c`
+spec fn is_quantifier(kind: [u8], p: Parser, k: u64, op: u8, a: u64, b: u64, c: u64, f: u64, t: u64) -> bool {
+    op == A_QUANTIFIER ==> f + 2 < kind.len() && (kind[f] == FORALL || kind[f] == EXISTS) && is_name(kind[f + 1]) && kind[f + 2] == IN
+        && is_child(kind, p, k, a, AN_INT, AN_OR, f + 3) && kind[p.to[a]] == UPTO && is_child(kind, p, k, b, AN_INT, AN_OR, p.to[a] + 1)
+        && kind[p.to[b]] == b':' && is_child(kind, p, k, c, AN_INT, A_QUANTIFIER, p.to[b] + 1) && t == p.to[c]
+}
+spec fn is_type(kind: [u8], p: Parser, k: u64, op: u8, a: u64, b: u64, c: u64, f: u64, t: u64) -> bool {
+    (op == A_TYPE ==> t == f + 1 && is_name(kind[f]))
+        && (op == AN_ARRAY_TYPE ==> kind[f] == b'[' && is_child(kind, p, k, a, A_TYPE, A_TUPLE_TYPE, f + 1) && kind[p.to[a]] == b']' && t == p.to[a] + 1)
+        && (op == A_TUPLE_TYPE ==> f + 2 <= t && kind[f] == b'(' && is_list(kind, p, k, a, TYPES, f + 1, t - 1) && kind[t - 1] == b')'
+            && (a != 0 && p.b[a] == 0 ==> p.to[a] == t - 1))
+}
+/// Statements up to `m`, and then maybe an expression.
+spec fn is_block(kind: [u8], p: Parser, k: u64, op: u8, a: u64, b: u64, c: u64, f: u64, t: u64) -> bool {
+    op == A_BLOCK ==> f + 2 <= t && kind[f] == b'{' && kind[t - 1] == b'}'
+        && (if a == 0 { true } else { is_child(kind, p, k, a, STATEMENTS, STATEMENTS, f + 1) })
+        && (if b == 0 { t == 1 + (if a == 0 { f + 1 } else { p.to[a] }) } else {
+            is_child(kind, p, k, b, AN_INT, A_QUANTIFIER, if a == 0 { f + 1 } else { p.to[a] }) && t == p.to[b] + 1
+        })
+}
+/// `let NAMES = c;` with one name and maybe `: b`, or with at least two in parentheses.
+spec fn is_let(kind: [u8], p: Parser, k: u64, op: u8, a: u64, b: u64, c: u64, f: u64, t: u64) -> bool {
+    op == A_LET ==> f + 1 < kind.len() && kind[f] == LET && 0 < a && a < k && 0 < c && c < k && 2 <= p.from[c] && p.from[c] < kind.len()
+        && is_child(kind, p, k, c, AN_INT, A_QUANTIFIER, p.from[c]) && kind[p.from[c] - 1] == b'=' && kind[p.to[c]] == b';' && t == p.to[c] + 1
+        && (if kind[f + 1] == b'(' {
+            is_list(kind, p, k, a, NAMES, f + 2, p.from[c] - 2) && p.b[a] != 0 && kind[p.from[c] - 2] == b')' && b == 0
+        } else {
+            is_child(kind, p, k, a, NAMES, NAMES, f + 1) && p.b[a] == 0
+                && (if b == 0 { p.from[c] == p.to[a] + 1 } else {
+                    kind[p.to[a]] == b':' && is_child(kind, p, k, b, A_TYPE, A_TUPLE_TYPE, p.to[a] + 1) && p.from[c] == p.to[b] + 1
+                })
+        })
+}
+/// `a = b;`, `a;`, and an `if` or `match` alone
+spec fn is_statement(kind: [u8], p: Parser, k: u64, op: u8, a: u64, b: u64, c: u64, f: u64, t: u64) -> bool {
+    AN_ASSIGNMENT <= op && op <= A_BRANCH ==> is_child(kind, p, k, a, AN_INT, A_QUANTIFIER, f)
+        && (if op == A_BRANCH { AN_IF <= p.op[a] && p.op[a] <= A_MATCH && t == p.to[a] } else if op == A_VALUE { kind[p.to[a]] == b';' && t == p.to[a] + 1 } else {
+            kind[p.to[a]] == b'=' && is_child(kind, p, k, b, AN_INT, A_QUANTIFIER, p.to[a] + 1) && kind[p.to[b]] == b';' && t == p.to[b] + 1
+        })
+}
+/// `return;`, `return a;`, `assert a;` and `prove a;`
+spec fn is_return(kind: [u8], p: Parser, k: u64, op: u8, a: u64, b: u64, c: u64, f: u64, t: u64) -> bool {
+    A_RETURN <= op && op <= A_PROVE ==> kind[f] == (if op == A_RETURN { RETURN } else if op == AN_ASSERT { ASSERT } else { PROVE })
+        && (if a == 0 { op == A_RETURN && t == f + 2 && kind[f + 1] == b';' } else {
+            is_child(kind, p, k, a, AN_INT, A_QUANTIFIER, f + 1) && kind[p.to[a]] == b';' && t == p.to[a] + 1
+        })
+}
+spec fn is_while(kind: [u8], p: Parser, k: u64, op: u8, a: u64, b: u64, c: u64, f: u64, t: u64) -> bool {
+    op == A_WHILE ==> kind[f] == WHILE && is_child(kind, p, k, a, AN_INT, A_QUANTIFIER, f + 1) && is_child(kind, p, k, b, CLAUSES, CLAUSES, p.to[a])
+        && kind[p.to[a]] != REQUIRES && kind[p.to[a]] != ENSURES && p.b[b] == 0 && is_child(kind, p, k, c, A_BLOCK, A_BLOCK, p.to[b]) && t == p.to[c]
+}
+/// `a => b`, or `_ => b`
+spec fn is_arm(kind: [u8], p: Parser, k: u64, op: u8, a: u64, b: u64, c: u64, f: u64, t: u64) -> bool {
+    op == AN_ARM ==> (if a == 0 { f + 1 < kind.len() && kind[f] == b'_' && kind[f + 1] == ARROW } else { is_child(kind, p, k, a, A_PATTERN, A_PATTERN, f) && kind[p.to[a]] == ARROW })
+        && is_child(kind, p, k, b, AN_INT, A_BLOCK, if a == 0 { f + 2 } else { p.to[a] + 1 }) && (p.op[b] <= A_QUANTIFIER || p.op[b] == A_BLOCK) && t == p.to[b]
+}
+/// `NAME`, `mut NAME` or `_`
+spec fn is_binding(kind: [u8], p: Parser, k: u64, op: u8, a: u64, b: u64, c: u64, f: u64, t: u64) -> bool {
+    op == A_BINDING ==> f < t && (if kind[f] == MUT { t == f + 2 && is_name(kind[f + 1]) } else { t == f + 1 && (kind[f] == b'_' || is_name(kind[f])) })
+}
+/// `NAME: a`, `mut NAME: a` or `NAME: &mut a`
+spec fn is_parameter(kind: [u8], p: Parser, k: u64, op: u8, a: u64, b: u64, c: u64, f: u64, t: u64) -> bool {
+    op == A_PARAMETER ==> f + 3 <= t && t == p.to[a]
+        && (if kind[f] == MUT { is_name(kind[f + 1]) && kind[f + 2] == b':' && is_child(kind, p, k, a, A_TYPE, A_TUPLE_TYPE, f + 3) } else {
+            is_name(kind[f]) && kind[f + 1] == b':' && (kind[f + 2] == b'&' ==> kind[f + 3] == MUT)
+                && is_child(kind, p, k, a, A_TYPE, A_TUPLE_TYPE, if kind[f + 2] == b'&' { f + 4 } else { f + 2 })
+        })
+}
+spec fn is_init(kind: [u8], p: Parser, k: u64, op: u8, a: u64, b: u64, c: u64, f: u64, t: u64) -> bool {
+    op == AN_INIT ==> f + 1 < t && is_name(kind[f]) && kind[f + 1] == b':' && is_child(kind, p, k, a, AN_INT, A_QUANTIFIER, f + 2) && t == p.to[a]
+}
+spec fn is_case(kind: [u8], p: Parser, k: u64, op: u8, a: u64, b: u64, c: u64, f: u64, t: u64) -> bool {
+    op == A_CASE ==> f < t && is_name(kind[f]) && is_payload(kind, p, k, a, TYPES, f + 1, t)
+}
+/// `(a) -> b`, or `(a)`. The item says which kind of list.
+spec fn is_signature(kind: [u8], p: Parser, k: u64, op: u8, a: u64, b: u64, c: u64, f: u64, t: u64) -> bool {
+    op == A_SIGNATURE ==> kind[f] == b'(' && (a != 0 ==> 0 < a && a < k && PARAMETERS <= p.op[a] && p.op[a] <= FIELDS)
+        && (if b == 0 { f + 2 <= t && kind[t - 1] == b')' && is_list(kind, p, k, a, if a == 0 { FIELDS } else { p.op[a] }, f + 1, t - 1) } else {
+            0 < b && b < k && f + 3 <= p.from[b] && p.from[b] < kind.len() && kind[p.from[b] - 1] == GIVES && kind[p.from[b] - 2] == b')'
+                && is_list(kind, p, k, a, if a == 0 { FIELDS } else { p.op[a] }, f + 1, p.from[b] - 2)
+                && is_child(kind, p, k, b, A_TYPE, A_TUPLE_TYPE, p.from[b]) && t == p.to[b]
+        })
+}
+/// `a`, `b` and `c` side by side, each of which can be missing. The second one is `ensures`.
+spec fn is_clauses(kind: [u8], p: Parser, k: u64, op: u8, a: u64, b: u64, c: u64, f: u64, t: u64) -> bool {
+    op == CLAUSES ==> (a != 0 ==> is_child(kind, p, k, a, A_CLAUSE, A_CLAUSE, f) && kind[f] != ENSURES)
+        && (b != 0 ==> is_child(kind, p, k, b, A_CLAUSE, A_CLAUSE, if a == 0 { f } else { p.to[a] }) && kind[p.from[b]] == ENSURES)
+        && (c != 0 ==> is_child(kind, p, k, c, A_MEASURE, A_MEASURE, if b != 0 { p.to[b] } else if a != 0 { p.to[a] } else { f }))
+        && t == (if c != 0 { p.to[c] } else if b != 0 { p.to[b] } else if a != 0 { p.to[a] } else { f })
+}
+/// `requires { a }`, `ensures { a }` or `invariant { a }`, and `decreases a`
+spec fn is_clause(kind: [u8], p: Parser, k: u64, op: u8, a: u64, b: u64, c: u64, f: u64, t: u64) -> bool {
+    (op == A_CLAUSE ==> f + 3 <= t && (kind[f] == REQUIRES || kind[f] == ENSURES || kind[f] == INVARIANT) && kind[f + 1] == b'{'
+            && is_list(kind, p, k, a, EXPRS, f + 2, t - 1) && kind[t - 1] == b'}')
+        && (op == A_MEASURE ==> kind[f] == DECREASES && is_child(kind, p, k, a, AN_INT, A_QUANTIFIER, f + 1) && t == p.to[a])
+}
+/// `fn NAME a b c`
+spec fn is_function(kind: [u8], p: Parser, k: u64, op: u8, a: u64, b: u64, c: u64, f: u64, t: u64) -> bool {
+    op == A_FUNCTION ==> f + 2 < kind.len() && kind[f] == FN && is_name(kind[f + 1]) && is_child(kind, p, k, a, A_SIGNATURE, A_SIGNATURE, f + 2)
+        && p.a[a] < k && p.op[p.a[a]] != FIELDS
+        && is_child(kind, p, k, b, CLAUSES, CLAUSES, p.to[a]) && kind[p.to[a]] != INVARIANT && is_child(kind, p, k, c, A_BLOCK, A_BLOCK, p.to[b]) && t == p.to[c]
+}
+/// `spec fn NAME a { b }`
+spec fn is_spec(kind: [u8], p: Parser, k: u64, op: u8, a: u64, b: u64, c: u64, f: u64, t: u64) -> bool {
+    op == A_SPEC ==> f + 3 < kind.len() && kind[f] == SPEC && kind[f + 1] == FN && is_name(kind[f + 2]) && is_child(kind, p, k, a, A_SIGNATURE, A_SIGNATURE, f + 3)
+        && p.a[a] < k && p.op[p.a[a]] != PARAMETERS && p.b[a] != 0
+        && kind[p.to[a]] == b'{' && is_child(kind, p, k, b, AN_INT, A_QUANTIFIER, p.to[a] + 1) && kind[p.to[b]] == b'}' && t == p.to[b] + 1
+}
+/// `struct NAME { a }` and `enum NAME { a }`
+spec fn is_data(kind: [u8], p: Parser, k: u64, op: u8, a: u64, b: u64, c: u64, f: u64, t: u64) -> bool {
+    op == A_STRUCTURE || op == AN_ENUM ==> f + 4 <= t && kind[f] == (if op == A_STRUCTURE { STRUCT } else { ENUM }) && is_name(kind[f + 1]) && kind[f + 2] == b'{'
+        && is_list(kind, p, k, a, if op == A_STRUCTURE { FIELDS } else { CASES }, f + 3, t - 1) && kind[t - 1] == b'}'
+}
+/// `const NAME: a = b;`, where `b` is a literal, or `-` and a number
+spec fn is_constant(kind: [u8], p: Parser, k: u64, op: u8, a: u64, b: u64, c: u64, f: u64, t: u64) -> bool {
+    op == A_CONSTANT ==> f + 2 < kind.len() && kind[f] == CONST && is_name(kind[f + 1]) && kind[f + 2] == b':' && is_child(kind, p, k, a, A_TYPE, A_TUPLE_TYPE, f + 3)
+        && kind[p.to[a]] == b'=' && is_child(kind, p, k, b, AN_INT, A_MINUS, p.to[a] + 1) && (p.op[b] <= A_BOOL || p.op[b] == A_MINUS && p.a[b] < k && p.op[p.a[b]] == AN_INT)
+        && kind[p.to[b]] == b';' && t == p.to[b] + 1
+}
+spec fn is_file(kind: [u8], p: Parser, k: u64, op: u8, a: u64, b: u64, c: u64, f: u64, t: u64) -> bool {
+    op == A_FILE ==> f == 0 && t + 1 == kind.len() && (if a == 0 { t == 0 } else { is_child(kind, p, k, a, ITEMS, ITEMS, 0) && t == p.to[a] })
+}
+/// The items from `f` to before `t`: the last one is `a`, and the list of those before it is `b`. Most have commas in between. Arms may have
+/// one, and it isn't checked that they need it after an expression.
+spec fn is_row(kind: [u8], p: Parser, k: u64, op: u8, a: u64, b: u64, c: u64, f: u64, t: u64) -> bool {
+    EXPRS <= op && op <= ITEMS ==> 0 < a && a < k && t == p.to[a]
+        && (if b == 0 { p.from[a] == f } else {
+            is_child(kind, p, k, b, op, op, f)
+                && (p.from[a] == p.to[b] + 1 && kind[p.to[b]] == b',' && op <= NAMES || p.from[a] == p.to[b] && (op >= STATEMENTS || op == ARMS))
+        })
+}
+/// What an item of each list is.
+spec fn is_item(kind: [u8], p: Parser, k: u64, op: u8, a: u64, b: u64, c: u64, f: u64, t: u64) -> bool {
+    EXPRS <= op && op <= ITEMS ==> a < k && p.from[a] < kind.len()
+        && (if op == EXPRS { AN_INT <= p.op[a] && p.op[a] <= A_QUANTIFIER } else if op == TYPES { A_TYPE <= p.op[a] && p.op[a] <= A_TUPLE_TYPE }
+            else if op == STATEMENTS { A_LET <= p.op[a] && p.op[a] <= A_PROVE } else if op == ITEMS { A_FUNCTION <= p.op[a] && p.op[a] <= A_CONSTANT }
+            else if op == ARMS { p.op[a] == AN_ARM } else if op == INITS { p.op[a] == AN_INIT } else if op == CASES { p.op[a] == A_CASE }
+            else if op == NAMES || op == BINDINGS { p.op[a] == A_BINDING } else { p.op[a] == A_PARAMETER })
+        && (op == NAMES ==> kind[p.from[a]] != b'_')
+        && (op == FIELDS ==> p.from[a] + 2 < kind.len() && kind[p.from[a]] != MUT && kind[p.from[a] + 2] != b'&')
+}
+
+// And the same as code.
+
+/// The arrays have at least `n` elements.
+spec fn is_whole(p: Parser, n: u64) -> bool {
+    p.count <= n && n <= p.op.len() && n <= p.a.len() && n <= p.b.len() && n <= p.c.len() && n <= p.from.len() && n <= p.to.len()
+}
+/// What the checks need: `k` is a node, and its tokens exist.
+spec fn is_there(kind: [u8], p: Parser, k: u64) -> bool {
+    kind.len() <= LONGEST + 1 && is_whole(p, p.count) && 0 < k && k < p.count && p.from[k] <= p.to[k] && p.to[k] < kind.len()
+}
+
+fn child(kind: [u8], p: Parser, k: u64, x: u64, low: u8, high: u8, f: u64) -> bool
+    requires { is_whole(p, p.count), k < p.count }
+    ensures { result ==> is_child(kind, p, k, x, low, high, f) }
+{
+    0 < x && x < k && low <= p.op[x] && p.op[x] <= high && p.from[x] == f && f <= p.to[x] && p.to[x] < kind.len()
+}
+
+fn listed(kind: [u8], p: Parser, k: u64, x: u64, what: u8, f: u64, t: u64) -> bool
+    requires { is_whole(p, p.count), k < p.count, kind.len() <= LONGEST + 1 }
+    ensures { result ==> is_list(kind, p, k, x, what, f, t) }
+{
+    if f > t || t >= kind.len() { return false; }
+    if x == 0 { return f == t; }
+    x < k && p.op[x] == what && p.from[x] == f && (p.to[x] == t || p.to[x] < t && p.to[x] + 1 == t && kind[p.to[x]] == b',')
+}
+
+fn check_leaf(kind: [u8], p: Parser, k: u64) -> bool
+    requires { is_there(kind, p, k), is_known(p.op[k]) }
+    ensures { result ==> is_leaf(kind, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+{
+    let (op, a, b, c, f, t) = (p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]);
+    let first = kind[f];
+    if t != f + 1 { return false; }
+    if op == AN_INT { return first == PLAIN || first == NUMBER || first == BYTE; }
+    if op == A_BOOL { return first == TRUE || first == FALSE; }
+    if op == A_NAME { return first == NAME || first == LEN; }
+    first == RESULT
+}
+
+fn check_old(kind: [u8], p: Parser, k: u64) -> bool
+    requires { is_there(kind, p, k), is_known(p.op[k]) }
+    ensures { result ==> is_old(kind, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+{
+    let (op, a, b, c, f, t) = (p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]);
+    t == f + 4 && kind[f] == (if op == AN_OLD { OLD } else { FINAL }) && kind[f + 1] == b'(' && (kind[f + 2] == NAME || kind[f + 2] == LEN) && kind[f + 3] == b')'
+}
+
+fn check_group(kind: [u8], p: Parser, k: u64) -> bool
+    requires { is_there(kind, p, k), is_known(p.op[k]) }
+    ensures { result ==> is_group(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+{
+    let (op, a, b, c, f, t) = (p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]);
+    if !child(kind, p, k, a, AN_INT, A_QUANTIFIER, f + 1) { return false; }
+    kind[f] == b'(' && p.op[a] != A_BORROW && p.to[a] + 1 == t && kind[p.to[a]] == b')'
+}
+
+fn check_call(kind: [u8], p: Parser, k: u64) -> bool
+    requires { is_there(kind, p, k), is_known(p.op[k]) }
+    ensures { result ==> is_call(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+{
+    let (op, a, b, c, f, t) = (p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]);
+    if f + 3 > t || kind[f] != NAME && kind[f] != LEN || kind[f + 1] != b'(' || kind[t - 1] != b')' { return false; }
+    listed(kind, p, k, a, EXPRS, f + 2, t - 1)
+}
+
+fn check_struct(kind: [u8], p: Parser, k: u64) -> bool
+    requires { is_there(kind, p, k), is_known(p.op[k]) }
+    ensures { result ==> is_struct(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+{
+    let (op, a, b, c, f, t) = (p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]);
+    if f + 3 > t || kind[f] != NAME && kind[f] != LEN || kind[f + 1] != b'{' || kind[t - 1] != b'}' { return false; }
+    listed(kind, p, k, a, INITS, f + 2, t - 1)
+}
+
+fn payload_fits(kind: [u8], p: Parser, k: u64, a: u64, what: u8, f: u64, t: u64) -> bool
+    requires { is_whole(p, p.count), k < p.count, t < kind.len(), kind.len() <= LONGEST + 1, f <= t }
+    ensures { result ==> is_payload(kind, p, k, a, what, f, t) }
+{
+    if a == 0 { return f == t; }
+    if f + 2 > t || kind[f] != b'(' || kind[t - 1] != b')' { return false; }
+    listed(kind, p, k, a, what, f + 1, t - 1)
+}
+
+fn check_variant(kind: [u8], p: Parser, k: u64) -> bool
+    requires { is_there(kind, p, k), is_known(p.op[k]) }
+    ensures { result ==> is_variant(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+{
+    let (op, a, b, c, f, t) = (p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]);
+    if f + 3 > t || kind[f] != NAME && kind[f] != LEN || kind[f + 1] != PATH || kind[f + 2] != NAME && kind[f + 2] != LEN { return false; }
+    payload_fits(kind, p, k, a, if op == A_VARIANT { EXPRS } else { BINDINGS }, f + 3, t)
+}
+
+fn check_tuple(kind: [u8], p: Parser, k: u64) -> bool
+    requires { is_there(kind, p, k), is_known(p.op[k]) }
+    ensures { result ==> is_tuple(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+{
+    let (op, a, b, c, f, t) = (p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]);
+    if f + 2 > t || a == 0 || a >= k { return false; }
+    if op == A_TUPLE {
+        if kind[f] != b'(' || kind[t - 1] != b')' || p.b[a] == 0 { return false; }
+    } else if kind[f] != b'[' || kind[t - 1] != b']' { return false; }
+    listed(kind, p, k, a, EXPRS, f + 1, t - 1)
+}
+
+fn check_fill(kind: [u8], p: Parser, k: u64) -> bool
+    requires { is_there(kind, p, k), is_known(p.op[k]) }
+    ensures { result ==> is_fill(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+{
+    let (op, a, b, c, f, t) = (p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]);
+    if kind[f] != b'[' { return false; }
+    if !child(kind, p, k, a, AN_INT, A_QUANTIFIER, f + 1) { return false; }
+    let m = p.to[a];
+    if kind[m] != b';' { return false; }
+    if !child(kind, p, k, b, AN_INT, A_QUANTIFIER, m + 1) { return false; }
+    kind[p.to[b]] == b']' && t == p.to[b] + 1
+}
+
+fn check_permutation(kind: [u8], p: Parser, k: u64) -> bool
+    requires { is_there(kind, p, k), is_known(p.op[k]) }
+    ensures { result ==> is_permutation(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+{
+    let (op, a, b, c, f, t) = (p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]);
+    if f + 3 > t || kind[f] != PERMUTATION || kind[f + 1] != b'(' || kind[t - 1] != b')' || a == 0 || a >= k { return false; }
+    let before = p.b[a];
+    if before == 0 || before >= k { return false; }
+    if p.b[before] != 0 { return false; }
+    listed(kind, p, k, a, EXPRS, f + 2, t - 1)
+}
+
+fn check_if(kind: [u8], p: Parser, k: u64) -> bool
+    requires { is_there(kind, p, k), is_known(p.op[k]) }
+    ensures { result ==> is_if(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+{
+    let (op, a, b, c, f, t) = (p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]);
+    if kind[f] != IF { return false; }
+    if !child(kind, p, k, a, AN_INT, A_QUANTIFIER, f + 1) { return false; }
+    if !child(kind, p, k, b, A_BLOCK, A_BLOCK, p.to[a]) { return false; }
+    let m = p.to[b];
+    if c == 0 { return t == m; }
+    if kind[m] != ELSE { return false; }
+    if !child(kind, p, k, c, AN_IF, A_BLOCK, m + 1) { return false; }
+    (p.op[c] == AN_IF || p.op[c] == A_BLOCK) && t == p.to[c]
+}
+
+fn check_match(kind: [u8], p: Parser, k: u64) -> bool
+    requires { is_there(kind, p, k), is_known(p.op[k]) }
+    ensures { result ==> is_match(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+{
+    let (op, a, b, c, f, t) = (p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]);
+    if kind[f] != MATCH { return false; }
+    if !child(kind, p, k, a, AN_INT, A_QUANTIFIER, f + 1) { return false; }
+    let m = p.to[a];
+    if t == 0 || kind[m] != b'{' || kind[t - 1] != b'}' { return false; }
+    listed(kind, p, k, b, ARMS, m + 1, t - 1)
+}
+
+fn check_field(kind: [u8], p: Parser, k: u64) -> bool
+    requires { is_there(kind, p, k), is_known(p.op[k]) }
+    ensures { result ==> is_field(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+{
+    let (op, a, b, c, f, t) = (p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]);
+    if !child(kind, p, k, a, AN_INT, A_LENGTH, f) { return false; }
+    let m = p.to[a];
+    if kind[m] != b'.' || m + 1 >= t { return false; }
+    if op == A_FIELD { return t == m + 2 && (kind[m + 1] == NAME || kind[m + 1] == LEN); }
+    if op == A_COMPONENT { return t == m + 2 && kind[m + 1] == PLAIN; }
+    t == m + 4 && kind[m + 1] == LEN && kind[m + 2] == b'(' && kind[m + 3] == b')'
+}
+
+fn check_index(kind: [u8], p: Parser, k: u64) -> bool
+    requires { is_there(kind, p, k), is_known(p.op[k]) }
+    ensures { result ==> is_index(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+{
+    let (op, a, b, c, f, t) = (p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]);
+    if !child(kind, p, k, a, AN_INT, A_LENGTH, f) { return false; }
+    let m = p.to[a];
+    if kind[m] != b'[' { return false; }
+    if !child(kind, p, k, b, AN_INT, A_QUANTIFIER, m + 1) { return false; }
+    kind[p.to[b]] == b']' && t == p.to[b] + 1
+}
+
+fn check_prefix(kind: [u8], p: Parser, k: u64) -> bool
+    requires { is_there(kind, p, k), is_known(p.op[k]) }
+    ensures { result ==> is_prefix(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+{
+    let (op, a, b, c, f, t) = (p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]);
+    if f + 1 >= kind.len() { return false; }
+    if op == A_BORROW {
+        if kind[f] != b'&' || kind[f + 1] != MUT { return false; }
+        if !child(kind, p, k, a, AN_INT, A_LENGTH, f + 2) { return false; }
+    } else {
+        if kind[f] != (if op == A_MINUS { b'-' } else { b'!' }) { return false; }
+        if !child(kind, p, k, a, AN_INT, A_BORROW, f + 1) { return false; }
+    }
+    t == p.to[a]
+}
+
+fn check_as(kind: [u8], p: Parser, k: u64) -> bool
+    requires { is_there(kind, p, k), is_known(p.op[k]) }
+    ensures { result ==> is_as(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+{
+    let (op, a, b, c, f, t) = (p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]);
+    if !child(kind, p, k, a, AN_INT, AN_AS, f) { return false; }
+    let m = p.to[a];
+    if kind[m] != AS { return false; }
+    if !child(kind, p, k, b, A_TYPE, A_TUPLE_TYPE, m + 1) { return false; }
+    t == p.to[b]
+}
+
+fn check_binary(kind: [u8], p: Parser, k: u64) -> bool
+    requires { is_there(kind, p, k), is_known(p.op[k]) }
+    ensures { result ==> is_binary(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+{
+    let (op, a, b, c, f, t) = (p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]);
+    if op < A_PRODUCT || op > AN_OR { return false; }
+    if !child(kind, p, k, a, AN_INT, if op == A_COMPARISON { op - 1 } else { op }, f) { return false; }
+    let m = p.to[a];
+    if power(kind[m]) != 30 - op { return false; }
+    if !child(kind, p, k, b, AN_INT, op - 1, m + 1) { return false; }
+    t == p.to[b]
+}
+
+fn check_implication(kind: [u8], p: Parser, k: u64) -> bool
+    requires { is_there(kind, p, k), is_known(p.op[k]) }
+    ensures { result ==> is_implication(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+{
+    let (op, a, b, c, f, t) = (p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]);
+    if !child(kind, p, k, a, AN_INT, AN_OR, f) { return false; }
+    let m = p.to[a];
+    if kind[m] != IMPLIES { return false; }
+    if !child(kind, p, k, b, AN_INT, A_QUANTIFIER, m + 1) { return false; }
+    t == p.to[b]
+}
+
+fn check_quantifier(kind: [u8], p: Parser, k: u64) -> bool
+    requires { is_there(kind, p, k), is_known(p.op[k]) }
+    ensures { result ==> is_quantifier(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+{
+    let (op, a, b, c, f, t) = (p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]);
+    if f + 2 >= kind.len() { return false; }
+    if kind[f] != FORALL && kind[f] != EXISTS || kind[f + 1] != NAME && kind[f + 1] != LEN || kind[f + 2] != IN { return false; }
+    if !child(kind, p, k, a, AN_INT, AN_OR, f + 3) { return false; }
+    let m = p.to[a];
+    if kind[m] != UPTO { return false; }
+    if !child(kind, p, k, b, AN_INT, AN_OR, m + 1) { return false; }
+    let n = p.to[b];
+    if kind[n] != b':' { return false; }
+    if !child(kind, p, k, c, AN_INT, A_QUANTIFIER, n + 1) { return false; }
+    t == p.to[c]
+}
+
+fn check_type(kind: [u8], p: Parser, k: u64) -> bool
+    requires { is_there(kind, p, k), is_known(p.op[k]) }
+    ensures { result ==> is_type(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+{
+    let (op, a, b, c, f, t) = (p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]);
+    if op == A_TYPE { return t == f + 1 && (kind[f] == NAME || kind[f] == LEN); }
+    if op == AN_ARRAY_TYPE {
+        if kind[f] != b'[' { return false; }
+        if !child(kind, p, k, a, A_TYPE, A_TUPLE_TYPE, f + 1) { return false; }
+        return kind[p.to[a]] == b']' && t == p.to[a] + 1;
+    }
+    if f + 2 > t || kind[f] != b'(' || kind[t - 1] != b')' || a >= k { return false; }
+    if a != 0 && p.b[a] == 0 && p.to[a] != t - 1 { return false; }
+    listed(kind, p, k, a, TYPES, f + 1, t - 1)
+}
+
+fn check_block(kind: [u8], p: Parser, k: u64) -> bool
+    requires { is_there(kind, p, k), is_known(p.op[k]) }
+    ensures { result ==> is_block(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+{
+    let (op, a, b, c, f, t) = (p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]);
+    if f + 2 > t || kind[f] != b'{' || kind[t - 1] != b'}' { return false; }
+    let mut m = f + 1;
+    if a != 0 {
+        if !child(kind, p, k, a, STATEMENTS, STATEMENTS, f + 1) { return false; }
+        m = p.to[a];
+    }
+    if b == 0 { return t == m + 1; }
+    if !child(kind, p, k, b, AN_INT, A_QUANTIFIER, m) { return false; }
+    t == p.to[b] + 1
+}
+
+fn check_let(kind: [u8], p: Parser, k: u64) -> bool
+    requires { is_there(kind, p, k), is_known(p.op[k]) }
+    ensures { result ==> is_let(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+{
+    let (op, a, b, c, f, t) = (p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]);
+    if f + 1 >= kind.len() || kind[f] != LET || c == 0 || c >= k || a == 0 || a >= k { return false; }
+    let start = p.from[c];
+    if start < 2 || start >= kind.len() { return false; }
+    if !child(kind, p, k, c, AN_INT, A_QUANTIFIER, start) { return false; }
+    if kind[start - 1] != b'=' || kind[p.to[c]] != b';' || t != p.to[c] + 1 { return false; }
+    if kind[f + 1] == b'(' {
+        if p.b[a] == 0 || kind[start - 2] != b')' || b != 0 { return false; }
+        return listed(kind, p, k, a, NAMES, f + 2, start - 2);
+    }
+    if p.b[a] != 0 { return false; }
+    if !child(kind, p, k, a, NAMES, NAMES, f + 1) { return false; }
+    let m = p.to[a];
+    if b == 0 { return start == m + 1; }
+    if kind[m] != b':' { return false; }
+    if !child(kind, p, k, b, A_TYPE, A_TUPLE_TYPE, m + 1) { return false; }
+    start == p.to[b] + 1
+}
+
+fn check_statement(kind: [u8], p: Parser, k: u64) -> bool
+    requires { is_there(kind, p, k), is_known(p.op[k]) }
+    ensures { result ==> is_statement(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+{
+    let (op, a, b, c, f, t) = (p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]);
+    if !child(kind, p, k, a, AN_INT, A_QUANTIFIER, f) { return false; }
+    let m = p.to[a];
+    if op == A_BRANCH { return AN_IF <= p.op[a] && p.op[a] <= A_MATCH && t == m; }
+    if op == A_VALUE { return kind[m] == b';' && t == m + 1; }
+    if kind[m] != b'=' { return false; }
+    if !child(kind, p, k, b, AN_INT, A_QUANTIFIER, m + 1) { return false; }
+    kind[p.to[b]] == b';' && t == p.to[b] + 1
+}
+
+fn check_return(kind: [u8], p: Parser, k: u64) -> bool
+    requires { is_there(kind, p, k), is_known(p.op[k]) }
+    ensures { result ==> is_return(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+{
+    let (op, a, b, c, f, t) = (p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]);
+    if kind[f] != (if op == A_RETURN { RETURN } else if op == AN_ASSERT { ASSERT } else { PROVE }) { return false; }
+    if a == 0 { return op == A_RETURN && t == f + 2 && kind[f + 1] == b';'; }
+    if !child(kind, p, k, a, AN_INT, A_QUANTIFIER, f + 1) { return false; }
+    kind[p.to[a]] == b';' && t == p.to[a] + 1
+}
+
+fn check_while(kind: [u8], p: Parser, k: u64) -> bool
+    requires { is_there(kind, p, k), is_known(p.op[k]) }
+    ensures { result ==> is_while(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+{
+    let (op, a, b, c, f, t) = (p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]);
+    if kind[f] != WHILE { return false; }
+    if !child(kind, p, k, a, AN_INT, A_QUANTIFIER, f + 1) { return false; }
+    let m = p.to[a];
+    if kind[m] == REQUIRES || kind[m] == ENSURES { return false; }
+    if !child(kind, p, k, b, CLAUSES, CLAUSES, m) { return false; }
+    if p.b[b] != 0 { return false; }
+    if !child(kind, p, k, c, A_BLOCK, A_BLOCK, p.to[b]) { return false; }
+    t == p.to[c]
+}
+
+fn check_arm(kind: [u8], p: Parser, k: u64) -> bool
+    requires { is_there(kind, p, k), is_known(p.op[k]) }
+    ensures { result ==> is_arm(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+{
+    let (op, a, b, c, f, t) = (p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]);
+    let mut m = f + 1;
+    if a != 0 {
+        if !child(kind, p, k, a, A_PATTERN, A_PATTERN, f) { return false; }
+        m = p.to[a];
+    } else if kind[f] != b'_' { return false; }
+    if m >= kind.len() { return false; }
+    if kind[m] != ARROW { return false; }
+    if !child(kind, p, k, b, AN_INT, A_BLOCK, m + 1) { return false; }
+    (p.op[b] <= A_QUANTIFIER || p.op[b] == A_BLOCK) && t == p.to[b]
+}
+
+fn check_binding(kind: [u8], p: Parser, k: u64) -> bool
+    requires { is_there(kind, p, k), is_known(p.op[k]) }
+    ensures { result ==> is_binding(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+{
+    let (op, a, b, c, f, t) = (p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]);
+    if f >= t { return false; }
+    if kind[f] == MUT { return t == f + 2 && (kind[f + 1] == NAME || kind[f + 1] == LEN); }
+    t == f + 1 && (kind[f] == b'_' || kind[f] == NAME || kind[f] == LEN)
+}
+
+fn check_parameter(kind: [u8], p: Parser, k: u64) -> bool
+    requires { is_there(kind, p, k), is_known(p.op[k]) }
+    ensures { result ==> is_parameter(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+{
+    let (op, a, b, c, f, t) = (p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]);
+    if f + 3 > t || a == 0 || a >= k { return false; }
+    if t != p.to[a] { return false; }
+    if kind[f] == MUT {
+        if kind[f + 1] != NAME && kind[f + 1] != LEN || kind[f + 2] != b':' { return false; }
+        return child(kind, p, k, a, A_TYPE, A_TUPLE_TYPE, f + 3);
+    }
+    if kind[f] != NAME && kind[f] != LEN || kind[f + 1] != b':' { return false; }
+    if kind[f + 2] != b'&' { return child(kind, p, k, a, A_TYPE, A_TUPLE_TYPE, f + 2); }
+    if kind[f + 3] != MUT { return false; }
+    child(kind, p, k, a, A_TYPE, A_TUPLE_TYPE, f + 4)
+}
+
+fn check_init(kind: [u8], p: Parser, k: u64) -> bool
+    requires { is_there(kind, p, k), is_known(p.op[k]) }
+    ensures { result ==> is_init(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+{
+    let (op, a, b, c, f, t) = (p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]);
+    if f + 1 >= t { return false; }
+    if !child(kind, p, k, a, AN_INT, A_QUANTIFIER, f + 2) { return false; }
+    (kind[f] == NAME || kind[f] == LEN) && kind[f + 1] == b':' && t == p.to[a]
+}
+
+fn check_case(kind: [u8], p: Parser, k: u64) -> bool
+    requires { is_there(kind, p, k), is_known(p.op[k]) }
+    ensures { result ==> is_case(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+{
+    let (op, a, b, c, f, t) = (p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]);
+    if f >= t || kind[f] != NAME && kind[f] != LEN { return false; }
+    payload_fits(kind, p, k, a, TYPES, f + 1, t)
+}
+
+fn check_signature(kind: [u8], p: Parser, k: u64) -> bool
+    requires { is_there(kind, p, k), is_known(p.op[k]) }
+    ensures { result ==> is_signature(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+{
+    let (op, a, b, c, f, t) = (p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]);
+    if kind[f] != b'(' || a >= k { return false; }
+    let mut what = FIELDS;
+    if a != 0 {
+        what = p.op[a];
+        if what < PARAMETERS || what > FIELDS { return false; }
+    }
+    if b == 0 {
+        if f + 2 > t || kind[t - 1] != b')' { return false; }
+        return listed(kind, p, k, a, what, f + 1, t - 1);
+    }
+    if b >= k { return false; }
+    let start = p.from[b];
+    if start < f + 3 || start >= kind.len() { return false; }
+    if !child(kind, p, k, b, A_TYPE, A_TUPLE_TYPE, start) { return false; }
+    if kind[start - 1] != GIVES || kind[start - 2] != b')' || t != p.to[b] { return false; }
+    listed(kind, p, k, a, what, f + 1, start - 2)
+}
+
+fn check_clauses(kind: [u8], p: Parser, k: u64) -> bool
+    requires { is_there(kind, p, k), is_known(p.op[k]) }
+    ensures { result ==> is_clauses(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+{
+    let (op, a, b, c, f, t) = (p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]);
+    let mut m = f;
+    if a != 0 {
+        if kind[f] == ENSURES { return false; }
+        if !child(kind, p, k, a, A_CLAUSE, A_CLAUSE, f) { return false; }
+        m = p.to[a];
+    }
+    if b != 0 {
+        if kind[m] != ENSURES { return false; }
+        if !child(kind, p, k, b, A_CLAUSE, A_CLAUSE, m) { return false; }
+        m = p.to[b];
+    }
+    if c != 0 {
+        if !child(kind, p, k, c, A_MEASURE, A_MEASURE, m) { return false; }
+        m = p.to[c];
+    }
+    t == m
+}
+
+fn check_clause(kind: [u8], p: Parser, k: u64) -> bool
+    requires { is_there(kind, p, k), is_known(p.op[k]) }
+    ensures { result ==> is_clause(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+{
+    let (op, a, b, c, f, t) = (p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]);
+    if op == A_MEASURE {
+        if kind[f] != DECREASES { return false; }
+        if !child(kind, p, k, a, AN_INT, A_QUANTIFIER, f + 1) { return false; }
+        return t == p.to[a];
+    }
+    if f + 3 > t || kind[f] != REQUIRES && kind[f] != ENSURES && kind[f] != INVARIANT || kind[f + 1] != b'{' || kind[t - 1] != b'}' { return false; }
+    listed(kind, p, k, a, EXPRS, f + 2, t - 1)
+}
+
+fn check_function(kind: [u8], p: Parser, k: u64) -> bool
+    requires { is_there(kind, p, k), is_known(p.op[k]) }
+    ensures { result ==> is_function(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+{
+    let (op, a, b, c, f, t) = (p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]);
+    if f + 2 >= kind.len() || kind[f] != FN { return false; }
+    if kind[f + 1] != NAME && kind[f + 1] != LEN { return false; }
+    if !child(kind, p, k, a, A_SIGNATURE, A_SIGNATURE, f + 2) { return false; }
+    let parameters = p.a[a];
+    let m = p.to[a];
+    if parameters >= k || kind[m] == INVARIANT { return false; }
+    if !child(kind, p, k, b, CLAUSES, CLAUSES, m) { return false; }
+    if p.op[parameters] == FIELDS { return false; }
+    if !child(kind, p, k, c, A_BLOCK, A_BLOCK, p.to[b]) { return false; }
+    t == p.to[c]
+}
+
+fn check_spec(kind: [u8], p: Parser, k: u64) -> bool
+    requires { is_there(kind, p, k), is_known(p.op[k]) }
+    ensures { result ==> is_spec(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+{
+    let (op, a, b, c, f, t) = (p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]);
+    if f + 3 >= kind.len() || kind[f] != SPEC || kind[f + 1] != FN { return false; }
+    if kind[f + 2] != NAME && kind[f + 2] != LEN { return false; }
+    if !child(kind, p, k, a, A_SIGNATURE, A_SIGNATURE, f + 3) { return false; }
+    let parameters = p.a[a];
+    let m = p.to[a];
+    if parameters >= k || p.b[a] == 0 || kind[m] != b'{' { return false; }
+    if !child(kind, p, k, b, AN_INT, A_QUANTIFIER, m + 1) { return false; }
+    p.op[parameters] != PARAMETERS && kind[p.to[b]] == b'}' && t == p.to[b] + 1
+}
+
+fn check_data(kind: [u8], p: Parser, k: u64) -> bool
+    requires { is_there(kind, p, k), is_known(p.op[k]) }
+    ensures { result ==> is_data(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+{
+    let (op, a, b, c, f, t) = (p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]);
+    if f + 4 > t || kind[f] != (if op == A_STRUCTURE { STRUCT } else { ENUM }) { return false; }
+    if kind[f + 1] != NAME && kind[f + 1] != LEN || kind[f + 2] != b'{' || kind[t - 1] != b'}' { return false; }
+    listed(kind, p, k, a, if op == A_STRUCTURE { FIELDS } else { CASES }, f + 3, t - 1)
+}
+
+fn check_constant(kind: [u8], p: Parser, k: u64) -> bool
+    requires { is_there(kind, p, k), is_known(p.op[k]) }
+    ensures { result ==> is_constant(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+{
+    let (op, a, b, c, f, t) = (p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]);
+    if f + 2 >= kind.len() || kind[f] != CONST || kind[f + 1] != NAME && kind[f + 1] != LEN || kind[f + 2] != b':' { return false; }
+    if !child(kind, p, k, a, A_TYPE, A_TUPLE_TYPE, f + 3) { return false; }
+    let m = p.to[a];
+    if kind[m] != b'=' { return false; }
+    if !child(kind, p, k, b, AN_INT, A_MINUS, m + 1) { return false; }
+    if p.op[b] > A_BOOL {
+        if p.op[b] != A_MINUS || p.a[b] >= k { return false; }
+        if p.op[p.a[b]] != AN_INT { return false; }
+    }
+    kind[p.to[b]] == b';' && t == p.to[b] + 1
+}
+
+fn check_file(kind: [u8], p: Parser, k: u64) -> bool
+    requires { is_there(kind, p, k), is_known(p.op[k]) }
+    ensures { result ==> is_file(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+{
+    let (op, a, b, c, f, t) = (p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]);
+    if f != 0 || t + 1 != kind.len() { return false; }
+    if a == 0 { return t == 0; }
+    if !child(kind, p, k, a, ITEMS, ITEMS, 0) { return false; }
+    t == p.to[a]
+}
+
+fn check_row(kind: [u8], p: Parser, k: u64) -> bool
+    requires { is_there(kind, p, k), is_known(p.op[k]) }
+    ensures { result ==> is_row(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+{
+    let (op, a, b, c, f, t) = (p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]);
+    if a == 0 || a >= k { return false; }
+    let start = p.from[a];
+    if t != p.to[a] { return false; }
+    if b == 0 { return start == f; }
+    if !child(kind, p, k, b, op, op, f) { return false; }
+    let m = p.to[b];
+    start == m + 1 && kind[m] == b',' && op <= NAMES || start == m && (op >= STATEMENTS || op == ARMS)
+}
+
+fn check_item(kind: [u8], p: Parser, k: u64) -> bool
+    requires { is_there(kind, p, k), is_known(p.op[k]) }
+    ensures { result ==> is_item(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+{
+    let (op, a, b, c, f, t) = (p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]);
+    if a >= k { return false; }
+    let one = p.op[a];
+    let start = p.from[a];
+    if start >= kind.len() { return false; }
+    if op == EXPRS { return AN_INT <= one && one <= A_QUANTIFIER; }
+    if op == TYPES { return A_TYPE <= one && one <= A_TUPLE_TYPE; }
+    if op == STATEMENTS { return A_LET <= one && one <= A_PROVE; }
+    if op == ITEMS { return A_FUNCTION <= one && one <= A_CONSTANT; }
+    if op == ARMS { return one == AN_ARM; }
+    if op == INITS { return one == AN_INIT; }
+    if op == CASES { return one == A_CASE; }
+    if op == BINDINGS { return one == A_BINDING; }
+    if op == NAMES { return one == A_BINDING && kind[start] != b'_'; }
+    if one != A_PARAMETER { return false; }
+    if op == PARAMETERS { return true; }
+    op == FIELDS && start + 2 < kind.len() && kind[start] != MUT && kind[start + 2] != b'&'
+}
+
+/// Whether the grammar allows node `k`.
+fn fits(kind: [u8], p: Parser, k: u64) -> bool
+    requires { is_whole(p, p.count), kind.len() <= LONGEST + 1, 0 < k, k < p.count }
+    ensures {
+        result ==> is_inside(kind, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]),
+        result ==> is_leaf(kind, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]),
+        result ==> is_old(kind, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]),
+        result ==> is_group(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]),
+        result ==> is_call(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]),
+        result ==> is_struct(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]),
+        result ==> is_variant(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]),
+        result ==> is_tuple(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]),
+        result ==> is_fill(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]),
+        result ==> is_permutation(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]),
+        result ==> is_if(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]),
+        result ==> is_match(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]),
+        result ==> is_field(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]),
+        result ==> is_index(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]),
+        result ==> is_prefix(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]),
+        result ==> is_as(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]),
+        result ==> is_binary(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]),
+        result ==> is_implication(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]),
+        result ==> is_quantifier(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]),
+        result ==> is_type(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]),
+        result ==> is_block(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]),
+        result ==> is_let(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]),
+        result ==> is_statement(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]),
+        result ==> is_return(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]),
+        result ==> is_while(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]),
+        result ==> is_arm(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]),
+        result ==> is_binding(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]),
+        result ==> is_parameter(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]),
+        result ==> is_init(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]),
+        result ==> is_case(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]),
+        result ==> is_signature(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]),
+        result ==> is_clauses(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]),
+        result ==> is_clause(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]),
+        result ==> is_function(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]),
+        result ==> is_spec(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]),
+        result ==> is_data(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]),
+        result ==> is_constant(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]),
+        result ==> is_file(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]),
+        result ==> is_row(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]),
+        result ==> is_item(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]),
+    }
+{
+    let op = p.op[k];
+    if p.from[k] > p.to[k] || p.to[k] >= kind.len() { return false; }
+    if op == 0 || op > A_QUANTIFIER && op < A_TYPE || op > A_TUPLE_TYPE && op < A_BLOCK || op > A_PROVE && op < AN_ARM || op > A_FILE && op < EXPRS || op > ITEMS { return false; }
+    if op <= A_RESULT { return check_leaf(kind, p, k); }
+    if op <= A_FINAL { return check_old(kind, p, k); }
+    if op == A_GROUP { return check_group(kind, p, k); }
+    if op == A_CALL { return check_call(kind, p, k); }
+    if op == A_STRUCT { return check_struct(kind, p, k); }
+    if op == A_VARIANT || op == A_PATTERN { return check_variant(kind, p, k); }
+    if op <= AN_ARRAY { return check_tuple(kind, p, k); }
+    if op == A_FILL { return check_fill(kind, p, k); }
+    if op == A_PERMUTATION { return check_permutation(kind, p, k); }
+    if op == AN_IF { return check_if(kind, p, k); }
+    if op == A_MATCH { return check_match(kind, p, k); }
+    if op == AN_INDEX { return check_index(kind, p, k); }
+    if op <= A_LENGTH { return check_field(kind, p, k); }
+    if op <= A_BORROW { return check_prefix(kind, p, k); }
+    if op == AN_AS { return check_as(kind, p, k); }
+    if op <= AN_OR { return check_binary(kind, p, k); }
+    if op == AN_IMPLICATION { return check_implication(kind, p, k); }
+    if op == A_QUANTIFIER { return check_quantifier(kind, p, k); }
+    if op <= A_TUPLE_TYPE { return check_type(kind, p, k); }
+    if op == A_BLOCK { return check_block(kind, p, k); }
+    if op == A_LET { return check_let(kind, p, k); }
+    if op <= A_BRANCH { return check_statement(kind, p, k); }
+    if op == A_WHILE { return check_while(kind, p, k); }
+    if op <= A_PROVE { return check_return(kind, p, k); }
+    if op == AN_ARM { return check_arm(kind, p, k); }
+    if op == A_BINDING { return check_binding(kind, p, k); }
+    if op == A_PARAMETER { return check_parameter(kind, p, k); }
+    if op == AN_INIT { return check_init(kind, p, k); }
+    if op == A_CASE { return check_case(kind, p, k); }
+    if op == A_SIGNATURE { return check_signature(kind, p, k); }
+    if op == CLAUSES { return check_clauses(kind, p, k); }
+    if op <= A_MEASURE { return check_clause(kind, p, k); }
+    if op == A_FUNCTION { return check_function(kind, p, k); }
+    if op == A_SPEC { return check_spec(kind, p, k); }
+    if op <= AN_ENUM { return check_data(kind, p, k); }
+    if op == A_CONSTANT { return check_constant(kind, p, k); }
+    if op == A_FILE { return check_file(kind, p, k); }
+    if !check_row(kind, p, k) { return false; }
+    check_item(kind, p, k)
+}
+
+spec fn every_inside(kind: [u8], p: Parser, n: u64) -> bool { forall k in 1..n: is_inside(kind, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+spec fn every_leaf(kind: [u8], p: Parser, n: u64) -> bool { forall k in 1..n: is_leaf(kind, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+spec fn every_old(kind: [u8], p: Parser, n: u64) -> bool { forall k in 1..n: is_old(kind, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+spec fn every_group(kind: [u8], p: Parser, n: u64) -> bool { forall k in 1..n: is_group(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+spec fn every_call(kind: [u8], p: Parser, n: u64) -> bool { forall k in 1..n: is_call(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+spec fn every_struct(kind: [u8], p: Parser, n: u64) -> bool { forall k in 1..n: is_struct(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+spec fn every_variant(kind: [u8], p: Parser, n: u64) -> bool { forall k in 1..n: is_variant(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+spec fn every_tuple(kind: [u8], p: Parser, n: u64) -> bool { forall k in 1..n: is_tuple(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+spec fn every_fill(kind: [u8], p: Parser, n: u64) -> bool { forall k in 1..n: is_fill(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+spec fn every_permutation(kind: [u8], p: Parser, n: u64) -> bool { forall k in 1..n: is_permutation(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+spec fn every_if(kind: [u8], p: Parser, n: u64) -> bool { forall k in 1..n: is_if(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+spec fn every_match(kind: [u8], p: Parser, n: u64) -> bool { forall k in 1..n: is_match(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+spec fn every_field(kind: [u8], p: Parser, n: u64) -> bool { forall k in 1..n: is_field(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+spec fn every_index(kind: [u8], p: Parser, n: u64) -> bool { forall k in 1..n: is_index(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+spec fn every_prefix(kind: [u8], p: Parser, n: u64) -> bool { forall k in 1..n: is_prefix(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+spec fn every_as(kind: [u8], p: Parser, n: u64) -> bool { forall k in 1..n: is_as(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+spec fn every_binary(kind: [u8], p: Parser, n: u64) -> bool { forall k in 1..n: is_binary(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+spec fn every_implication(kind: [u8], p: Parser, n: u64) -> bool { forall k in 1..n: is_implication(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+spec fn every_quantifier(kind: [u8], p: Parser, n: u64) -> bool { forall k in 1..n: is_quantifier(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+spec fn every_type(kind: [u8], p: Parser, n: u64) -> bool { forall k in 1..n: is_type(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+spec fn every_block(kind: [u8], p: Parser, n: u64) -> bool { forall k in 1..n: is_block(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+spec fn every_let(kind: [u8], p: Parser, n: u64) -> bool { forall k in 1..n: is_let(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+spec fn every_statement(kind: [u8], p: Parser, n: u64) -> bool { forall k in 1..n: is_statement(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+spec fn every_return(kind: [u8], p: Parser, n: u64) -> bool { forall k in 1..n: is_return(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+spec fn every_while(kind: [u8], p: Parser, n: u64) -> bool { forall k in 1..n: is_while(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+spec fn every_arm(kind: [u8], p: Parser, n: u64) -> bool { forall k in 1..n: is_arm(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+spec fn every_binding(kind: [u8], p: Parser, n: u64) -> bool { forall k in 1..n: is_binding(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+spec fn every_parameter(kind: [u8], p: Parser, n: u64) -> bool { forall k in 1..n: is_parameter(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+spec fn every_init(kind: [u8], p: Parser, n: u64) -> bool { forall k in 1..n: is_init(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+spec fn every_case(kind: [u8], p: Parser, n: u64) -> bool { forall k in 1..n: is_case(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+spec fn every_signature(kind: [u8], p: Parser, n: u64) -> bool { forall k in 1..n: is_signature(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+spec fn every_clauses(kind: [u8], p: Parser, n: u64) -> bool { forall k in 1..n: is_clauses(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+spec fn every_clause(kind: [u8], p: Parser, n: u64) -> bool { forall k in 1..n: is_clause(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+spec fn every_function(kind: [u8], p: Parser, n: u64) -> bool { forall k in 1..n: is_function(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+spec fn every_spec(kind: [u8], p: Parser, n: u64) -> bool { forall k in 1..n: is_spec(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+spec fn every_data(kind: [u8], p: Parser, n: u64) -> bool { forall k in 1..n: is_data(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+spec fn every_constant(kind: [u8], p: Parser, n: u64) -> bool { forall k in 1..n: is_constant(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+spec fn every_file(kind: [u8], p: Parser, n: u64) -> bool { forall k in 1..n: is_file(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+spec fn every_row(kind: [u8], p: Parser, n: u64) -> bool { forall k in 1..n: is_row(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+spec fn every_item(kind: [u8], p: Parser, n: u64) -> bool { forall k in 1..n: is_item(kind, p, k, p.op[k], p.a[k], p.b[k], p.c[k], p.from[k], p.to[k]) }
+
+/// Whether the grammar allows all nodes, and the last one is a file.
+fn all_fit(kind: [u8], p: Parser) -> bool
+    requires { is_whole(p, p.count), kind.len() <= LONGEST + 1 }
+    ensures {
+        result ==> 1 < p.count && p.op[p.count - 1] == A_FILE,
+        result ==> every_inside(kind, p, p.count), result ==> every_leaf(kind, p, p.count),
+        result ==> every_old(kind, p, p.count), result ==> every_group(kind, p, p.count),
+        result ==> every_call(kind, p, p.count), result ==> every_struct(kind, p, p.count),
+        result ==> every_variant(kind, p, p.count), result ==> every_tuple(kind, p, p.count),
+        result ==> every_fill(kind, p, p.count), result ==> every_permutation(kind, p, p.count),
+        result ==> every_if(kind, p, p.count), result ==> every_match(kind, p, p.count),
+        result ==> every_field(kind, p, p.count), result ==> every_index(kind, p, p.count),
+        result ==> every_prefix(kind, p, p.count), result ==> every_as(kind, p, p.count),
+        result ==> every_binary(kind, p, p.count), result ==> every_implication(kind, p, p.count),
+        result ==> every_quantifier(kind, p, p.count), result ==> every_type(kind, p, p.count),
+        result ==> every_block(kind, p, p.count), result ==> every_let(kind, p, p.count),
+        result ==> every_statement(kind, p, p.count), result ==> every_return(kind, p, p.count),
+        result ==> every_while(kind, p, p.count), result ==> every_arm(kind, p, p.count),
+        result ==> every_binding(kind, p, p.count), result ==> every_parameter(kind, p, p.count),
+        result ==> every_init(kind, p, p.count), result ==> every_case(kind, p, p.count),
+        result ==> every_signature(kind, p, p.count), result ==> every_clauses(kind, p, p.count),
+        result ==> every_clause(kind, p, p.count), result ==> every_function(kind, p, p.count),
+        result ==> every_spec(kind, p, p.count), result ==> every_data(kind, p, p.count),
+        result ==> every_constant(kind, p, p.count), result ==> every_file(kind, p, p.count),
+        result ==> every_row(kind, p, p.count), result ==> every_item(kind, p, p.count),
+    }
+{
+    let mut k: u64 = 1;
+    while k < p.count
+        invariant {
+            1 <= k, k <= p.count || p.count == 0,
+            every_inside(kind, p, k), every_leaf(kind, p, k), every_old(kind, p, k), every_group(kind, p, k),
+            every_call(kind, p, k), every_struct(kind, p, k), every_variant(kind, p, k), every_tuple(kind, p, k),
+            every_fill(kind, p, k), every_permutation(kind, p, k), every_if(kind, p, k), every_match(kind, p, k),
+            every_field(kind, p, k), every_index(kind, p, k), every_prefix(kind, p, k), every_as(kind, p, k),
+            every_binary(kind, p, k), every_implication(kind, p, k), every_quantifier(kind, p, k),
+            every_type(kind, p, k), every_block(kind, p, k), every_let(kind, p, k), every_statement(kind, p, k),
+            every_return(kind, p, k), every_while(kind, p, k), every_arm(kind, p, k), every_binding(kind, p, k),
+            every_parameter(kind, p, k), every_init(kind, p, k), every_case(kind, p, k), every_signature(kind, p, k),
+            every_clauses(kind, p, k), every_clause(kind, p, k), every_function(kind, p, k), every_spec(kind, p, k),
+            every_data(kind, p, k), every_constant(kind, p, k), every_file(kind, p, k), every_row(kind, p, k),
+            every_item(kind, p, k),
+        }
+        decreases p.count - k
+    {
+        if !fits(kind, p, k) { return false; }
+        k = k + 1;
+    }
+    if p.count < 2 { return false; }
+    p.op[p.count - 1] == A_FILE
+}
+
+/// The syntax tree of tokens of these kinds, which end with an `END`. Its root is the last node.
+fn main(kind: [u8]) -> Parser
+    ensures {
+        result.error != 0 ==> result.at < kind.len() || kind.len() == 0,
+        result.error == 0 ==> is_whole(result, result.count) && 1 < result.count && result.op[result.count - 1] == A_FILE,
+        result.error == 0 ==> every_inside(kind, result, result.count),
+        result.error == 0 ==> every_leaf(kind, result, result.count),
+        result.error == 0 ==> every_old(kind, result, result.count),
+        result.error == 0 ==> every_group(kind, result, result.count),
+        result.error == 0 ==> every_call(kind, result, result.count),
+        result.error == 0 ==> every_struct(kind, result, result.count),
+        result.error == 0 ==> every_variant(kind, result, result.count),
+        result.error == 0 ==> every_tuple(kind, result, result.count),
+        result.error == 0 ==> every_fill(kind, result, result.count),
+        result.error == 0 ==> every_permutation(kind, result, result.count),
+        result.error == 0 ==> every_if(kind, result, result.count),
+        result.error == 0 ==> every_match(kind, result, result.count),
+        result.error == 0 ==> every_field(kind, result, result.count),
+        result.error == 0 ==> every_index(kind, result, result.count),
+        result.error == 0 ==> every_prefix(kind, result, result.count),
+        result.error == 0 ==> every_as(kind, result, result.count),
+        result.error == 0 ==> every_binary(kind, result, result.count),
+        result.error == 0 ==> every_implication(kind, result, result.count),
+        result.error == 0 ==> every_quantifier(kind, result, result.count),
+        result.error == 0 ==> every_type(kind, result, result.count),
+        result.error == 0 ==> every_block(kind, result, result.count),
+        result.error == 0 ==> every_let(kind, result, result.count),
+        result.error == 0 ==> every_statement(kind, result, result.count),
+        result.error == 0 ==> every_return(kind, result, result.count),
+        result.error == 0 ==> every_while(kind, result, result.count),
+        result.error == 0 ==> every_arm(kind, result, result.count),
+        result.error == 0 ==> every_binding(kind, result, result.count),
+        result.error == 0 ==> every_parameter(kind, result, result.count),
+        result.error == 0 ==> every_init(kind, result, result.count),
+        result.error == 0 ==> every_case(kind, result, result.count),
+        result.error == 0 ==> every_signature(kind, result, result.count),
+        result.error == 0 ==> every_clauses(kind, result, result.count),
+        result.error == 0 ==> every_clause(kind, result, result.count),
+        result.error == 0 ==> every_function(kind, result, result.count),
+        result.error == 0 ==> every_spec(kind, result, result.count),
+        result.error == 0 ==> every_data(kind, result, result.count),
+        result.error == 0 ==> every_constant(kind, result, result.count),
+        result.error == 0 ==> every_file(kind, result, result.count),
+        result.error == 0 ==> every_row(kind, result, result.count),
+        result.error == 0 ==> every_item(kind, result, result.count),
+    }
+{
+    let nothing = Parser { op: [0; 0], a: [0; 0], b: [0; 0], c: [0; 0], from: [0; 0], to: [0; 0], count: 0, pos: 0, height: 0, error: TOO_LONG, at: 0 };
+    if kind.len() == 0 || kind.len() > LONGEST { return nothing; }
+    if kind[kind.len() - 1] != END { return nothing; }
+    let mut p = parse(kind);
+    if p.error == 0 {
+        if !all_fit(kind, p) { p.error = WRONG_TREE; p.at = 0; }
+    }
+    p
+}

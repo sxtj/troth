@@ -82,6 +82,9 @@ pattern   ::= "_" | NAME "::" NAME ("(" ("_" | "mut"? NAME),* ")")?
 `X,*` is a list separated by commas, which may end with one. The last arm of a `match` needs no comma. The parentheses
 of a variant can't be empty.
 
+Of several errors in the text, the compiler reports one: the first character that no program may contain, or else the first malformed or
+unknown token, or else the first place where the grammar doesn't go on. Errors in types and names come after these.
+
 Expressions, loosest first: `||`; `&&`; `== != < <= > >=` (not associative); `+ -`; `* / %`; `as type`;
 unary `- !`; postfix `.field`, `.0`, `[i]`, `.len()`, `f(..)`. Primaries: literals, names, `( .. )`, tuples
 `(a, b)`, struct literals `Name { field: e, .. }`, variants `Name::Variant(a, b)` and `Name::Variant`, arrays `[a, b, c]`
@@ -232,7 +235,9 @@ Compute such a condition in the body.
 
 The compiler rejects a program, with an error, if
 
-- its syntax tree is more than 200 levels high. Every operator of a chain such as `a + b + c` is a level;
+- its syntax tree is more than 200 levels high. These are each a level in what is around them: a type, an expression, a block, an `if`, a
+  `match`, and the operand of `-`, `!` or `&mut`. Every operator of a chain such as `a + b + c` is a level on top of its operands, and so are
+  `as`, an index and a field;
 - a type has more than 256 parts, counting every struct, enum, variant, tuple, array and scalar inside it;
 - an array literal has more than 200 elements, or a `fn` or `spec fn` more than 200 parameters;
 - a call has more than 32 elements of arrays as `&mut` arguments, since every two of one array are compared;

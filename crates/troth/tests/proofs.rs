@@ -91,6 +91,13 @@ fn lexer() {
     example("../frontend/lexer", &[wrong_contract, loses_a_token]);
 }
 
+/// Half a minute, so what else is wrong is tried in `research/reviews/frontend/planted.py`.
+#[test]
+fn parser() {
+    let skips_a_check = ("    if kind[m] != ELSE { return false; }\n", "");
+    example("../frontend/parser", &[skips_a_check]);
+}
+
 #[test]
 fn products() {
     let squares = "fn squares(n: u16) -> [i64]

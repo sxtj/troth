@@ -7,7 +7,7 @@
 // run: main [105,110,32,95,48,120] => ([86, 1, 4, 0, 0, 0], [0, 2, 3, 0, 0, 0], [2, 3, 6, 0, 0, 0], 3, 6, 0, 0)
 // run: main [105,32,48,120] => ([4, 1, 0, 0], [0, 1, 0, 0], [1, 2, 0, 0], 2, 2, 4, 2)
 // run: main [105,32,7] => ([0, 0, 0], [0, 0, 0], [0, 0, 0], 0, 0, 1, 2)
-// The lexer of Troth, in Troth. `crates/troth/tests/lexer.rs` compares it with the one in Rust, which the compiler uses.
+// The lexer of Troth, in Troth. `crates/troth/tests/frontend.rs` compares it with the one in Rust, which the compiler uses.
 //
 // White space and comments are tokens too, so that "no byte is skipped" can be said without a sum. Kinds are numbers, because an enum
 // can't be an element of an array: those below, a symbol of one byte is that byte, one of two bytes is its first byte plus 128, except
