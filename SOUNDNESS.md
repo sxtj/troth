@@ -43,8 +43,8 @@ All are in `formal/Troth/`. The first seven are about the **source tree** that `
 - **`Src.serve_total`** (`Serve.lean`). If also `step` has a measure, then with enough fuel no call runs out of it. With the two theorems above, the
   loop gets through every finite list of inputs, or up to the first one that it refuses. For a `partial` step, nothing says so.
 - **`Src.linked_enough`** (`Link.lean`). If the checker accepts a program with two more functions, one that calls `step` after `start` and one that calls `step` after
-  `step`, each with any input, then the loop never refuses a call, for any list of inputs that are bytes. `troth build` makes these functions for native programs,
-  which can't evaluate `requires`.
+  `step`, each with any input, then `serve` on this program never refuses a call, for any list of inputs that are bytes. It assumes that `requires` of `step` names no variables but its two
+  parameters (`Spec.within`). `troth build` makes these functions for native programs, which can't evaluate `requires`.
 
 The others are about **core**, and the first three above rest on them.
 
@@ -76,7 +76,8 @@ the core program, computes the obligations and checks the certificates.
   around it is trusted, and so is the part of `troth` that passes bytes on: that they are the right ones in the right order, that the state is kept, and that
   the output is written. "Written" means that the operating system was asked to and reported no error.
 - Nothing about the **native program** that runs in a loop. `linked_enough` is about `serve` and a program that has the two extra functions. The one that is built doesn't have them. They
-  come last and nobody calls them, so the others do the same, but that isn't proved, and neither is that `step.rs` makes the two functions that the theorem names.
+  come last and nobody calls them, so the others do the same, but that isn't proved. Neither is that `step.rs` makes the two functions that the theorem names, nor that `requires` names only parameters. The
+  lowering refuses a program where it names something else (`Spec.lower` finds only the parameters in `Fn.scope`), which was read and not proved, and nothing checks it by itself.
 - Nothing about whether `troth serve` gets to the end. It may stop at any call because `requires` is false for the state that `step` returned.
 - Nothing about **all outputs together**. `serve_sound` relates the outputs only through the state. A claim about their sum holds only if
   the state carries the sum and the contract says so.

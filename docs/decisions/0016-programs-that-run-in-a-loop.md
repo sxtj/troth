@@ -25,7 +25,7 @@ list of inputs. `serve_sound` says that the contract of `step` allows every outp
 - A `step` that isn't proved to return is refused, unless there is `--partial`. `troth build` prints `partial` and goes on, as for `main`.
 - A native program can't evaluate `requires`. If `start` or `step` has one, `troth build` adds two functions to a copy of the tree, one that calls `step` after `start`
   and one that calls `step` after `step`, each with any input, and `trothck` has to accept that copy too. Otherwise the error is `step-requires`. `Src.linked_enough` says that
-  the loop then never comes to a call where `requires` is false ([SOUNDNESS.md](../../SOUNDNESS.md)).
+  `serve` on that copy never comes to a call where `requires` is false. That the program without the two functions does the same was read and not proved ([SOUNDNESS.md](../../SOUNDNESS.md)).
 - Input or output that can't be used ends the program with exit code 2. What was closed before the program started doesn't count, because the library of Rust opens `/dev/null` for it.
 - A limit on memory applies to `troth serve`, and none on time.
 
