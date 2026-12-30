@@ -74,7 +74,8 @@ pub fn prove(ob: &Ob, limits: &Limits) -> Outcome {
         Err((reason, _)) => quantified && reason != Reason::Saturated,
     };
     if many
-        && let Some(cert) = Goals::new(limits.steps).refute(&mut context.clone(), HashSet::new(), fresh)
+        && let Some(cert) =
+            Goals::new(limits.steps, &context).refute(&mut context.clone(), HashSet::new(), fresh)
         && let proved @ Outcome::Proved(_) = judge(cert)
     {
         return proved;
