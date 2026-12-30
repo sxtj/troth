@@ -8,6 +8,7 @@ pub mod interp;
 pub mod lexer;
 pub mod limits;
 pub mod mutate;
+pub mod native;
 pub mod parser;
 pub mod report;
 pub mod sample;

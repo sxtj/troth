@@ -1,10 +1,11 @@
 //! Limits on memory and time, for `trothck` and for `troth` itself, and a watcher that stops `trothck` when `troth` is
 //! killed.
 
-use std::io::{self, Write};
-use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::{Mutex, PoisonError};
-use std::time::Duration;
+use std::io::{self, Read, Write};
+use std::path::Path;
+use std::process::{Child, ChildStdin, Command, Output, Stdio};
+use std::sync::{Mutex, PoisonError, mpsc};
+use std::time::{Duration, Instant};
 
 /// How often memory and time are looked at.
 pub const INTERVAL: Duration = Duration::from_millis(200);
@@ -134,6 +135,50 @@ impl Drop for Watched {
             let _ = writeln!(pipe, "- {}", self.0);
         }
     }
+}
+
+fn read_all(mut pipe: impl Read) -> io::Result<Vec<u8>> {
+    let mut out = vec![];
+    pipe.read_to_end(&mut out).map(|_| out)
+}
+
+/// Runs a command to its end, or stops it when it exceeds `limits`. `name` is for messages.
+pub fn run(command: &mut Command, name: &str, input: &str, limits: Limits) -> Result<Output, String> {
+    let program = Path::new(command.get_program()).display().to_string();
+    let fail = |e: io::Error| format!("can't run {program}: {e}");
+    command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let (mut child, watched) = Watched::spawn(command).map_err(fail)?;
+    let start = Instant::now();
+    let mut stdin = child.stdin.take().unwrap();
+    let (stdout, stderr) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+    let (send, done) = mpsc::channel();
+    // One thread for each pipe, so that neither side blocks on a full one.
+    std::thread::scope(|s| {
+        s.spawn(move || stdin.write_all(input.as_bytes()));
+        s.spawn(move || send.send(read_all(stdout)));
+        let stderr = s.spawn(move || read_all(stderr));
+        let stdout = loop {
+            match done.recv_timeout(INTERVAL) {
+                Ok(stdout) => break stdout.map_err(fail)?,
+                Err(_) => {
+                    let Limits { memory: most, time } = limits;
+                    let why = if memory(child.id()) > most {
+                        format!("used more than {} MB", most >> 20)
+                    } else if start.elapsed() > time {
+                        format!("ran for more than {} s", time.as_secs())
+                    } else {
+                        continue;
+                    };
+                    child.kill().and_then(|()| child.wait()).map_err(fail)?;
+                    return Err(format!("{name} was stopped, because it {why}"));
+                }
+            }
+        };
+        let stderr = stderr.join().expect("doesn't panic").map_err(fail)?;
+        let status = child.wait().map_err(fail)?;
+        drop(watched);
+        Ok(Output { status, stdout, stderr })
+    })
 }
 
 #[cfg(test)]
