@@ -14,20 +14,22 @@ and sizes of things that don't exist are **estimates**.
 | 1 Prover, memory, native code without proofs | Rust +300 | Rust +900: the search +560, the rest is memory and native code. The search took three tries |
 | 2 Constants and byte literals | Rust +150 | Rust +90 |
 | 3 The lexer | Troth 300 | Troth 501 |
-| 4 The parser | Troth 1,500 to 2,500, Rust +300 for comparing | Troth 2,217, Rust +750 for comparing both |
+| 4 The parser | Troth 1,500 to 2,500, Rust +300 for comparing | Troth 2,244, Rust +750 for comparing both |
 
 - **The language was enough.** Nothing was added after constants and byte literals. Parallel arrays, a number for each node and a measure for the
   recursion did it.
 - **The parser proves something else than planned, and more cheaply.** The plan was that each function says which nodes it made. Instead, the functions that read only
   promise that they return, have no fault and stay within the room for nodes. In the end, `main` checks each node against the rules of the grammar, and the contract is
-  what that check found. The proof is then about 250 lines of rules and 800 of checks, and not about 950 lines of parsing. The check takes about a tenth of the
-  time of the parser. If the parser were wrong, the result would be error 9 and not a wrong tree.
+  what that check found. The proof is then about 270 lines of rules and 830 of checks, and not about 950 lines of parsing. The check takes about a tenth of the
+  time of the parser. If the parser made a tree that breaks one of these rules, the result would be error 9 and not that tree.
 - **It needs no lemmas and no ghost code**, because the search compares a claim about all elements with the facts that say the same about another range or another version of the array.
-- **Both agree with the Rust** on 47,114 texts, 9,118 of them without an error ([test](../../crates/troth/tests/frontend.rs)). Of 24 bugs planted in the two programs,
+- **Both agree with the Rust** on 47,114 texts, 9,119 of them without an error ([test](../../crates/troth/tests/frontend.rs)). Of 28 bugs planted in the two programs,
   the test or the proof noticed each ([table](../../research/reviews/frontend/README.md)).
-- **Cost.** `troth prove` takes 12.5 s and 0.6 GB for the 11,603 obligations of the parser. `trothck` prints them as 667 MB of text, which go through a file. Native, for a text of 1.1 MB, the lexer takes 8 ms
-  and the parser 28 ms. The Rust takes 21 and 16 ms, but it also makes strings and numbers from the tokens, so this says only that the speed is fine.
-- **What it found in the rest of the project:** no bug in the Rust front end. LANGUAGE_SPEC.md didn't say what a level of nesting is and which of two errors comes first. The limit on
+- **A contract needs a reviewer.** The first one allowed a parser that ignores the last token, and four other wrong ones ([review](../../research/reviews/parser/README.md)). The wrong trees of three of them are refused with error 9 now. Still allowed are nodes that
+  belong to nothing, and a parser that refuses a right text. To rule out the second one takes recursion in specifications.
+- **Cost.** `troth prove` takes 13 s and 0.6 GB for the 11,701 obligations of the parser. `trothck` prints them as 697 MB of text, which go through a file. Native, for a text of 1.1 MB, the lexer takes 8 ms
+  and the parser 28 ms. The Rust takes 22 and 16 ms, but it also makes strings and numbers from the tokens, so this says only that the speed is fine.
+- **What it found in the rest of the project:** no bug in the Rust front end. LANGUAGE_SPEC.md didn't say what a level of nesting is, which of two errors comes first, and that a statement which starts with `if` or `match` ends with it. The limit on
   the size of contracts counted a field of a variable as the whole struct, which the parser reached.
 
 ## The decision about the rest
@@ -38,15 +40,15 @@ are three ways on. Numbers are estimates from that ratio, or from the size of wh
 | | Type checker in Troth | Type checker in Lean, in `trothck` | Stop here |
 |---|---|---|---|
 | Size | 7,000 to 9,000 lines of Troth | 1,500 to 2,500 lines of Lean, Rust +200 to print the syntax tree | |
-| What has to be trusted | As today: the compiler still uses the one in Rust | **2,500 lines of Rust less.** What a type error is and what the tree means are then definitions in Lean. The lexer and the parser in Rust stay trusted, 800 lines | As today |
-| What a contract can say | Each node has the type that its rule gives. Not that the tree means what the text says | Nothing has to be proved: it becomes part of the definition, which somebody has to read | |
+| What has to be trusted | As today: the compiler still uses the one in Rust | 2,500 lines of Rust go. **1,500 to 2,500 lines of Lean come**, as part of the definition of the language, and the 200 lines that print the syntax tree. The gain is one definition of the types, next to that of the meaning and in the language of the proofs, and theorems about it become possible. It isn't a small number of lines to trust. The lexer and the parser in Rust stay trusted, 800 lines | As today |
+| What a contract can say | Each node has the type that its rule gives. Not that the tree means what the text says | Nothing has to be proved, but somebody has to read it, and no person who knows Lean has read the definitions that exist | |
 | `troth prove` | Perhaps 1 to 2 minutes and 2 GB for it alone (inference) | Slower by little: the same steps in Lean (inference) | |
 | Risk | Scopes, types from the context and literals without a type haven't been tried in a contract | Messages and positions have to come out of Lean, or the Rust stays for them | |
 | Good for | A language that compiles itself, one day | The gap that [KNOWN_LIMITATIONS](../../KNOWN_LIMITATIONS.md) names first: the front end isn't proved | The [matching engine](../HANDOFF.md), sooner |
 
 **Recommendation: not the type checker in Troth.** The parser has shown what a program of this size costs and that the language carries it. Three times as much of the same would
-show little more, and nobody would have to trust less. If the aim is trust, do the one in Lean. If the aim is a better language, write the matching engine, which needs
-other things than a compiler does. A compiler in Troth stays possible: what is missing for it is size and time, not a feature.
+show little more, and nobody would have to trust less. If the aim is trust, do the one in Lean, together with a person who reads it. If the aim is a better language, write the matching engine, which needs
+other things than a compiler does. I would write the matching engine first, because the one in Lean is worth most once somebody can read it. A compiler in Troth stays possible: what is missing for it is size and time, not a feature.
 
 
 ## Recommendation of 2026-12-29
@@ -234,7 +236,7 @@ tool that people use needs `start` and `step` ([decision 16](../decisions/0016-p
 | Lexer | An error only if there is one | Proved since: tokens cover everything before the error |
 | Lexer | Values of integers, keywords | Keywords proved since. Values aren't computed: the parser doesn't need them |
 | Parser | No fault, terminates, positions in range, children before parents | Proved |
-| Parser | Each node is allowed by the grammar, with precedence | Proved for the whole grammar, one step down for each node. That the steps together make a derivation needs an induction, which nobody did. That there is no other tree isn't proved |
+| Parser | Each node is allowed by the grammar, with precedence | Proved for the whole grammar, one step down for each node. That the steps together make a derivation needs an induction, which nobody did. That there is no other tree isn't proved. A reviewer's list of all trees for 2,131 short texts shows others only for struct literals in conditions |
 | Parser | An error only if there is no tree | **Out of reach**: needs "there is a derivation", so recursion in specifications |
 | Type checker | Each node has a type by the rule for its operator | Proved for 5 operators. In reach for all without scopes (inference). With scopes, types from the context and generic literals I don't know |
 | Printer | Balanced output, no fault | No fault is proved in the experiment. Balance is in reach (inference) |

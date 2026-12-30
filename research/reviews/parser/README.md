@@ -9,14 +9,14 @@ The expected results of part 1 were written from LANGUAGE_SPEC.md before the lex
 
 By whoever wrote the code, on 2026-12-30:
 
-1. The contract says more now. `last`, `parts` and `branch` are in it, and so is that an arm without a block needs a comma. `trees.py` compares now what `all_fit` accepts with the three rules of its
+1. The contract says more now. All five versions still verify, because `main` checks the tree whatever the parser did, but `last`, `parts` and `branch` give error 9 where they gave a wrong tree. What they did wrong is in the contract, and so is that an arm without a block needs a comma. `trees.py` compares now what `all_fit` accepts with the three rules of its
    function `broken`: over 1,955 trees of 2,131 texts, `all_fit` accepts exactly those that break none of them except for struct literals in conditions. With one number changed, only what stands in node 0 can be
    anything (`loose.py`). `orphans` and `nothing` are still possible, and the comments and `frontend/README.md` say so.
 2. LANGUAGE_SPEC.md has the rule now.
-3. Fixed as suggested. 16 facts take 1 ms, and with 5,000 variables 1.2 s.
-4. Not changed. Of the five in `lost/`, one is proved with the default limit, after 6 s.
-5. LANGUAGE_SPEC.md says what is accepted.
-6. The first and the last three are in LANGUAGE_SPEC.md. The others stay as they are.
+3. Fixed as suggested. 16 facts take 1 ms, and with 5,000 variables 1.2 s. `sameobs.py` shows it, and no test in `cargo test` does.
+4. Not changed. Of the five in `lost/`, one is proved with the default limit, after 6 s. With 3,000,000 steps, 6 of the first 1,200 claims are lost.
+5. LANGUAGE_SPEC.md says now that all three are accepted.
+6. LANGUAGE_SPEC.md says now that the names of types are taken, what the bounds of a quantifier can't contain, and what "directly" means for struct literals. The others stay as they are.
 7. Not changed. [KNOWN_LIMITATIONS.md](../../../KNOWN_LIMITATIONS.md) has the likely cause: a function that borrows an array instead of owning it.
 
 ## Findings

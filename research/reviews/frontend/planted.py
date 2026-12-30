@@ -1,6 +1,6 @@
 """Plants a bug in the lexer or the parser in Troth, and says who notices: the comparison with the front end in Rust, or the proof.
 
-From the root: python3 tools/limit.py --seconds 600 4 python3 research/reviews/frontend/planted.py [FIRST [LAST]]
+From the root: python3 tools/limit.py --seconds 1800 4 python3 research/reviews/frontend/planted.py [FIRST [LAST]]
 """
 import os, pathlib, shutil, subprocess, sys, tempfile
 
@@ -30,6 +30,10 @@ PLANTS = [
     ("parser", "check: the last item may end anywhere", "p.op[x] == what && p.from[x] == f && (p.to[x] == t || p.to[x] < t && p.to[x] + 1 == t && kind[p.to[x]] == b',')\n}",
      "p.op[x] == what && p.from[x] == f\n}"),
     ("parser", "check: nodes from the second on", "        if !fits(kind, p, k) { return false; }\n", "        if k > 1 {\n            if !fits(kind, p, k) { return false; }\n        }\n"),
+    ("parser", "check: children where there are none", "    if p.c[k] != 0 && !has_c || p.b[k] != 0 && !has_b || p.a[k] != 0 && (op <= A_FINAL || op == A_TYPE || op == A_BINDING) { return false; }\n", ""),
+    ("parser", "check: the last token can be anything", " || kind[t] != END { return false; }\n", " { return false; }\n"),
+    ("parser", "check: an arm never needs a comma", "return body < k && p.op[body] == A_BLOCK;", "return body < k;"),
+    ("parser", "check: `if c { 1 } else { 2 } - 1` is one expression", "return kind[m] == b';' && t == m + 1 && (branches || !starts);", "return kind[m] == b';' && t == m + 1;"),
     ("lexer", "a number without digits is accepted", "    if !any { return (0, BAD_NUMBER); }\n", ""),
     ("lexer", "the largest number is too large", "digits == largest.len() && above", "digits == largest.len()"),
     ("lexer", "`final` is a name", "return FINAL;", "return NAME;"),

@@ -8,7 +8,7 @@ If this file and the code disagree, the code is right. Fix the file in the same 
 ## Where things stand
 
 - `troth prove` works from the text of a program to a verdict by a checker that is proved sound in Lean. All nine
-  [examples](../examples) verify, 557 obligations, and so do a [lexer and a parser](../frontend/README.md) of Troth, 15,219. [PROGRESS.md](../PROGRESS.md) has the tests, reviews and known gaps.
+  [examples](../examples) verify, 557 obligations, and so do a [lexer and a parser](../frontend/README.md) of Troth, 15,317. [PROGRESS.md](../PROGRESS.md) has the tests, reviews and known gaps.
 - The last things that were added: programs that read and write ([decision 16](decisions/0016-programs-that-run-in-a-loop.md)), named constants and byte literals, a search that needs
   fewer lemmas ([log](../research/LOG.md#14-can-the-search-do-without-lemmas)), and the parser in Troth. Run `gh pr list` and `git branch -a` to see whether something still waits.
 - Native code is an experiment that is tested and not proved. There are no modules, generics or strings.

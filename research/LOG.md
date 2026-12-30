@@ -227,8 +227,10 @@ entry says otherwise. "Commit" is where the change or the measurement can be rep
 - **First try.** Each reading function says which nodes it made. That was the way of the experiment for expressions, where contracts and lemmas were 40 % of the lines, and it took an `ensures` for each array and
   for each kind of node in every function.
 - **What was built.** The reading functions promise nothing about the tree. A second pass checks the finished tree node by node against rules that are written as `spec fn`s, and the contract of `main` is those rules.
-- **Result.** 2,217 lines, 11,603 obligations, 12.5 s. Of the lines, about 950 read, 250 are rules and 800 check.
-- **What that means.** A bug in the reading functions usually doesn't make the proof fail. It can't give a tree that breaks a rule either: that ends in an error that says so. So such bugs have to be found by tests. Of 24 planted ones,
-  the comparison with the Rust found 21, and the proof the 3 that make the check too weak ([table](reviews/frontend/README.md)).
-- **What it doesn't say.** That there is only one tree for a text, and that a text with an error has none.
+- **Result.** 2,244 lines, 11,701 obligations, 13 s. Of the lines, about 950 read, 270 are rules and 830 check.
+- **What that means.** A bug in the reading functions usually doesn't make the proof fail. It can't give a tree that breaks a rule either: that ends in an error that says so. So such bugs have to be found by tests. Of 28 planted ones,
+  the comparison with the Rust found 21, and the proof the 7 that make the check too weak ([table](reviews/frontend/README.md)).
+- **The first contract was too weak**, and its author hadn't noticed. A [reviewer](reviews/parser/README.md) wrote five wrong parsers that met it. One ignored the last token, and one never made an `if` the value of a block. What found the
+  gaps was a list of all trees that the rules allow for short texts. The rules were extended, and that list agrees with them now. The five parsers still verify, since only the last check decides, but three of them return an error now instead of a wrong tree.
+- **What it doesn't say.** That a text which is refused has no tree, that a struct literal doesn't start in a condition, and that there are no nodes outside of the tree.
 - **Repeat.** `cargo test -p troth --test frontend`, with `PROGRAMS=1500` for more. Branch `prover`.

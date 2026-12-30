@@ -56,7 +56,7 @@ round may take 30 s (20 s in `grow`) and 1.5 GB.
 ## Examples and realistic programs, C
 
 The first nine are in `examples/`, the rest in [benchmarks/programs/](benchmarks/programs/). All verify. `frontend/` came later and isn't in these
-tables. `frontend/lexer.troth` has 3,616 obligations and takes 2.8 s (17 s of CPU) and 180 MB, `frontend/parser.troth` 11,603, 12.5 s (74 s of CPU) and 580 MB,
+tables. `frontend/lexer.troth` has 3,616 obligations and takes 2.8 s (17 s of CPU) and 180 MB, `frontend/parser.troth` 11,701, 13.1 s (79 s of CPU) and 590 MB,
 the same in three runs. The search is newer there than in the tables, which weren't measured again.
 
 | Program | Obl. | vcgen | Search | Check | `troth prove` | Obl., kB | Cert., kB | Peak, MB: trothck / search | Rounds |

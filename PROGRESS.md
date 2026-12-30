@@ -7,7 +7,7 @@ State with first native code, programs that read and write, named constants, and
 `troth` parses and type checks a program, runs it, prints its typed source tree, searches for proofs of its
 contracts, and has `trothck` check them. `trothck` lowers the tree to core and checks it there. It is compiled from the
 Lean code that the soundness theorems are about. All nine programs in [examples/](examples) verify, with termination: 557 obligations.
-So do the lexer and the parser of Troth, in Troth ([frontend/](frontend/README.md)), with 3,616 and 11,603. The compiler doesn't use them.
+So do the lexer and the parser of Troth, in Troth ([frontend/](frontend/README.md)), with 3,616 and 11,701. The compiler doesn't use them.
 
 - **Language**: integers of 8 to 64 bits, `bool`, named constants, byte literals, structs, enums and `match`, tuples, arrays with creation and update,
   functions with `&mut` parameters, also for elements as in `swap(&mut a[i], &mut a[j])`, loops, recursion, early return, `assert`.
@@ -39,8 +39,8 @@ The step from the text of a program to its tree isn't proved. The next section i
 | The same since contracts demand that no index is out of bounds, 12,000 random programs: 104,615 runs that ended, 139,968 values of contracts | no difference |
 | The same since elements can be `&mut` arguments, 20,000 random programs: 174,589 runs that ended, 233,355 values of contracts. In runs that returned, 8,735 calls with `&mut` arguments, 1,553 of them with an element. 396 runs faulted because an element was there twice | no difference |
 | Native programs against the Lean semantics, 2,500 random programs: 7,297 runs that returned and 14,637 that faulted | no difference |
-| Lexer and parser in Troth, built natively, against the ones in Rust: 47,114 texts, 9,118 of them without an error, the others with 12 kinds of errors | no difference |
-| 24 bugs planted in the lexer and the parser in Troth ([table](research/reviews/frontend/README.md)) | 21 noticed by that comparison, the other 3 by the proof |
+| Lexer and parser in Troth, built natively, against the ones in Rust: 47,114 texts, 9,119 of them without an error, the others with 12 kinds of errors | no difference |
+| 28 bugs planted in the lexer and the parser in Troth ([table](research/reviews/frontend/README.md)) | 21 noticed by that comparison, the other 7 by the proof |
 | Search against brute force on small values | proved nothing invalid |
 | Rust certificate check against the one in Lean, about 105,000 certificates | they agree, except for one harmless case below |
 | Broken, missing, lying or too hungry `trothck`, 11 kinds | never reported as verified |
@@ -249,6 +249,21 @@ a proof or with a false `requires`, and `troth serve` and native programs never 
 - An idle `troth serve` used 24 % of a processor. It uses 7 % now. This was measured, and no test looks at it.
 
 Nobody but the author has read these fixes, apart from the theorems. Since the arrays changed again, 149 more random programs with 3,237 calls showed no difference.
+
+**Native code without proofs, the search and obligations in a file** ([review](research/reviews/search/README.md) at `a8de8b0`). No wrong result in 2,797 random programs, no certificate that `trothck` refused, and nothing counted
+as verified that wasn't. What was wrong: a program that verified before didn't any more, and the work of the search wasn't bounded by its steps. Both are fixed. Open: leaving out what only proofs need can make a
+deep recursion run out of memory ([limitations](KNOWN_LIMITATIONS.md)).
+
+**Constants, the parser in Troth and the search once more** ([review](research/reviews/parser/README.md) at `2ef90b8`). The reviewer wrote 641 texts from LANGUAGE_SPEC.md before opening a parser. The two parsers agree on them and on
+10,574 random and changed ones, except for the number in `a.18446744073709551616`, which no program can use. No finding about constants. What was wrong:
+
+- The contract of the parser in Troth was weaker than the words about it: five wrong versions of the parser verified. All five still do, but the wrong trees of three of them don't fit the contract any more, so these parsers end with error 9 instead. A missing comma after an arm of a `match` is ruled out too. The other two are a parser that adds nodes
+  that belong to nothing, and one that refuses every text. The contract still allows both, and the documents say so.
+- LANGUAGE_SPEC.md didn't say that a statement which starts with `if` or `match` ends with it, and five smaller things. It does now.
+- The search tried every subset of the facts that look like the goal, which took seconds for 16 of them. Now it takes milliseconds.
+- Open: of 2,400 odd random claims, `2ef90b8` lost 13 that the search proved a few commits earlier, with 3 % of the usual limit on steps. After the fixes, 6 of the first 1,200 are lost, and four of these with the usual limit too. No natural claim is among them.
+
+Nobody but the author has read these fixes. The reviewer's own list of all trees for 2,131 texts agrees with the new contract, except for struct literals in conditions, which it leaves open.
 
 **The definitions and statements once more** (`Source.lean` and `Statements.lean` at `f9aceb7`), by another AI agent, which compared
 them with the documents and with about 45 small cases. No error in a definition or a theorem. Four comments and one sentence

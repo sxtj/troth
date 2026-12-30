@@ -101,7 +101,7 @@ but not an expression. `[]` is an error; an empty array is `[0; 0]`.
 Specifications use the same expression syntax, plus, looser than `||`: `==>` (right associative) and the
 quantifiers `forall k in lo..hi: P` and `exists k in lo..hi: P`, whose body extends as far as possible. `lo` and `hi` can't contain
 `==>` or a quantifier without parentheses around it. Two more
-primaries are `old(NAME)`, `final(NAME)` and `permutation(a, b)`.
+primaries are `old(NAME)`, `final(NAME)` and `permutation(a, b)`. Lists of expressions may end with a comma too, also the one of `permutation`.
 
 ## Types and values
 
