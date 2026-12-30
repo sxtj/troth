@@ -18,13 +18,18 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
+/// Another process writes it. If this one did, a child that another test starts just then could hold it open, and Linux wouldn't run it.
+fn write_script(path: &Path, text: &str) {
+    let write = r#"printf %s "$1" > "$0" && chmod 755 "$0""#;
+    assert!(Command::new("sh").args(["-c", write]).arg(path).arg(text).status().unwrap().success());
+}
+
 /// Exit code of `troth prove` on a provable program with `script` in place of the checker.
 fn prove_with(name: &str, script: &str) -> i32 {
     let dir = scratch(name);
     let (program, fake) = (dir.join("good.troth"), dir.join("trothck"));
     std::fs::write(&program, GOOD).unwrap();
-    std::fs::write(&fake, format!("#!/bin/sh\n{script}\n")).unwrap();
-    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    write_script(&fake, &format!("#!/bin/sh\n{script}\n"));
     let real = Checker::find().unwrap().path;
     let out = Command::new(env!("CARGO_BIN_EXE_troth"))
         .args([Path::new("prove"), &program])
@@ -60,8 +65,7 @@ fn sleeper(dir: &Path) -> PathBuf {
     let path = dir.join("trothck");
     let script =
         format!("#!/bin/sh\necho $$ > '{0}/new' && mv '{0}/new' '{0}/pid'\nexec sleep 60\n", dir.display());
-    std::fs::write(&path, script).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    write_script(&path, &script);
     path
 }
 
@@ -88,8 +92,7 @@ fn a_checker_that_exceeds_the_limits_is_stopped() {
 fn a_checker_that_dies_silently_is_reported() {
     let dir = scratch("dies");
     let path = dir.join("trothck");
-    std::fs::write(&path, "#!/bin/sh\nkill -9 $$\n").unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    write_script(&path, "#!/bin/sh\nkill -9 $$\n");
     let error =
         Checker { path, ..Checker::find().unwrap() }.obligations(&troth::compile(GOOD).ok().unwrap().tree);
     std::fs::remove_dir_all(dir).unwrap();

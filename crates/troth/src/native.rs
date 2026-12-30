@@ -965,6 +965,11 @@ fn text(p: &Program, entry: Entry, core: &str) -> Read<String> {
 
 /// Moves a finished program to `to`, which is replaced in one step or left as it was.
 fn place(from: &Path, to: &Path) -> Read<()> {
+    // This process never opens the program to write it. If it does, a child that another thread starts just then can hold it open, and Linux
+    // doesn't run a program that somebody can write ("Text file busy").
+    if std::fs::rename(from, to).is_ok() {
+        return Ok(());
+    }
     let fail = |e: std::io::Error| format!("can't write {}: {e}", to.display());
     let mut name = std::ffi::OsString::from(format!(".troth-{}-", std::process::id()));
     name.push(to.file_name().ok_or(format!("{} isn't the name of a file", to.display()))?);
