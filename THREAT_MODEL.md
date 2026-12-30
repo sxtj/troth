@@ -28,6 +28,12 @@ We don't defend against someone who can replace the `trothck` binary, the Lean t
 | An old proof is used for a new program | There is no proof cache. Every run checks again | Slower |
 | The processor, OS or compiler is wrong | None | Assumed |
 
+## Paths to a native program that does something else
+
+`troth build` makes a program only from a source that was accepted, but nothing is proved about the way from core to that program. A bug in
+`native.rs`, its runtime, `rustc`, LLVM or the linker can make it break a proved contract. What stands in the way are tests against the
+Lean semantics, and the checks that stay in the program.
+
 ## Specifications
 
 A proof is only as good as the contract. The tools point out some common traps, and none of this is a proof:
@@ -49,4 +55,4 @@ verified". The search counts steps and has a depth limit.
 ## Untrusted source
 
 `troth run` interprets the program. The language has no file, network or foreign calls, so a program can use
-only time and memory.
+only time and memory. `troth build` gives `rustc` a text in which names from the source are only in escaped strings.

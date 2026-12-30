@@ -389,7 +389,7 @@ fn show(p: &Program, ty: &types::Ty, next: &mut usize) -> String {
 
 fn show_all(p: &Program, name: &str, tys: &[types::Ty], next: &mut usize) -> String {
     let parts: String = tys.iter().map(|t| show(p, t, next) + ", ").collect();
-    format!("format!(\"{{}}({{}})\", {name:?}, [{parts}].join(\", \"))")
+    format!("format!(\"{{}}({{}})\", {name:?}, <[String]>::join(&[{parts}], \", \"))")
 }
 
 /// The parts of a value that is one of these variants of enum `e`: which half, and then both halves.

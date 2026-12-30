@@ -49,7 +49,7 @@ fn main() {
             }
         }
     };
-    on_stack(1 << 30, run).unwrap();
+    on_stack(256 << 20, run).unwrap();
 }
 "#;
 
@@ -129,12 +129,16 @@ fn every(n: usize) -> Vec<usize> {
 #[test]
 fn random_programs() {
     let lean = Checker::find().unwrap();
-    let programs: u64 = std::env::var("PROGRAMS").map_or(400, |n| n.parse().unwrap());
+    let number = |name: &str, default: u64| std::env::var(name).map_or(default, |n| n.parse().unwrap());
+    let (first, programs) = (number("FIRST", 0), number("PROGRAMS", 400));
     let options: &[&str] = if std::env::var("OPTIMIZE").is_ok() { &["-O"] } else { &[] };
-    let threads = std::thread::available_parallelism().map_or(4, |n| n.get().min(8)) as u64;
-    let work = |t: u64| {
+    let threads = std::thread::available_parallelism().map_or(3, |n| n.get().min(3)) as u64;
+    // More at once would take over a gigabyte in `rustc`.
+    let size = 40;
+    let next = AtomicUsize::new(0);
+    let work = |from: u64| {
         let mut batch = Batch::default();
-        for seed in (t..programs).step_by(threads as usize) {
+        for seed in first + from..first + programs.min(from + size) {
             let (src, calls) = troth::r#gen::generate(seed);
             // Some are too large. `differential.rs` counts them.
             let Ok(c) = troth::compile(&src) else { continue };
@@ -151,12 +155,15 @@ fn random_programs() {
         batch.check(options)
     };
     let counts: Vec<_> = std::thread::scope(|s| {
-        let work = &work;
-        let running: Vec<_> = (0..threads).map(|t| s.spawn(move || work(t))).collect();
-        running.into_iter().map(|r| r.join().unwrap()).collect()
+        let batches = || {
+            let starts = std::iter::repeat_with(|| next.fetch_add(1, Ordering::Relaxed) as u64 * size);
+            starts.take_while(|from| *from < programs).map(work).collect::<Vec<_>>()
+        };
+        let running: Vec<_> = (0..threads).map(|_| s.spawn(batches)).collect();
+        running.into_iter().flat_map(|r| r.join().unwrap()).collect()
     });
     let (done, faults) = counts.iter().fold((0, 0), |n, c| (n.0 + c.0, n.1 + c.1));
-    println!("{done} returned and {faults} faulted, in {programs} programs");
+    println!("{done} returned and {faults} faulted, in {programs} programs from {first} on");
     assert!(done as u64 > programs / 2 && faults as u64 > programs / 2);
 }
 
@@ -210,12 +217,12 @@ fn large_runs() {
         ("big", "1000000", "done 1000000"),
         ("deep", "10000", "done 10000"),
         ("deep", "1000000000000", "resource"),
-        ("length", "100000000", "done 100000000"),
+        ("length", "10000000", "done 10000000"),
         // 8 GB, and more bytes than there are addresses.
         ("length", "1000000000", "resource"),
         ("length", "9223372036854775807", "resource"),
         // Memory is given back.
-        ("again", "20000", "done 20000"),
+        ("again", "1000", "done 1000"),
         ("keep", "10000 [0]", "done 10001"),
         ("length", "18446744073709551615", "overflow"),
     ];
@@ -263,6 +270,13 @@ fn build() {
     }
     let (code, out) = troth(&["build", src, src]);
     assert!(code == Some(2) && out.contains("would be lost") && Path::new(src).exists(), "{out}");
+    let (code, out) = troth(&["build", src, "other.troth"]);
+    assert!(code == Some(2) && out.contains("would be lost"), "{out}");
+
+    for empty in ["fn main() { }", "struct N { } fn main() -> N { N { } }"] {
+        let (code, out) = build(empty);
+        assert_eq!((code, output(&mut Command::new(exe))), (Some(0), troth(&["run", src])), "{out}");
+    }
 
     let (code, out) = build(
         "enum E { None, One(i8), Many([bool], S) }

@@ -243,7 +243,10 @@ program creates an array with more than 10,000 elements. Creating, copying or co
 steps as it has elements. These limits aren't part of the semantics, and what `troth prove` establishes doesn't
 depend on them.
 
+`troth build` makes a program that has none of these limits, but stops with exit code 3 when it is out of memory or stack.
+Its `main` can't have `requires` (`native-requires`).
+
 ## Not in 0.1
 
 Ownership, references that can be stored or returned, slices, recursive types, nested patterns,
-generics, modules, closures, effects, error handling, wrapping and saturating operators, strings, floating point, native code.
+generics, modules, closures, effects, error handling, wrapping and saturating operators, strings, floating point.

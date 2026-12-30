@@ -7,9 +7,13 @@
 - `swap(&mut a[i], &mut a[j])` needs a proof that `i != j`, also if a swap of an element with itself would do no harm. Put
   `if i != j { .. }` around it, or pass the whole array.
 - No borrowing beyond that, moves, recursive types, generics, modules, closures, effects, error handling, strings,
-  floating point or concurrency. Arrays hold only integers and booleans, and assigning one copies it.
+  floating point or concurrency. Arrays hold only integers and booleans, and assigning one copies it, in native code
+  when one of the copies changes.
 - Patterns can't be nested, and enums can't be compared with `==` in code. Use `match`.
-- No native code. Both interpreters are for reference, not speed.
+- Native code is an experiment, **tested and not proved**. `troth build` needs `rustc`, and refuses a `main` with `requires`. The program does
+  nothing but print the result of `main` for the arguments of the command line. Both interpreters are for reference, not speed.
+- A native program counts only the memory of its arrays. If the system has less than that, the program may be killed instead of ending
+  with exit code 3.
 - No wrapping or saturating operators, shifts or bitwise operators.
 
 ## Verification

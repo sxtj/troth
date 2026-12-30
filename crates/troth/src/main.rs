@@ -153,8 +153,8 @@ fn build(file: &str, out: &str) -> Result<(), ExitCode> {
     let same = |a: &str, b: &str| {
         std::fs::canonicalize(a).is_ok_and(|a| std::fs::canonicalize(b).is_ok_and(|b| a == b))
     };
-    if same(file, out) {
-        return Err(usage(&format!("{out} is the source, and would be lost")));
+    if same(file, out) || out.ends_with(".troth") {
+        return Err(usage(&format!("{out} is a source file, and would be lost")));
     }
     let main = match native::entry(&compiled.program) {
         Ok(Some(main)) => main,

@@ -100,9 +100,11 @@ zeros  proved       total    14/14 obligations  300/300 samples satisfy `require
 | `troth mutate FILE` | Changes the program in small ways and reports which changes the contracts allow |
 | `troth tree FILE` | Prints the typed source tree, which is what the proof is about |
 | `troth core FILE` | Prints the core program that `trothck` makes of it |
+| `troth build FILE PROGRAM` | Verifies the file, then makes a native program that runs `main`. Needs `rustc` 1.88 or newer. An experiment: that the program does the same as the source is tested, not proved |
 
 Exit codes: 0 for success, 1 for a program that was rejected, wasn't proved or faulted, and 2 if the command itself went
-wrong, for example because `trothck` is missing.
+wrong, for example because `trothck` is missing. A native program has the same ones, and 3 if it is out of memory or stack. Its arrays may take 4 GB
+together, or as many megabytes as `TROTH_MEMORY_MB` says.
 
 `troth check` and `troth prove` take `--json`, for editors and other tools. Errors have stable codes such as
 `type-mismatch`:

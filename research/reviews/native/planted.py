@@ -1,0 +1,66 @@
+#!/usr/bin/env python3
+"""Plants one bug at a time in what makes native programs, and says which test in `tests/native.rs` notices it.
+
+    python3 tools/limit.py --seconds 300 6 python3 research/reviews/native/planted.py DIR [NAME..]
+
+As ../elements/planted.py, whose code it uses. The author of native code wrote it, not a reviewer. A few at a time, please.
+Not planted: a runtime that doesn't count memory, because the test would then really use 8 GB.
+"""
+import importlib.util, os, sys
+
+sys.dont_write_bytecode = True
+HERE = os.path.dirname(os.path.abspath(__file__))
+spec = importlib.util.spec_from_file_location("planted", os.path.join(HERE, "../elements/planted.py"))
+planted = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(planted)
+EMIT, RUN, MAIN = (f"crates/troth/src/{f}.rs" for f in ("native", "native_runtime", "main"))
+
+planted.TESTS = [["native"]]
+planted.BUGS = {
+    # Numbers.
+    "op-type": ("the type for an operation has room for the result only", (EMIT, "word(&[a.range, b.range, range])?", "word(&[range])?")),
+    "op-result": ("the type for an operation has room for the operands only", (EMIT, "word(&[a.range, b.range, range])?", "word(&[a.range, b.range])?")),
+    "cast-type": ("a cast truncates before it looks at the range", (EMIT, "word(&[a.range, range])?", "word(&[range])?")),
+    "cmp-type": ("a comparison truncates its right side", (EMIT, "let ty = word(&[a.range, b.range])?;", "let ty = word(&[a.range])?;")),
+    "item-type": ("elements are stored without a sign", (EMIT, "&ints!(u8 i8 u16 i16 u32 i32 u64 i64 i128)", "&ints!(u8 u16 u32 u64 i128)")),
+    "item-small": ("elements are stored in a type that is too small", (EMIT, "ranges.iter().all(|(lo, hi)| t.1 <= *lo && *hi <= t.2)", "ranges.iter().all(|(_, hi)| *hi <= t.2)")),
+    "less": ("`<` is `<=`", (EMIT, '["<=", "<", "=="]', '["<=", "<=", "=="]')),
+    "strict-and": ("`&&` evaluates both sides", (EMIT, '"({} && {})"', '"({} & {})"')),
+    "strict-or": ("`||` evaluates both sides", (EMIT, '"({} || {})"', '"({} | {})"')),
+    "fit-high": ("the highest number is outside of its range", (RUN, "if lo <= n && n <= hi", "if lo <= n && n < hi")),
+    "fit-low": ("nothing is below its range", (RUN, "if lo <= n && n <= hi", "if n <= hi")),
+    "rem-quotient": ("`%` doesn't look at the quotient", (RUN, "    div(a, b, lo, hi)?;\n", "    if b == W::default() { return Err(Stop::DivZero) }\n")),
+    "rem-result": ("`%` doesn't look at its result", (RUN, "exact(a.rem(b), lo, hi)", "a.rem(b).ok_or(Stop::Overflow)")),
+    "div-zero": ("dividing by zero is an overflow", (RUN, "if b == W::default() { Err(Stop::DivZero) } else { exact(a.div(b), lo, hi) }", "exact(a.div(b), lo, hi)")),
+    "div-round": ("division rounds down", (RUN, "self.checked_div(b)", "self.checked_div_euclid(b)")),
+    # Order.
+    "args-swapped": ("arguments and results in reverse", (EMIT, "Ok(tuple(values.into_iter().rev()))", "Ok(tuple(values.into_iter()))")),
+    "call-results": ("the results of a call go to the variables in reverse", (EMIT, "xs.iter().zip(&sig.rets).enumerate()", "xs.iter().rev().zip(&sig.rets).enumerate()")),
+    "fill-order": ("the length of a new array is evaluated before its element", (EMIT, 'format!("v{a} = Arr::fill({e}, {})?;\\n", self.num(n)?.text)', 'format!("let n = {}; v{a} = Arr::fill({e}, n)?;\\n", self.num(n)?.text)')),
+    "store-order": ("the element is evaluated before its index", (EMIT, 'format!("v{a}.put({}, {e})?;\\n", self.num(i)?.text)', 'format!("let e = {e}; v{a}.put({}, e)?;\\n", self.num(i)?.text)')),
+    "no-assert": ("`assert` does nothing", (EMIT, '("skip", []) | ("prove", [_, _])', '("skip", []) | ("assert", [_, _]) | ("prove", [_, _])')),
+    "no-return": ("a missing `return` is a failed `assert`", (EMIT, "{body}Err(Stop::NoReturn)", "{body}Err(Stop::Assert)")),
+    # Arrays that are moved.
+    "always-moved": ("an array is moved although it is read later", (EMIT, 'format!("v{x}.clone()")', 'format!("std::mem::take(&mut v{x})")')),
+    "never-moved": ("arrays are always shared", (EMIT, "if self.live.insert(x)", "if self.live.insert(x) && false")),
+    "call-live": ("a variable that a call assigns counts as read later", (EMIT, "                    self.live.remove(x);\n", "")),
+    "branch-live": ("what the other branch reads counts as unread", (EMIT, "                self.live.extend(before_t);\n", "")),
+    "loop-live": ("what the next round reads counts as unread", (EMIT, "                reads(body, &mut self.live);\n", "")),
+    "store-live": ("a store doesn't need the other elements", (EMIT, 'Ok(("var", [x]) | ("store", [_, x, ..])) if', 'Ok(("var", [x])) if')),
+    # Memory and stack.
+    "no-enter": ("nothing looks at the stack", (EMIT, "{{\\nenter()?;", "{{")),
+    "never-freed": ("memory isn't given back", (RUN, "Rc::strong_count(items) == 1", "false")),
+    "freed-twice": ("every owner gives the memory back", (RUN, "Rc::strong_count(items) == 1", "true")),
+    # The program around it.
+    "unverified": ("programs are built without a proof", (MAIN, "    judge(file, &src, &compiled, false, None)?;\n    let built", "    let built")),
+    "ignored-requires": ("`requires` of `main` is ignored", (EMIT, "if let Some(clause) = f.requires.first()", "if let Some(clause) = f.requires.first().filter(|_| false)")),
+    "param-range": ("arguments may be too large", (RUN, "self.lo <= *n && *n <= self.hi", "self.lo <= *n")),
+    "param-last": ("the last character of an array may be anything", (RUN, "strip_suffix(']')?", "strip_suffix(|_: char| true)?")),
+    "show-half": ("the variants of an enum are mixed up", (EMIT, 'if r[{half}].int() == 0', 'if r[{half}].int() != 0')),
+    "show-bool": ("booleans are printed as numbers", (EMIT, "types::Ty::Arr(t) => **t == types::Ty::Bool,\n        t => *t == types::Ty::Bool,", "types::Ty::Arr(t) => **t == types::Ty::Bool,\n        _ => false,")),
+    "show-bools": ("booleans in arrays are printed as numbers", (EMIT, "types::Ty::Arr(t) => **t == types::Ty::Bool,\n        t => *t == types::Ty::Bool,", "t => *t == types::Ty::Bool,")),
+    "exit-resource": ("running out of memory looks like a fault", (RUN, "Ok(Err(Stop::Resource)) => fail(3,", "Ok(Err(Stop::Resource)) => fail(1,")),
+}
+
+if __name__ == "__main__":
+    sys.exit(planted.main(*sys.argv[1:]))

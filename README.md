@@ -74,6 +74,7 @@ troth run FILE [FUNCTION] [ARG..]     # run in the reference interpreter
 troth prove FILE [--json]             # verify every contract; exit code 0 only if trothck accepts all
 troth prove FILE --evidence DIR       # also write the source tree, the certificates and a manifest
 troth mutate FILE                     # which defects do the contracts miss?
+troth build FILE PROGRAM              # an experiment: prove it, then compile it with rustc. Tested, not proved
 trothck check DIR/program.tree DIR/program.certs     # check exported evidence again
 ```
 

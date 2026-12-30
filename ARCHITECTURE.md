@@ -13,6 +13,9 @@ One rule shapes everything: **anything may propose, only a small proved checker 
      │                                          │
      └──────── trothck check (lowers the tree and computes the obligations again) ──► exit 0 or 1
                                                                Lean, proved sound
+
+ source tree ──► trothck core ──► crates/troth/src/native.rs: Rust text ──► rustc ──► program
+                 Lean, proved     tested                                  trusted
 ```
 
 ## Parts
@@ -30,6 +33,7 @@ One rule shapes everything: **anything may propose, only a small proved checker 
 | `formal/Main.lean` | `trothck`: reads source trees and certificates, prints verdicts | Trusted (parsing, exit code) |
 | `crates/core` | Source trees, formulas and certificates in Rust, and their text format | Trusted (printing trees) |
 | `crates/troth` | Compiler front end, reference interpreter, command line | The step to the tree and reporting are trusted |
+| `crates/troth/src/native.rs`, `native_runtime.rs` | Core to Rust text, for `troth build` | Trusted for the native program, not for a verdict |
 | `crates/prover` | Certificate search | Untrusted |
 
 ## Choices that matter
