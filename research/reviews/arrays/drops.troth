@@ -1,0 +1,29 @@
+// Arrays that are let go early: loops that always return, conditions that read an array last, stores and results that read others.
+struct P { a: [i64], b: [u8], k: u64 }
+enum E { None, One([i64]), Two([i64], [u8]) }
+fn get(a: [i64], i: u64) -> i64 { if i < a.len() { a[i] } else { 0 - 1 } }
+fn byte(a: [u8], i: u64) -> u8 { if i < a.len() { a[i] } else { 9 } }
+fn early(a: [i64], n: u64) -> i64 { let b = a; while n > 0 { if b.len() > 0 { return b[0]; } return 7; } get(b, 0) }
+fn last_cond(a: [i64], n: u64) -> u64 { let mut b = a; let mut i: u64 = 0; while i < n && i < b.len() && b[i] != 9 decreases n - i { b = [i as i64 % 100; b.len()]; i = i + 1; } i }
+fn chain(a: [i64], n: u64) -> i64 { let b = a; let mut c = b; if n > 3 { c = [5; 2]; } else { if n > 1 { return get(b, n); } } let r = get(c, 1); if n == 2 { r } else { get(a, 0) } }
+fn swap(mut a: [i64], mut b: [i64], n: u64) -> ([i64], [i64]) { let mut i: u64 = 0; while i < n && i < 5 decreases 5 - i { let t = a; a = b; b = t; if i < a.len() { a[i] = i as i64 % 50; } i = i + 1; } (a, b) }
+fn own(mut a: [i64], i: u64) -> [i64] { if i < a.len() { a[i] = a[a.len() - 1 - i]; } a }
+fn bytes(mut b: [u8], a: [i64]) -> [u8] { if b.len() > 0 { b[0] = if a.len() > 0 { 3 } else { b[b.len() - 1] }; } b }
+fn pack(a: [i64], k: u64) -> P { P { a: a, b: [(k % 200) as u8; 3], k: a.len() } }
+fn turn(p: P, k: u64) -> P { let mut b = p.b; b = bytes(b, p.a); if k > 5 { return P { a: p.a, b: b, k: k }; } let q = pack(p.a, 1); P { a: own(q.a, 0), b: q.b, k: p.a.len() } }
+fn pick(e: E, k: u64) -> E { match e { E::None => { return E::One([1; 2]); } E::One(a) => { if k > 2 { return E::Two(a, [(a.len() % 9) as u8; 2]); } return E::One(own(a, k)); } E::Two(a, b) => { if byte(b, 0) == 2 { return E::None; } return E::Two(own(a, 0), bytes(b, a)); } } }
+fn down(a: [i64], d: u64) -> i64 decreases d { if d == 0 { return get(a, 0); } let b = own(a, d); let x = down(b, d - 1); if x == 2 { return down(a, d - 1); } x }
+fn both(was: [i64], a: &mut [i64], i: u64) { let x = get(was, i); if i < a.len() { a[i] = x; if was.len() > 0 { a[i] = was[0]; } } }
+fn main(k: u8, a: [i64]) -> ([i64], [i64], [u8], (i64, u64, i64), P, E) {
+    let n = k as u64 % 10;
+    let mut x = a; let y = x;
+    both(y, &mut x, n);
+    let (c, d) = swap(x, a, n);
+    let mut p = turn(pack(c, n), n); p = turn(p, n + 3);
+    let mut e = pick(E::None, n); let mut i: u64 = 0;
+    while i < 4 decreases 4 - i { e = pick(e, i + n); i = i + 1; }
+    let r = down(a, n % 5); let s = early(y, n); let t = last_cond(d, n);
+    let before = p; both(before.a, &mut p.a, 1);
+    let z = chain(a, n);
+    (d, own(before.a, 1), bytes(p.b, x), (if r < 100 && s < 100 && r > -100 && s > -100 { r + s } else { 0 }, t, z), p, e)
+}
