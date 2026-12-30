@@ -13,24 +13,26 @@ check again. One rule stays the same throughout: anything may propose, and only 
 | 2 Ownership and effects | Started: `&mut` parameters, defined as copy in, copy out. No ownership, moves or effects |
 | 3 Verification | Contracts, obligations, certificates and termination measures work. No abstract interpretation and no solver |
 | 4 Incremental | Measured, and not worth it yet. Every run checks everything again |
-| 5 Native code | Not started. Programs are interpreted |
+| 5 Native code | Started: `troth build` prints core as Rust for `rustc`. Tested, not proved |
 | 6 Specification validation | Started: vacuity warnings, sample runs, mutation tests, no index out of bounds in contracts |
 | 7 Simulation, 8 Applications, 9 Advanced guarantees, 10 Ecosystem | Not started, except termination from phase 9 |
 
 ## Next, in this order
 
-1. **`&mut` arguments that are elements of arrays**, as in `swap(&mut a[i], &mut a[j])`, where `i != j` is an obligation.
-   Variables and fields work ([design](docs/design/MUTABLE_REFERENCES.md)). Then moves, so that arrays aren't copied.
-2. **Native code**: print core as safe Rust, tested against both interpreters, with all checks kept. Tested, not proved
-   ([proposal](docs/design/NATIVE_CODE.md)). Cranelift is the candidate for later.
-3. **Input and output**: a verified function `step(state, input) -> (state, output)`, and a small trusted loop that calls it. The
+1. **Moves** in the language, so that it is an error or at least visible where an array is copied. This has no design yet. Native code already moves
+   an array that nothing reads later ([decision 15](docs/decisions/0015-native-code-through-rust.md)). `&mut` arguments work for variables, fields and elements of arrays, as in
+   `swap(&mut a[i], &mut a[j])`, where `i != j` is an obligation ([decision 14](docs/decisions/0014-elements-as-mutable-arguments.md)).
+2. **Input and output**: a verified function `step(state, input) -> (state, output)`, and a small trusted loop that calls it. The
    theorem for that is proved in a model ([proposal](docs/design/EFFECTS.md)). Effects in signatures come after that, if at all.
-4. **A held-out copy of approved contracts** that `prove` compares with, because agents tend to weaken a
+3. **A held-out copy of approved contracts** that `prove` compares with, because agents tend to weaken a
    contract that they can't prove.
-5. **The matching engine** as the first larger program. It should decide the order of what follows.
+4. **The matching engine** as the first larger program. It should decide the order of what follows.
 
-Before any of this: **a person who knows Lean should read the definitions** in `Source.lean` and the statements in `Statements.lean`.
-So far only AI agents have.
+Still open, and needed before anyone relies on Troth: **a person who knows Lean should read the definitions** in `Source.lean` and the
+statements in `Statements.lean`. The owner has accepted the [rules behind them](PROGRESS.md#reviews) from a summary, so the work
+goes on, but only AI agents have reviewed the Lean text.
+
+[docs/HANDOFF.md](docs/HANDOFF.md) has a work package for each of these, and says how to work on them.
 
 **No proof cache for now.** The search takes 3 to 15 % of the time of 7 of 8 examples, and checking always has to run
 ([measurements](docs/design/PROOF_CACHE.md)).

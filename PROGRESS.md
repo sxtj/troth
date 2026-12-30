@@ -1,18 +1,19 @@
 # Progress
 
-State after `&mut` parameters and their reviews, 2026-12-29. What is next: [ROADMAP.md](ROADMAP.md). Times: [BENCHMARKS.md](BENCHMARKS.md).
+State with elements of arrays as `&mut` arguments and first native code, 2026-12-29. What is next: [ROADMAP.md](ROADMAP.md). Times: [BENCHMARKS.md](BENCHMARKS.md).
 
 ## What runs
 
 `troth` parses and type checks a program, runs it, prints its typed source tree, searches for proofs of its
 contracts, and has `trothck` check them. `trothck` lowers the tree to core and checks it there. It is compiled from the
-Lean code that the soundness theorems are about. All nine programs in [examples/](examples) verify, with termination: 433 obligations.
+Lean code that the soundness theorems are about. All nine programs in [examples/](examples) verify, with termination: 557 obligations.
 
 - **Language**: integers of 8 to 64 bits, `bool`, structs, enums and `match`, tuples, arrays with creation and update,
-  functions with `&mut` parameters, loops, recursion, early return, `assert`.
+  functions with `&mut` parameters, also for elements as in `swap(&mut a[i], &mut a[j])`, loops, recursion, early return, `assert`.
 - **Contracts**: `requires`, `ensures`, `invariant`, `decreases`, `prove`, `spec fn`, `old`, `final`, bounded `forall`
   and `exists`, `permutation`.
-- **Commands**: `check`, `tree`, `core`, `run`, `prove` (with JSON and exported evidence), `mutate`.
+- **Commands**: `check`, `tree`, `core`, `run`, `prove` (with JSON and exported evidence), `mutate`, and as an experiment `build`, which makes a
+  native program through `rustc`. That is tested, not proved.
 
 ## What is proved
 
@@ -28,12 +29,14 @@ The step from the text of a program to its tree isn't proved. The next section i
 
 | Test | Result |
 |---|---|
-| `cargo test` | 95 tests pass, 1 is skipped because it only prints times |
-| Programs that must be rejected, with their error codes | 268 of 268 |
-| Runs with a known result (`// run:` lines) | 255 of 255 |
+| `cargo test` | 103 tests pass, 1 is skipped because it only prints times |
+| Programs that must be rejected, with their error codes | 273 of 273 |
+| Runs with a known result (`// run:` lines) | 283 of 283 |
 | Examples with a wrong contract or a broken implementation | 34 of 34 rejected |
 | Source interpreter against the Lean semantics of the source tree, 60,000 random programs with enums and `&mut` parameters: 541,000 runs, 700,000 values of contracts, 29,819 calls with `&mut` arguments inside of runs that returned | no difference |
 | The same since contracts demand that no index is out of bounds, 12,000 random programs: 104,615 runs that ended, 139,968 values of contracts | no difference |
+| The same since elements can be `&mut` arguments, 20,000 random programs: 174,589 runs that ended, 233,355 values of contracts. In runs that returned, 8,735 calls with `&mut` arguments, 1,553 of them with an element. 396 runs faulted because an element was there twice | no difference |
+| Native programs against the Lean semantics, 2,500 random programs: 7,319 runs that returned and 14,530 that faulted | no difference |
 | Search against brute force on small values | proved nothing invalid |
 | Rust certificate check against the one in Lean, about 105,000 certificates | they agree, except for one harmless case below |
 | Broken, missing, lying or too hungry `trothck`, 11 kinds | never reported as verified |
@@ -44,10 +47,10 @@ The random programs run with 1,500 seeds in `cargo test`. The larger numbers are
 
 | Mutants | Killed by a run | Still meet the contract | Unknown |
 |---|---|---|---|
-| 285 | 218 | 30 | 37 |
+| 318 | 247 | 33 | 38 |
 
-This is without `buffer`, which has 29: 25, 3 and 1. The first milestone had 306, without `orders`. Mutants are now made from the source tree, so statements that the lowering adds, such as
-one store for each element of an array literal, are no longer changed. Of the 30, 10 change the test data in the `main`
+The first milestone had 306, without `orders` and `buffer`. Mutants are now made from the source tree, so statements that the lowering adds, such as
+one store for each element of an array literal, are no longer changed. Of the 33, 10 change the test data in the `main`
 of `sort`, whose contract is weak on purpose. The rest are mostly
 equivalent to the original, such as `<` for `<=` between equal values. "Unknown" is mostly loops that never end.
 An example of what this is for: the first contract of `sort` asked only for a sorted result. A sort that
@@ -191,6 +194,33 @@ afterwards). No soundness bug. In Lean, the merged `source_run` implies the vers
 - Open: against the search before the merge, 151 of 24,346 obligations with `*`, `/` and `%` are proved in addition, and 13 no longer.
   Giving up on products takes up to 8 times as long.
 - Open: `troth` can leave `trothck` running if it is killed in the moment after it started it.
+
+**Elements of arrays as `&mut` arguments** ([decision 14](docs/decisions/0014-elements-as-mutable-arguments.md),
+[review](research/reviews/elements/README.md) at `fe32ca5`). No soundness bug: a second evaluator, written from LANGUAGE_SPEC.md, agreed on
+275,120 runs that called 32,779 functions with an element, and none of 4,315 false claims about such calls was proved. `trothck` alone refused all of 31
+wrong trees. The review planted no bugs. The author planted 41, of which the tests and proofs missed six at first. One of them would have mattered,
+as for `&mut` parameters before: with `&mut a[i]` taking an outer `a` of the same type, a false claim could pass. All are caught now. What the review found:
+
+- Messages couldn't tell two indices apart that aren't variables. They say `index(g(i)) != index(g(j))` now.
+- A fault inside an index was reported at the whole call. It has the position of the index now.
+- Open: several calls with 32 elements in one function take memory with the square of their number, and calls with an element and many arguments by value make
+  sample runs slow ([limitations](KNOWN_LIMITATIONS.md)).
+
+The fixes have been tested, also with the scripts of the review on 3,000 new programs, but only their author has looked at them. Still so: in `--json`, the `id` of
+a `mut-overlap` starts with `assert-`.
+
+**Native code** ([decision 15](docs/decisions/0015-native-code-through-rust.md), [review](research/reviews/native/README.md) at `700f777`). No
+wrong result, no wrong fault, and nothing was built without an accepted proof: 5,004 random programs with 29,215 calls agreed with `trothck run` or with
+an evaluator written from `Semantics.lean`, each also under nine small memory limits. `troth prove` does exactly what it did before. What was wrong, and is fixed with tests:
+
+- Printing a result took up to 5.7 times the memory limit, because nothing counted it. It takes none now.
+- `troth build a.troth @args` made `rustc` read its options from a file, and could overwrite a source file. `rustc` never sees the name of the program now.
+- `a = f(a)` in a loop copied the array each time, although decision 15 said otherwise.
+- Results nested more than 64 levels deep couldn't be built, and programs named folders of the computer that built them.
+- Open: functions with many arrays take long to build ([limitations](KNOWN_LIMITATIONS.md)).
+
+After the fixes, the scripts of the review found no difference in 1,051 new programs with 5,903 calls. The fixes themselves have been reviewed by nobody but their author.
+The author planted 42 bugs in all, and the tests notice each of them. They missed eight at first.
 
 **The definitions and statements once more** (`Source.lean` and `Statements.lean` at `f9aceb7`), by another AI agent, which compared
 them with the documents and with about 45 small cases. No error in a definition or a theorem. Four comments and one sentence

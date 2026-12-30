@@ -9,6 +9,8 @@ const MAX_PARTS: usize = 256;
 /// Limit on the elements of an array literal and the parameters of a function. They are a nested tuple in the tree, so
 /// everything that walks it recurses once for each of them.
 const MAX_ITEMS: usize = 200;
+/// Limit on the elements of arrays among the `&mut` arguments of a call. Every two of one array have to be compared.
+const MAX_ELEMENTS: usize = 32;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ty {
@@ -72,8 +74,8 @@ pub enum Kind {
     Field(Box<Expr>, usize),
     Index(Box<Expr>, Box<Expr>),
     Len(Box<Expr>),
-    /// The function, the arguments by value, and the places for the `&mut` parameters.
-    Call(usize, Vec<Expr>, Vec<Place>),
+    /// The function, and the arguments in the order of the source.
+    Call(usize, Vec<Arg>),
     SpecCall(usize, Vec<Expr>),
     Tuple(Vec<Expr>),
     /// At least one element.
@@ -94,6 +96,13 @@ pub enum Kind {
         hi: Box<Expr>,
         body: Box<Expr>,
     },
+}
+
+#[derive(Clone, Debug)]
+pub enum Arg {
+    Value(Expr),
+    /// For a `&mut` parameter. An index is evaluated in its turn, and everything else about the place after all arguments.
+    Place(Place),
 }
 
 #[derive(Clone, Debug)]
@@ -136,7 +145,7 @@ pub enum Do {
     Prove(Expr),
 }
 
-/// `var.path[index]`, without an index if it is an argument.
+/// `var.path[index]`.
 #[derive(Clone, Debug)]
 pub struct Place {
     pub var: VarId,
@@ -160,10 +169,16 @@ impl Stmt {
         match &self.kind {
             Do::Return(_) => true,
             Do::Let(_, e) | Do::Expr(e) | Do::Assert(e) => e.leaves(),
-            Do::Assign(place, e) => place.index.as_ref().is_some_and(Expr::leaves) || e.leaves(),
+            Do::Assign(place, e) => place.leaves() || e.leaves(),
             Do::While { cond, .. } => cond.leaves(),
             Do::Prove(_) => false,
         }
+    }
+}
+
+impl Place {
+    fn leaves(&self) -> bool {
+        self.index.as_ref().is_some_and(Expr::leaves)
     }
 }
 
@@ -187,9 +202,11 @@ impl Expr {
             Kind::Neg(a) | Kind::Not(a) | Kind::Cast(a) | Kind::Field(a, _) | Kind::Len(a) => a.leaves(),
             Kind::Bin(BinOp::And | BinOp::Or, a, _) => a.leaves(),
             Kind::Bin(_, a, b) | Kind::Index(a, b) | Kind::Fill(a, b) => a.leaves() || b.leaves(),
-            Kind::Call(_, es, _) | Kind::Tuple(es) | Kind::Array(es) | Kind::Variant(_, es) => {
-                es.iter().any(Expr::leaves)
-            }
+            Kind::Call(_, args) => args.iter().any(|a| match a {
+                Arg::Value(e) => e.leaves(),
+                Arg::Place(p) => p.leaves(),
+            }),
+            Kind::Tuple(es) | Kind::Array(es) | Kind::Variant(_, es) => es.iter().any(Expr::leaves),
             Kind::Struct(fields) => fields.iter().any(|f| f.1.leaves()),
             Kind::If(c, a, b) => c.leaves() || b.as_ref().is_some_and(|b| block(a) && block(b)),
             Kind::Match(e, arms) => e.leaves() || arms.iter().all(|a| block(&a.body)),
@@ -820,25 +837,31 @@ impl Checker<'_> {
         }
     }
 
-    /// The place of an argument `&mut p` for a parameter of type `want`, where the ones in `others` are taken.
-    fn borrow(&mut self, p: &ast::Expr, want: &Ty, others: &[Place]) -> Res<Place> {
+    /// The place of an argument `&mut p` for a parameter of type `want`, after the arguments in `others`.
+    fn borrow(&mut self, p: &ast::Expr, want: &Ty, others: &[Arg]) -> Res<Place> {
         let (place, ty) = self.place(p).map_err(|d| match d.code {
             "assign-immutable" | "bad-place" => Diag { code: "mut-place", ..d },
             _ => d,
         })?;
-        if place.index.is_some() {
-            let message = "an element of an array can't be a `&mut` argument, only a variable or its fields";
-            return err("mut-place", p.span, message);
-        }
         if ty != *want {
             let (want, found) = (self.env.show(want), self.env.show(&ty));
             let message =
                 format!("a `&mut {want}` parameter needs a place of exactly this type, not {found}");
             return err("mut-type", p.span, message);
         }
-        // One is the other, or a part of it.
-        let overlaps = |q: &&Place| q.var == place.var && q.path.iter().zip(&place.path).all(|(a, b)| a == b);
-        if let Some(q) = others.iter().find(overlaps) {
+        // One is the other, or a part of it. That two elements of an array are different can depend on the values.
+        let overlaps = |q: &&Place| {
+            q.var == place.var
+                && q.path.iter().zip(&place.path).all(|(a, b)| a == b)
+                && match (&q.index, &place.index) {
+                    (Some(i), Some(j)) => {
+                        matches!((&i.kind, &j.kind), (Kind::Int(i), Kind::Int(j)) if i == j)
+                    }
+                    _ => true,
+                }
+        };
+        let mut others = others.iter().filter_map(|a| if let Arg::Place(q) = a { Some(q) } else { None });
+        if let Some(q) = others.find(overlaps) {
             let message = format!(
                 "this overlaps another `&mut` argument of this call, also in `{}`",
                 self.vars[q.var].name
@@ -1191,24 +1214,29 @@ impl Checker<'_> {
             let message = format!("`{}` takes {} arguments, not {}", name.name, sig.params.len(), args.len());
             return err("wrong-arg-count", span, message);
         }
-        let convert = |ty: &Ty| if spec { in_spec(ty) } else { ty.clone() };
-        let (mut xs, mut places) = (vec![], vec![]);
+        let (mut xs, mut all) = (vec![], vec![]);
         for (arg, (by_ref, ty)) in args.iter().zip(&sig.params) {
             match &arg.kind {
-                A::Borrow(p) if *by_ref => places.push(self.borrow(p, ty, &places)?),
+                A::Borrow(p) if *by_ref => all.push(Arg::Place(self.borrow(p, ty, &all)?)),
                 _ if *by_ref => {
                     let message =
                         format!("`{}` may change this argument, so it must be `&mut` and a place", name.name);
                     return err("mut-missing", arg.span, message);
                 }
-                _ => xs.push(self.check(arg, &convert(ty))?),
+                _ if spec => xs.push(self.check(arg, &in_spec(ty))?),
+                _ => all.push(Arg::Value(self.check(arg, ty)?)),
             }
+        }
+        if all.iter().filter(|a| matches!(a, Arg::Place(p) if p.index.is_some())).count() > MAX_ELEMENTS {
+            let message =
+                format!("more than {MAX_ELEMENTS} elements of arrays as `&mut` arguments of one call");
+            return err("list-too-long", span, message);
         }
         if spec {
             self.uses.push(id);
             Ok((Kind::SpecCall(id, xs), in_spec(&sig.ret)))
         } else {
-            Ok((Kind::Call(id, xs, places), sig.ret.clone()))
+            Ok((Kind::Call(id, all), sig.ret.clone()))
         }
     }
 

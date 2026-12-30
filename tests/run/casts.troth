@@ -5,12 +5,15 @@
 // run: sign 128 => overflow
 // run: sign 127 => 127
 // run: literal => overflow
+// run: compared 18446744073709551615 [] => (true, true)
+// run: compared 0 [1] => (false, false)
 // run: extremes => (-128, 18446744073709551615, -9223372036854775808, 255, 1000000)
 
 fn narrow(x: i64) -> u8 { x as u8 }
 fn widen(x: u8) -> i64 { x as i16 as i64 }
 fn sign(x: u8) -> i8 { x as i8 }
 fn literal() -> u8 { 300 as u8 }
+fn compared(n: u64, a: [i64]) -> (bool, bool) { (1 < n, a.len() < n) }
 fn extremes() -> (i8, u64, i64, u8, i64) {
     (-128, 0xffff_ffff_ffff_ffff, -9223372036854775808, 0xFF, 1_000_000)
 }

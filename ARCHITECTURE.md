@@ -13,6 +13,9 @@ One rule shapes everything: **anything may propose, only a small proved checker 
      │                                          │
      └──────── trothck check (lowers the tree and computes the obligations again) ──► exit 0 or 1
                                                                Lean, proved sound
+
+ source tree ──► trothck core ──► crates/troth/src/native.rs: Rust text ──► rustc ──► program
+                 lowering proved, printing tested ... tested              trusted
 ```
 
 ## Parts
@@ -20,7 +23,7 @@ One rule shapes everything: **anything may propose, only a small proved checker 
 | Path | What it does | Trusted? |
 |---|---|---|
 | `formal/Troth/Source.lean` | Source trees and what they mean | It is the definition |
-| `formal/Troth/Lower.lean` | Source tree to core. `LowerSpec`, `LowerExp`, `LowerRun` and `LowerSound` prove that it keeps the meaning | Proved |
+| `formal/Troth/Lower.lean` | Source tree to core. `LowerSpec`, `LowerExp`, `LowerRun`, `LowerCall` and `LowerSound` prove that it keeps the meaning | Proved |
 | `formal/Troth/Syntax.lean`, `Semantics.lean` | Core language and its executable small-step semantics | Proved to agree with `Source.lean` |
 | `formal/Troth/Typing.lean` | Core type checker, and type safety | Proved |
 | `formal/Troth/Hoare.lean`, `Total.lean` | Weakest preconditions; safe runs; termination by rank and measure | Proved |
@@ -30,6 +33,7 @@ One rule shapes everything: **anything may propose, only a small proved checker 
 | `formal/Main.lean` | `trothck`: reads source trees and certificates, prints verdicts | Trusted (parsing, exit code) |
 | `crates/core` | Source trees, formulas and certificates in Rust, and their text format | Trusted (printing trees) |
 | `crates/troth` | Compiler front end, reference interpreter, command line | The step to the tree and reporting are trusted |
+| `crates/troth/src/native.rs`, `native_runtime.rs` | Core to Rust text, for `troth build` | Trusted for the native program, not for a verdict |
 | `crates/prover` | Certificate search | Untrusted |
 
 ## Choices that matter

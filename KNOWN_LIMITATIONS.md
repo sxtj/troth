@@ -2,12 +2,19 @@
 
 ## Language
 
-- `&mut` exists only for parameters. The argument is a variable or a field, not an element of an array: `swap(&mut a[i],
-  &mut a[j])` doesn't work yet. No stored or returned references, no shared ones, and no slices.
+- `&mut` exists only for parameters. The argument is a variable, a field or an element of an array. No stored or returned
+  references, no shared ones, and no slices.
+- `swap(&mut a[i], &mut a[j])` needs a proof that `i != j`, also if a swap of an element with itself would do no harm. Put
+  `if i != j { .. }` around it, or pass the whole array.
 - No borrowing beyond that, moves, recursive types, generics, modules, closures, effects, error handling, strings,
-  floating point or concurrency. Arrays hold only integers and booleans, and assigning one copies it.
+  floating point or concurrency. Arrays hold only integers and booleans, and assigning one copies it, in native code
+  when one of the copies changes.
 - Patterns can't be nested, and enums can't be compared with `==` in code. Use `match`.
-- No native code. Both interpreters are for reference, not speed.
+- Native code is an experiment, **tested and not proved**. `troth build` needs `rustc`, and refuses a `main` with `requires`. The program does
+  nothing but print the result of `main` for the arguments of the command line. Both interpreters are for reference, not speed.
+- A native program counts only the memory of its arrays and of its result. If the system has less than `TROTH_MEMORY_MB` allows, the program may be killed
+  or abort instead of ending with exit code 3.
+- `troth build` is slow if one function has many variables with arrays, or `main` returns many: 9 s for 100 arrays, 34 s for 150.
 - No wrapping or saturating operators, shifts or bitwise operators.
 
 ## Verification
@@ -40,6 +47,10 @@
 - Each `if` or `match` inside a term of a specification multiplies the formula around it by the number of its cases, also through
   calls of `spec fn`s, and memory grows with the square of that. Ten nested calls of a `spec fn` with one `if` give 1,024 obligations
   and take 2 GB, and one more is too much. `if`s that aren't inside a term, as in `if c { x < y } else { x == y }`, don't multiply.
+- Calls with many elements of arrays as `&mut` arguments are expensive together. The limit of 32 is for one call, but each obligation lists the earlier
+  ones of the whole function: four calls with 32 elements of one array take 0.6 GB, and six 1.3 GB. 200 calls with two elements take 3 s.
+- One such element in a call makes sample runs slow if there are many arguments by value, because each is copied to a variable first:
+  20 calls with 100 values take 16 s instead of 1 s. `trothck check` itself takes 0.1 s for them.
 - Obligations of `n` stores in a row, such as those of an array literal, grow with the square of `n`. A claim about
   all of its elements needs a case for each store, which grows with the cube: 100 elements take 0.8 seconds. `[x; n]` has neither problem.
 - A function whose variables have thousands of parts takes minutes to verify. Nested `match`es with `_` on an enum with

@@ -165,6 +165,7 @@ partial def readPlace : Sexpr → Read Src.Place
   | .list [.atom "fst", p] => return .fst (← readPlace p)
   | .list [.atom "snd", p] => return .snd (← readPlace p)
   | .list [.atom "pair", p, q] => return .pair (← readPlace p) (← readPlace q)
+  | .list [.atom "elem", p, i] => return .elem (← readPlace p) (← nat i)
   | s => bad "place" s
 
 partial def readExp : Sexpr → Read Src.Exp

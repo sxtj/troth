@@ -12,7 +12,8 @@ obligations  --(Rust: untrusted search)--> certificates
 source tree + certificates --(trothck check)--> verdict per obligation
 ```
 
-Core programs exist only inside `trothck`. `troth core FILE` prints them, for people. `trothck check` lowers the tree
+No verdict depends on the text of a core program. `troth core FILE` prints it for people, and `troth build` makes native code from it
+([decision 15](../decisions/0015-native-code-through-rust.md)). `trothck check` lowers the tree itself
 and computes the obligations again. It never reads obligations from the Rust side, so a wrong or forged obligation
 can't lead to a wrong verdict.
 

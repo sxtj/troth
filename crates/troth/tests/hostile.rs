@@ -179,6 +179,15 @@ fn large_programs() {
     };
     assert_eq!(codes(&refs(33)), [""; 0]);
     assert_eq!(codes(&refs(34)), ["program-too-large"]);
+    // They are compared with each other.
+    let elements = |n: usize| {
+        let params: String = (0..n).map(|i| format!("p{i}: &mut i64, ")).collect();
+        let args: String = (0..n).map(|i| format!("&mut a[{i}], ")).collect();
+        format!("fn f({params}) {{ }} fn g(mut a: [i64]) {{ f({args}); }}")
+    };
+    let c = troth::compile(&elements(32)).unwrap_or_else(|d| panic!("{d:?}"));
+    assert_eq!(Checker::find().unwrap().well_typed(&c.tree), Ok(true));
+    assert_eq!(codes(&elements(33)), ["list-too-long"]);
     let equal = (0..60).fold("b".to_string(), |e, _| format!("({e} == b)"));
     assert_eq!(codes(&format!("fn f(b: bool) requires {{ {equal} }} {{ }}")), ["spec-too-large"]);
     let ifs = "(if b { 1 } else { 2 }) + ".repeat(60);

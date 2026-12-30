@@ -5,7 +5,7 @@ All of these verify, and every function in them is proved to return. Times are i
 | Program | What it shows | What is proved, besides no faults |
 |---|---|---|
 | [bounded.troth](bounded.troth) | Integers, conversions, overflow. **Start here** | `abs`, `min`, `max`, `clamp`, an average that can't overflow, an addition that stops at 255 |
-| [array_ops.troth](array_ops.troth) | Loops, invariants, quantifiers | Fill, search, largest element, swap and reverse do what they say for every index |
+| [array_ops.troth](array_ops.troth) | Loops, invariants, quantifiers, elements as `&mut` arguments | Fill, search, largest element, swap and reverse do what they say for every index |
 | [binary_search.troth](binary_search.troth) | A `spec fn`, an early `return` | Finds the target if it is there, in a sorted array |
 | [sort.troth](sort.troth) | `permutation` | Selection sort returns a sorted array with the same elements |
 | [prefix_sums.troth](prefix_sums.troth) | Arrays of a computed length, sums that can't overflow | Every entry is the sum of the elements before it |

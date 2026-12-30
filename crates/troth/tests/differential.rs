@@ -2,7 +2,7 @@
 //! outcomes that `Troth/Source.lean` defines (`source_run`), so this tests that definition and the tree.
 
 use troth::checker::{self, Checker};
-use troth::interp::{self, Outcome, Value, core_text};
+use troth::interp::{self, Fault, Outcome, Value, core_text};
 use troth::types::{Fn, Program};
 
 const FUEL: u64 = 20_000;
@@ -12,6 +12,10 @@ struct Counts {
     done: usize,
     /// Calls with `&mut` arguments that returned inside of these.
     borrows: usize,
+    /// Those of them with an element of an array.
+    elements: usize,
+    /// Two of those elements were the same.
+    same: usize,
     faults: usize,
     /// Lean refused to create an array, because it is too large.
     limits: usize,
@@ -24,7 +28,7 @@ struct Counts {
 
 /// Compares one run. `Err` describes a difference.
 fn compare(
-    p: &Program,
+    (p, src): (&Program, &str),
     f: &Fn,
     ours: &interp::Run,
     lean: &checker::Run,
@@ -57,10 +61,12 @@ fn compare(
             }
             n.done += 1;
             n.borrows += ours.borrows;
+            n.elements += ours.elements;
             same(ours.ensures.expect("it returned"), *ens, n)
         }
-        (Outcome::Fault(fault, _), checker::Outcome::Fault(name)) if fault.to_string() == *name => {
+        (Outcome::Fault(fault, span), checker::Outcome::Fault(name)) if fault.to_string() == *name => {
             n.faults += 1;
+            n.same += (*fault == Fault::Assert && !src[span.start..].starts_with("assert")) as usize;
             Ok(())
         }
         (Outcome::Fuel, _) | (_, checker::Outcome::Fuel) => {
@@ -88,7 +94,7 @@ fn check_seed(lean: &Checker, seed: u64, n: &mut Counts) {
     for ((f, args), run) in calls.into_iter().zip(runs) {
         let run = run.expect("the arguments have the right types");
         let ours = interp::run(p, f, args.clone(), FUEL, false);
-        if let Err(difference) = compare(p, &p.fns[f], &ours, &run, n) {
+        if let Err(difference) = compare((p, &src), &p.fns[f], &ours, &run, n) {
             panic!("seed {seed}, f{f}({args:?})\n{difference}\n{src}");
         }
     }
@@ -115,14 +121,17 @@ fn interpreter_agrees_with_lean() {
     let (done, faults) = (sum(|n| n.done), sum(|n| n.faults));
     let (inconclusive, contracts) = (sum(|n| n.inconclusive), sum(|n| n.contracts));
     let limits = sum(|n| n.limits);
-    let borrows = sum(|n| n.borrows);
+    let (borrows, elements, same) = (sum(|n| n.borrows), sum(|n| n.elements), sum(|n| n.same));
     println!(
         "{done} returned, with {borrows} calls with `&mut` arguments inside, {faults} faulted, {limits} too large, {inconclusive} inconclusive"
     );
     let too_large = sum(|n| n.too_large);
+    println!(
+        "{elements} of these calls had an element there, and {same} faults come from the same one twice"
+    );
     println!("{contracts} contracts, {too_large} programs too large");
     // Otherwise the generator has stopped testing anything.
     assert!(done > 1000 && faults > 1000 && limits > 10 && inconclusive < (done + faults) / 10);
-    assert!(borrows > 300);
+    assert!(borrows > 300 && elements > 80 && same > 15);
     assert!((too_large as u64) < programs / 100);
 }

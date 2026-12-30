@@ -1,0 +1,433 @@
+//! Native programs against the Lean semantics. `differential.rs` compares the interpreter with Lean on the same random
+//! programs, so all three agree.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+use troth::Compiled;
+use troth::checker::{Checker, Outcome};
+use troth::interp::{core_text, parse_args};
+use troth::limits::{self, Limits};
+use troth::native;
+use troth_core::sexpr::{self, Sexpr};
+
+/// So that `cargo` checks and formats it, and for the tests of its arithmetic.
+#[allow(dead_code)]
+#[path = "../src/native_runtime.rs"]
+mod runtime;
+
+const FUEL: u64 = 20_000;
+const LIMITS: Limits = Limits { memory: 2 << 30, time: Duration::from_secs(300) };
+/// For a native program, which ends in a second unless something is wrong.
+const SHORT: Limits = Limits { memory: 1 << 30, time: Duration::from_secs(40) };
+
+/// Reads `PROGRAM FUNCTION VALUE..` and prints results or faults as `trothck run` does.
+const MAIN: &str = r#"
+fn read(word: &str) -> Val {
+    let int = |s: &str| s.parse().unwrap();
+    match word.strip_prefix('[') {
+        None => Val::Int(int(word)),
+        Some(items) => Val::Arr(items.trim_end_matches(']').split(',').filter(|s| *s != "").map(int).collect()),
+    }
+}
+
+fn text(v: &Val) -> String {
+    match v {
+        Val::Int(n) => n.to_string(),
+        Val::Arr(ns) => format!("(arr{})", ns.iter().map(|n| format!(" {n}")).collect::<String>()),
+    }
+}
+
+fn main() {
+    let run = || {
+        for line in std::io::stdin().lines() {
+            let line = line.unwrap();
+            let words: Vec<&str> = line.split(' ').collect();
+            let args: Vec<Val> = words[2..].iter().map(|w| read(w)).collect();
+            match CALLS[words[0].parse::<usize>().unwrap()](words[1].parse().unwrap(), &args) {
+                Ok(vs) => println!("done {}", vs.iter().map(text).collect::<Vec<_>>().join(" ")),
+                Err(stop) => println!("{stop}"),
+            }
+        }
+    };
+    on_stack(256 << 20, run).unwrap();
+}
+"#;
+
+/// A place for a program, removed when dropped.
+struct Exe(PathBuf);
+
+impl Exe {
+    fn new() -> Exe {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        Exe(std::env::temp_dir().join(format!("troth-native-{}-{n}", std::process::id())))
+    }
+}
+
+impl Drop for Exe {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Many programs in one, because `rustc` takes long to start.
+#[derive(Default)]
+struct Batch {
+    parts: Vec<String>,
+    input: String,
+    /// What Lean says, and what to print if that is wrong.
+    expected: Vec<(String, String)>,
+}
+
+impl Batch {
+    /// Adds the calls that end in Lean. `calls` have the function and the values as in `trothck run`.
+    fn add(&mut self, lean: &Checker, c: &Compiled, calls: &[(usize, String)], source: &str) {
+        let runs = lean.run(&c.tree, calls, FUEL).unwrap_or_else(|e| panic!("{source}: {e}"));
+        let part = lean.core(&c.tree).and_then(|core| native::functions(&core, &every(c.tree.len())));
+        for ((f, args), run) in calls.iter().zip(runs) {
+            let expected = match run.expect("the arguments have the right types").outcome {
+                Outcome::Done(text, _) => format!("done {text}"),
+                Outcome::Fault(name) => name,
+                Outcome::Fuel | Outcome::Limit => continue,
+            };
+            let word = |v: &Sexpr| match v {
+                Sexpr::Atom(n) => format!(" {n}"),
+                Sexpr::List(vs) => {
+                    format!(" [{}]", vs[1..].iter().map(|v| v.to_string()).collect::<Vec<_>>().join(","))
+                }
+            };
+            let words: String = sexpr::parse(args).unwrap().iter().map(word).collect();
+            self.input += &format!("{} {f}{words}\n", self.parts.len());
+            self.expected.push((expected, format!("function {f} with {args}\n{source}")));
+        }
+        self.parts.push(part.unwrap_or_else(|e| panic!("{source}: {e}")));
+    }
+
+    /// The number of runs that returned and that faulted.
+    fn check(&self, options: &[&str]) -> (usize, usize) {
+        let calls: String = (0..self.parts.len()).map(|i| format!("p{i}::call, ")).collect();
+        let main = format!("const CALLS: &[fn(usize, &[Val]) -> Run<Vec<Val>>] = &[{calls}];\n{MAIN}");
+        let exe = Exe::new();
+        native::compile(&native::program(&self.parts, &main), options, LIMITS, &exe.0).unwrap();
+        let out = limits::run(&mut Command::new(&exe.0), "native", &self.input, SHORT).unwrap();
+        let text = String::from_utf8(out.stdout).unwrap();
+        let mut lines = text.lines();
+        for (expected, about) in &self.expected {
+            let found = lines.next().unwrap_or("no answer");
+            assert_eq!(found, expected, "{}\n{about}", String::from_utf8_lossy(&out.stderr));
+        }
+        assert!(out.status.success() && lines.next().is_none());
+        let done = self.expected.iter().filter(|e| e.0.starts_with("done")).count();
+        (done, self.expected.len() - done)
+    }
+}
+
+fn every(n: usize) -> Vec<usize> {
+    (0..n).collect()
+}
+
+#[test]
+fn random_programs() {
+    let lean = Checker::find().unwrap();
+    let number = |name: &str, default: u64| std::env::var(name).map_or(default, |n| n.parse().unwrap());
+    let (first, programs) = (number("FIRST", 0), number("PROGRAMS", 400));
+    let options: &[&str] = if std::env::var("OPTIMIZE").is_ok() { &["-O"] } else { &[] };
+    let threads = std::thread::available_parallelism().map_or(3, |n| n.get().min(3)) as u64;
+    // More at once would take over a gigabyte in `rustc`.
+    let size = 40;
+    let next = AtomicUsize::new(0);
+    let work = |from: u64| {
+        let mut batch = Batch::default();
+        for seed in first + from..first + programs.min(from + size) {
+            let (src, calls) = troth::r#gen::generate(seed);
+            // Some are too large. `differential.rs` counts them.
+            let Ok(c) = troth::compile(&src) else { continue };
+            let calls: Vec<_> = calls
+                .into_iter()
+                .map(|(name, args)| {
+                    let f = c.program.fns.iter().position(|f| f.name == name).unwrap();
+                    let vars = c.program.fns[f].vars.iter().map(|v| &v.ty);
+                    (f, core_text(&c.program, args.iter().zip(vars)))
+                })
+                .collect();
+            batch.add(&lean, &c, &calls, &format!("seed {seed}\n{src}"));
+        }
+        batch.check(options)
+    };
+    let counts: Vec<_> = std::thread::scope(|s| {
+        let batches = || {
+            let starts = std::iter::repeat_with(|| next.fetch_add(1, Ordering::Relaxed) as u64 * size);
+            starts.take_while(|from| *from < programs).map(work).collect::<Vec<_>>()
+        };
+        let running: Vec<_> = (0..threads).map(|_| s.spawn(batches)).collect();
+        running.into_iter().flat_map(|r| r.join().unwrap()).collect()
+    });
+    let (done, faults) = counts.iter().fold((0, 0), |n, c| (n.0 + c.0, n.1 + c.1));
+    println!("{done} returned and {faults} faulted, in {programs} programs from {first} on");
+    assert!(done as u64 > programs / 2 && faults as u64 > programs / 2);
+}
+
+/// The runs in `examples/` and `tests/run/`, whose results `corpus.rs` compares with Lean and the interpreter.
+#[test]
+fn programs_with_known_results() {
+    let lean = Checker::find().unwrap();
+    let mut batch = Batch::default();
+    for dir in ["examples", "tests/run"] {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(dir);
+        for path in std::fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().path()) {
+            if path.extension().is_none_or(|e| e != "troth") {
+                continue;
+            }
+            let src = std::fs::read_to_string(&path).unwrap();
+            let c = troth::compile(&src).unwrap();
+            let call = |line: &str| {
+                let mut words = line.split_once(" => ").expect("a result").0.split_whitespace();
+                let name = words.next().expect("a function");
+                let f = c.program.fns.iter().position(|f| f.name == name).expect(name);
+                let args = parse_args(&c.program.fns[f], &words.collect::<Vec<_>>()).expect(line);
+                (f, core_text(&c.program, args.iter().zip(c.program.fns[f].vars.iter().map(|v| &v.ty))))
+            };
+            let calls: Vec<_> = src.lines().filter_map(|l| l.strip_prefix("// run: ")).map(call).collect();
+            batch.add(&lean, &c, &calls, &path.display().to_string());
+        }
+    }
+    let (done, faults) = batch.check(&["-O"]);
+    println!("{done} returned and {faults} faulted");
+    assert!(done > 100 && faults > 50);
+}
+
+/// More than the interpreters can run, so nothing to compare with. Without moving arrays, `big` would copy 8 TB.
+#[test]
+fn large_runs() {
+    let src = "fn touch(a: &mut [i64], i: u64) { a[i] = a[i] + 1; }
+        fn big(n: u64) -> i64 {
+            let mut a = [0; n];
+            let mut i: u64 = 0;
+            while i < n { touch(&mut a, i); i = i + 1; }
+            let mut sum = 0;
+            i = 0;
+            while i < n { sum = sum + a[i]; i = i + 1; }
+            sum
+        }
+        fn set(mut a: [i64], i: u64) -> [i64] { a[i] = 1; a }
+        fn assigned(n: u64) -> u64 {
+            let mut a = [0; n];
+            let mut i: u64 = 0;
+            while i < n && i < 300000 { a = set(a, i); i = i + 1; }
+            a.len()
+        }
+        fn deep(n: u64) -> u64 { if n == 0 { 0 } else { 1 + deep(n - 1) } }
+        fn length(n: u64) -> u64 { let a = [0; n]; a.len() }
+        fn again(n: u64) -> u64 { let mut i: u64 = 0; while i < n { i = i + length(100000) / 100000; } i }
+        fn keep(n: u64, a: [i64]) -> u64 { if n == 0 { a.len() } else { let mut b = a; b[0] = 1; keep(n - 1, b) + b.len() } }";
+    let runs = [
+        ("big", "1000000", "done 1000000"),
+        // This would copy 720 GB, and the second one doesn't fit twice.
+        ("assigned", "300000", "done 300000"),
+        ("assigned", "20000000", "done 20000000"),
+        ("deep", "10000", "done 10000"),
+        ("deep", "1000000000000", "resource"),
+        ("length", "10000000", "done 10000000"),
+        // 8 GB, and more bytes than there are addresses.
+        ("length", "1000000000", "resource"),
+        ("length", "9223372036854775807", "resource"),
+        // Memory is given back.
+        ("again", "1000", "done 1000"),
+        ("keep", "10000 [0]", "done 10001"),
+        ("length", "18446744073709551615", "overflow"),
+    ];
+    let c = troth::compile(src).unwrap_or_else(|d| panic!("{d:?}"));
+    let core = Checker::find().unwrap().core(&c.tree).unwrap();
+    let mut batch =
+        Batch { parts: vec![native::functions(&core, &every(c.tree.len())).unwrap()], ..Batch::default() };
+    for (name, args, expected) in runs {
+        let f = c.program.fns.iter().position(|f| f.name == name).unwrap();
+        batch.input += &format!("0 {f} {args}\n");
+        batch.expected.push((expected.into(), format!("{name} {args}")));
+    }
+    batch.check(&["-O"]);
+    batch.check(&[]);
+}
+
+/// What `Semantics.lean` allows and the lowering never prints.
+#[test]
+fn core_by_hand() {
+    let core = "(program
+        (fn narrow (params (0 (int 0 18446744073709551615))) (locals) (rets (1 (int 0 9))) (req true) (ens true) (dec 0 0)
+            (ret 0 ((add 0 9 (var 0) 2))))
+        (fn fill (params (0 (int 0 9))) (locals (2 (arr 0 9))) (rets (1 (arr 0 9))) (req true) (ens true) (dec 0 0)
+            (seq (fill 0 2 (div 0 9 1 (var 0)) (sub 0 9 (var 0) 1)) (ret 0 ((var 2)))))
+        (fn falls (params (0 (int 0 9))) (locals) (rets (1 (int 0 9))) (req true) (ens true) (dec 0 0) (skip)))";
+    let runs = [
+        ("0 0 7", "done 9"),
+        ("0 0 18446744073709551615", "overflow"),
+        ("0 1 0", "div-zero"),
+        ("0 1 3", "done (arr 0 0)"),
+        ("0 2 0", "no-return"),
+    ];
+    let mut batch = Batch { parts: vec![native::functions(core, &every(3)).unwrap()], ..Batch::default() };
+    for (line, expected) in runs {
+        batch.input += &format!("{line}\n");
+        batch.expected.push((expected.into(), line.into()));
+    }
+    batch.check(&[]);
+}
+
+fn troth(args: &[&str]) -> (Option<i32>, String) {
+    output(Command::new(env!("CARGO_BIN_EXE_troth")).args(args))
+}
+
+fn output(command: &mut Command) -> (Option<i32>, String) {
+    let out = command.output().unwrap();
+    (out.status.code(), String::from_utf8([out.stdout, out.stderr].concat()).unwrap())
+}
+
+/// `troth build`, and what the program does with its arguments.
+#[test]
+fn build() {
+    let (src, exe) = (Exe::new(), Exe::new());
+    let (src, exe) = (src.0.to_str().unwrap(), exe.0.to_str().unwrap());
+    let _files = [Exe(src.into()), Exe(exe.into())];
+    let build = |text: &str| {
+        std::fs::write(src, text).unwrap();
+        troth(&["build", src, exe])
+    };
+    let refused = [
+        ("fn main() { assert false; }", 1, "error[assert]"),
+        ("fn main() -> { }", 1, "error["),
+        ("fn f() { }", 2, "no function `main`"),
+        ("fn main(n: u8) requires { n > 1 } { }", 1, ":1:27: error[native-requires]"),
+    ];
+    for (text, code, message) in refused {
+        let (found, out) = build(text);
+        assert!(found == Some(code) && out.contains(message) && !Path::new(exe).exists(), "{text}\n{out}");
+    }
+    let (code, out) = troth(&["build", src, src]);
+    assert!(code == Some(2) && out.contains("would be lost") && Path::new(src).exists(), "{out}");
+    let (code, out) = troth(&["build", src, "other.troth"]);
+    assert!(code == Some(2) && out.contains("would be lost"), "{out}");
+
+    let deep = |n: usize| {
+        let types: String = (1..n).map(|i| format!("struct S{i} {{ x: S{}, y: u8 }} ", i - 1)).collect();
+        let value =
+            (0..n).rev().map(|i| format!("S{i} {{ x: ")).collect::<String>() + "1" + &", y: 2 }".repeat(n);
+        format!("struct S0 {{ x: u8, y: u8 }} {types} fn main() -> S{} {{ {value} }}", n - 1)
+    };
+    for simple in ["fn main() { }", "struct N { } fn main() -> N { N { } }", &deep(100)] {
+        let (code, out) = build(simple);
+        assert_eq!((code, output(&mut Command::new(exe))), (Some(0), troth(&["run", src])), "{out}");
+    }
+
+    let (code, out) = build(
+        "enum E { None, One(i8), Many([bool], S) }
+        struct S { n: u64, on: bool }
+        fn twice(n: u64) -> u64 { if n == 0 { 0 } else { twice(n - 1) } }
+        fn main(mut a: [bool], n: i8, on: bool, m: u64) -> (E, E, E, u64, [i8]) {
+            if a.len() > 0 { a[0] = !a[0]; }
+            let last = E::Many(a, S { n: m, on: on });
+            (E::None, E::One(n), last, twice(m), [n; 2])
+        }",
+    );
+    assert!(
+        code == Some(0) && out.contains("built with rustc ") && out.contains("tested, not proved"),
+        "{out}"
+    );
+    let runs = [
+        ["[true, false]", "-128", "true", "7"],
+        ["[]", "127", "false", "0"],
+        ["[false]", " 0 ", "true", "300"],
+        ["[]", "-0x1_0", "true", "1_0"],
+    ];
+    for args in runs {
+        let interpreted = troth(&[&["run", src], &args[..]].concat());
+        assert_eq!(output(Command::new(exe).args(args)), interpreted, "{args:?}");
+        assert_eq!(interpreted.0, Some(0), "{interpreted:?}");
+    }
+    let wrong: [(&[&str], &str); 10] = [
+        (&[], "takes 4 arguments, not 0"),
+        (&["[1]", "0", "true", "0"], "\"[1]\" isn't an array"),
+        (&["[true", "0", "true", "0"], "isn't an array"),
+        (&["[true,", "0", "true", "0"], "isn't an array"),
+        (&["[true,]", "0", "true", "0"], "isn't an array"),
+        (&["[]", "128", "true", "0"], "\"128\" isn't a number from -128 to 127"),
+        (&["[]", "+5", "true", "0"], "\"+5\" isn't a number"),
+        (&["[]", "0x", "true", "0"], "\"0x\" isn't a number"),
+        (&["[]", "0", "1", "0"], "isn't `true` or `false`"),
+        (&["[]", "0", "true", "-1"], "isn't a number from 0"),
+    ];
+    for (args, message) in wrong {
+        let (code, out) = output(Command::new(exe).args(args));
+        assert!(code == Some(2) && out.contains(message), "{args:?}: {out}");
+    }
+    let (code, out) = output(Command::new(exe).args(["[]", "0", "true", "18446744073709551615"]));
+    assert!(code == Some(3) && out.contains("out of memory or stack"), "{out}");
+}
+
+/// What is written where, apart from the program itself.
+#[test]
+fn files() {
+    let folder = Exe::new();
+    std::fs::create_dir(&folder.0).unwrap();
+    let write = |name: &str, text: &str| std::fs::write(folder.0.join(name), text).unwrap();
+    let troth =
+        |args: &[&str]| output(Command::new(env!("CARGO_BIN_EXE_troth")).args(args).current_dir(&folder.0));
+    let names = || {
+        let names =
+            std::fs::read_dir(&folder.0).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap());
+        names.collect::<std::collections::BTreeSet<_>>()
+    };
+    let source = "fn main(n: u64) -> [u8] { if n < 100000000 { [200; n] } else { [200; 0] } }";
+    write("a", source);
+    // `rustc` would take these for options, for a file with options, and for the terminal.
+    write("args", "a");
+    for name in ["-x", "@args", "-", "p"] {
+        let (code, out) = troth(&["build", "a", name]);
+        assert_eq!(code, Some(0), "{name}: {out}");
+        assert_eq!(output(Command::new(folder.0.join(name)).arg("2")), (Some(0), "[200, 200]\n".into()));
+    }
+    assert_eq!(std::fs::read_to_string(folder.0.join("a")).unwrap(), source);
+    let before = names();
+    assert_eq!(before.iter().map(|n| n.as_str()).collect::<Vec<_>>(), ["-", "-x", "@args", "a", "args", "p"]);
+
+    write("a", "fn main() { assert false; }");
+    assert_eq!(troth(&["build", "a", "p"]).0, Some(1));
+    write("a", "fn main() { }");
+    for name in ["..", "no/p", "b.TROTH"] {
+        assert_eq!(troth(&["build", "a", name]).0, Some(2), "{name}");
+    }
+    assert_eq!(names(), before);
+    let program = folder.0.join("p");
+    let sysroot = output(Command::new("rustc").args(["--print", "sysroot"])).1;
+    let bytes = std::fs::read(&program).unwrap();
+    assert!(
+        !bytes.windows(sysroot.trim().len()).any(|w| w == sysroot.trim().as_bytes()),
+        "it names a folder"
+    );
+
+    // The results take 16 bytes for each element.
+    let run = |mb: &str| output(Command::new(&program).arg("5000000").env("TROTH_MEMORY_MB", mb)).0;
+    assert_eq!(["64", "100", "0", "1x"].map(run), [Some(3), Some(0), Some(2), Some(2)]);
+    std::fs::remove_dir_all(&folder.0).unwrap();
+}
+
+/// Where the operands are at the ends of their types.
+#[test]
+fn arithmetic() {
+    use runtime::Stop::{DivZero, Overflow};
+    use runtime::*;
+    let (min, max, all) = (i64::MIN, i64::MAX, u64::MAX as i128);
+    assert_eq!([rem(min, -1, min, max), div(min, -1, min, max)], [Err(Overflow); 2]);
+    // The quotient is 128, and in the last one 3.
+    assert_eq!([rem(-128i64, -1, -128, 127), rem(7i64, 2, 4, 9)], [Err(Overflow); 2]);
+    assert_eq!([rem(-7i64, 2, -128, 127), div(-7i64, 2, -128, 127)], [Ok(-1), Ok(-3)]);
+    assert_eq!(rem(7i64, 2, 3, 9), Err(Overflow));
+    // Zero counts before the range.
+    assert_eq!([div(1i64, 0, 5, 5), rem(1i64, 0, 5, 5)], [Err(DivZero); 2]);
+    assert_eq!(mul(all, all, 0, all), Err(Overflow));
+    assert_eq!([sub(0u64, 1, 0, 9), add(u64::MAX, 1, 0, u64::MAX)], [Err(Overflow); 2]);
+    assert_eq!([add(4i64, 5, 0, 9), sub(4i64, 4, 0, 9)], [Ok(9), Ok(0)]);
+    assert_eq!([add(5i64, 5, 0, 9), sub(4i64, 5, 0, 9)], [Err(Overflow); 2]);
+    assert_eq!([-1i64, 0, 9, 10].map(|n| fit(n, 0, 9)), [Err(Overflow), Ok(0), Ok(9), Err(Overflow)]);
+}

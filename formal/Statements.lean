@@ -142,4 +142,33 @@ example : let S (k : Int) (e : Exp) := [fn [] (.lit 1) (.seq (.call 1 .unit (.pa
       runFn (S 9 (.var 0)) 9 0 [.int 7] = .done (.int 9) [] ∧ audit (S (-300) (.lit 0)) = .broken ∧
       runFn (S (-300) (.lit 0)) 9 0 [.int 7] = .done (.int 0) [] := by decide +kernel
 
+/-! ## Elements of arrays as `&mut` arguments
+
+`swap(&mut p, &mut q); 0`, where variable 0 is an array and the parameters are `i` and `j`. The second value is the array
+after the call. -/
+
+private def bytes : Src.Ty := .arr 0 255
+private def swap (p q : Place) : Src.Prog :=
+  [{ fn [] (.lit 1) (.seq (.call 1 .unit (.pair p (.pair q .unit))) (.lit 0)) with params := [byte, byte, bytes], vals := 2 },
+    { fn [byte] (.lit 1) (.seq (.assign (.var 2) (.var 0)) (.seq (.assign (.var 0) (.var 1)) (.seq (.assign (.var 1) (.var 2)) (.lit 0))))
+      with params := [byte, byte], vals := 0 }]
+private def swapped (p q : Place) (i j : Int) : End := runFn (swap p q) 9 0 [.int i, .int j, .arr [5, 6, 7]]
+
+/-- `a[i]` and `a[j]`: different elements, the same one, and one that doesn't exist, which counts first. -/
+example : let run := swapped (.elem (.var 2) 0) (.elem (.var 2) 1)
+    run 0 2 = .done (.int 0) [.arr [7, 6, 5]] ∧ run 1 1 = .fault .assert ∧ run 0 3 = .fault .bounds ∧ run 3 3 = .fault .bounds ∧
+      run (-1) 0 = .fault .bounds ∧ ((swap (.elem (.var 2) 0) (.elem (.var 2) 1)).lower).isSome = true := by decide +kernel
+
+/-- An array and its own element, and an index that the same call changes. No program that `trothck` accepts has these. -/
+example : let bad p q := swapped p q 0 1 = .fault .stuck ∧ (swap p q).lower.isNone = true
+    bad (.elem (.var 2) 0) (.var 2) ∧ bad (.var 0) (.elem (.var 2) 0) ∧ bad (.elem (.var 2) 0) (.var 0) ∧
+      bad (.var 0) (.var 0) ∧ bad (.elem (.elem (.var 2) 0) 0) (.var 1) := by decide +kernel
+
+/-- Which places are apart: a whole and its part in either order, also with another place between them, and what has nothing in
+common. Elements of one array count as apart here, because that is up to their indices. -/
+example : let s : Place := .var 0
+    apart [s, s.fst] = false ∧ apart [s.fst, s] = false ∧ apart [s, .var 1, s.snd] = false ∧ apart [s.fst, .var 1, s.fst] = false ∧
+      apart [.elem s.fst 1, s] = false ∧ apart [s, .elem s.fst 1] = false ∧ apart [.elem s.fst 1, .var 2, .var 1] = false ∧
+      apart [s.fst, s.snd, .var 1] = true ∧ apart [.elem s.fst 1, .elem s.fst 2, .elem s.snd 1, .var 3] = true := by decide +kernel
+
 end Examples

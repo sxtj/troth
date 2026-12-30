@@ -7,6 +7,7 @@ use troth::interp::{MAX_ARRAY, Outcome, parse_args, run};
 use troth::lexer::misleads;
 use troth::limits::{self, Limits};
 use troth::mutate::{self, Fate};
+use troth::native;
 use troth::report::{self, Proof};
 use troth::sample::sample;
 use troth::verify;
@@ -17,6 +18,7 @@ const USAGE: &str = "usage: troth check FILE [--json]
        troth run FILE [FUNCTION] [ARGUMENT..]
        troth prove FILE [--json] [--evidence DIRECTORY]
        troth mutate FILE
+       troth build FILE PROGRAM
 environment: TROTH_MEMORY_MB and TROTH_SECONDS limit troth and trothck, TROTHCK is the path of trothck";
 
 /// Steps before `troth run` gives up.
@@ -45,6 +47,7 @@ fn main() -> ExitCode {
         ["prove", file, "--evidence", dir] => prove(file, false, Some(dir)),
         ["prove", file, "--json", "--evidence", dir] => prove(file, true, Some(dir)),
         ["mutate", file] => mutate(file),
+        ["build", file, out] => build(file, out),
         _ => Err(usage(USAGE)),
     };
     result.map_or_else(|code| code, |()| ExitCode::SUCCESS)
@@ -109,6 +112,16 @@ fn prove(file: &str, as_json: bool, evidence: Option<&str>) -> Result<(), ExitCo
         }
     }
     let (src, compiled) = load(file)?;
+    judge(file, &src, &compiled, as_json, evidence)
+}
+
+fn judge(
+    file: &str,
+    src: &str,
+    compiled: &Compiled,
+    as_json: bool,
+    evidence: Option<&str>,
+) -> Result<(), ExitCode> {
     // Without an answer from the checker, nothing counts as proved.
     let unchecked = |e: String| usage(&format!("{file}: not verified: {e}"));
     let checker = Checker::find().map_err(unchecked)?;
@@ -116,7 +129,7 @@ fn prove(file: &str, as_json: bool, evidence: Option<&str>) -> Result<(), ExitCo
     let report = verify::prove(&compiled.tree, &checker, &limits).map_err(unchecked)?;
     let samples = sample(&compiled.tree, &checker, SAMPLES, SAMPLE_FUEL).map_err(unchecked)?;
     let vacuous = verify::vacuous(&compiled.tree, &checker, &limits).map_err(unchecked)?;
-    let proof = Proof { file, src: &src, compiled: &compiled, report, samples, vacuous };
+    let proof = Proof { file, src, compiled, report, samples, vacuous };
     if let Some(f) = proof.contradiction() {
         return Err(unchecked(format!("`{f}` was accepted but fails on a sample. This is a bug in troth")));
     }
@@ -129,6 +142,34 @@ fn prove(file: &str, as_json: bool, evidence: Option<&str>) -> Result<(), ExitCo
         print!("{}", proof.text())
     }
     if proof.report.accepted { Ok(()) } else { Err(ExitCode::from(1)) }
+}
+
+/// Makes a native program that runs `main`, if `trothck` accepts all of the source.
+fn build(file: &str, out: &str) -> Result<(), ExitCode> {
+    if out.contains(misleads) {
+        return Err(usage(&format!("the file name {out:?} has control characters")));
+    }
+    let (src, compiled) = load(file)?;
+    let same = |a: &str, b: &str| {
+        std::fs::canonicalize(a).is_ok_and(|a| std::fs::canonicalize(b).is_ok_and(|b| a == b))
+    };
+    let is_source = Path::new(out).extension().is_some_and(|e| e.eq_ignore_ascii_case("troth"));
+    if same(file, out) || is_source {
+        return Err(usage(&format!("{out} is a source file, and would be lost")));
+    }
+    let main = match native::entry(&compiled.program) {
+        Ok(Some(main)) => main,
+        Ok(None) => return Err(usage(&format!("{file} has no function `main`"))),
+        Err(d) => {
+            eprint!("{}", render(file, &src, &d));
+            return Err(ExitCode::from(1));
+        }
+    };
+    judge(file, &src, &compiled, false, None)?;
+    let built = Checker::find().and_then(|checker| native::build(&compiled, main, &checker, Path::new(out)));
+    let version = built.map_err(|e| usage(&format!("{file}: not built: {e}")))?;
+    println!("{out}: built with {version}. That it does the same as the source is tested, not proved");
+    Ok(())
 }
 
 /// Lists the defects that the contracts of a program don't notice.

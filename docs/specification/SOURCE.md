@@ -22,7 +22,7 @@ exp   ::= unit | I | (var N) | (pair exp exp) | (fst exp) | (snd exp)
         | (ret ty exp) | (assert exp) | (prove spec) | (call N exp place) | (at N exp)
 OP    ::= add | sub | mul | div | mod
 CMP   ::= le | lt | eq
-place ::= unit | (var N) | (fst place) | (snd place) | (pair place place)
+place ::= unit | (var N) | (fst place) | (snd place) | (pair place place) | (elem place N)
 spec  ::= unit | I | (var N) | (old N) | result | (bound N) | (arg N)
         | (pair spec spec) | (fst spec) | (snd spec) | (inl spec) | (inr spec) | (case spec spec spec) | (OP spec spec) | (len spec) | (idx spec spec)
         | (CMP spec spec) | (same spec spec) | (perm spec spec)
@@ -55,8 +55,12 @@ prog  ::= (program fn*)
 - **`(call f e p)`** evaluates `e`, the tuple of the arguments by value, and then reads the place `p`, a tuple with one
   place for each `&mut` parameter. When the call returns, their final values are written to `p`, and the result is the
   value of the whole expression. The types in `p` must be those of the parameters, with the same ranges. No two places
-  in `p` may overlap: `trothck` refuses the program. It doesn't notice for places without any integer or array inside,
-  such as an empty struct, where it makes no difference.
+  in `p` may overlap: `trothck` refuses the program.
+- **`(elem p N)`** is the element of the array at `p` whose index is in variable `N`. Only the places of a call can be one. Before
+  the places are read, every element has to be inside of its array, or the fault is `bounds`. Then the indices of any two elements
+  with the same `p` have to differ, or the fault is `assert`. An array and its element overlap, and so do an element and
+  the variable `N` with its index. The compiler makes a variable for each index, and assigns it inside of `e`, where the argument stands:
+  `f(x, &mut a[i], y)` is `(call f (pair x (seq (assign (var N) i) (pair y unit))) (pair (elem a N) unit))`.
 - **A function returns** its result and the final values of its `&mut` parameters, which are what their variables hold
   at that time, also after a `ret`.
 - **`(at N e)`** says that `e` is at source position `N`. It has no other meaning.
@@ -88,6 +92,10 @@ Every integer and array inside a value becomes a core variable. A sum becomes a 
 one, and then both sides, of which the one that isn't there holds zeros and empty arrays. A function's core variables
 are, in order: its parameters, which keep their values; its results, first the parts of its value and then the final
 values of its `&mut` parameters; all source variables, of which the parameters start as copies; and temporaries.
+
+A call with elements copies each to a temporary, which is the `bounds` check, then has an `assert` for every two of the same array, the core
+call with the temporaries, and a store for each element. Its arguments by value are put in temporaries first, so that their
+faults come before those.
 
 An expression that core has too is lowered as it is. Any other becomes statements that put its value in temporaries.
 A loop's condition can't need statements. An `if` or `case` inside a term of a specification is moved out of the formula

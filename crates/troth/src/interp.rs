@@ -5,7 +5,7 @@
 use crate::ast::BinOp;
 use crate::diag::Span;
 use crate::lexer::{Tok, lex};
-use crate::types::{Arm, Block, Do, Expr, Fn, Kind, Place, Program, Stmt, Ty};
+use crate::types::{Arg, Arm, Block, Do, Expr, Fn, Kind, Place, Program, Stmt, Ty};
 use std::fmt::{self, Display};
 use std::sync::Arc;
 
@@ -60,8 +60,9 @@ pub struct Run {
     /// Specifications that were false or had an index outside of its array, in any function, if the run was asked to
     /// check them.
     pub violations: Vec<Span>,
-    /// How many calls with `&mut` arguments returned.
+    /// How many calls with `&mut` arguments returned, and how many of them had an element of an array there.
     pub borrows: usize,
+    pub elements: usize,
 }
 
 impl Display for Value {
@@ -199,6 +200,7 @@ pub fn run(p: &Program, f: usize, mut args: Vec<Value>, fuel: u64, check_specs: 
             check_specs,
             violations: vec![],
             borrows: 0,
+            elements: 0,
             frames: vec![],
             outside: false,
         };
@@ -224,7 +226,7 @@ pub fn run(p: &Program, f: usize, mut args: Vec<Value>, fuel: u64, check_specs: 
             Err(Stop::Limit) => (Outcome::Limit, None),
             Err(Stop::Fuel | Stop::Return(_)) => (Outcome::Fuel, None),
         };
-        Run { outcome, requires, ensures, violations: m.violations, borrows: m.borrows }
+        Run { outcome, requires, ensures, violations: m.violations, borrows: m.borrows, elements: m.elements }
     })
 }
 
@@ -235,8 +237,8 @@ enum Stop {
     Return(Value),
 }
 
-/// Where data is: in a variable of the call that owns it, at the end of a path of fields.
-#[derive(Clone)]
+/// Where data is: in a variable of the call that owns it, at the end of a path of fields. An index can be the last.
+#[derive(Clone, PartialEq)]
 struct Addr {
     frame: usize,
     var: usize,
@@ -278,6 +280,7 @@ struct Machine<'a> {
     outside: bool,
     violations: Vec<Span>,
     borrows: usize,
+    elements: usize,
 }
 
 fn unit() -> Value {
@@ -368,9 +371,10 @@ impl Machine<'_> {
 
     fn at(&mut self, a: &Addr) -> &mut Value {
         let Var::Own(v) = &mut self.frames[a.frame].vars[a.var] else { unreachable!("see `Var::Ref`") };
-        a.path.iter().fold(v, |v, &i| {
-            let Value::Tuple(vs) = v else { unreachable!("type checked") };
-            &mut vs[i]
+        a.path.iter().fold(v, |v, &i| match v {
+            Value::Tuple(vs) => &mut vs[i],
+            Value::Arr(vs) => &mut Arc::make_mut(vs)[i],
+            _ => unreachable!("type checked"),
         })
     }
 
@@ -470,10 +474,13 @@ impl Machine<'_> {
         let index = place.index.as_ref().map(|i| self.eval(i, fr)).transpose()?.map(int);
         let v = self.eval(e, fr)?;
         let a = self.address(place, fr);
-        let Some(i) = index else {
-            *self.at(&a) = v;
-            return Ok(());
-        };
+        let a = if let Some(i) = index { self.element(a, i, span)? } else { a };
+        *self.at(&a) = v;
+        Ok(())
+    }
+
+    /// An element of the array at `a`. If the array has other owners, it gets a copy of its own, which `at` doesn't pay for.
+    fn element(&mut self, mut a: Addr, i: i128, span: Span) -> Result<Addr, Stop> {
         let Value::Arr(vs) = self.at(&a) else { unreachable!("type checked") };
         let i = usize::try_from(i).ok().filter(|i| *i < vs.len());
         let i = i.ok_or(Stop::Fault(Fault::Bounds, span))?;
@@ -482,8 +489,32 @@ impl Machine<'_> {
             return Err(Stop::Fuel);
         }
         let Value::Arr(vs) = self.at(&a) else { unreachable!("type checked") };
-        Arc::make_mut(vs)[i] = v;
-        Ok(())
+        Arc::make_mut(vs);
+        a.path.push(i);
+        Ok(a)
+    }
+
+    /// The arguments by value and the places of a call. Places are found after all arguments are evaluated.
+    fn args(&mut self, args: &[Arg], fr: usize, span: Span) -> Result<(Vec<Value>, Vec<Addr>), Stop> {
+        let (mut values, mut places, mut refs) = (vec![], vec![], vec![]);
+        for arg in args {
+            match arg {
+                Arg::Value(e) => values.push(self.eval(e, fr)?),
+                Arg::Place(p) => {
+                    let index = p.index.as_ref().map(|i| self.eval(i, fr)).transpose()?;
+                    places.push((p, index.map(int)));
+                }
+            }
+        }
+        for (p, index) in places {
+            let a = self.address(p, fr);
+            refs.push(if let Some(i) = index { self.element(a, i, span)? } else { a });
+        }
+        // Anything else that overlaps is refused before the program runs.
+        if (1..refs.len()).any(|i| refs[..i].contains(&refs[i])) {
+            return Err(Stop::Fault(Fault::Assert, span));
+        }
+        Ok((values, refs))
     }
 
     fn eval(&mut self, e: &Expr, fr: usize) -> Result<Value, Stop> {
@@ -542,16 +573,18 @@ impl Machine<'_> {
                 }
             }
             Kind::Len(a) => Value::Int(array(self.eval(a, fr)?).len() as i128),
-            Kind::Call(f, args, places) => {
-                let args = self.eval_all(args, fr)?;
-                let refs = places.iter().map(|p| self.address(p, fr)).collect();
+            Kind::Call(f, args) => {
+                let (values, refs) = self.args(args, fr, e.span)?;
                 let f = &self.p.fns[*f];
-                let callee = self.frame(args, refs);
+                let callee = self.frame(values, refs);
                 self.check(&f.requires, callee);
                 let v = self.body(f, callee)?;
                 self.check(&f.ensures, callee);
                 self.frames.pop();
-                self.borrows += !places.is_empty() as usize;
+                let mut places =
+                    args.iter().filter_map(|a| if let Arg::Place(p) = a { Some(p) } else { None });
+                self.elements += places.clone().any(|p| p.index.is_some()) as usize;
+                self.borrows += places.next().is_some() as usize;
                 v
             }
             Kind::Tuple(es) => Value::Tuple(self.eval_all(es, fr)?),

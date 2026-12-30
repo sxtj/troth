@@ -1,8 +1,8 @@
 # Mutable references
 
-Status: a proposal, 2026-12-28. Stage 1 is implemented
-([decision 12](../decisions/0012-mutable-parameters.md) says where it differs). The implementation has been
-[reviewed](../../research/reviews/mut/README.md) by an AI agent that didn't write it. No one but the author has reviewed this and its model.
+Status: a proposal, 2026-12-28. Both stages are implemented
+([decision 12](../decisions/0012-mutable-parameters.md) and [decision 14](../decisions/0014-elements-as-mutable-arguments.md) say where
+they differ). The implementation of stage 1 has been [reviewed](../../research/reviews/mut/README.md) by an AI agent that didn't write it. No one but the author has reviewed this and its model.
 Keys such as `racordon2022mvs` refer to [REFERENCES.bib](../../research/REFERENCES.bib). [What was read](#what-was-read)
 says how much of each source was opened.
 
@@ -254,13 +254,26 @@ A **path** is a variable followed by selectors. A selector is a field, or in sta
 In stage 1, paths have only fields, so the check is exact and needs no proof. In Lean it is `distinct` on the core
 variables. The one difference is a place without any core variables, for which nothing can go wrong.
 
-**Stage 2.** An index is evaluated once, in textual order with the by-value arguments, and kept. Before the call come the
-bounds checks and then `i != j` for each pair that isn't decided by its literals. The tree gets a place for an element
-whose index is a variable. The lowering reads the element to a temporary, calls, and stores it back. The store can't
-fault, because the callee can't reach the array. `troth prove` must show `i != j`. An unverified
-program stops at the check, as [decision 5](../decisions/0005-faults-and-partial-correctness.md) wants. SPARK compares the
-values of literal indices (3.10). Swift found swapping two elements to be a problem and added `swapAt` (`web_swift0176`). For Troth too, `swap_at(&mut a, i, j)` is
-the normal form: it also allows `i == j`, which selection sort needs.
+**Stage 2.** An index is evaluated once, in textual order with the by-value arguments, and kept. When all arguments are
+evaluated, three things happen before the call, in this order:
+
+1. Every element has to be inside of its array, as it is now. Otherwise the fault is `bounds`.
+2. Any two elements with the same array need different indices. Otherwise the fault is `assert`.
+3. The places are read, and the function is entered, so its `requires` comes after both.
+
+*Where does `i != j` fail?* In `Exp.run`, as part of what a call means. `source_run` says that source and core end with the same
+fault, so the lowering prints an `assert` that does the same, and can't leave it out. If the front end added it to the tree, `trothck`
+couldn't tell when it is missing.
+
+*Who refuses overlaps?* `apart` in `Source.lean`, a function of the places alone. Two elements pass it if they have the same path
+to their array. A call with other overlaps is `stuck`, and `Exp.lower` gives nothing for it. An element's index is in a variable, which
+may not be a place of the same call either, since storing the element after the call reads it again.
+
+The tree has a place for an element whose index is a variable. The lowering reads the element to a temporary, calls, and
+stores it back. The store can't fault, because the callee can't reach the array. SPARK compares the
+values of literal indices (3.10), and so does the front end, with `mut-overlap`. Swift found swapping two elements to be a problem and added
+`swapAt` (`web_swift0176`). For Troth too, `swap_at(&mut a, i, j)` is
+the normal form if `i == j` can happen, as in selection sort. [Decision 14](../decisions/0014-elements-as-mutable-arguments.md) says what was built.
 
 ## 7. Theorems
 
@@ -380,7 +393,7 @@ Guesses. The measure is the commit that added enums and `match` (`4dadc57`): 643
 
 ## 9. Known limitations
 
-- No returned or stored references, no slices, no payloads of enums, and until stage 2 no array elements.
+- No returned or stored references, no slices, no payloads of enums, and no elements of arrays of structs, which don't exist.
 - `final(r)` for a large struct needs a clause for every field that stays the same. Pass the smaller place instead.
 - The same for arrays: a callee that changes `a[i]` must say `forall k in 0..a.len(): k != i ==> final(a)[k] == old(a)[k]`.
 - A caller that wants to mention a value from before a call has to copy it to a variable first. That copy costs time at run
@@ -443,7 +456,7 @@ fn half(x: &mut i64, d: i64) { x = 0; assert 10 / d > 0; }
 ```troth
 f(&mut v, &mut v);              // R1.  mut-overlap: by value and by reference would differ
 f(&mut s, &mut s.a);            // R2.  mut-overlap: `s` is a prefix of `s.a`
-f(&mut a, &mut a[0]);           // R3.  mut-overlap, for every index (stage 2; before that, mut-place)
+f(&mut a, &mut a[0]);           // R3.  mut-overlap, for every index (stage 2)
 swap(&mut a[1], &mut a[1]);     // R4.  mut-overlap: equal literals (stage 2)
 let y = 1; f(&mut y);           // R5.  mut-place: `y` isn't `mut`
 f(&mut (x + 1));                // R6.  mut-place: not a place. There would be nowhere to copy to
@@ -455,7 +468,7 @@ let mut b: u8 = 0; g(&mut b);   // R11. mut-type, if `g` takes `&mut u64`: it co
 fn inc(x: &mut i64) ensures { x > 0 } { .. }   // R12. bare-final: entry or return?
 match o { Order::Limit(p, s) => { reduce(&mut s); } .. }   // R13. mut-place: `s` is a copy that isn't `mut`
 while next(&mut x) { .. }       // R14. as today: no calls in a loop condition
-swap(&mut a[i], &mut a[j]);     // R15. runs, but `prove` fails without `i != j` (stage 2; before that, mut-place)
+swap(&mut a[i], &mut a[j]);     // R15. runs, but `prove` fails without `i != j` (stage 2)
 ```
 
 ## Open questions

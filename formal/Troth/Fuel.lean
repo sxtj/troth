@@ -96,9 +96,12 @@ theorem exp_mono {call call' : Nat → List Val → End} (h : ∀ f a, EndLe x (
   | call f a p ia =>
     intro e
     refine andThen_mono (ia e) fun v e => ?_
-    rcases h f (v.comps ++ (p.read e).comps) with h | h <;> simp only [h]
-    · cases x <;> exact .inl rfl
-    · exact .inr rfl
+    cases p.check e with
+    | some _ => exact .inr rfl
+    | none =>
+      rcases h f (v.comps ++ (p.read e).comps) with h | h <;> simp only [h]
+      · cases x <;> exact .inl rfl
+      · exact .inr rfl
   | «at» l a ia => intro e; exact ia e
 
 theorem call_mono {f : Fn} {b b' : Bool} {p p' : Val → List Val → Bool} {o o' : Out} (h : b' = b ∨ x = .broken ∧ b = false)

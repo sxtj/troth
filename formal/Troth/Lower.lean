@@ -24,6 +24,12 @@ def AExp.simple : AExp → Bool
   | .lit _ | .var _ => true
   | _ => false
 
+/-- Can't fault, and doesn't read a variable from `n` on. -/
+def AExp.before (n : Nat) : AExp → Bool
+  | .lit _ => true
+  | .var x => decide (x < n)
+  | _ => false
+
 /-- Whether the value isn't 0. -/
 def AExp.truth : AExp → BExp
   | .lit n => .lit (n != 0)
@@ -416,7 +422,7 @@ def Prim.stmt (l : Nat) (ys : List Var) (t : Ty) (xs : List Var) (p : Prim) : Op
     | _, _ => none
   | p => do (← p.code (ys.map .var) t).assign l xs
 
-/-- The core variables of a place, and its type. -/
+/-- The core variables of a place, and its type. An element has none of its own. -/
 def Place.slots (C : Ctx) : Place → Option (List Var × Ty)
   | .unit => some ([], .unit)
   | .var x => do let t ← C.Γ[x]?; some (C.slots x t, t)
@@ -432,6 +438,46 @@ def Place.slots (C : Ctx) : Place → Option (List Var × Ty)
     let (xs, a) ← p.slots C
     let (ys, b) ← q.slots C
     some (xs ++ ys, .pair a b)
+  | .elem _ _ => none
+
+/-- An element of an array that a call changes, as core variables. It is in `tmp` during the call. -/
+structure Lent where
+  arr : Var
+  idx : Var
+  tmp : Var
+
+/-- The core variables that a call assigns for its places, and their type. Those for elements are new. Everything else
+keeps its variables. -/
+def Place.lend (C : Ctx) : Place → Temps → Option (List Var × Ty × List Lent × Temps)
+  | .elem p i, m =>
+    match p.slots C, (Place.var i).slots C with
+    | some ([a], .arr lo hi), some ([x], .int _ _) =>
+      some ([m.next], .int lo hi, [⟨a, x, m.next⟩], (m.alloc (.int lo hi)).2)
+    | _, _ => none
+  | .pair p q, m => do
+    let (xs, a, us, m) ← p.lend C m
+    let (ys, b, vs, m) ← q.lend C m
+    some (xs ++ ys, .pair a b, us ++ vs, m)
+  | p, m => do
+    let (xs, t) ← p.slots C
+    some (xs, t, [], m)
+
+/-- Copies the elements. An index out of bounds is a fault. -/
+def takeOut (l : Nat) : List Lent → Stmt
+  | [] => .skip
+  | u :: us => (Stmt.assign l u.tmp (.idx (.var u.arr) (.var u.idx))).then (takeOut l us)
+
+/-- Asserts that these source variables, which are integers, have different values. -/
+def differ (C : Ctx) (l : Nat) : List (Nat × Nat) → Stmt
+  | [] => .skip
+  | (i, j) :: r =>
+    let slot := fun x => AExp.var (C.base + widths (C.Γ.take x))
+    (Stmt.assert l (.not (.cmp .eq (slot i) (slot j)))).then (differ C l r)
+
+/-- Copies the elements back. -/
+def putBack (l : Nat) : List Lent → Stmt
+  | [] => .skip
+  | u :: us => (Stmt.store l u.arr (.var u.idx) (.var u.tmp)).then (putBack l us)
 
 /-- The source position of the value, if `l` is the one of the code around it. -/
 def Exp.label (l : Nat) : Exp → Nat
@@ -454,6 +500,14 @@ def operand (C : Ctx) (a : Exp) (low : Low) (m : Temps) : Option (Stmt × List A
   | _, _ => do
     let (s, xs, t, m) ← atoms C a low m
     some (s, xs.map .var, t, m)
+
+/-- The arguments by value of a call with these places. If there are elements, the arguments are put in variables, because
+a fault in one of them comes before an index of a place that is out of bounds. -/
+def arguments (C : Ctx) (a : Exp) (low : Low) (p : Place) (m : Temps) : Option (Stmt × List AExp × Ty × Temps) :=
+  if p.parts.any fun | .elem _ _ => true | _ => false then do
+    let (s, xs, t, m) ← atoms C a low m
+    some (s, xs.map .var, t, m)
+  else operand C a low m
 
 /-- As a condition, after the statement. -/
 def condition (C : Ctx) (a : Exp) (low : Low) (m : Temps) : Option (Stmt × BExp × Temps) :=
@@ -579,11 +633,14 @@ def Exp.lower (C : Ctx) (e : Exp) (l : Nat) (t : Ty) (xs : List Var) (m : Temps)
       | _ => none
     | .call f a p => do
       let fd ← C.P[f]?
-      let (s, es, ta, m) ← operand C a (a.lower C l) m
-      let (ys, tp) ← p.slots C
-      -- The type checker of core refuses the call if two of `ys` are the same.
-      if ta.like (tupleTy (fd.params.take fd.vals)) && tp == tupleTy fd.refs && fd.ret.like t then
-        some (s.then (.call l (xs ++ ys) f (es ++ ys.map .var)), m)
+      let (s, es, ta, m) ← arguments C a (a.lower C l) p m
+      let (ys, tp, us, m') ← p.lend C m
+      -- What comes after `apart` is always true if that is. Checking it is easier than proving it.
+      if ta.like (tupleTy (fd.params.take fd.vals)) && tp == tupleTy fd.refs && fd.ret.like t && apart p.parts &&
+          us.all (fun u => !ys.contains u.arr && !ys.contains u.idx) &&
+          (us.isEmpty || es.all (·.before m.next)) then
+        let call := (Stmt.call l (xs ++ ys) f (es ++ ys.map .var)).then (putBack l us)
+        some (s.then ((takeOut l us).then ((differ C l (clashes p.parts)).then call)), m')
       else none
     | .unit | .lit _ | .var _ => none
 

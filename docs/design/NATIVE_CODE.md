@@ -1,6 +1,7 @@
 # Native code
 
-Status: a proposal, 2026-12-28. Nothing here is implemented, and only its author has reviewed it. Keys such as
+Status: a proposal, 2026-12-28. The first step exists since 2026-12-29, and [decision 15](../decisions/0015-native-code-through-rust.md) says
+what was built and where it differs. No theorem of it does. Only its author has reviewed this page. Keys such as
 `leroy2009compcert` refer to [REFERENCES.bib](../../research/REFERENCES.bib). [What was read](#what-was-read) says how much of
 each source was opened. **Inference** marks a conclusion of mine that no source and no proof backs.
 
@@ -118,7 +119,7 @@ tested. They pay off after the emitter itself is proved.
 
 **Arrays are the open cost.** Core copies an array on every assignment. Decision 4 accepted this only "while there is no
 native backend". Moving a `Vec` at its last use helps. `&mut` parameters by reference need the theorem `runRef_eq` that
-`MUTABLE_REFERENCES.md` sketches (branch `design-mutref`, not merged here). Where it goes between source and emitter is open,
+[MUTABLE_REFERENCES.md](MUTABLE_REFERENCES.md) sketches. Where it goes between source and emitter is open,
 since after lowering to core the parameters are copies.
 
 ## Effort

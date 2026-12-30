@@ -1,12 +1,10 @@
 //! Talks to `trothck`, the checker that is proved sound in Lean.
 
-use crate::limits::{self, Limits, Watched};
-use std::io::{ErrorKind, Read, Write};
+use crate::limits::{self, Limits};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::mpsc;
-use std::time::Instant;
 use troth_core::sexpr::{self, Sexpr};
 use troth_core::source::{self, Prog};
 use troth_core::{Cert, Ob};
@@ -17,16 +15,11 @@ pub struct Checker {
     pub limits: Limits,
 }
 
-fn read_all(mut pipe: impl Read) -> std::io::Result<Vec<u8>> {
-    let mut out = vec![];
-    pipe.read_to_end(&mut out).map(|_| out)
-}
-
-/// A directory for one exchange with the checker, removed when dropped.
-struct Scratch(PathBuf);
+/// A directory for one exchange with another program, removed when dropped.
+pub(crate) struct Scratch(PathBuf);
 
 impl Scratch {
-    fn new() -> Result<Scratch, String> {
+    pub(crate) fn new() -> Result<Scratch, String> {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         loop {
             let n = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -39,7 +32,7 @@ impl Scratch {
             }
         }
     }
-    fn file(&self, name: &str, text: &str) -> Result<PathBuf, String> {
+    pub(crate) fn file(&self, name: &str, text: &str) -> Result<PathBuf, String> {
         let path = self.0.join(name);
         std::fs::write(&path, text).map_err(|e| format!("can't write {}: {e}", path.display()))?;
         Ok(path)
@@ -102,42 +95,12 @@ impl Checker {
     }
 
     fn call(&self, command: &str, files: &[&Path], input: &str) -> Result<Output, String> {
-        let fail = |e: std::io::Error| format!("can't run {}: {e}", self.path.display());
-        let mut trothck = Command::new(&self.path);
-        trothck.arg(command).args(files);
-        trothck.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        let (mut child, watched) = Watched::spawn(&mut trothck).map_err(fail)?;
-        let start = Instant::now();
-        let mut stdin = child.stdin.take().unwrap();
-        let (stdout, stderr) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
-        let (send, done) = mpsc::channel();
-        // One thread for each pipe, so that neither side blocks on a full one.
-        std::thread::scope(|s| {
-            s.spawn(move || stdin.write_all(input.as_bytes()));
-            s.spawn(move || send.send(read_all(stdout)));
-            let stderr = s.spawn(move || read_all(stderr));
-            let stdout = loop {
-                match done.recv_timeout(limits::INTERVAL) {
-                    Ok(stdout) => break stdout.map_err(fail)?,
-                    Err(_) => {
-                        let Limits { memory, time } = self.limits;
-                        let why = if limits::memory(child.id()) > memory {
-                            format!("used more than {} MB", memory >> 20)
-                        } else if start.elapsed() > time {
-                            format!("ran for more than {} s", time.as_secs())
-                        } else {
-                            continue;
-                        };
-                        child.kill().and_then(|()| child.wait()).map_err(fail)?;
-                        return Err(format!("trothck {command} was stopped, because it {why}"));
-                    }
-                }
-            };
-            let stderr = stderr.join().expect("doesn't panic").map_err(fail)?;
-            let status = child.wait().map_err(fail)?;
-            drop(watched);
-            Ok(Output { status, stdout, stderr })
-        })
+        limits::run(
+            Command::new(&self.path).arg(command).args(files),
+            &format!("trothck {command}"),
+            input,
+            self.limits,
+        )
     }
 
     /// The output, and whether the verdict is positive.

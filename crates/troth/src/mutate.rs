@@ -40,11 +40,12 @@ pub fn mutate(compiled: &Compiled, checker: &Checker) -> Result<Vec<Mutant>, Str
         if compiled.program.fns[i].ensures.is_empty() || status[i] != Status::Proved || vacuous[i] {
             continue;
         }
+        let vars = compiled.program.fns[i].vars.len();
         let (nothing, muts) = (f.ret.leaves().is_empty(), f.vals < f.params.len());
         let change = if nothing { "return at once" } else { "return zeros at once" };
         let zeros = zero(&f.ret).filter(|_| muts || !nothing);
         let zeros = zeros.map(|e| (first_label(&f.body), change.into(), e));
-        for (label, change, body) in changes(&f.body, 0).into_iter().chain(zeros) {
+        for (label, change, body) in changes(&f.body, 0, vars).into_iter().chain(zeros) {
             all.push((i, label, change, Fn { name: format!("{}-{}", f.name, all.len()), body, ..f.clone() }));
         }
     }
@@ -97,15 +98,15 @@ fn zero(t: &Ty) -> Option<Exp> {
 }
 
 /// Every expression that differs from `e` by one change, with the position of the change. `label` is the position of
-/// the code around `e`. Assertions and annotations stay as they are.
-fn changes(e: &Exp, label: Label) -> Vec<(Label, String, Exp)> {
+/// the code around `e`, and `vars` the number of variables in the source. Assertions and annotations stay as they are.
+fn changes(e: &Exp, label: Label, vars: usize) -> Vec<(Label, String, Exp)> {
     if let Exp::Assert(_) = e {
         return vec![];
     }
     let label = if let Exp::At(l, _) = e { *l } else { label };
-    let mut out: Vec<_> = here(e).into_iter().map(|(change, e)| (label, change, e)).collect();
+    let mut out: Vec<_> = here(e, vars).into_iter().map(|(change, e)| (label, change, e)).collect();
     for (i, part) in e.parts().into_iter().enumerate() {
-        for (label, change, new) in changes(part, label) {
+        for (label, change, new) in changes(part, label, vars) {
             let mut e = e.clone();
             *e.parts_mut()[i] = new;
             out.push((label, change, e));
@@ -115,11 +116,13 @@ fn changes(e: &Exp, label: Label) -> Vec<(Label, String, Exp)> {
 }
 
 /// Changes of `e` itself, not of its parts.
-fn here(e: &Exp) -> Vec<(String, Exp)> {
+fn here(e: &Exp, vars: usize) -> Vec<(String, Exp)> {
     let negated = |c: &Exp| Exp::Prim(Prim::Not, c.clone().into());
     let negate = "negate this condition".to_string();
     match e {
         Exp::Lit(n) => [n - 1, n + 1].map(|m| (format!("{n} becomes {m}"), Exp::Lit(m))).into(),
+        // Nobody wrote this one.
+        Exp::Assign(Place::Var(x), _) if *x >= vars => vec![],
         Exp::Assign(..) => vec![("remove this assignment".into(), Exp::Unit)],
         Exp::Store(..) => vec![("remove this store".into(), Exp::Unit)],
         // It is ill-typed, and left out, if something needs the result.

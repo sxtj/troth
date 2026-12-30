@@ -1,0 +1,3 @@
+// error: mut-overlap
+fn f(a: &mut [i64], x: &mut i64) { }
+fn g(mut a: [i64], i: u64) { f(&mut a, &mut a[i]); }

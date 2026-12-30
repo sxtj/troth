@@ -83,7 +83,7 @@ Expressions, loosest first: `||`; `&&`; `== != < <= > >=` (not associative); `+ 
 unary `- !`; postfix `.field`, `.0`, `[i]`, `.len()`, `f(..)`. Primaries: literals, names, `( .. )`, tuples
 `(a, b)`, struct literals `Name { field: e, .. }`, variants `Name::Variant(a, b)` and `Name::Variant`, arrays `[a, b, c]`
 and `[element; length]`, `if c { .. } else { .. }` and `match`. An argument of a call is an expression, or `&mut` and a
-place without an index. A struct literal can't appear directly in the condition
+place. A struct literal can't appear directly in the condition
 of an `if` or `while`, in the value of a `match`, or in a measure.
 
 A tuple has at least two components, in types, values and patterns: `(T)` is `T`, and `(e)` is `e`. `()` is a type
@@ -123,17 +123,22 @@ fn deposit(balance: &mut i64, amount: i64)
 A function can change its `&mut` parameters, and the caller sees that: after `deposit(&mut account.balance, 5);`, the field
 has its new value. In the function, `balance` is a variable like any other, without a `*`.
 
-- **Meaning: copy in, copy out.** A call evaluates the arguments by value from left to right, then copies the `&mut` places
-  in, runs the function, and copies the final values back when it returns, also after an early `return`. So in
+- **Meaning: copy in, copy out.** A call evaluates the arguments by value and the indices in `&mut` places from left to right,
+  then copies the `&mut` places in, runs the function, and copies the final values back when it returns, also after an early `return`. So in
   `f(&mut x, g(&mut x))`, `f` sees what `g` did.
 - `&mut` isn't a type. It can only stand before the type of a parameter of a `fn` and before the argument for it
   (`mut-position`). It can't be stored or returned, so there are no lifetimes.
-- The argument is a variable that can be assigned, or a field of one: `&mut x` or `&mut s.a.b` (`mut-place`). Elements of
-  arrays aren't allowed yet. Inside of the function, `&mut p` passes a `&mut` parameter `p` on.
+- The argument is a variable that can be assigned, a field of one, or an element of an array there: `&mut x`, `&mut s.a.b` or
+  `&mut s.a[i]` (`mut-place`). Inside of the function, `&mut p` passes a `&mut` parameter `p` on.
 - The caller has to write the `&mut` (`mut-missing`).
 - The place has exactly the type of the parameter (`mut-type`).
 - The `&mut` places of one call don't overlap: none of them is another one or a part of it (`mut-overlap`). `&mut s.a` and
   `&mut s.b` are fine together. An argument by value is a copy, so `f(&mut a, a)` is fine too.
+- An array overlaps with each of its elements, whatever the index. Two elements of one array, as in
+  `swap(&mut a[i], &mut a[j])`, have to be different ones when the call happens. If both indices are the same literal, that is a
+  compile-time error. Otherwise it is checked when the program runs, and `troth prove` has to prove it.
+- After all arguments are evaluated, and before the function starts, the call faults with `bounds` if one of these elements doesn't
+  exist, and then with `assert` if two are the same.
 - A function may replace a whole array, and so change its length.
 
 ## Evaluation
@@ -225,6 +230,7 @@ The compiler rejects a program, with an error, if
 - its syntax tree is more than 200 levels high. Every operator of a chain such as `a + b + c` is a level;
 - a type has more than 256 parts, counting every struct, enum, variant, tuple, array and scalar inside it;
 - an array literal has more than 200 elements, or a `fn` or `spec fn` more than 200 parameters;
+- a call has more than 32 elements of arrays as `&mut` arguments, since every two of one array are compared;
 - its code has more than 1,000,000 expressions and parts of the types that they carry. The body of a `_` arm counts once
   for each group of variants that it takes, since the tree has a copy for each;
 - the variables of a function have more than 10,000 parts, with the parameters counted twice, `&mut` ones three
@@ -237,7 +243,10 @@ program creates an array with more than 10,000 elements. Creating, copying or co
 steps as it has elements. These limits aren't part of the semantics, and what `troth prove` establishes doesn't
 depend on them.
 
+`troth build` makes a program that has none of these limits, but stops with exit code 3 when it is out of memory or stack.
+Its `main` can't have `requires` (`native-requires`).
+
 ## Not in 0.1
 
-Ownership, references that can be stored or returned, `&mut` to an element of an array, recursive types, nested patterns,
-generics, modules, closures, effects, error handling, wrapping and saturating operators, strings, floating point, native code.
+Ownership, references that can be stored or returned, slices, recursive types, nested patterns,
+generics, modules, closures, effects, error handling, wrapping and saturating operators, strings, floating point.

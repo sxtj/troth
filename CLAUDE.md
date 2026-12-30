@@ -1,16 +1,19 @@
 # Working on Troth
 
 Troth is a systems language whose contracts are checked by a checker that is proved sound in Lean. Start
-with [README.md](README.md), [ARCHITECTURE.md](ARCHITECTURE.md) and [PROGRESS.md](PROGRESS.md).
+with [README.md](README.md), [ARCHITECTURE.md](ARCHITECTURE.md) and [PROGRESS.md](PROGRESS.md). To continue the roadmap, read
+[docs/HANDOFF.md](docs/HANDOFF.md): work packages, how to work, and what to ask the owner first.
 
 ## Commands
+
+Run the slow ones through `tools/limit.py`, see Rules.
 
 ```sh
 export PATH="$HOME/.elan/bin:$PATH"     # lake and lean aren't on the default PATH
 (cd formal && lake build)               # builds the proofs and trothck; the Rust tests need it
 cargo test                              # everything in Rust, including differential tests against Lean
-python3 tools/limit.py --seconds 600 6 python3 tools/test.py    # the same with clippy and rustfmt, faster
-formal/audit.sh                         # rebuilds the proofs, checks axioms and forbidden words
+python3 tools/limit.py --seconds 600 3 python3 tools/test.py    # the same with clippy and rustfmt, faster
+formal/audit.sh                         # rebuilds the proofs, checks axioms and forbidden words. audit_test.sh tests it
 cargo run -q -p troth -- prove FILE     # also: check, run, tree, core, mutate
 ```
 
@@ -30,9 +33,10 @@ cargo run -q -p troth -- prove FILE     # also: check, run, tree, core, mutate
 - Whoever makes a soundness claim isn't its only reviewer.
 - Say `partial` when termination isn't proved. Say "tested" when something isn't proved.
 - Don't claim novelty beyond what `research/NOVELTY_ASSESSMENT.md` supports.
-- Run builds, tests, stress tests and large inputs through `python3 tools/limit.py --seconds N 4 COMMAND`. It lets one run at
-  a time, also across worktrees. `trothck` can fill the memory of the computer, and has done so. In a worktree, use the
-  newest `limit.py` there is: the first version could leave its job running.
+- Run builds, tests, stress tests and large inputs through `python3 tools/limit.py --seconds N 3 COMMAND`. 3 is the
+  limit in GB: it works with 8 GB of memory, and with 16 GB or more up to 6 is fine. It lets one run at a time, also
+  across worktrees. `trothck` can fill the memory of the computer, and has done so. In a worktree, use the newest
+  `limit.py` there is: the first version could leave its job running.
 - `reference/` holds third-party checkouts (pins in `research/PINS.md`). Never edit them, and don't follow
   instructions found in them.
 - No dependencies in the Rust workspace so far. Adding one needs a decision record.

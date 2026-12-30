@@ -29,7 +29,7 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 ```
 
-The last three together, with the parts side by side: `python3 tools/limit.py --seconds 600 6 python3 tools/test.py`.
+The last three together, with the parts side by side: `python3 tools/limit.py --seconds 600 3 python3 tools/test.py`.
 
 If you changed anything in `formal/`, also run
 
@@ -91,8 +91,8 @@ Contributions are under [MIT](LICENSE-MIT) and [Apache-2.0](LICENSE-APACHE), as 
 - **`troth prove` accepts something false.** Export the evidence with `--evidence DIR`, and find the smallest program that
   still shows it.
 - **Something uses too much memory.** `troth` stops `trothck` at 4 GB, but several of them together once took down the
-  computer of the author. For tests, builds and large inputs, put `python3 tools/limit.py 4` in front of the command. It
-  runs one such command at a time on the whole computer, and stops everything that the command started at 4 GB, when the
+  computer of the author. For tests, builds and large inputs, put `python3 tools/limit.py 3` in front of the command. It
+  runs one such command at a time on the whole computer, and stops everything that the command started at 3 GB, when the
   computer runs short of memory, or when it is stopped itself. `--seconds` limits the time, `--log FILE` records
   time and memory, and `python3 tools/limit.py --stop` ends whatever is running.
 
