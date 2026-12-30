@@ -640,7 +640,11 @@ fn messages_name_the_values_of_the_source() {
             &["counterexample: a = true, b = true: returns (), final(a) = true, which breaks"],
             &["?"],
         ),
-        ("fn f(x: i64) { assert x > 0; }", &["error[assert]: the assertion might fail"], &["mut-overlap", "?"]),
+        (
+            "fn f(x: i64) { assert x > 0; }",
+            &["error[assert]: the assertion might fail"],
+            &["mut-overlap", "?"],
+        ),
         // The index is also in a variable that nobody wrote.
         (
             "fn swap(x: &mut i64, y: &mut i64) { let t = x; x = y; y = t; }
