@@ -19,7 +19,8 @@ check again. One rule stays the same throughout: anything may propose, and only 
 
 ## Next, in this order
 
-1. **Arrays of structs**, which [the matching engine](#what-the-matching-engine-said) missed most. They need a design first, and the owner's yes.
+1. **Arrays of structs**, which [the matching engine](#what-the-matching-engine-said) missed most. There is a [design](docs/design/ARRAYS_OF_STRUCTS.md), which waits for the owner's yes. It also says that they wouldn't make the engine shorter, faster or easier to prove.
+   What they buy is contracts that can't forget a field.
 2. **Input and output**: a verified function `step(state, input) -> (state, output)` runs in a small trusted loop, in `trothck` or natively
    ([decision 16](docs/decisions/0016-programs-that-run-in-a-loop.md)). It reads and writes bytes and nothing else. Effects in signatures come after that, if at all ([design](docs/design/EFFECTS.md)).
 3. **A held-out copy of approved contracts** that `prove` compares with, because agents tend to weaken a

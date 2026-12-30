@@ -251,3 +251,15 @@ entry says otherwise. "Commit" is where the change or the measurement can be rep
   the 44 in the other part change start values, sizes and a limit that nobody reaches. With lists for 99 trades instead of 100, an order that trades with everybody would fault, which no input of the test shows. The contract of `apply` demands the 100. For the
   part about the book, the proof that only one result is allowed says more than all mutants.
 - **Repeat.** `cargo test -p troth --test proofs matching`, `cargo test -p troth --test serve matching`, the scripts of the review. Branch `matching`.
+
+## 17. What would arrays of structs change in the matching engine?
+
+- **Question.** The engine keeps an order in three arrays. How much shorter and cheaper would it be with one array of structs?
+- **Hypothesis.** Clearly, since whatever moves orders does it three times, and every claim has three parts.
+- **Method.** The engine written with `[Order]` and `[Trade]`, and then lowered by hand to one array for each field, with the facts about equal lengths that the lowering would have to add. `troth prove` and `troth build` on the result, and the 1,000,000 lines of
+  `benchmarks/native/orders.py`. The same function for structs with 1 to 16 fields. A script that rewrites the parser in Troth, where a node is six arrays, only to count.
+- **Result.** The hypothesis was wrong. 293 lines of code about the book instead of 300, 1,312 obligations instead of 1,345, and the same times, for proving and in native code. Without the facts about lengths, 14 obligations fail. A field costs ten obligations in a function
+  that inserts an element: 32 with one field, 182 with 16. The parser would have 11 % fewer tokens.
+- **What is left as a reason.** A contract about whole orders can't forget a field, fields can have their own types, and functions can take and return an element. See [the design](../docs/design/ARRAYS_OF_STRUCTS.md).
+- **Limits.** Nothing can read the new syntax, so the translation by hand is the author's word. The rewritten parser was never compiled.
+- **Repeat.** `troth prove research/models/arrays_of_structs/columns.troth`; [the other files](models/arrays_of_structs/README.md).

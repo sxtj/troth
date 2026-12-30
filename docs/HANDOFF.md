@@ -119,7 +119,7 @@ people who come from outside.
 
 A, B, C and E are done. **If the owner hasn't said otherwise, go on in this order:**
 
-1. **The design for arrays of structs** (in H), as a document. Build nothing of it. When it is committed, tell the owner that it waits for a yes, and go on with 2.
+1. **Arrays of structs** (in H), step 1 of [the design](design/ARRAYS_OF_STRUCTS.md), **if the owner has said yes**. Otherwise go on with 2.
 2. **Samples that satisfy `requires`** (at the end of E). It needs no yes.
 3. **The design document of D.** Build nothing of it either.
 4. **F**, in any order.
@@ -212,14 +212,11 @@ conjuncts of one formula should share what they have in common. This changes `ob
 Arrays of structs, modules, generics, strings, effects in signatures. None has a design. Each starts with one in `docs/design/`, with what
 [Rattle and Blood](../research/FEATURE_MATRIX.md) do and what it costs in `formal/`, and with the owner's yes.
 
-**Arrays of structs come first**: [the matching engine](../ROADMAP.md#what-the-matching-engine-said) missed them most. Write `docs/design/ARRAYS_OF_STRUCTS.md`, and answer at least:
+**Arrays of structs come first**: [the matching engine](../ROADMAP.md#what-the-matching-engine-said) missed them most. [The design](design/ARRAYS_OF_STRUCTS.md) has what they mean, what stays an error, what has to change, and when step 1 is done.
+**It waits for the owner's yes.** Until then, nothing of it is built.
 
-- What exactly is refused today, and by which rule? Try it, and look at how [Source.lean](../formal/Troth/Source.lean) and [Syntax.lean](../formal/Troth/Syntax.lean) define arrays.
-- Does core get arrays of structs, or does the lowering turn one into an array for each field? The second may leave the checker alone, but then the lengths have to agree, and somebody has to prove that. Compare both by what changes in `formal/`.
-- What do `a[i].x`, `a[i] = v`, `&mut a[i].x`, `old`, `forall`, `==` on whole elements, enums inside of structs and arrays inside of structs mean? Which of them stay errors, with which codes?
-- What happens to the certificates, the search, the native code and the differential tests?
-- How would the matching engine look with it: how many lines and obligations fewer? Write the part about the book by hand as it would be.
-- What is the smallest first step that is worth having?
+- **Start from** [the prototype](../research/models/arrays_of_structs/README.md): copies of `Source.lean` and `Lower.lean` that compile, without proofs. [Columns.lean](../research/models/Columns.lean) proves the same ideas in a small model.
+- **Trap:** a contract about equality of two arrays of structs says that their columns are equal. That is the same only if the columns of each array are equally long, so the proof has to carry this fact along.
 
 ## Questions for the owner
 
@@ -227,7 +224,7 @@ Until there is an answer, do what the last column says.
 
 | Question | Until then |
 |---|---|
-| Arrays of structs next, as [the matching engine](../ROADMAP.md#what-the-matching-engine-said) suggests, or moves? Neither has a design yet | A design for arrays of structs, and nothing built |
+| May step 1 of [arrays of structs](design/ARRAYS_OF_STRUCTS.md) be built? | Nothing is built |
 | The lexer and the parser exist in [Troth](../frontend/README.md) now. Should a type checker follow, in Troth or in Lean? [The design](design/FRONT_END_IN_TROTH.md#the-decision-about-the-rest) compares them | Neither |
 | May `troth build` stay dependent on `rustc`? | Yes, as an experiment with a label |
 | Who that knows Lean, and isn't an AI, can read `Source.lean` and `Statements.lean`? | The documents say that nobody has |
