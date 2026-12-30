@@ -36,6 +36,7 @@ One rule shapes everything: **anything may propose, only a small proved checker 
 | `crates/troth` | Compiler front end, reference interpreter, command line | The step to the tree and reporting are trusted |
 | `crates/troth/src/native.rs`, `native_runtime.rs` | Core to Rust text, for `troth build` | Trusted for the native program, not for a verdict |
 | `crates/prover` | Certificate search | Untrusted |
+| `frontend/` | A lexer and a parser of Troth, in Troth. A test of the language, compared with the Rust | Not used by the compiler |
 
 ## Choices that matter
 

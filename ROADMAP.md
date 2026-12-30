@@ -28,6 +28,9 @@ check again. One rule stays the same throughout: anything may propose, and only 
    contract that they can't prove.
 4. **The matching engine** as the first larger program. It should decide the order of what follows.
 
+Also open: a **type checker in Lean**, which would take 2,500 lines of Rust out of what has to be trusted. The lexer and the parser exist in [Troth](frontend/README.md) as a test of the
+language. [The comparison](docs/design/FRONT_END_IN_TROTH.md#the-decision-about-the-rest) advises against a type checker there. The owner decides.
+
 Still open, and needed before anyone relies on Troth: **a person who knows Lean should read the definitions** in `Source.lean` and the
 statements in `Statements.lean`. The owner has accepted the [rules behind them](PROGRESS.md#reviews) from a summary, so the work
 goes on, but only AI agents have reviewed the Lean text.

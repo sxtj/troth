@@ -1,15 +1,15 @@
 # Progress
 
-State with elements of arrays as `&mut` arguments, first native code, and programs that read and write, 2026-12-30. What is next: [ROADMAP.md](ROADMAP.md). Times: [BENCHMARKS.md](BENCHMARKS.md).
+State with first native code, programs that read and write, named constants, and a parser of Troth in Troth, 2026-12-30. What is next: [ROADMAP.md](ROADMAP.md). Times: [BENCHMARKS.md](BENCHMARKS.md).
 
 ## What runs
 
 `troth` parses and type checks a program, runs it, prints its typed source tree, searches for proofs of its
 contracts, and has `trothck` check them. `trothck` lowers the tree to core and checks it there. It is compiled from the
 Lean code that the soundness theorems are about. All nine programs in [examples/](examples) verify, with termination: 557 obligations.
-So does the lexer of Troth, in Troth ([frontend/](frontend/README.md)), with 3,616.
+So do the lexer and the parser of Troth, in Troth ([frontend/](frontend/README.md)), with 3,616 and 11,603. The compiler doesn't use them.
 
-- **Language**: integers of 8 to 64 bits, `bool`, structs, enums and `match`, tuples, arrays with creation and update,
+- **Language**: integers of 8 to 64 bits, `bool`, named constants, byte literals, structs, enums and `match`, tuples, arrays with creation and update,
   functions with `&mut` parameters, also for elements as in `swap(&mut a[i], &mut a[j])`, loops, recursion, early return, `assert`.
 - **Contracts**: `requires`, `ensures`, `invariant`, `decreases`, `prove`, `spec fn`, `old`, `final`, bounded `forall`
   and `exists`, `permutation`.
@@ -31,15 +31,16 @@ The step from the text of a program to its tree isn't proved. The next section i
 
 | Test | Result |
 |---|---|
-| `cargo test` | 113 tests pass, 1 is skipped because it only prints times |
-| Programs that must be rejected, with their error codes | 274 of 274 |
-| Runs with a known result (`// run:` lines) | 287 of 287 |
-| Examples with a wrong contract or a broken implementation | 36 of 36 rejected |
+| `cargo test` | 117 tests pass, 1 is skipped because it only prints times |
+| Programs that must be rejected, with their error codes | 303 of 303 |
+| Runs with a known result (`// run:` lines) | 305 of 305 |
+| Examples with a wrong contract or a broken implementation | 38 of 38 rejected |
 | Source interpreter against the Lean semantics of the source tree, 60,000 random programs with enums and `&mut` parameters: 541,000 runs, 700,000 values of contracts, 29,819 calls with `&mut` arguments inside of runs that returned | no difference |
 | The same since contracts demand that no index is out of bounds, 12,000 random programs: 104,615 runs that ended, 139,968 values of contracts | no difference |
 | The same since elements can be `&mut` arguments, 20,000 random programs: 174,589 runs that ended, 233,355 values of contracts. In runs that returned, 8,735 calls with `&mut` arguments, 1,553 of them with an element. 396 runs faulted because an element was there twice | no difference |
 | Native programs against the Lean semantics, 2,500 random programs: 7,297 runs that returned and 14,637 that faulted | no difference |
-| The lexer in Troth, built natively, against the one in Rust: 5,172 texts, 2,284 of them with an error, of all five kinds | no difference |
+| Lexer and parser in Troth, built natively, against the ones in Rust: 47,114 texts, 9,118 of them without an error, the others with 12 kinds of errors | no difference |
+| 24 bugs planted in the lexer and the parser in Troth ([table](research/reviews/frontend/README.md)) | 21 noticed by that comparison, the other 3 by the proof |
 | Search against brute force on small values | proved nothing invalid |
 | Rust certificate check against the one in Lean, about 105,000 certificates | they agree, except for one harmless case below |
 | Broken, missing, lying or too hungry `trothck`, 11 kinds | never reported as verified |

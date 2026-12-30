@@ -7,12 +7,11 @@ If this file and the code disagree, the code is right. Fix the file in the same 
 
 ## Where things stand
 
-- `troth prove` works from the text of a program to a verdict by a checker that is proved sound in Lean. All ten
-  [examples](../examples) verify, 800 obligations. [PROGRESS.md](../PROGRESS.md) has the tests, reviews and known gaps.
-- The last three things that were added: the check that no index in a contract is out of bounds
-  ([decision 13](decisions/0013-indices-in-contracts.md)), the logo, and `&mut` arguments that are elements of arrays
-  ([decision 14](decisions/0014-elements-as-mutable-arguments.md)). Run `gh pr list` to see whether something still waits.
-- Native code is an experiment that is tested and not proved. There is no input or output except the arguments and the result of a function, no modules, generics or strings.
+- `troth prove` works from the text of a program to a verdict by a checker that is proved sound in Lean. All nine
+  [examples](../examples) verify, 557 obligations, and so do a [lexer and a parser](../frontend/README.md) of Troth, 15,219. [PROGRESS.md](../PROGRESS.md) has the tests, reviews and known gaps.
+- The last things that were added: programs that read and write ([decision 16](decisions/0016-programs-that-run-in-a-loop.md)), named constants and byte literals, a search that needs
+  fewer lemmas ([log](../research/LOG.md#14-can-the-search-do-without-lemmas)), and the parser in Troth. Run `gh pr list` and `git branch -a` to see whether something still waits.
+- Native code is an experiment that is tested and not proved. There are no modules, generics or strings.
 - Nobody independent has reviewed Troth. The owner has accepted the [seven rules](../PROGRESS.md#reviews) that say what a verified
   program means, from a summary. That lets the work go on. It isn't a review.
 
@@ -188,7 +187,7 @@ semantics. `troth build` makes a native program of them. [Decision 16](decisions
    their author has read them. Start from the [report](../research/reviews/indices/README.md).
 2. `troth run` doesn't say that an index in `requires` is out of bounds. `troth prove` does.
 3. `--json` prints nothing on standard output if the exit code is 2.
-4. A long chain of `&&` in one clause can be too much for the search: 60 calls of a `spec fn` with 26 parts work, 120 don't.
+4. A long chain of `&&` in one clause can be too much for the search: 60 calls of a `spec fn` with 26 parts work, 120 don't. The search was changed since, which didn't help here.
 
 ### G. Specifications that explode
 
@@ -208,7 +207,7 @@ Until there is an answer, do what the last column says.
 | Question | Until then |
 |---|---|
 | Moves in the language, or input and output (C) first? Moves have no design yet | C |
-| Should lexer and parser be written in Troth, as a test of the language? [The design](design/FRONT_END_IN_TROTH.md) says yes, after work on the prover | Only [lexer.troth](../frontend/lexer.troth) |
+| The lexer and the parser exist in [Troth](../frontend/README.md) now. Should a type checker follow, in Troth or in Lean? [The design](design/FRONT_END_IN_TROTH.md#the-decision-about-the-rest) compares them | Neither |
 | May `troth build` stay dependent on `rustc`? | Yes, as an experiment with a label |
 | Who that knows Lean, and isn't an AI, can read `Source.lean` and `Statements.lean`? | The documents say that nobody has |
 | Is Troth the final name? | It is provisional |

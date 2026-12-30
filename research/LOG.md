@@ -203,3 +203,32 @@ entry says otherwise. "Commit" is where the change or the measurement can be rep
   functions. Both are fixed. The reviewer's `cost.py` compares the bytes that two versions count for random programs, which finds such mistakes without anybody thinking of the shape first.
 - **Lesson.** Compare a faster version with the one before it on programs that nobody made fast on purpose, and measure memory too. A fix needs that as much as the change did.
 - **Repeat.** `research/reviews/arrays/shapes.py`, `cargo test -p troth --test native copies`. Branch `native-arrays`.
+
+## 14. Can the search do without lemmas?
+
+- **Question.** In a verified parser, claims such as "all old nodes stay as they were" failed when many of them were together. The way out was a function without a body for each claim. The
+  first idea was to try only the facts first that have to do with the goal.
+- **What was tried**, each on top of the one before. "Unproved" is for the parser in section 15.
+  1. **Goals taken apart, and facts that share something with the goal first.** The prototype of a parser without lemmas verified, which it never had before. The new parser had failures left, because nearly
+     every fact about its arrays has to do with nearly every goal.
+  2. **Facts of the same shape first**: the same quantifier over the same comparison, of other versions of the arrays. Five obligations unproved, in 541 s of processor time.
+  3. **Goal and facts side by side.** The goal is taken apart to a claim about one element. Then each fact of the same shape is used for that element alone, and what is left is a small search without
+     quantifiers. If the element isn't in the range of the fact, that is a case of its own. All verified, in 73 s.
+- **Result.** The third works because these proofs are all of one kind: the element is old, and an old fact says it, or it is new, and one line of code says it.
+- **A lesson about steps.** The first version of the third one lost 14 loops of the lexer. A search that comes first must be cheap when it fails, so it gets a thousandth of the steps, and it has to stop following facts
+  that need another quantified claim first.
+- **Also found.** A [review](reviews/search/README.md) found a program that verified before the first change and not after, because arrays that are equal were treated as one in all searches. A comparison of 4,676 obligations
+  from this repository had shown nothing lost.
+- **Repeat.** `cargo test -p troth-prover`, `troth prove frontend/parser.troth`. Branch `prover`.
+
+## 15. What does a program of 2,000 lines cost, and what should its contract say?
+
+- **Question.** Is Troth good for a program such as its own parser, and can one say in a contract that a tree is right?
+- **First try.** Each reading function says which nodes it made. That was the way of the experiment for expressions, where contracts and lemmas were 40 % of the lines, and it took an `ensures` for each array and
+  for each kind of node in every function.
+- **What was built.** The reading functions promise nothing about the tree. A second pass checks the finished tree node by node against rules that are written as `spec fn`s, and the contract of `main` is those rules.
+- **Result.** 2,217 lines, 11,603 obligations, 12.5 s. Of the lines, about 950 read, 250 are rules and 800 check.
+- **What that means.** A bug in the reading functions usually doesn't make the proof fail. It can't give a tree that breaks a rule either: that ends in an error that says so. So such bugs have to be found by tests. Of 24 planted ones,
+  the comparison with the Rust found 21, and the proof the 3 that make the check too weak ([table](reviews/frontend/README.md)).
+- **What it doesn't say.** That there is only one tree for a text, and that a text with an error has none.
+- **Repeat.** `cargo test -p troth --test frontend`, with `PROGRAMS=1500` for more. Branch `prover`.
