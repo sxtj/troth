@@ -1,0 +1,69 @@
+// run: main => ([40, 43, 32, 49, 32, 40, 45, 32, 50, 41, 41], true)
+// EXPERIMENT for docs/design/FRONT_END_IN_TROTH.md, not part of the compiler.
+//
+// A walk over a tree like the one that parser.troth makes, as `types.rs` and `tree.rs` are made of. It prints an S-expression into an
+// array with room for so many bytes.
+
+/// Node `k` is a digit `a[k]` if `op[k]` is 3, `-` of node `a[k]` if it is 1, and otherwise that operator between two nodes.
+struct Tree { op: [u8], a: [u64], b: [u64] }
+
+struct Buffer { bytes: [u8], len: u64 }
+
+spec fn valid(b: Buffer) -> bool { b.len <= b.bytes.len() }
+
+spec fn extends(new: Buffer, before: Buffer) -> bool {
+    new.bytes.len() == before.bytes.len() && before.len <= new.len
+        && (forall k in 0..before.len: new.bytes[k] == before.bytes[k])
+}
+
+spec fn is_tree(t: Tree) -> bool {
+    t.a.len() == t.op.len() && t.b.len() == t.op.len()
+        && (forall k in 0..t.op.len(): if t.op[k] == 3 { t.a[k] <= 9 } else { t.a[k] < k && (t.op[k] == 1 || t.b[k] < k) })
+}
+
+/// Appends `x`, or returns `false` if there is no room.
+fn push(b: &mut Buffer, x: u8) -> bool
+    requires { valid(b) }
+    ensures {
+        valid(final(b)), extends(final(b), old(b)),
+        result ==> final(b).len == old(b).len + 1 && final(b).bytes[old(b).len] == x,
+    }
+{
+    if b.len == b.bytes.len() { return false; }
+    b.bytes[b.len] = x;
+    b.len = b.len + 1;
+    true
+}
+
+/// Appends node `k`, or returns `false` if there is no room.
+fn print(t: Tree, k: u64, b: &mut Buffer) -> bool
+    requires { is_tree(t), k < t.op.len(), valid(b) }
+    ensures {
+        valid(final(b)), extends(final(b), old(b)),
+        result && t.op[k] == 3 ==> final(b).len == old(b).len + 1 && final(b).bytes[old(b).len] == 48 + t.a[k],
+        result && t.op[k] != 3 ==> final(b).len >= old(b).len + 5 && final(b).bytes[old(b).len] == 40
+            && final(b).bytes[final(b).len - 1] == 41,
+    }
+    decreases k
+{
+    let op = t.op[k];
+    if op == 3 { return push(&mut b, 48 + t.a[k] as u8); }
+    if !push(&mut b, 40) { return false; }
+    if !push(&mut b, if op == 1 { 45 } else { op }) { return false; }
+    if !push(&mut b, 32) { return false; }
+    if !print(t, t.a[k], &mut b) { return false; }
+    if op != 1 {
+        if !push(&mut b, 32) { return false; }
+        if !print(t, t.b[k], &mut b) { return false; }
+    }
+    push(&mut b, 41)
+}
+
+fn main() -> ([u8], bool)
+{
+    // 1 + -2
+    let t = Tree { op: [3, 3, 1, 43], a: [1, 2, 1, 0], b: [0, 0, 0, 2] };
+    let mut b = Buffer { bytes: [0; 11], len: 0 };
+    let ok = print(t, 3, &mut b);
+    (b.bytes, ok)
+}

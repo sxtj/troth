@@ -1,0 +1,15 @@
+[package]
+name = "frontend-compare"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "frontend-compare"
+path = "main.rs"
+
+[dependencies]
+troth = { path = "../../../../crates/troth" }
+
+# Not a part of the compiler's workspace.
+[workspace]

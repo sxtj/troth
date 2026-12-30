@@ -1,0 +1,191 @@
+// run: main [120,61,49,47,47] => Lexed::Ok(([4, 61, 3, 2, 0], [0, 1, 2, 3, 0], [1, 2, 3, 5, 0], 4))
+// run: main [32,61,61,62,61,62] => Lexed::Ok(([1, 254, 253, 0, 0, 0], [0, 1, 4, 0, 0, 0], [1, 4, 6, 0, 0, 0], 3))
+// run: main [120,124] => Lexed::Unexpected(1)
+// run: main [] => Lexed::Ok(([], [], [], 0))
+// EXPERIMENT for docs/design/FRONT_END_IN_TROTH.md, not part of the compiler.
+//
+// The lexer of Troth, without what makes keywords different from names, the values of integers, and errors about control characters.
+// White space and comments are tokens too, so that "no byte is skipped" can be said without a sum. Kinds are numbers, because an enum
+// can't be an element of an array, and there are no named constants:
+//   1 space, 2 comment, 3 integer, 4 name, 254 `==>`, 253 `=>`, a symbol of one byte is that byte, and one of two bytes is its first
+//   byte plus 128.
+//
+// Proved: it returns and has no fault, the tokens lie side by side and cover the input, each is what its kind says, and none could be
+// longer. The last isn't said of white space. Not proved: that `Unexpected` comes only if there is an error. It promises a byte where
+// no token starts, and there are such bytes inside of comments.
+
+struct Tokens { kind: [u8], start: [u64], end: [u64], count: u64 }
+
+spec fn is_space(c: u8) -> bool { c == 32 || c == 9 || c == 10 || c == 13 }
+spec fn is_digit(c: u8) -> bool { 48 <= c && c <= 57 }
+spec fn is_word(c: u8) -> bool { is_digit(c) || 65 <= c && c <= 90 || c == 95 || 97 <= c && c <= 122 }
+/// `! % & ( ) * + , - . / : ; < = > [ ] { }`
+spec fn is_symbol(c: u8) -> bool {
+    c == 33 || 37 <= c && c <= 38 || 40 <= c && c <= 47 || 58 <= c && c <= 62 || c == 91 || c == 93 || c == 123 || c == 125
+}
+/// `.. -> => :: == != <= >= && ||`
+spec fn is_pair(x: u8, y: u8) -> bool {
+    y == 61 && (x == 33 || 60 <= x && x <= 62) || y == 62 && (x == 45 || x == 61)
+        || x == y && (x == 46 || x == 58 || x == 38 || x == 124)
+}
+
+// Whether bytes `a..b` of `src` are a token of this kind. Each is a clause of its own where all tokens are meant, because the search
+// gives up on all of them together.
+
+spec fn is_blank(src: [u8], kind: u8, a: u64, b: u64) -> bool { kind == 1 ==> forall k in a..b: is_space(src[k]) }
+spec fn is_comment(src: [u8], kind: u8, a: u64, b: u64) -> bool {
+    kind == 2 ==> a + 2 <= b && src[a] == 47 && src[a + 1] == 47 && (forall k in a..b: src[k] != 10)
+        && (b == src.len() || src[b] == 10)
+}
+spec fn is_long(src: [u8], kind: u8, a: u64, b: u64) -> bool { kind == 3 || kind == 4 ==> forall k in a..b: is_word(src[k]) }
+spec fn is_whole(src: [u8], kind: u8, a: u64, b: u64) -> bool {
+    (kind == 3 ==> is_digit(src[a])) && (kind == 4 ==> !is_digit(src[a]))
+        && (kind == 3 || kind == 4 ==> b == src.len() || !is_word(src[b]))
+}
+spec fn is_single(src: [u8], kind: u8, a: u64, b: u64) -> bool {
+    4 < kind && kind < 128 ==> b == a + 1 && src[a] == kind && is_symbol(kind)
+}
+/// A symbol of one byte isn't the start of a longer one or of a comment. In two parts for the same reason.
+spec fn is_alone(src: [u8], kind: u8, b: u64) -> bool {
+    4 < kind && kind < 128 && b < src.len() ==>
+        (src[b] == 61 ==> kind != 33 && !(60 <= kind && kind <= 62)) && (src[b] == 62 ==> kind != 45 && kind != 61)
+}
+spec fn is_lonely(src: [u8], kind: u8, b: u64) -> bool {
+    4 < kind && kind < 128 && b < src.len() && src[b] == kind ==> kind != 46 && kind != 47 && kind != 58 && kind != 38
+}
+spec fn is_double(src: [u8], kind: u8, a: u64, b: u64) -> bool {
+    128 <= kind && kind < 254 ==> b == a + 2 && is_pair(src[a], src[a + 1])
+        && (if kind == 253 { src[a] == 61 && src[a + 1] == 62 } else { src[a] == kind - 128 && !(src[a] == 61 && src[a + 1] == 62) })
+        && (kind == 189 ==> b == src.len() || src[b] != 62)
+}
+spec fn is_triple(src: [u8], kind: u8, a: u64, b: u64) -> bool {
+    0 < kind && kind < 255 && (kind == 254 ==> b == a + 3 && src[a] == 61 && src[a + 1] == 61 && src[a + 2] == 62)
+}
+
+spec fn is_token(src: [u8], kind: u8, a: u64, b: u64) -> bool {
+    a < b && b <= src.len() && is_blank(src, kind, a, b) && is_comment(src, kind, a, b) && is_long(src, kind, a, b)
+        && is_whole(src, kind, a, b) && is_single(src, kind, a, b) && is_alone(src, kind, b)
+        && is_lonely(src, kind, b) && is_double(src, kind, a, b) && is_triple(src, kind, a, b)
+}
+
+/// No token starts here.
+spec fn is_wrong(src: [u8], a: u64) -> bool {
+    a < src.len() && !is_space(src[a]) && !is_word(src[a]) && !is_symbol(src[a]) && (a + 1 < src.len() ==> !is_pair(src[a], src[a + 1]))
+}
+
+/// The tokens lie side by side from 0 to `upto`.
+spec fn covers(t: Tokens, src: [u8], upto: u64) -> bool {
+    t.count <= t.kind.len() && t.start.len() == t.kind.len() && t.end.len() == t.kind.len() && upto <= src.len()
+        && (t.count == 0 ==> upto == 0)
+        && (t.count > 0 ==> t.start[0] == 0 && t.end[t.count - 1] == upto)
+        && (forall k in 1..t.count: t.start[k] == t.end[k - 1])
+        && (forall k in 0..t.count: t.start[k] < t.end[k] && t.end[k] <= src.len())
+}
+
+spec fn blanks(t: Tokens, src: [u8]) -> bool { forall k in 0..t.count: is_blank(src, t.kind[k], t.start[k], t.end[k]) }
+spec fn comments(t: Tokens, src: [u8]) -> bool { forall k in 0..t.count: is_comment(src, t.kind[k], t.start[k], t.end[k]) }
+spec fn longs(t: Tokens, src: [u8]) -> bool { forall k in 0..t.count: is_long(src, t.kind[k], t.start[k], t.end[k]) }
+spec fn wholes(t: Tokens, src: [u8]) -> bool { forall k in 0..t.count: is_whole(src, t.kind[k], t.start[k], t.end[k]) }
+spec fn singles(t: Tokens, src: [u8]) -> bool { forall k in 0..t.count: is_single(src, t.kind[k], t.start[k], t.end[k]) }
+spec fn alones(t: Tokens, src: [u8]) -> bool { forall k in 0..t.count: is_alone(src, t.kind[k], t.end[k]) }
+spec fn lonelies(t: Tokens, src: [u8]) -> bool { forall k in 0..t.count: is_lonely(src, t.kind[k], t.end[k]) }
+spec fn doubles(t: Tokens, src: [u8]) -> bool { forall k in 0..t.count: is_double(src, t.kind[k], t.start[k], t.end[k]) }
+spec fn triples(t: Tokens, src: [u8]) -> bool { forall k in 0..t.count: is_triple(src, t.kind[k], t.start[k], t.end[k]) }
+
+fn space_end(src: [u8], from: u64) -> u64
+    requires { from <= src.len() }
+    ensures { from <= result, result <= src.len(), forall k in from..result: is_space(src[k]) }
+{
+    let mut i = from;
+    while i < src.len() && (src[i] == 32 || src[i] == 9 || src[i] == 10 || src[i] == 13)
+        invariant { from <= i, i <= src.len(), forall k in from..i: is_space(src[k]) }
+        decreases src.len() - i
+    { i = i + 1; }
+    i
+}
+
+fn line_end(src: [u8], from: u64) -> u64
+    requires { from <= src.len() }
+    ensures {
+        from <= result, result <= src.len(),
+        forall k in from..result: src[k] != 10,
+        result == src.len() || src[result] == 10,
+    }
+{
+    let mut i = from;
+    while i < src.len() && src[i] != 10
+        invariant { from <= i, i <= src.len(), forall k in from..i: src[k] != 10 }
+        decreases src.len() - i
+    { i = i + 1; }
+    i
+}
+
+fn word_end(src: [u8], from: u64) -> u64
+    requires { from <= src.len() }
+    ensures {
+        from <= result, result <= src.len(),
+        forall k in from..result: is_word(src[k]),
+        result == src.len() || !is_word(src[result]),
+    }
+{
+    let mut i = from;
+    while i < src.len()
+        && (48 <= src[i] && src[i] <= 57 || 65 <= src[i] && src[i] <= 90 || src[i] == 95 || 97 <= src[i] && src[i] <= 122)
+        invariant { from <= i, i <= src.len(), forall k in from..i: is_word(src[k]) }
+        decreases src.len() - i
+    { i = i + 1; }
+    i
+}
+
+/// The token at `at`: its kind and its end. Kind 0 means that there is none.
+fn token(src: [u8], at: u64) -> (u8, u64)
+    requires { at < src.len() }
+    ensures { if result.0 == 0 { is_wrong(src, at) } else { is_token(src, result.0, at, result.1) } }
+{
+    let c = src[at];
+    let next: u8 = if at + 1 < src.len() { src[at + 1] } else { 0 };
+    if c == 32 || c == 9 || c == 10 || c == 13 { return (1, space_end(src, at + 1)); }
+    if c == 47 && next == 47 { return (2, line_end(src, at + 2)); }
+    if 48 <= c && c <= 57 { return (3, word_end(src, at + 1)); }
+    if 65 <= c && c <= 90 || c == 95 || 97 <= c && c <= 122 { return (4, word_end(src, at + 1)); }
+    if c == 61 && next == 61 && at + 2 < src.len() && src[at + 2] == 62 { return (254, at + 3); }
+    if c == 61 && next == 62 { return (253, at + 2); }
+    if next == 61 && (c == 33 || 60 <= c && c <= 62) || c == 45 && next == 62
+        || c == next && (c == 46 || c == 58 || c == 38 || c == 124) { return (c + 128, at + 2); }
+    if c == 33 || 37 <= c && c <= 38 || 40 <= c && c <= 47 || 58 <= c && c <= 62 || c == 91 || c == 93 || c == 123 || c == 125 {
+        return (c, at + 1);
+    }
+    (0, at)
+}
+
+enum Lexed { Ok(Tokens), Unexpected(u64) }
+
+fn main(src: [u8]) -> Lexed
+    ensures {
+        match result {
+            Lexed::Ok(t) => covers(t, src, src.len()) && blanks(t, src) && comments(t, src) && longs(t, src) && wholes(t, src)
+                && singles(t, src) && alones(t, src) && lonelies(t, src) && doubles(t, src) && triples(t, src),
+            Lexed::Unexpected(at) => is_wrong(src, at),
+        }
+    }
+{
+    let n = src.len();
+    let mut t = Tokens { kind: [0; n], start: [0; n], end: [0; n], count: 0 };
+    let mut at: u64 = 0;
+    while at < src.len()
+        invariant {
+            covers(t, src, at), blanks(t, src), comments(t, src), longs(t, src), wholes(t, src),
+            singles(t, src), alones(t, src), lonelies(t, src), doubles(t, src), triples(t, src), t.kind.len() == src.len(), t.count <= at,
+        }
+        decreases src.len() - at
+    {
+        let (kind, end) = token(src, at);
+        if kind == 0 { return Lexed::Unexpected(at); }
+        t.kind[t.count] = kind;
+        t.start[t.count] = at;
+        t.end[t.count] = end;
+        t.count = t.count + 1;
+        at = end;
+    }
+    Lexed::Ok(t)
+}
