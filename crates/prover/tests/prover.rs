@@ -565,8 +565,8 @@ fn proves_the_valid_obligations() {
     assert!(missed.is_empty(), "{}", missed.join("\n"));
 }
 
-/// What `trothck vcgen` printed for insertion sort, partition, reverse and a remainder with a sign, and
-/// the goals that say that sorting programs keep a permutation.
+/// What `trothck vcgen` printed for insertion sort, partition, reverse and a remainder with a sign, the goals that say that
+/// sorting programs keep a permutation, and two goals of a parser and a lexer with a hundred hypotheses that don't matter.
 fn real() -> Vec<Ob> {
     parse(include_str!("obligations.txt")).unwrap().iter().map(|s| Ob::read(s).unwrap()).collect()
 }
