@@ -108,6 +108,9 @@ people who come from outside.
   gh pr merge N --merge --match-head-commit SHA --author-email "$(git config user.email)"
   ```
 
+- `main` takes only pull requests whose tests pass on Linux and macOS, with `audit`. Nobody can skip that. It also wants the owner's approval, which
+  the owner can't give to their own pull request. For those, add `--admin` to the command above, after the owner said yes.
+
 - Never force-push, and never rewrite what has been pushed.
 - GitHub's Mac jobs can wait a long time for a machine and then be cancelled. Then the result is "cancelled" and not "failed":
   `gh run rerun ID --failed`. Pushing again cancels the run in progress.
