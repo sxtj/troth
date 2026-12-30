@@ -333,3 +333,12 @@ each program. `c961e17` has it too, and the review above missed it. `let b = nex
 - **Order of integers and faults** (inferred): I read `values`, `store`, `fill`, `ite` and `while` for a `drop` before a read, and for integers that change places. None.
 
 Not looked at: planted bugs, `measure.py`, matches on enums with many arrays (20 variants with one array each take over 40 s in `rustc` in all three versions), Linux, and whether `drop`s that do nothing can be left out in general.
+
+## What the author did with findings 9 to 11
+
+- **9**: fixed. A function that only passes an array on is followed in one round, however long the chain is. `shapes.py` is back at 0.01 s and 5 MB for both.
+- **10**: fixed for these programs. An array is only dropped early if something that takes memory or changes an array comes after it. The first line of the table takes about 1.6 s, the one with 200 `drop`s 2.2 s,
+  the one with 100 copies 0.5 s, and the last one 4.9 s.
+- **11** and the loop with `p = q; q = a;`: open, and in KNOWN_LIMITATIONS.md.
+
+Nobody but the author has looked at this last fix.

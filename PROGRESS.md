@@ -222,15 +222,18 @@ an evaluator written from `Semantics.lean`, each also under nine small memory li
 After the fixes, the scripts of the review found no difference in 1,051 new programs with 5,903 calls. The fixes themselves have been reviewed by nobody but their author.
 The author planted 42 bugs in all, and the tests notice each of them. They missed eight at first.
 
-**How native code stores arrays** changed three times after that review ([second review](research/reviews/arrays/README.md) at `dc81c42` and `c961e17`). No result was ever wrong, in 8,107 random programs of the reviewer. What was
-wrong is time and memory:
+**How native code stores arrays** changed three times after that review ([second review](research/reviews/arrays/README.md) at `dc81c42`, `c961e17` and `9cabe4f`). No result was ever wrong, in 9,752 random programs of the
+reviewer. What was wrong is time and memory:
 
 - First each array got one owner. Usual ways to write a call then copied whole arrays, and a verified parser ran out of memory. Now arrays that are copied somewhere are shared until one of
   the owners changes them, and the others still have one owner.
 - Arrays that a function only looks at stayed until it returned, so recursion could keep one for each level, 1.6 GB in one program instead of 5 MB. Now each array is dropped right after its last use.
-- One copy anywhere makes an array as slow as before, up to ten times slower than without ([decision 15](docs/decisions/0015-native-code-through-rust.md)).
+- With the first version of that, `rustc` took 132 s for a function with 100 arrays and 200 returns. It takes 2 s now, as before.
+- Open: one copy anywhere makes an array up to ten times slower than without, as slow as it was before all this ([decision 15](docs/decisions/0015-native-code-through-rust.md)), and some arrays still stay for
+  too long ([limitations](KNOWN_LIMITATIONS.md)).
 
-The author has run 1,324 more random programs from the scripts of the reviews and 1,500 from the test since then, without a difference, and planted 63 bugs in all, which the tests notice.
+The author compared the final version with both older ones on 1,746 new random programs with 8,949 calls: the same results, never more bytes in all, and in 6 calls up to 9 bytes more at once. The author also planted 65
+bugs in all, which the tests notice. Only the author has looked at the last fix.
 
 **The definitions and statements once more** (`Source.lean` and `Statements.lean` at `f9aceb7`), by another AI agent, which compared
 them with the documents and with about 45 small cases. No error in a definition or a theorem. Four comments and one sentence

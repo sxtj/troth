@@ -8,12 +8,14 @@
   `if i != j { .. }` around it, or pass the whole array.
 - No borrowing beyond that, moves, recursive types, generics, modules, closures, effects, error handling, strings,
   floating point or concurrency. Arrays hold only integers and booleans, and assigning one copies it. Native code
-  does that only when one of two copies changes, and never if nobody reads the other one later.
+  does that only when one of two copies changes, and usually not if nobody reads the other one later. It misses that for an array that only proofs read if it goes through
+  two variables in a loop, as in `p = q; q = a;`, and copies all elements in each round.
 - Patterns can't be nested, and enums can't be compared with `==` in code. Use `match`.
 - Native code is an experiment, **tested and not proved**. `troth build` needs `rustc`, and refuses a `main` with `requires`. The program does
   nothing but print the result of `main` for the arguments of the command line. Both interpreters are for reference, not speed.
 - A native program counts only the memory of its arrays and of its result. If the system has less than `TROTH_MEMORY_MB` allows, the program may be killed
   or abort instead of ending with exit code 3.
+- In a native program, functions that each make an array for the next one, as in `fn f(a: [u8]) -> u64 { let b = g(a); h(b) }`, keep all of these arrays until the last one returns.
 - `troth build` is slow if one function has many variables with arrays, or `main` returns many: 11 s for 100 arrays, 40 s for 150.
 - No wrapping or saturating operators, shifts or bitwise operators.
 

@@ -199,5 +199,7 @@ entry says otherwise. "Commit" is where the change or the measurement can be rep
   All shapes of the review take 0.01 s, the parser takes 14 MB, and the programs in section 12 are as fast as with `Vec` alone.
 - **Second try.** The reviewer looked at that too, and found three more shapes that were worse than before, all because an array stayed longer than needed: a caller kept what it had lent until the call returned, so recursion
   that makes a new array at each level took 1.6 GB instead of 5 MB. Now arrays are dropped right after their last use, and a function gets the array instead of a reference where the caller would only keep it.
+- **Third try.** The first version of that made `rustc` take 132 s instead of 3 for a function with 100 arrays and 200 returns, because each branch dropped everything, and it didn't follow an array through more than eight
+  functions. Both are fixed. The reviewer's `cost.py` compares the bytes that two versions count for random programs, which finds such mistakes without anybody thinking of the shape first.
 - **Lesson.** Compare a faster version with the one before it on programs that nobody made fast on purpose, and measure memory too. A fix needs that as much as the change did.
 - **Repeat.** `research/reviews/arrays/shapes.py`, `cargo test -p troth --test native copies`. Branch `native-arrays`.
