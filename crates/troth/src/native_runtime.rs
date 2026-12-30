@@ -2,6 +2,7 @@
 //! module of the compiler. Nothing here is proved. The meaning that it has to have is in `formal/Troth/Semantics.lean`.
 
 use std::fmt::{self, Display};
+use std::io::Write;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
@@ -99,7 +100,8 @@ const MARGIN: usize = 16 << 20;
 /// Counts bytes before they are allocated. macOS and Linux promise more memory than there is, so asking them doesn't help.
 fn reserve(bytes: Option<usize>) -> Run<()> {
     let used = bytes.and_then(|n| USED.load(Relaxed).checked_add(n)).ok_or(Stop::Resource)?;
-    if used > LIMIT.load(Relaxed) {
+    // The second is the most that one allocation can have.
+    if used > LIMIT.load(Relaxed).min(isize::MAX as usize) {
         return Err(Stop::Resource);
     }
     USED.store(used, Relaxed);
@@ -211,14 +213,32 @@ impl Val {
         Ok(Val::Arr(a.items().iter().map(|n| (*n).into()).collect()))
     }
 
-    /// As `troth run` prints it.
-    pub fn show(&self, is_bool: bool) -> String {
-        let one = |n: &i128| if is_bool { (*n != 0).to_string() } else { n.to_string() };
-        match self {
-            Val::Int(n) => one(n),
-            Val::Arr(ns) => format!("[{}]", ns.iter().map(one).collect::<Vec<_>>().join(", ")),
+    /// Writes it as `troth run` prints it. Takes no memory, because nothing would count that.
+    pub fn show(&self, is_bool: bool, out: &mut dyn Write) -> std::io::Result<()> {
+        let one = |n: &i128, out: &mut dyn Write| {
+            if is_bool { write!(out, "{}", *n != 0) } else { write!(out, "{n}") }
+        };
+        let ns = match self {
+            Val::Int(n) => return one(n, out),
+            Val::Arr(ns) => ns,
+        };
+        write!(out, "[")?;
+        for (i, n) in ns.iter().enumerate() {
+            write!(out, "{}", if i > 0 { ", " } else { "" })?;
+            one(n, out)?;
         }
+        write!(out, "]")
     }
+}
+
+/// As in the source: `0x` and `_` are allowed, and a plus sign isn't.
+fn number(text: &str) -> Option<i128> {
+    let (minus, word) = text.strip_prefix('-').map_or((false, text), |rest| (true, rest.trim_start()));
+    let (digits, radix) = word.strip_prefix("0x").map_or((word, 10), |hex| (hex, 16));
+    let digits = Some(digits).filter(|_| word.starts_with(|c: char| c.is_ascii_digit()))?.replace('_', "");
+    let n = Some(digits).filter(|d| d.chars().all(|c| c.is_digit(radix)))?;
+    let n = i128::from_str_radix(&n, radix).ok()?;
+    Some(if minus { -n } else { n })
 }
 
 /// The type of a parameter of `main`.
@@ -235,7 +255,7 @@ impl Param {
             "true" if self.is_bool => Some(1),
             "false" if self.is_bool => Some(0),
             _ if self.is_bool => None,
-            s => s.parse().ok().filter(|n| self.lo <= *n && *n <= self.hi),
+            s => number(s).filter(|n| self.lo <= *n && *n <= self.hi),
         };
         if !self.is_array {
             return one(text).map(Val::Int);
@@ -269,17 +289,23 @@ pub fn on_stack<T: Send>(limit: usize, f: impl FnOnce() -> T + Send) -> std::thr
 pub fn start(
     params: &[Param],
     call: fn(usize, &[Val]) -> Run<Vec<Val>>,
-    show: fn(&[Val]) -> String,
+    show: fn(&[Val], &mut dyn Write) -> std::io::Result<()>,
 ) -> std::process::ExitCode {
     let fail = |code: u8, message: String| {
         eprintln!("{message}");
         std::process::ExitCode::from(code)
     };
-    let limit = match std::env::var("TROTH_MEMORY_MB").map_or(Ok(4 << 10), |s| s.parse::<usize>()) {
-        Ok(mb) => mb.saturating_mul(1 << 20),
-        Err(_) => return fail(2, "TROTH_MEMORY_MB must be a whole number".into()),
+    let limit = match std::env::var("TROTH_MEMORY_MB") {
+        Err(std::env::VarError::NotPresent) => 4 << 30,
+        Ok(s) if s.parse().is_ok_and(|n: usize| (1..1 << 40).contains(&n)) => {
+            s.parse::<usize>().unwrap() << 20
+        }
+        _ => return fail(2, "TROTH_MEMORY_MB must be a whole number above zero".into()),
     };
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args = std::env::args_os().skip(1).map(|a| a.into_string());
+    let Ok(args) = args.collect::<Result<Vec<String>, _>>() else {
+        return fail(2, "an argument isn't text".into());
+    };
     if args.len() != params.len() {
         return fail(2, format!("this program takes {} arguments, not {}", params.len(), args.len()));
     }
@@ -298,14 +324,15 @@ pub fn start(
         };
         values.push(v);
     }
-    match on_stack(limit, || call(0, &values).map(|results| show(&results))) {
-        Ok(Ok(text)) => {
-            use std::io::Write;
-            match writeln!(std::io::stdout(), "{text}") {
-                Ok(()) => std::process::ExitCode::SUCCESS,
-                Err(e) => fail(2, format!("can't write the result: {e}")),
-            }
-        }
+    let print = |results: Vec<Val>| {
+        let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+        show(&results, &mut out)?;
+        writeln!(out)?;
+        out.flush()
+    };
+    match on_stack(limit, || call(0, &values).map(print)) {
+        Ok(Ok(Ok(()))) => std::process::ExitCode::SUCCESS,
+        Ok(Ok(Err(e))) => fail(2, format!("can't write the result: {e}")),
         Ok(Err(Stop::Resource)) => fail(3, "out of memory or stack".into()),
         Ok(Err(fault)) => fail(1, format!("fault: {fault}")),
         // Rust has printed why.

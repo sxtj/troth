@@ -211,12 +211,22 @@ fn large_runs() {
             while i < n { sum = sum + a[i]; i = i + 1; }
             sum
         }
+        fn set(mut a: [i64], i: u64) -> [i64] { a[i] = 1; a }
+        fn assigned(n: u64) -> u64 {
+            let mut a = [0; n];
+            let mut i: u64 = 0;
+            while i < n && i < 300000 { a = set(a, i); i = i + 1; }
+            a.len()
+        }
         fn deep(n: u64) -> u64 { if n == 0 { 0 } else { 1 + deep(n - 1) } }
         fn length(n: u64) -> u64 { let a = [0; n]; a.len() }
         fn again(n: u64) -> u64 { let mut i: u64 = 0; while i < n { i = i + length(100000) / 100000; } i }
         fn keep(n: u64, a: [i64]) -> u64 { if n == 0 { a.len() } else { let mut b = a; b[0] = 1; keep(n - 1, b) + b.len() } }";
     let runs = [
         ("big", "1000000", "done 1000000"),
+        // This would copy 720 GB, and the second one doesn't fit twice.
+        ("assigned", "300000", "done 300000"),
+        ("assigned", "20000000", "done 20000000"),
         ("deep", "10000", "done 10000"),
         ("deep", "1000000000000", "resource"),
         ("length", "10000000", "done 10000000"),
@@ -299,8 +309,14 @@ fn build() {
     let (code, out) = troth(&["build", src, "other.troth"]);
     assert!(code == Some(2) && out.contains("would be lost"), "{out}");
 
-    for empty in ["fn main() { }", "struct N { } fn main() -> N { N { } }"] {
-        let (code, out) = build(empty);
+    let deep = |n: usize| {
+        let types: String = (1..n).map(|i| format!("struct S{i} {{ x: S{}, y: u8 }} ", i - 1)).collect();
+        let value =
+            (0..n).rev().map(|i| format!("S{i} {{ x: ")).collect::<String>() + "1" + &", y: 2 }".repeat(n);
+        format!("struct S0 {{ x: u8, y: u8 }} {types} fn main() -> S{} {{ {value} }}", n - 1)
+    };
+    for simple in ["fn main() { }", "struct N { } fn main() -> N { N { } }", &deep(100)] {
+        let (code, out) = build(simple);
         assert_eq!((code, output(&mut Command::new(exe))), (Some(0), troth(&["run", src])), "{out}");
     }
 
@@ -322,19 +338,22 @@ fn build() {
         ["[true, false]", "-128", "true", "7"],
         ["[]", "127", "false", "0"],
         ["[false]", " 0 ", "true", "300"],
+        ["[]", "-0x1_0", "true", "1_0"],
     ];
     for args in runs {
         let interpreted = troth(&[&["run", src], &args[..]].concat());
         assert_eq!(output(Command::new(exe).args(args)), interpreted, "{args:?}");
         assert_eq!(interpreted.0, Some(0), "{interpreted:?}");
     }
-    let wrong: [(&[&str], &str); 8] = [
+    let wrong: [(&[&str], &str); 10] = [
         (&[], "takes 4 arguments, not 0"),
         (&["[1]", "0", "true", "0"], "\"[1]\" isn't an array"),
         (&["[true", "0", "true", "0"], "isn't an array"),
         (&["[true,", "0", "true", "0"], "isn't an array"),
         (&["[true,]", "0", "true", "0"], "isn't an array"),
         (&["[]", "128", "true", "0"], "\"128\" isn't a number from -128 to 127"),
+        (&["[]", "+5", "true", "0"], "\"+5\" isn't a number"),
+        (&["[]", "0x", "true", "0"], "\"0x\" isn't a number"),
         (&["[]", "0", "1", "0"], "isn't `true` or `false`"),
         (&["[]", "0", "true", "-1"], "isn't a number from 0"),
     ];
@@ -344,6 +363,53 @@ fn build() {
     }
     let (code, out) = output(Command::new(exe).args(["[]", "0", "true", "18446744073709551615"]));
     assert!(code == Some(3) && out.contains("out of memory or stack"), "{out}");
+}
+
+/// What is written where, apart from the program itself.
+#[test]
+fn files() {
+    let folder = Exe::new();
+    std::fs::create_dir(&folder.0).unwrap();
+    let write = |name: &str, text: &str| std::fs::write(folder.0.join(name), text).unwrap();
+    let troth =
+        |args: &[&str]| output(Command::new(env!("CARGO_BIN_EXE_troth")).args(args).current_dir(&folder.0));
+    let names = || {
+        let names =
+            std::fs::read_dir(&folder.0).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap());
+        names.collect::<std::collections::BTreeSet<_>>()
+    };
+    let source = "fn main(n: u64) -> [u8] { if n < 100000000 { [200; n] } else { [200; 0] } }";
+    write("a", source);
+    // `rustc` would take these for options, for a file with options, and for the terminal.
+    write("args", "a");
+    for name in ["-x", "@args", "-", "p"] {
+        let (code, out) = troth(&["build", "a", name]);
+        assert_eq!(code, Some(0), "{name}: {out}");
+        assert_eq!(output(Command::new(folder.0.join(name)).arg("2")), (Some(0), "[200, 200]\n".into()));
+    }
+    assert_eq!(std::fs::read_to_string(folder.0.join("a")).unwrap(), source);
+    let before = names();
+    assert_eq!(before.iter().map(|n| n.as_str()).collect::<Vec<_>>(), ["-", "-x", "@args", "a", "args", "p"]);
+
+    write("a", "fn main() { assert false; }");
+    assert_eq!(troth(&["build", "a", "p"]).0, Some(1));
+    write("a", "fn main() { }");
+    for name in ["..", "no/p", "b.TROTH"] {
+        assert_eq!(troth(&["build", "a", name]).0, Some(2), "{name}");
+    }
+    assert_eq!(names(), before);
+    let program = folder.0.join("p");
+    let sysroot = output(Command::new("rustc").args(["--print", "sysroot"])).1;
+    let bytes = std::fs::read(&program).unwrap();
+    assert!(
+        !bytes.windows(sysroot.trim().len()).any(|w| w == sysroot.trim().as_bytes()),
+        "it names a folder"
+    );
+
+    // The results take 16 bytes for each element.
+    let run = |mb: &str| output(Command::new(&program).arg("5000000").env("TROTH_MEMORY_MB", mb)).0;
+    assert_eq!(["64", "100", "0", "1x"].map(run), [Some(3), Some(0), Some(2), Some(2)]);
+    std::fs::remove_dir_all(&folder.0).unwrap();
 }
 
 /// Where the operands are at the ends of their types.

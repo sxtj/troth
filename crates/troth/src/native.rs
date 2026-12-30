@@ -9,6 +9,7 @@ use crate::tree::halves;
 use crate::types::{self, Program};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
+use std::fs::File;
 use std::ops::Range;
 use std::path::Path;
 use std::process::Command;
@@ -226,9 +227,7 @@ impl Printer<'_> {
                 format!("if {} {{\n{s}}} else {{\n{t}}}\n", self.cond(b)?)
             }
             ("while", [_, b, _, .., body]) => {
-                // More than needed, but then once through the body is enough.
-                reads(b, &mut self.live);
-                reads(body, &mut self.live);
+                needs(s, &mut self.live);
                 let head = self.live.clone();
                 let body = self.block(body)?;
                 self.live = head;
@@ -274,20 +273,58 @@ fn tuple(items: impl Iterator<Item = String>) -> String {
     format!("({})", items.map(|i| i + ", ").collect::<String>())
 }
 
-/// Adds the variables that some code reads, without what is only for proofs.
-fn reads(s: &Sexpr, out: &mut HashSet<Var>) {
+/// Adds the variables that an expression reads.
+fn reads(e: &Sexpr, out: &mut HashSet<Var>) {
+    match e.node() {
+        Ok(("var", [x])) => out.extend(x.num::<Var>()),
+        _ => e.list().into_iter().flatten().for_each(|e| reads(e, out)),
+    }
+}
+
+/// From the variables that are read after a statement to those that are read from its start on.
+fn needs(s: &Sexpr, live: &mut HashSet<Var>) {
+    let forget = |x: &Sexpr, live: &mut HashSet<Var>| x.num().is_ok_and(|x: Var| live.remove(&x));
     match s.node() {
-        Ok(("prove", _)) => {}
+        Ok(("seq", [s, t])) => {
+            needs(t, live);
+            needs(s, live);
+        }
+        Ok(("assign" | "assignb" | "fill", [_, x, es @ ..])) => {
+            forget(x, live);
+            es.iter().for_each(|e| reads(e, live));
+        }
+        // It keeps the other elements.
+        Ok(("store", [_, x, es @ ..])) => {
+            live.extend(x.num::<Var>());
+            es.iter().for_each(|e| reads(e, live));
+        }
+        Ok(("ite", [_, b, s, t])) => {
+            let mut other = live.clone();
+            needs(s, live);
+            needs(t, &mut other);
+            live.extend(other);
+            reads(b, live);
+        }
         Ok(("while", [_, b, _, .., body])) => {
-            reads(b, out);
-            reads(body, out);
+            // What the next round needs is what this one does, except for what it assigns first.
+            let mut round = HashSet::new();
+            needs(body, &mut round);
+            live.extend(round);
+            reads(b, live);
         }
-        // A store keeps the other elements.
-        Ok(("var", [x]) | ("store", [_, x, ..])) if x.num::<Var>().is_ok() => {
-            out.extend(x.num::<Var>());
-            s.list().into_iter().flatten().skip(1).for_each(|s| reads(s, out));
+        Ok(("assert", [_, b])) => reads(b, live),
+        Ok(("call", [_, xs, _, args])) => {
+            xs.list().into_iter().flatten().for_each(|x| {
+                forget(x, live);
+            });
+            reads(args, live);
         }
-        _ => s.list().into_iter().flatten().for_each(|s| reads(s, out)),
+        Ok(("ret", [_, es])) => {
+            live.clear();
+            reads(es, live);
+        }
+        // `skip` and `prove`. The printer reports what is no statement.
+        _ => {}
     }
 }
 
@@ -371,38 +408,51 @@ pub fn entry(p: &Program) -> Res<Option<usize>> {
     Ok(Some(i))
 }
 
-/// Rust that makes the text of a value from its parts in core, `r[next]` and so on. Names only get into strings.
-fn show(p: &Program, ty: &types::Ty, next: &mut usize) -> String {
+/// Adds Rust that writes a value to `out`, from its parts in core, `r[next]` and so on. Names only get into strings.
+fn show(p: &Program, ty: &types::Ty, next: &mut usize, rust: &mut String) {
     let is_bool = match ty {
-        types::Ty::Tuple(tys) => return show_all(p, "", tys, next),
+        types::Ty::Tuple(tys) => return show_all(p, "", tys, next, rust),
         types::Ty::Struct(s) => {
             let tys: Vec<_> = p.structs[*s].fields.iter().map(|f| f.1.clone()).collect();
-            return show_all(p, "", &tys, next);
+            return show_all(p, "", &tys, next, rust);
         }
-        types::Ty::Enum(e) => return show_variant(p, *e, 0..p.enums[*e].variants.len(), next),
+        types::Ty::Enum(e) => return show_variant(p, *e, 0..p.enums[*e].variants.len(), next, rust),
         types::Ty::Arr(t) => **t == types::Ty::Bool,
         t => *t == types::Ty::Bool,
     };
+    writeln!(rust, "r[{next}].show({is_bool}, out)?;").unwrap();
     *next += 1;
-    format!("r[{}].show({is_bool})", *next - 1)
 }
 
-fn show_all(p: &Program, name: &str, tys: &[types::Ty], next: &mut usize) -> String {
-    let parts: String = tys.iter().map(|t| show(p, t, next) + ", ").collect();
-    format!("format!(\"{{}}({{}})\", {name:?}, <[String]>::join(&[{parts}], \", \"))")
+fn say(text: &str, rust: &mut String) {
+    writeln!(rust, "out.write_all({text:?}.as_bytes())?;").unwrap();
+}
+
+fn show_all(p: &Program, name: &str, tys: &[types::Ty], next: &mut usize, rust: &mut String) {
+    say(&format!("{name}("), rust);
+    for (i, ty) in tys.iter().enumerate() {
+        if i > 0 {
+            say(", ", rust);
+        }
+        show(p, ty, next, rust);
+    }
+    say(")", rust);
 }
 
 /// The parts of a value that is one of these variants of enum `e`: which half, and then both halves.
-fn show_variant(p: &Program, e: usize, variants: Range<usize>, next: &mut usize) -> String {
+fn show_variant(p: &Program, e: usize, variants: Range<usize>, next: &mut usize, rust: &mut String) {
     if variants.len() == 1 {
         let (name, tys) = &p.enums[e].variants[variants.start];
         let name = format!("{}::{name}", p.enums[e].name);
-        return if tys.is_empty() { format!("{name:?}.to_string()") } else { show_all(p, &name, tys, next) };
+        return if tys.is_empty() { say(&name, rust) } else { show_all(p, &name, tys, next, rust) };
     }
-    let half = *next;
+    let [a, b] = halves(variants);
+    writeln!(rust, "if r[{next}].int() == 0 {{").unwrap();
     *next += 1;
-    let [a, b] = halves(variants).map(|half| show_variant(p, e, half, next));
-    format!("if r[{half}].int() == 0 {{ {a} }} else {{ {b} }}")
+    show_variant(p, e, a, next, rust);
+    rust.push_str("} else {\n");
+    show_variant(p, e, b, next, rust);
+    rust.push_str("}\n");
 }
 
 /// The Rust text of a program that runs function `main` with the arguments of the command line.
@@ -415,11 +465,32 @@ fn text(p: &Program, main: usize, core: &str) -> Read<String> {
         format!("Param {{ lo: {lo}, hi: {hi}, is_bool: {is_bool}, is_array: {is_array} }}, ")
     };
     let params: String = f.vars[..f.params].iter().map(param).collect();
+    let mut lines = String::new();
+    show(p, &f.ret, &mut 0, &mut lines);
     let start = format!(
-        "fn show(r: &[Val]) -> String {{\n{}\n}}\nfn main() -> std::process::ExitCode {{\nstart(&[{params}], p0::call, show)\n}}\n",
-        show(p, &f.ret, &mut 0)
+        "fn show(r: &[Val], out: &mut dyn std::io::Write) -> std::io::Result<()> {{\n{lines}Ok(())\n}}\n\
+         fn main() -> std::process::ExitCode {{\nstart(&[{params}], p0::call, show)\n}}\n"
     );
     Ok(program(&[functions(core, &[main])?], &start))
+}
+
+/// Moves a finished program to `to`, which is replaced in one step or left as it was.
+fn place(from: &Path, to: &Path) -> Read<()> {
+    let fail = |e: std::io::Error| format!("can't write {}: {e}", to.display());
+    let mut name = std::ffi::OsString::from(format!(".troth-{}-", std::process::id()));
+    name.push(to.file_name().ok_or(format!("{} isn't the name of a file", to.display()))?);
+    // A file can be replaced in one step only from the same disk.
+    let near = to.with_file_name(name);
+    let mut file = File::options().write(true).create_new(true).open(&near).map_err(fail)?;
+    let mut write = || {
+        std::io::copy(&mut File::open(from)?, &mut file)?;
+        std::fs::set_permissions(&near, std::fs::metadata(from)?.permissions())?;
+        std::fs::rename(&near, to)
+    };
+    write().map_err(|e| {
+        let _ = std::fs::remove_file(&near);
+        fail(e)
+    })
 }
 
 /// Compiles Rust text, and returns the version of `rustc`.
@@ -433,13 +504,23 @@ pub fn compile(text: &str, options: &[&str], limits: limits::Limits, out: &Path)
         Ok(text(&done.stdout))
     };
     let version = run(Command::new("rustc").arg("--version"))?;
+    let sysroot = run(Command::new("rustc").args(["--print", "sysroot"]))?;
     let dir = Scratch::new()?;
     let file = dir.file("main.rs", text)?;
+    let folder = file.parent().expect("it is in a folder");
+    let made = folder.join("program");
     let mut rustc = Command::new("rustc");
-    rustc.args(["--edition", "2024", "--crate-name", "program"]).args(options).arg("-o").arg(out).arg(&file);
-    // Otherwise the messages of the program name a folder of this computer.
-    rustc.arg(format!("--remap-path-prefix={}=", file.parent().expect("it is in a folder").display()));
+    rustc
+        .args(["--edition", "2024", "--crate-name", "program"])
+        .args(options)
+        .arg("-o")
+        .arg(&made)
+        .arg(&file);
+    // Otherwise the program contains names of folders of this computer, which can be private.
+    rustc.arg("-Cstrip=symbols").arg(format!("--remap-path-prefix={}=", folder.display()));
+    rustc.arg(format!("--remap-path-prefix={sysroot}=rust"));
     run(&mut rustc)?;
+    place(&made, out)?;
     Ok(version)
 }
 
