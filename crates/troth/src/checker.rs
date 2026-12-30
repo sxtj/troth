@@ -3,7 +3,7 @@
 use crate::limits::{self, Limits};
 use crate::step::CHUNK;
 use std::fs::File;
-use std::io::{self, ErrorKind, Read, Write};
+use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
 use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
 use std::process::{ChildStdin, ChildStdout, Command, Output};
@@ -46,6 +46,28 @@ impl Scratch {
 impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// What `trothck vcgen` printed, with one obligation on each line. It stays in a file, because every obligation has all that is known
+/// at its place, so together they can be larger than everything else.
+pub struct Obligations {
+    path: PathBuf,
+    _dir: Scratch,
+}
+
+impl Obligations {
+    pub fn lines(&self) -> Result<impl Iterator<Item = Result<String, String>>, String> {
+        let fail = |e: io::Error| format!("can't read {}: {e}", self.path.display());
+        let file = File::open(&self.path).map_err(fail)?;
+        Ok(BufReader::new(file).lines().map(move |line| line.map_err(fail)))
+    }
+}
+
+pub fn read_ob(line: &str) -> Result<Ob, String> {
+    match &sexpr::parse(line)?[..] {
+        [ob] => Ob::read(ob),
+        _ => Err(format!("bad obligation {line}")),
     }
 }
 
@@ -150,15 +172,27 @@ impl Checker {
         String::from_utf8(out.stdout).map_err(|e| e.to_string())
     }
 
-    pub fn obligations(&self, tree: &Prog) -> Result<Vec<Ob>, String> {
+    pub fn vcgen(&self, tree: &Prog) -> Result<Obligations, String> {
         let dir = Scratch::new()?;
-        let (text, _) = self.text("vcgen", &[&dir.file("tree", &source::program(tree))?], "")?;
-        // One at a time, because the text can be large, and what `parse` makes of it takes many times as much.
-        let read = |line: &str| match &sexpr::parse(line)?[..] {
-            [ob] => Ob::read(ob),
-            _ => Err(format!("bad obligation {line}")),
+        let tree = dir.file("tree", &source::program(tree))?;
+        let path = dir.file("obligations", "")?;
+        let mut file = File::create(&path).map_err(|e| format!("can't write {}: {e}", path.display()))?;
+        let most = self.limits.memory;
+        let save = move |trothck: ChildStdout| match io::copy(&mut trothck.take(most + 1), &mut file)? {
+            n if n > most => Err(io::Error::other(format!("printed more than {} MB", most >> 20))),
+            _ => Ok(vec![]),
         };
-        text.lines().map(read).collect()
+        let mut command = Command::new(&self.path);
+        let out = limits::connect(command.arg("vcgen").arg(tree), "trothck vcgen", drop, save, self.limits)?;
+        if !out.status.success() {
+            return Err(no_answer("vcgen", &out));
+        }
+        Ok(Obligations { path, _dir: dir })
+    }
+
+    /// All of them at once.
+    pub fn obligations(&self, tree: &Prog) -> Result<Vec<Ob>, String> {
+        self.vcgen(tree)?.lines()?.map(|line| read_ob(&line?)).collect()
     }
 
     /// A verdict per obligation, and whether the checker accepts the program as a whole.
