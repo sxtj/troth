@@ -10,7 +10,7 @@ mistakes. A change to `formal/` still needs a reader, above all one to the defin
 
 ## The theorems
 
-All are in `formal/Troth/`. The first five are about the **source tree** that `trothck` read
+All are in `formal/Troth/`. The first seven are about the **source tree** that `trothck` read
 ([SOURCE.md](docs/specification/SOURCE.md)), and about the meaning that `Source.lean` gives it.
 
 - **`Src.source_sound`** (`LowerSound.lean`). If `S.check certs = true`, `f` is a function of `S`, and the arguments have
@@ -33,6 +33,13 @@ All are in `formal/Troth/`. The first five are about the **source tree** that `t
   types, so they are determined by what core returns, and no run ends in the fault `stuck`. This holds for programs that nobody has
   verified, and it is why `trothck run` may run the core program. The values of `requires` and `ensures` that it prints
   are those of the source by `Fn.pre_core` and `Fn.post_core`, which `source_sound` uses.
+- **`Src.serve_sound`** (`Serve.lean`). `serve` is a loop that calls a function `step(state, input) -> (state, output)` once
+  for each input in a list. Before each call it checks the types and evaluates `requires`, and it stops if that fails. If
+  `S.check certs = true` and `step` has the right shape (`Fn.stepShape`, which excludes `&mut` parameters), then the contract of
+  `step` allows every output, call by call, starting from the state of the call before. No call faults or returns
+  something else than a state and an output. If the loop finishes, there is one output for each input.
+- **`Src.serve_total`** (`Serve.lean`). If also `step` has a measure, then with enough fuel each call returns, so the
+  loop gets through every finite list of inputs, or up to the first one that it refuses. For a `partial` step, nothing says so.
 
 The others are about **core**, and the first three above rest on them.
 
@@ -60,6 +67,12 @@ the core program, computes the obligations and checks the certificates.
   returns. That a pointer to the variable or element of the caller would do the same, because the places of a call don't overlap, is
   tested: `interp.rs` passes references, and the differential test compares it with `trothck`. Native code
   doesn't pass pointers. It moves values, as core does.
+- Nothing about **real input and output**. `serve` is a function on lists, and no command runs it yet. Whoever runs it is trusted to pass the
+  right bytes in the right order, to keep the state, and to do what `serve` does. The theorems about `serve` have been reviewed only by their author.
+- Nothing about whether `serve` gets to the end. It may stop at any call because `requires` is false for the state that `step` returned.
+  That a second function such as `step_link` in [EFFECTS.md](docs/design/EFFECTS.md) rules this out is proved for one call in a model, and not for the loop.
+- Nothing about **all outputs together**. `serve_sound` relates the outputs only through the state. A claim about their sum holds only if
+  the state carries the sum and the contract says so.
 - Nothing about **native code**. `troth build` prints core as Rust, and `rustc` compiles it. That this does the same is tested
   ([decision 15](docs/decisions/0015-native-code-through-rust.md)).
 - Nothing about the **text** of a program directly. They are about the source tree that the compiler printed for it.

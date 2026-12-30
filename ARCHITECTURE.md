@@ -24,6 +24,7 @@ One rule shapes everything: **anything may propose, only a small proved checker 
 |---|---|---|
 | `formal/Troth/Source.lean` | Source trees and what they mean | It is the definition |
 | `formal/Troth/Lower.lean` | Source tree to core. `LowerSpec`, `LowerExp`, `LowerRun`, `LowerCall` and `LowerSound` prove that it keeps the meaning | Proved |
+| `formal/Troth/Serve.lean` | A step function in a loop, and what its outputs satisfy. No command uses it yet | Proved |
 | `formal/Troth/Syntax.lean`, `Semantics.lean` | Core language and its executable small-step semantics | Proved to agree with `Source.lean` |
 | `formal/Troth/Typing.lean` | Core type checker, and type safety | Proved |
 | `formal/Troth/Hoare.lean`, `Total.lean` | Weakest preconditions; safe runs; termination by rank and measure | Proved |

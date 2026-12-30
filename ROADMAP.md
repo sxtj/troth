@@ -23,7 +23,7 @@ check again. One rule stays the same throughout: anything may propose, and only 
    an array that nothing reads later ([decision 15](docs/decisions/0015-native-code-through-rust.md)). `&mut` arguments work for variables, fields and elements of arrays, as in
    `swap(&mut a[i], &mut a[j])`, where `i != j` is an obligation ([decision 14](docs/decisions/0014-elements-as-mutable-arguments.md)).
 2. **Input and output**: a verified function `step(state, input) -> (state, output)`, and a small trusted loop that calls it. The
-   theorem for that is proved in a model ([proposal](docs/design/EFFECTS.md)). Effects in signatures come after that, if at all.
+   theorems about that loop are proved ([design](docs/design/EFFECTS.md)), and nothing runs it yet. Effects in signatures come after that, if at all.
 3. **A held-out copy of approved contracts** that `prove` compares with, because agents tend to weaken a
    contract that they can't prove.
 4. **The matching engine** as the first larger program. It should decide the order of what follows.

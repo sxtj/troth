@@ -153,14 +153,15 @@ and [BENCHMARKS.md](../BENCHMARKS.md#native-code) has first times.
 **Goal.** A verified function `step(state, input) -> (state, output)` runs in a loop with real input and output.
 
 - **Read first:** [EFFECTS.md](design/EFFECTS.md), "Step 1".
-- **Do:** first get [Effects.lean](../research/models/Effects.lean) and [Link.lean](../research/models/Link.lean) to compile again, see
-  the traps. Move `serve`, `serve_sound` and `serve_total` to `formal/`, and their statements to `Statements.lean`. Then write the runner around
-  `drive` and `tryEval` in `formal/Main.lean`, and a command in `troth`.
+- **Done:** the theorems. `serve`, `serve_sound` and `serve_total` are in [Serve.lean](../formal/Troth/Serve.lean), and their statements in `Statements.lean`.
+  Nobody but their author has reviewed them.
+- **Do:** write the runner in `formal/Main.lean`, and a command in `troth`. Calling `serveOne` is closest to the theorem. `drive` and
+  `tryEval` have limits against too much memory, but no theorem is about them.
+  EFFECTS.md says what the runner has to check.
 - **Done when:** a small filter from standard input to standard output verifies and runs, a `step` whose `requires` is false stops with a message
   before it is called, and a `partial` step is refused without a flag. SOUNDNESS.md says what is proved, and that the runner is trusted.
-- **Traps:** the models compile at commit `8bedcd4` and not today. Since then, `End.done` also carries the final values of the `&mut` parameters,
-  `Exp.call` takes a `Place`, and `f.post` takes these values too. `Native.lean` has the same problem, `MutRef.lean` doesn't. The runner must be a
-  command of its own, so that `trothck check` doesn't grow.
+- **Traps:** `research/models/Native.lean` compiles at commit `8bedcd4` and not today, because `End.done` now also carries the final values of the
+  `&mut` parameters. The other models compile. The runner must be a command of its own, so that `trothck check` doesn't grow.
 - **Open:** is the runner part of `trothck` (slow, close to the theorem) or of `troth`? The proposal is `trothck` first. How does a program say that it is done?
 
 ### D. Approved contracts that can't be weakened unnoticed

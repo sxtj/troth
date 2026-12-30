@@ -1,6 +1,7 @@
 # Effects
 
-Status: a proposal, 2026-12-28. Nothing here is implemented, and only its author has reviewed it. Keys such as
+Status: a proposal, 2026-12-28. Since 2026-12-29, the theorems of step 1 are in `formal/`. The runner and everything else aren't
+implemented, and only the authors have reviewed any of it. Keys such as
 `tan2019cakeml` refer to [REFERENCES.bib](../../research/REFERENCES.bib). [What was read](#what-was-read) says how much of
 each source was opened. **Inference** marks a conclusion of mine that no source and no proof backs.
 
@@ -10,7 +11,7 @@ each source was opened. **Inference** marks a conclusion of mine that no source 
 `step(state, input) -> (state, output)`. A small trusted runner reads some input, checks `requires`, calls `step`, writes the
 output and starts over. The contract of `step` then holds for every output that was ever written, also if the program
 never ends. This follows from `source_sound` by a short induction, proved in
-[Effects.lean](../../research/models/Effects.lean). Capabilities come second,
+[Serve.lean](../../formal/Troth/Serve.lean). Capabilities come second,
 as `&mut` parameters, once those exist. A trace of events inside the semantics comes last, and only if writing
 programs as step functions turns out to hurt.
 
@@ -18,7 +19,7 @@ programs as step functions turns out to hurt.
 
 | Effect | Today | Proposal |
 |---|---|---|
-| Output, input | `main` gets its arguments from the command line, and its result is printed at the end | The runner |
+| Output, input | `main` gets its arguments from the command line, and its result is printed at the end. The loop is proved, but nothing runs it | The runner |
 | Allocation | Arrays are values. `[x; n]` faults only if `n` isn't between 0 and 2^63 - 1. Running out of memory is outside of every theorem | No effect in signatures. Native code gets an outcome "out of resources" ([NATIVE_CODE.md](NATIVE_CODE.md)) |
 | Nontermination | `dec` in the tree. `troth prove` reports `total` or `partial` | Keep it. Nothing depends on a `partial` function being total, so it needs no type |
 | Capabilities | None | Values that only the runner can create, passed as parameters |
@@ -57,30 +58,50 @@ runner carries them out and gives the answers as inputs. Decoding stays in Troth
 **The theorem.** `serve` calls `runFn` once for each input, after it has checked the types and evaluated `requires`:
 
 ```lean
-def serve (S : Prog) (i : Nat) (f : Fn) (n : Nat) : Val → List Val → List Val × Stop
+/-- The parameters are `[s, x]`, both by value, and the result is `(s, y)`. -/
+def Fn.stepShape (f : Fn) : Bool
 
-/-- `ys` are outputs that the contract of `f` allows, call by call. -/
+inductive Stop where
+  | finished | refused | timeout | failed (e : End)
+
+/-- One round: the new state and the output. -/
+def serveOne (S : Prog) (i : Nat) (f : Fn) (n : Nat) (s x : Val) : Except Stop (Val × Val)
+def serve (S : Prog) (i : Nat) (f : Fn) (n : Nat) (s : Val) : List Val → List Val × Stop
+
+/-- `ys` are outputs that the contract of `f` allows, call by call, for the first inputs in `xs`. -/
 inductive Allowed (f : Fn) : Val → List Val → List Val → Prop where
   | nil {s xs} : Allowed f s xs []
-  | step {s x v xs ys} : f.pre [s, x] → v.hasTy f.ret = true → f.post [s, x] v → Allowed f (v.nth 0) xs ys →
-      Allowed f s (x :: xs) (v.nth 1 :: ys)
+  | step {s x t y xs ys} : argsFit [s, x] f.params = true → f.pre [s, x] → (Val.pair t (.pair y .unit)).hasTy f.ret = true →
+      f.post [s, x] (.pair t (.pair y .unit)) [] → Allowed f t xs ys → Allowed f s (x :: xs) (y :: ys)
 
-theorem serve_sound (h : S.check cs = true) (hf : S[i]? = some f) (n : Nat) (xs : List Val) (s : Val) :
-    Allowed f s xs (serve S i f n s xs).1 ∧ ∀ e, (serve S i f n s xs).2 ≠ .fault e
-theorem serve_total (h : S.check cs = true) (hf : S[i]? = some f) (hd : f.dec.isSome = true) (xs : List Val) (s : Val) :
+theorem serve_sound (h : S.check cs = true) (hf : S[i]? = some f) (hs : f.stepShape = true) (n : Nat) (s : Val) (xs : List Val) :
+    Allowed f s xs (serve S i f n s xs).1 ∧
+      match (serve S i f n s xs).2 with
+      | .finished => (serve S i f n s xs).1.length = xs.length
+      | .refused => True
+      | .timeout => True
+      | .failed _ => False
+theorem serve_total (h : S.check cs = true) (hf : S[i]? = some f) (hd : f.dec.isSome = true) (s : Val) (xs : List Val) :
     ∃ n, ∀ m, n ≤ m → (serve S i f m s xs).2 ≠ .timeout
 ```
 
-Both are **proved in [Effects.lean](../../research/models/Effects.lean)**, with only `propext`, `Classical.choice` and
-`Quot.sound`. Nobody but its author has reviewed it. Definitions and proofs have about 80 lines.
+Both are **proved in [Serve.lean](../../formal/Troth/Serve.lean)**, and `audit.sh` covers them. Nobody but the author has reviewed them.
+For a function of another shape, `stepShape` is false and `serve_sound` says nothing. `serve` doesn't make up a state or an output for it: it
+stops as `refused` if the parameters don't fit, and as `failed` if a call returns something else, or final values of `&mut` parameters.
 
 - **Servers.** The statement is about every finite list of inputs, so it covers each moment of a run that never ends.
 - **Dialogue.** An input may depend on earlier outputs. Whatever the outside world answers, the inputs so far are some list, and
   the theorem holds for all of them (inference).
-- **`step_link`** should make the check of `requires` at run time unnecessary. I proved a single step of this from
+- **`step_link`** should make the check of `requires` at run time unnecessary. A single step of this is proved from
   `source_claims` (`link_sound` in [Link.lean](../../research/models/Link.lean), about 40 lines): after a call, `requires` holds for the next one. This is for a simplified
-  body, without the extra `seq`, `unit` and positions that the real tree has. Not proved: the induction to "`serve` never
-  refuses", which also needs that `requires` of `step` implies that of `step_link`, for every input.
+  body, without the extra `seq`, `unit` and positions that the real tree has. **Not proved:** that `serve` never refuses.
+  The induction is short, but it needs that `requires` of `step` implies that of `step_link` for all values, and no runner can test that.
+  It could test that both are the same tree. That takes a proof that a specification depends only on the variables that it names,
+  and a test for the shape of the real body. I guess 120 to 150 lines in all, and it wouldn't help if `requires` mentions the input. So the check at run time stays.
+- **What a runner has to do itself:** see that `trothck` accepts this same tree, that function `i` is the step, and that `stepShape` is true. To
+  promise that each call ends, it also has to see that `dec` is there. If it calls `serveOne`, the types and `requires` are checked there. If it
+  runs core instead, as `trothck run` does, it has to check them itself. `source_run` and `Fn.pre_core` relate the two, but `drive` and
+  `tryEval` in `Main.lean` have no theorem.
 
 **What it doesn't say.** `Allowed` relates one state to the next. A claim about the whole history, such as "the sum of all
 payments equals the sum of all receipts", holds only if the state carries the sum. The runner itself is trusted: that it
@@ -125,8 +146,8 @@ runIO : Bool → World → Prog → Nat → Nat → List Val → Trace → End �
 ```
 
 The trace stands **beside** `End` and not inside `.done`. So a fault and a run without fuel have one too, and this doesn't
-collide with the `.done v outs` that `&mut` needs. The theorems become (these statements elaborate without `W.fits`; nothing
-about them is proved):
+collide with the `.done v outs` that `&mut` needs. The theorems become (these statements elaborate without `W.fits`, see
+[Effects.lean](../../research/models/Effects.lean); nothing about them is proved):
 
 ```lean
 -- runFn_mono: with more fuel, the trace can only grow, and a run that ended stays the same.
@@ -137,14 +158,15 @@ n ≤ m → (runIO false W S n i args t).2 <+: (runIO false W S m i args t).2 �
 -- `during` is new: what the function promises about the trace at any moment.
 t <+: (runIO false W S n i args t).2 ∧ during f args t (runIO false W S n i args t).2 ∧
   match (runIO false W S n i args t).1 with
-  | .done v => v.hasTy f.ret = true ∧ post f args v t (runIO false W S n i args t).2
+  | .done v outs => v.hasTy f.ret = true ∧ argsFit outs f.refs = true ∧ post f args v outs t (runIO false W S n i args t).2
   | .fault _ => False | .broken => False | .timeout => True
 
 -- source_claims: an audited run is never `broken` and has the same trace.
 (runIO true W S n i args t).1 ≠ .broken ∧ runIO true W S n i args t = runIO false W S n i args t
 
 -- source_total: the fuel may depend on the world.
-∀ W, W.fits S → ∃ n v, (runIO false W S n i args t).1 = .done v ∧ post f args v t (runIO false W S n i args t).2
+∀ W, W.fits S → ∃ n v outs, (runIO false W S n i args t).1 = .done v outs ∧ v.hasTy f.ret = true ∧ argsFit outs f.refs = true ∧
+  post f args v outs t (runIO false W S n i args t).2
 ```
 
 Without `during`, `source_sound` says nothing about the output of a program that is still running, and so nothing about a server.
@@ -170,7 +192,7 @@ Lines, not days, because I have no basis for days. The measure is what earlier c
 
 | Step | Guess | Why |
 |---|---|---|
-| 1, theorems | 120 lines, and more for the rest of `step_link` | Counted in the models |
+| 1, theorems | Done: 145 lines. The rest of `step_link` isn't, see above | Counted |
 | 1, runner | 60–120 lines in `Main.lean`, 100 in `troth`, a few tests | The loop around `drive` and `fd.req.tryEval` that `trothck run` already has |
 | 2, after `&mut` | 200–400 lines in `formal/` | One operation in source and core, one term and a few lemmas. Similar to `permutation`, which I didn't measure |
 | 3 | 1,500–3,000 lines in `formal/` | Two to four times the largest commit above, because core and its logic change and not only the lowering. A weak guess |

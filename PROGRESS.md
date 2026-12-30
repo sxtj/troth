@@ -20,7 +20,8 @@ Lean code that the soundness theorems are about. All nine programs in [examples/
 See [SOUNDNESS.md](SOUNDNESS.md) for the statements and what they leave out. In short: if `trothck` accepts a source
 tree, no run that satisfies `requires` faults, results satisfy `ensures`, and functions with a measure
 return. This includes the lowering to core, which was trusted Rust in the first milestone. Type safety of core and the
-erasure of ghost code are proved too. `formal/audit.sh`: ok, with only `propext`,
+erasure of ghost code are proved too. So is what a function `step(state, input) -> (state, output)` does in a loop, but no command runs
+such a loop yet, and only the author has reviewed these two theorems. `formal/audit.sh`: ok, with only `propext`,
 `Classical.choice` and `Quot.sound`.
 
 The step from the text of a program to its tree isn't proved. The next section is all there is for it.
