@@ -33,8 +33,8 @@ If this file and the code disagree, the code is right. Fix the file in the same 
    LEAN_NUM_THREADS=2 python3 tools/limit.py --seconds 900 3 formal/audit_test.sh
    ```
 
-   On a Mac with an M1 and 8 GB, the first three took 16, 74 and 27 seconds and less than 2 GB each. The last was measured only on an
-   M3 Pro: 41 seconds and 2.6 GB.
+   On a Mac with an M1 and 8 GB, the tests took 216 seconds and 2.3 GB on 2026-12-30, the audit 30 seconds and 1.8 GB, and the test of the audit 65 seconds and 2.8 GB. The last one
+   nearly needs the whole limit, so close other programs first.
 
 ### Memory
 
