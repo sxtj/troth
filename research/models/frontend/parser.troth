@@ -52,6 +52,7 @@ spec fn is_binary(op: u8) -> bool { is_sum(op) || is_product(op) }
 // The grammar: whether it allows a node with these parts, if its children are nodes before `k`. Specifications have no recursion, so
 // each claim looks one step down. It looks at one or two facts about one child, or the search gives up.
 
+spec fn is_known(op: u8) -> bool { op == 1 || op == 3 || op == 4 || op == 40 || is_binary(op) }
 spec fn is_leaf(kind: [u8], op: u8, from: u64, to: u64) -> bool { op == 3 || op == 4 ==> to == from + 1 && kind[from] == op }
 spec fn is_minus(kind: [u8], p: Parser, k: u64, op: u8, a: u64, from: u64) -> bool {
     op == 1 ==> a < k && kind[from] == 45 && p.from[a] == from + 1
@@ -73,6 +74,7 @@ spec fn is_factor(p: Parser, k: u64, op: u8, b: u64) -> bool { is_product(op) ==
 spec fn is_first(p: Parser, k: u64, op: u8, a: u64) -> bool { is_product(op) ==> a < k && !is_sum(p.op[a]) }
 
 spec fn insides(p: Parser) -> bool { forall k in 0..p.count: p.from[k] < p.to[k] && p.to[k] <= p.pos }
+spec fn knowns(p: Parser) -> bool { forall k in 0..p.count: is_known(p.op[k]) }
 spec fn leaves(kind: [u8], p: Parser) -> bool { forall k in 0..p.count: is_leaf(kind, p.op[k], p.from[k], p.to[k]) }
 spec fn minuses(kind: [u8], p: Parser) -> bool { forall k in 0..p.count: is_minus(kind, p, k, p.op[k], p.a[k], p.from[k]) }
 spec fn minus_ends(p: Parser) -> bool { forall k in 0..p.count: is_minus_end(p, k, p.op[k], p.a[k], p.to[k]) }
@@ -88,8 +90,8 @@ spec fn firsts(p: Parser) -> bool { forall k in 0..p.count: is_first(p, k, p.op[
 
 /// Every node is one that the grammar allows.
 spec fn is_tree(kind: [u8], p: Parser) -> bool {
-    insides(p) && leaves(kind, p) && minuses(kind, p) && minus_ends(p) && groups(kind, p) && signs(kind, p) && lefts(p)
-        && left_ends(p) && rights(p) && tights(p) && terms(p) && factors(p) && firsts(p)
+    insides(p) && knowns(p) && leaves(kind, p) && minuses(kind, p) && minus_ends(p) && groups(kind, p) && signs(kind, p)
+        && lefts(p) && left_ends(p) && rights(p) && tights(p) && terms(p) && factors(p) && firsts(p)
 }
 
 // Lemmas. They do nothing, and their contracts are what `add` and `binary` need. There, the search gives up on the same claims, because
@@ -101,6 +103,11 @@ spec fn is_next(kind: [u8], p: Parser, b: Parser, op: u8, a: u64, c: u64, at: u6
         && p.op[b.count] == op && p.a[b.count] == a && p.b[b.count] == c && p.at[b.count] == at && p.from[b.count] == from
         && p.to[b.count] == b.pos
 }
+
+fn keep_knowns(kind: [u8], p: Parser, b: Parser, op: u8, a: u64, c: u64, at: u64, from: u64)
+    requires { is_next(kind, p, b, op, a, c, at, from), insides(b), knowns(b), is_known(op) }
+    ensures { knowns(p) }
+{ }
 
 fn keep_leaves(kind: [u8], p: Parser, b: Parser, op: u8, a: u64, c: u64, at: u64, from: u64)
     requires { is_next(kind, p, b, op, a, c, at, from), insides(b), leaves(kind, b), is_leaf(kind, op, from, b.pos) }
@@ -172,10 +179,10 @@ fn chain(p: Parser, middle: Parser, b: Parser)
 fn add(kind: [u8], p: &mut Parser, op: u8, a: u64, b: u64, at: u64, from: u64) -> u64
     requires {
         valid(kind, p), p.count < p.pos, from < p.pos, is_tree(kind, p),
-        is_leaf(kind, op, from, p.pos), is_minus(kind, p, p.count, op, a, from), is_minus_end(p, p.count, op, a, p.pos),
-        is_group(kind, p, p.count, op, a, from, p.pos), is_sign(kind, op, at, p.pos), is_left(p, p.count, op, a, from),
-        is_left_end(p, p.count, op, a, at), is_right(p, p.count, op, b, at, p.pos), is_tight(p, p.count, op, a),
-        is_term(p, p.count, op, b), is_factor(p, p.count, op, b), is_first(p, p.count, op, a),
+        is_known(op), is_leaf(kind, op, from, p.pos), is_minus(kind, p, p.count, op, a, from),
+        is_minus_end(p, p.count, op, a, p.pos), is_group(kind, p, p.count, op, a, from, p.pos), is_sign(kind, op, at, p.pos),
+        is_left(p, p.count, op, a, from), is_left_end(p, p.count, op, a, at), is_right(p, p.count, op, b, at, p.pos),
+        is_tight(p, p.count, op, a), is_term(p, p.count, op, b), is_factor(p, p.count, op, b), is_first(p, p.count, op, a),
     }
     ensures {
         valid(kind, final(p)), keeps(final(p), old(p)), is_tree(kind, final(p)),
@@ -191,6 +198,7 @@ fn add(kind: [u8], p: &mut Parser, op: u8, a: u64, b: u64, at: u64, from: u64) -
     p.from[node] = from;
     p.to[node] = p.pos;
     p.count = node + 1;
+    keep_knowns(kind, p, before, op, a, b, at, from);
     keep_leaves(kind, p, before, op, a, b, at, from);
     keep_minuses(kind, p, before, op, a, b, at, from);
     keep_minus_ends(kind, p, before, op, a, b, at, from);

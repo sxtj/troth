@@ -11,7 +11,8 @@
 //   byte plus 128.
 //
 // Proved: it returns and has no fault, the tokens lie side by side and cover the input, each is what its kind says, and none could be
-// longer. The last isn't said of white space.
+// longer. The last isn't said of white space. Not proved: that `Unexpected` comes only if there is an error. It promises a byte where
+// no token starts, and there are such bytes inside of comments.
 
 struct Tokens { kind: [u8], start: [u64], end: [u64], count: u64 }
 
@@ -58,7 +59,7 @@ spec fn is_double(src: [u8], kind: u8, a: u64, b: u64) -> bool {
         && (kind == 189 ==> b == src.len() || src[b] != 62)
 }
 spec fn is_triple(src: [u8], kind: u8, a: u64, b: u64) -> bool {
-    kind > 0 && (kind >= 254 ==> b == a + 3 && src[a] == 61 && src[a + 1] == 61 && src[a + 2] == 62)
+    0 < kind && kind < 255 && (kind == 254 ==> b == a + 3 && src[a] == 61 && src[a + 1] == 61 && src[a + 2] == 62)
 }
 
 spec fn is_token(src: [u8], kind: u8, a: u64, b: u64) -> bool {
