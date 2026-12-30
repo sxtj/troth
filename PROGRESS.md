@@ -206,7 +206,7 @@ as for `&mut` parameters before: with `&mut a[i]` taking an outer `a` of the sam
 - Open: several calls with 32 elements in one function take memory with the square of their number, and calls with an element and many arguments by value make
   sample runs slow ([limitations](KNOWN_LIMITATIONS.md)).
 
-The fixes have been tested, also with the scripts of the review on 2,500 new programs, but only their author has looked at them. Still so: in `--json`, the `id` of
+The fixes have been tested, also with the scripts of the review on 3,000 new programs, but only their author has looked at them. Still so: in `--json`, the `id` of
 a `mut-overlap` starts with `assert-`.
 
 **Native code** ([decision 15](docs/decisions/0015-native-code-through-rust.md), [review](research/reviews/native/README.md) at `700f777`). No
