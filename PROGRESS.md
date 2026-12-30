@@ -6,8 +6,8 @@ State with elements of arrays as `&mut` arguments, first native code, and progra
 
 `troth` parses and type checks a program, runs it, prints its typed source tree, searches for proofs of its
 contracts, and has `trothck` check them. `trothck` lowers the tree to core and checks it there. It is compiled from the
-Lean code that the soundness theorems are about. All ten programs in [examples/](examples) verify, with termination: 800 obligations.
-One of them is the lexer of Troth, in Troth.
+Lean code that the soundness theorems are about. All nine programs in [examples/](examples) verify, with termination: 557 obligations.
+So does the lexer of Troth, in Troth ([frontend/](frontend/README.md)), with 3,616.
 
 - **Language**: integers of 8 to 64 bits, `bool`, structs, enums and `match`, tuples, arrays with creation and update,
   functions with `&mut` parameters, also for elements as in `swap(&mut a[i], &mut a[j])`, loops, recursion, early return, `assert`.
@@ -39,7 +39,7 @@ The step from the text of a program to its tree isn't proved. The next section i
 | The same since contracts demand that no index is out of bounds, 12,000 random programs: 104,615 runs that ended, 139,968 values of contracts | no difference |
 | The same since elements can be `&mut` arguments, 20,000 random programs: 174,589 runs that ended, 233,355 values of contracts. In runs that returned, 8,735 calls with `&mut` arguments, 1,553 of them with an element. 396 runs faulted because an element was there twice | no difference |
 | Native programs against the Lean semantics, 2,500 random programs: 7,297 runs that returned and 14,637 that faulted | no difference |
-| The lexer in Troth, built natively, against the one in Rust: 785 texts, 132 of them with an error | no difference |
+| The lexer in Troth, built natively, against the one in Rust: 5,172 texts, 2,284 of them with an error, of all five kinds | no difference |
 | Search against brute force on small values | proved nothing invalid |
 | Rust certificate check against the one in Lean, about 105,000 certificates | they agree, except for one harmless case below |
 | Broken, missing, lying or too hungry `trothck`, 11 kinds | never reported as verified |

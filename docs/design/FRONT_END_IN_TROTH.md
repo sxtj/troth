@@ -1,7 +1,7 @@
 # A front end in Troth
 
-Status: a proposal, 2026-12-29. Since then, the lexer has moved to [examples/](../../examples/lexer.troth) with a stronger contract, and
-[a test](../../crates/troth/tests/lexer.rs) compares it with the one in Rust. Nothing else here is implemented. Reviewed only by its author, apart from one round of comments by
+Status: a proposal, 2026-12-29. Since then, the lexer has moved to [frontend/](../../frontend/README.md) with a stronger contract, and
+[a test](../../crates/troth/tests/frontend.rs) compares it with the one in Rust. Nothing else here is implemented. Reviewed only by its author, apart from one round of comments by
 another AI model. The question: which features are missing to write lexer, parser, type checker and tree printer in Troth
 itself, with the ones in Rust as a second opinion? The experiments are in
 [research/models/frontend](../../research/models/frontend). **Inference** marks a conclusion of mine that no measurement backs,
@@ -227,7 +227,7 @@ part of `tree.rs`, out of the trusted base, which stage 5 doesn't.
 
 - **Inputs:** every `.troth` file in the repository, programs from `gen.rs`, and both with bytes changed, removed or swapped.
   `gen.rs` makes only well-typed programs, so without changes it never tests an error.
-- **Lexer:** kinds and positions. [tests/lexer.rs](../../crates/troth/tests/lexer.rs) does this already.
+- **Lexer:** kinds and positions. [tests/frontend.rs](../../crates/troth/tests/frontend.rs) does this already.
 - **Parser:** both print the same plain list of nodes. Rust needs a printer for `ast.rs` for that.
 - **Tree:** the text of `troth tree` byte for byte, and the table of positions, which that text doesn't contain.
 - **Errors:** the code and the position, not the message. Decide first what counts as the first error if there are two.

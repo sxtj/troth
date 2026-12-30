@@ -208,7 +208,7 @@ Until there is an answer, do what the last column says.
 | Question | Until then |
 |---|---|
 | Moves in the language, or input and output (C) first? Moves have no design yet | C |
-| Should lexer and parser be written in Troth, as a test of the language? [The design](design/FRONT_END_IN_TROTH.md) says yes, after work on the prover | Only [lexer.troth](../examples/lexer.troth), which needs nothing new |
+| Should lexer and parser be written in Troth, as a test of the language? [The design](design/FRONT_END_IN_TROTH.md) says yes, after work on the prover | Only [lexer.troth](../frontend/lexer.troth) |
 | May `troth build` stay dependent on `rustc`? | Yes, as an experiment with a label |
 | Who that knows Lean, and isn't an AI, can read `Source.lean` and `Statements.lean`? | The documents say that nobody has |
 | Is Troth the final name? | It is provisional |

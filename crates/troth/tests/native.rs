@@ -178,12 +178,12 @@ fn random_programs() {
     assert!(done as u64 > programs && faults as u64 > programs / 2);
 }
 
-/// The runs in `examples/` and `tests/run/`, whose results `corpus.rs` compares with Lean and the interpreter.
+/// The runs in `examples/`, `frontend/` and `tests/run/`, whose results `corpus.rs` compares with Lean and the interpreter.
 #[test]
 fn programs_with_known_results() {
     let lean = Checker::find().unwrap();
     let mut batch = Batch::default();
-    for dir in ["examples", "tests/run"] {
+    for dir in ["examples", "frontend", "tests/run"] {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(dir);
         for path in std::fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().path()) {
             if path.extension().is_none_or(|e| e != "troth") {

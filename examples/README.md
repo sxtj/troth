@@ -13,7 +13,8 @@ All of these verify, and every function in them is proved to return. Times are i
 | [orders.troth](orders.troth) | Enums and `match` | No money of an order gets lost, and only what was paid for is sent. Also finds the first smallest element |
 | [buffer.troth](buffer.troth) | `&mut` parameters, `final(b)` | What is written to a buffer arrives, what was there stays, and it never holds more than fits |
 | [ring_buffer.troth](ring_buffer.troth) | A struct with an invariant that all functions keep | A queue that wraps around returns its elements in order |
-| [lexer.troth](lexer.troth) | A larger program: the lexer of Troth, in Troth | Its tokens cover the text without gaps, have the right kind and couldn't be longer, and it stops only at the end or where no token can start |
+
+A larger program is the [lexer of Troth, in Troth](../frontend/README.md).
 
 ```sh
 troth prove examples/sort.troth

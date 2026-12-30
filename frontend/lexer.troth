@@ -1,76 +1,183 @@
-// run: main [120,61,49,47,47] => ([4, 61, 3, 2, 0], [0, 1, 2, 3, 0], [1, 2, 3, 5, 0], 4, 5)
-// run: main [32,61,61,62,61,62] => ([1, 254, 253, 0, 0, 0], [0, 1, 4, 0, 0, 0], [1, 4, 6, 0, 0, 0], 3, 6)
-// run: main [120,124] => ([4, 0], [0, 0], [1, 0], 1, 1)
-// run: main [] => ([], [], [], 0, 0)
+// run: main [120,61,49,47,47] => ([4, 61, 3, 2, 0], [0, 1, 2, 3, 0], [1, 2, 3, 5, 0], 4, 5, 0, 0)
+// run: main [32,61,61,62,61,62] => ([1, 254, 253, 0, 0, 0], [0, 1, 4, 0, 0, 0], [1, 4, 6, 0, 0, 0], 3, 6, 0, 0)
+// run: main [120,124] => ([4, 0], [0, 0], [1, 0], 1, 1, 2, 1)
+// run: main [] => ([], [], [], 0, 0, 0, 0)
+// run: main [98,39,97,39,48] => ([6, 3, 0, 0, 0], [0, 4, 0, 0, 0], [4, 5, 0, 0, 0], 2, 5, 0, 0)
+// run: main [105,110,95,95,48,120] => ([4, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [6, 0, 0, 0, 0, 0], 1, 6, 0, 0)
+// run: main [105,110,32,95,48,120] => ([86, 1, 4, 0, 0, 0], [0, 2, 3, 0, 0, 0], [2, 3, 6, 0, 0, 0], 3, 6, 0, 0)
+// run: main [105,32,48,120] => ([4, 1, 0, 0], [0, 1, 0, 0], [1, 2, 0, 0], 2, 2, 4, 2)
+// run: main [105,32,7] => ([0, 0, 0], [0, 0, 0], [0, 0, 0], 0, 0, 1, 2)
 // The lexer of Troth, in Troth. `crates/troth/tests/lexer.rs` compares it with the one in Rust, which the compiler uses.
 //
-// It leaves out the difference between keywords and names, the values of integers, and errors about control characters. White space and
-// comments are tokens too, so that "no byte is skipped" can be said without a sum. Kinds are numbers, because an enum can't be an
-// element of an array, and there are no named constants:
-//   1 space, 2 comment, 3 integer, 4 name, 254 `==>`, 253 `=>`, a symbol of one byte is that byte, and one of two bytes is its first
-//   byte plus 128.
+// White space and comments are tokens too, so that "no byte is skipped" can be said without a sum. Kinds are numbers, because an enum
+// can't be an element of an array: those below, a symbol of one byte is that byte, one of two bytes is its first byte plus 128, except
+// `=>`, and `_` is a symbol.
 //
-// Proved: it returns and has no fault, the tokens lie side by side from the start, each is what its kind says, none but white space could be
-// longer, and they end only at the end of the text or at a byte where no token can start.
+// Proved: it returns and has no fault, the tokens lie side by side from the start, each is what its kind says, a word is a keyword only if
+// it is spelled like that, none but white space could be longer, and they end only at the end of the text or at a byte with an error.
+// Only tested: which numbers are too large or malformed. Not here: the values of numbers.
 
-/// `count` tokens cover the first `upto` bytes.
-struct Tokens { kind: [u8], start: [u64], end: [u64], count: u64, upto: u64 }
+const SPACE: u8 = 1;
+const COMMENT: u8 = 2;
+/// A number that can be the name of a field: decimal, without `_` and zeros in front.
+const PLAIN: u8 = 3;
+const NAME: u8 = 4;
+/// Any other number.
+const NUMBER: u8 = 5;
+const BYTE: u8 = 6;
+/// The name `len`.
+const LEN: u8 = 7;
+/// `=>` and `==>`
+const ARROW: u8 = 253;
+const IMPLIES: u8 = 254;
 
-spec fn is_space(c: u8) -> bool { c == 32 || c == 9 || c == 10 || c == 13 }
-spec fn is_digit(c: u8) -> bool { 48 <= c && c <= 57 }
-spec fn is_word(c: u8) -> bool { is_digit(c) || 65 <= c && c <= 90 || c == 95 || 97 <= c && c <= 122 }
+const CONST: u8 = 63; const FN: u8 = 64; const SPEC: u8 = 65; const STRUCT: u8 = 66;
+const ENUM: u8 = 67; const LET: u8 = 68; const MUT: u8 = 69; const IF: u8 = 70;
+const ELSE: u8 = 71; const MATCH: u8 = 72; const WHILE: u8 = 73; const RETURN: u8 = 74;
+const ASSERT: u8 = 75; const PROVE: u8 = 76; const TRUE: u8 = 77; const FALSE: u8 = 78;
+const AS: u8 = 79; const REQUIRES: u8 = 80; const ENSURES: u8 = 81; const INVARIANT: u8 = 82;
+const DECREASES: u8 = 83; const FORALL: u8 = 84; const EXISTS: u8 = 85; const IN: u8 = 86;
+const RESULT: u8 = 87; const OLD: u8 = 88; const FINAL: u8 = 89; const PERMUTATION: u8 = 90;
+
+// What is wrong at the end of the tokens.
+const CONTROL: u8 = 1;
+const UNEXPECTED: u8 = 2;
+const BAD_BYTE: u8 = 3;
+const BAD_NUMBER: u8 = 4;
+const TOO_LARGE: u8 = 5;
+
+/// `count` tokens cover the first `upto` bytes. If `error` isn't 0, it is the error at byte `at`.
+struct Tokens { kind: [u8], start: [u64], end: [u64], count: u64, upto: u64, error: u8, at: u64 }
+
+spec fn is_space(c: u8) -> bool { c == b' ' || c == b'\t' || c == b'\n' || c == b'\r' }
+spec fn is_digit(c: u8) -> bool { b'0' <= c && c <= b'9' }
+spec fn is_word(c: u8) -> bool { is_digit(c) || b'A' <= c && c <= b'Z' || c == b'_' || b'a' <= c && c <= b'z' }
 /// `! % & ( ) * + , - . / : ; < = > [ ] { }`
 spec fn is_symbol(c: u8) -> bool {
-    c == 33 || 37 <= c && c <= 38 || 40 <= c && c <= 47 || 58 <= c && c <= 62 || c == 91 || c == 93 || c == 123 || c == 125
+    c == b'!' || b'%' <= c && c <= b'&' || b'(' <= c && c <= b'/' || b':' <= c && c <= b'>' || c == b'[' || c == b']' || c == b'{' || c == b'}'
 }
 /// `.. -> => :: == != <= >= && ||`
 spec fn is_pair(x: u8, y: u8) -> bool {
-    y == 61 && (x == 33 || 60 <= x && x <= 62) || y == 62 && (x == 45 || x == 61)
-        || x == y && (x == 46 || x == 58 || x == 38 || x == 124)
+    y == b'=' && (x == b'!' || b'<' <= x && x <= b'>') || y == b'>' && (x == b'-' || x == b'=')
+        || x == y && (x == b'.' || x == b':' || x == b'&' || x == b'|')
+}
+spec fn is_keyword(kind: u8) -> bool { CONST <= kind && kind <= PERMUTATION || kind == LEN }
+spec fn is_number(kind: u8) -> bool { kind == PLAIN || kind == NUMBER }
+spec fn is_known(kind: u8) -> bool {
+    SPACE <= kind && kind <= LEN || is_symbol(kind) || is_keyword(kind) || kind == b'_' || 128 < kind && kind <= IMPLIES
 }
 
 // Whether bytes `a..b` of `src` are a token of this kind. Each is a clause of its own where all tokens are meant, because the search
 // gives up on all of them together.
 
-spec fn is_blank(src: [u8], kind: u8, a: u64, b: u64) -> bool { kind == 1 ==> forall k in a..b: is_space(src[k]) }
+spec fn is_blank(src: [u8], kind: u8, a: u64, b: u64) -> bool { is_known(kind) && (kind == SPACE ==> forall k in a..b: is_space(src[k])) }
 spec fn is_comment(src: [u8], kind: u8, a: u64, b: u64) -> bool {
-    kind == 2 ==> a + 2 <= b && src[a] == 47 && src[a + 1] == 47 && (forall k in a..b: src[k] != 10)
-        && (b == src.len() || src[b] == 10)
+    kind == COMMENT ==> a + 2 <= b && src[a] == b'/' && src[a + 1] == b'/' && (forall k in a..b: src[k] != b'\n')
+        && (b == src.len() || src[b] == b'\n')
 }
-spec fn is_long(src: [u8], kind: u8, a: u64, b: u64) -> bool { kind == 3 || kind == 4 ==> forall k in a..b: is_word(src[k]) }
+spec fn is_long(src: [u8], kind: u8, a: u64, b: u64) -> bool {
+    is_number(kind) || is_keyword(kind) || kind == NAME || kind == b'_' ==>
+        (forall k in a..b: is_word(src[k])) && is_digit(src[a]) == is_number(kind)
+}
+/// It goes on to the end of the word, and `b'` isn't a name.
 spec fn is_whole(src: [u8], kind: u8, a: u64, b: u64) -> bool {
-    (kind == 3 ==> is_digit(src[a])) && (kind == 4 ==> !is_digit(src[a]))
-        && (kind == 3 || kind == 4 ==> b == src.len() || !is_word(src[b]))
+    is_number(kind) || is_keyword(kind) || kind == NAME || kind == b'_' ==> b == src.len() || !is_word(src[b]) && !(b == a + 1 && src[a] == b'b' && src[b] == b'\'')
+}
+spec fn is_plain(src: [u8], kind: u8, a: u64, b: u64) -> bool {
+    kind == PLAIN ==> (forall k in a..b: is_digit(src[k])) && (src[a] != b'0' || b == a + 1)
+}
+/// After a backslash.
+spec fn is_escape(c: u8) -> bool { c == b'n' || c == b't' || c == b'r' || c == b'0' || c == b'\\' || c == b'\'' }
+spec fn is_byte(src: [u8], kind: u8, a: u64, b: u64) -> bool {
+    kind == BYTE ==> a + 4 <= b && b <= src.len() && src[a] == b'b' && src[a + 1] == b'\'' && src[b - 1] == b'\''
+        && (b == a + 4 && b' ' <= src[a + 2] && src[a + 2] <= b'~' && src[a + 2] != b'\\' && src[a + 2] != b'\''
+            || b == a + 5 && src[a + 2] == b'\\' && is_escape(src[a + 3]))
 }
 spec fn is_single(src: [u8], kind: u8, a: u64, b: u64) -> bool {
-    4 < kind && kind < 128 ==> b == a + 1 && src[a] == kind && is_symbol(kind)
+    is_symbol(kind) || kind == b'_' ==> b == a + 1 && src[a] == kind
 }
 /// A symbol of one byte isn't the start of a longer one or of a comment. In two parts for the same reason.
 spec fn is_alone(src: [u8], kind: u8, b: u64) -> bool {
-    4 < kind && kind < 128 && b < src.len() ==>
-        (src[b] == 61 ==> kind != 33 && !(60 <= kind && kind <= 62)) && (src[b] == 62 ==> kind != 45 && kind != 61)
+    is_symbol(kind) && b < src.len() ==>
+        (src[b] == b'=' ==> kind != b'!' && !(b'<' <= kind && kind <= b'>')) && (src[b] == b'>' ==> kind != b'-' && kind != b'=')
 }
 spec fn is_lonely(src: [u8], kind: u8, b: u64) -> bool {
-    4 < kind && kind < 128 && b < src.len() && src[b] == kind ==> kind != 46 && kind != 47 && kind != 58 && kind != 38
+    is_symbol(kind) && b < src.len() && src[b] == kind ==> kind != b'.' && kind != b'/' && kind != b':' && kind != b'&'
 }
 spec fn is_double(src: [u8], kind: u8, a: u64, b: u64) -> bool {
-    128 <= kind && kind < 254 ==> b == a + 2 && is_pair(src[a], src[a + 1])
-        && (if kind == 253 { src[a] == 61 && src[a + 1] == 62 } else { src[a] == kind - 128 && !(src[a] == 61 && src[a + 1] == 62) })
-        && (kind == 189 ==> b == src.len() || src[b] != 62)
+    128 <= kind && kind < IMPLIES ==> b == a + 2 && is_pair(src[a], src[a + 1])
+        && (if kind == ARROW { src[a] == b'=' && src[a + 1] == b'>' } else { src[a] == kind - 128 && !(src[a] == b'=' && src[a + 1] == b'>') })
+        && (kind == b'=' + 128 ==> b == src.len() || src[b] != b'>')
 }
 spec fn is_triple(src: [u8], kind: u8, a: u64, b: u64) -> bool {
-    0 < kind && kind < 255 && (kind == 254 ==> b == a + 3 && src[a] == 61 && src[a + 1] == 61 && src[a + 2] == 62)
+    kind == IMPLIES ==> b == a + 3 && src[a] == b'=' && src[a + 1] == b'=' && src[a + 2] == b'>'
 }
 
-spec fn is_token(src: [u8], kind: u8, a: u64, b: u64) -> bool {
-    a < b && b <= src.len() && is_blank(src, kind, a, b) && is_comment(src, kind, a, b) && is_long(src, kind, a, b)
-        && is_whole(src, kind, a, b) && is_single(src, kind, a, b) && is_alone(src, kind, b)
-        && is_lonely(src, kind, b) && is_double(src, kind, a, b) && is_triple(src, kind, a, b)
+spec fn is_keyword2(src: [u8], kind: u8, a: u64, b: u64) -> bool {
+    (kind == FN) == (b == a + 2 && src[a] == b'f' && src[a + 1] == b'n')
+        && (kind == IF) == (b == a + 2 && src[a] == b'i' && src[a + 1] == b'f')
+        && (kind == AS) == (b == a + 2 && src[a] == b'a' && src[a + 1] == b's')
+        && (kind == IN) == (b == a + 2 && src[a] == b'i' && src[a + 1] == b'n')
+}
+spec fn is_keyword3(src: [u8], kind: u8, a: u64, b: u64) -> bool {
+    (kind == LET) == (b == a + 3 && src[a] == b'l' && src[a + 1] == b'e' && src[a + 2] == b't')
+        && (kind == MUT) == (b == a + 3 && src[a] == b'm' && src[a + 1] == b'u' && src[a + 2] == b't')
+        && (kind == OLD) == (b == a + 3 && src[a] == b'o' && src[a + 1] == b'l' && src[a + 2] == b'd')
+        && (kind == LEN) == (b == a + 3 && src[a] == b'l' && src[a + 1] == b'e' && src[a + 2] == b'n')
+}
+spec fn is_keyword4(src: [u8], kind: u8, a: u64, b: u64) -> bool {
+    (kind == SPEC) == (b == a + 4 && src[a] == b's' && src[a + 1] == b'p' && src[a + 2] == b'e' && src[a + 3] == b'c')
+        && (kind == ENUM) == (b == a + 4 && src[a] == b'e' && src[a + 1] == b'n' && src[a + 2] == b'u' && src[a + 3] == b'm')
+        && (kind == ELSE) == (b == a + 4 && src[a] == b'e' && src[a + 1] == b'l' && src[a + 2] == b's' && src[a + 3] == b'e')
+        && (kind == TRUE) == (b == a + 4 && src[a] == b't' && src[a + 1] == b'r' && src[a + 2] == b'u' && src[a + 3] == b'e')
+}
+spec fn is_keyword5(src: [u8], kind: u8, a: u64, b: u64) -> bool {
+    (kind == CONST) == (b == a + 5 && src[a] == b'c' && src[a + 1] == b'o' && src[a + 2] == b'n' && src[a + 3] == b's' && src[a + 4] == b't')
+        && (kind == MATCH) == (b == a + 5 && src[a] == b'm' && src[a + 1] == b'a' && src[a + 2] == b't' && src[a + 3] == b'c' && src[a + 4] == b'h')
+        && (kind == WHILE) == (b == a + 5 && src[a] == b'w' && src[a + 1] == b'h' && src[a + 2] == b'i' && src[a + 3] == b'l' && src[a + 4] == b'e')
+        && (kind == PROVE) == (b == a + 5 && src[a] == b'p' && src[a + 1] == b'r' && src[a + 2] == b'o' && src[a + 3] == b'v' && src[a + 4] == b'e')
+        && (kind == FALSE) == (b == a + 5 && src[a] == b'f' && src[a + 1] == b'a' && src[a + 2] == b'l' && src[a + 3] == b's' && src[a + 4] == b'e')
+        && (kind == FINAL) == (b == a + 5 && src[a] == b'f' && src[a + 1] == b'i' && src[a + 2] == b'n' && src[a + 3] == b'a' && src[a + 4] == b'l')
+}
+spec fn is_keyword6(src: [u8], kind: u8, a: u64, b: u64) -> bool {
+    (kind == STRUCT) == (b == a + 6 && src[a] == b's' && src[a + 1] == b't' && src[a + 2] == b'r' && src[a + 3] == b'u' && src[a + 4] == b'c' && src[a + 5] == b't')
+        && (kind == RETURN) == (b == a + 6 && src[a] == b'r' && src[a + 1] == b'e' && src[a + 2] == b't' && src[a + 3] == b'u' && src[a + 4] == b'r' && src[a + 5] == b'n')
+        && (kind == ASSERT) == (b == a + 6 && src[a] == b'a' && src[a + 1] == b's' && src[a + 2] == b's' && src[a + 3] == b'e' && src[a + 4] == b'r' && src[a + 5] == b't')
+        && (kind == FORALL) == (b == a + 6 && src[a] == b'f' && src[a + 1] == b'o' && src[a + 2] == b'r' && src[a + 3] == b'a' && src[a + 4] == b'l' && src[a + 5] == b'l')
+        && (kind == EXISTS) == (b == a + 6 && src[a] == b'e' && src[a + 1] == b'x' && src[a + 2] == b'i' && src[a + 3] == b's' && src[a + 4] == b't' && src[a + 5] == b's')
+        && (kind == RESULT) == (b == a + 6 && src[a] == b'r' && src[a + 1] == b'e' && src[a + 2] == b's' && src[a + 3] == b'u' && src[a + 4] == b'l' && src[a + 5] == b't')
+}
+spec fn is_keyword7(src: [u8], kind: u8, a: u64, b: u64) -> bool {
+    (kind == ENSURES) == (b == a + 7 && src[a] == b'e' && src[a + 1] == b'n' && src[a + 2] == b's' && src[a + 3] == b'u' && src[a + 4] == b'r' && src[a + 5] == b'e' && src[a + 6] == b's')
+}
+spec fn is_keyword8(src: [u8], kind: u8, a: u64, b: u64) -> bool {
+    (kind == REQUIRES) == (b == a + 8 && src[a] == b'r' && src[a + 1] == b'e' && src[a + 2] == b'q' && src[a + 3] == b'u' && src[a + 4] == b'i' && src[a + 5] == b'r' && src[a + 6] == b'e' && src[a + 7] == b's')
+}
+spec fn is_keyword9(src: [u8], kind: u8, a: u64, b: u64) -> bool {
+    (kind == INVARIANT) == (b == a + 9 && src[a] == b'i' && src[a + 1] == b'n' && src[a + 2] == b'v' && src[a + 3] == b'a' && src[a + 4] == b'r' && src[a + 5] == b'i' && src[a + 6] == b'a' && src[a + 7] == b'n' && src[a + 8] == b't')
+        && (kind == DECREASES) == (b == a + 9 && src[a] == b'd' && src[a + 1] == b'e' && src[a + 2] == b'c' && src[a + 3] == b'r' && src[a + 4] == b'e' && src[a + 5] == b'a' && src[a + 6] == b's' && src[a + 7] == b'e' && src[a + 8] == b's')
+}
+spec fn is_keyword11(src: [u8], kind: u8, a: u64, b: u64) -> bool {
+    (kind == PERMUTATION) == (b == a + 11 && src[a] == b'p' && src[a + 1] == b'e' && src[a + 2] == b'r' && src[a + 3] == b'm' && src[a + 4] == b'u' && src[a + 5] == b't' && src[a + 6] == b'a' && src[a + 7] == b't' && src[a + 8] == b'i' && src[a + 9] == b'o' && src[a + 10] == b'n')
+}
+
+/// A control character, or one that changes how the text around it looks, in UTF-8.
+spec fn is_control(src: [u8], a: u64) -> bool {
+    src[a] < 32 && src[a] != b'\t' && src[a] != b'\n' && !(src[a] == b'\r' && a + 1 < src.len() && src[a + 1] == b'\n') || src[a] == 127
+        || a + 1 < src.len() && (src[a] == 0xc2 && 0x80 <= src[a + 1] && src[a + 1] <= 0x9f || src[a] == 0xd8 && src[a + 1] == 0x9c)
+        || a + 2 < src.len() && src[a] == 0xe2
+            && (src[a + 1] == 0x80 && (0x8e <= src[a + 2] && src[a + 2] <= 0x8f || 0xa8 <= src[a + 2] && src[a + 2] <= 0xae)
+                || src[a + 1] == 0x81 && 0xa6 <= src[a + 2] && src[a + 2] <= 0xa9)
 }
 
 /// No token starts here.
-spec fn is_wrong(src: [u8], a: u64) -> bool {
-    a < src.len() && !is_space(src[a]) && !is_word(src[a]) && !is_symbol(src[a]) && (a + 1 < src.len() ==> !is_pair(src[a], src[a + 1]))
+spec fn is_wrong(src: [u8], error: u8, a: u64) -> bool {
+    a < src.len() && CONTROL <= error && error <= TOO_LARGE
+        && (error == CONTROL ==> is_control(src, a))
+        && (error == UNEXPECTED ==>
+            !is_space(src[a]) && !is_word(src[a]) && !is_symbol(src[a]) && (a + 1 < src.len() ==> !is_pair(src[a], src[a + 1])))
+        && (error == BAD_BYTE ==> src[a] == b'b' && a + 1 < src.len() && src[a + 1] == b'\'' && !is_byte(src, BYTE, a, a + 4) && !is_byte(src, BYTE, a, a + 5))
+        && (error == BAD_NUMBER || error == TOO_LARGE ==> is_digit(src[a]))
 }
 
 /// The tokens lie side by side from 0 to `upto`.
@@ -86,18 +193,29 @@ spec fn blanks(t: Tokens, src: [u8]) -> bool { forall k in 0..t.count: is_blank(
 spec fn comments(t: Tokens, src: [u8]) -> bool { forall k in 0..t.count: is_comment(src, t.kind[k], t.start[k], t.end[k]) }
 spec fn longs(t: Tokens, src: [u8]) -> bool { forall k in 0..t.count: is_long(src, t.kind[k], t.start[k], t.end[k]) }
 spec fn wholes(t: Tokens, src: [u8]) -> bool { forall k in 0..t.count: is_whole(src, t.kind[k], t.start[k], t.end[k]) }
+spec fn plains(t: Tokens, src: [u8]) -> bool { forall k in 0..t.count: is_plain(src, t.kind[k], t.start[k], t.end[k]) }
+spec fn bytes(t: Tokens, src: [u8]) -> bool { forall k in 0..t.count: is_byte(src, t.kind[k], t.start[k], t.end[k]) }
 spec fn singles(t: Tokens, src: [u8]) -> bool { forall k in 0..t.count: is_single(src, t.kind[k], t.start[k], t.end[k]) }
 spec fn alones(t: Tokens, src: [u8]) -> bool { forall k in 0..t.count: is_alone(src, t.kind[k], t.end[k]) }
 spec fn lonelies(t: Tokens, src: [u8]) -> bool { forall k in 0..t.count: is_lonely(src, t.kind[k], t.end[k]) }
 spec fn doubles(t: Tokens, src: [u8]) -> bool { forall k in 0..t.count: is_double(src, t.kind[k], t.start[k], t.end[k]) }
 spec fn triples(t: Tokens, src: [u8]) -> bool { forall k in 0..t.count: is_triple(src, t.kind[k], t.start[k], t.end[k]) }
+spec fn twos(t: Tokens, src: [u8]) -> bool { forall k in 0..t.count: is_keyword2(src, t.kind[k], t.start[k], t.end[k]) }
+spec fn threes(t: Tokens, src: [u8]) -> bool { forall k in 0..t.count: is_keyword3(src, t.kind[k], t.start[k], t.end[k]) }
+spec fn fours(t: Tokens, src: [u8]) -> bool { forall k in 0..t.count: is_keyword4(src, t.kind[k], t.start[k], t.end[k]) }
+spec fn fives(t: Tokens, src: [u8]) -> bool { forall k in 0..t.count: is_keyword5(src, t.kind[k], t.start[k], t.end[k]) }
+spec fn sixes(t: Tokens, src: [u8]) -> bool { forall k in 0..t.count: is_keyword6(src, t.kind[k], t.start[k], t.end[k]) }
+spec fn sevens(t: Tokens, src: [u8]) -> bool { forall k in 0..t.count: is_keyword7(src, t.kind[k], t.start[k], t.end[k]) }
+spec fn eights(t: Tokens, src: [u8]) -> bool { forall k in 0..t.count: is_keyword8(src, t.kind[k], t.start[k], t.end[k]) }
+spec fn nines(t: Tokens, src: [u8]) -> bool { forall k in 0..t.count: is_keyword9(src, t.kind[k], t.start[k], t.end[k]) }
+spec fn elevens(t: Tokens, src: [u8]) -> bool { forall k in 0..t.count: is_keyword11(src, t.kind[k], t.start[k], t.end[k]) }
 
 fn space_end(src: [u8], from: u64) -> u64
     requires { from <= src.len() }
     ensures { from <= result, result <= src.len(), forall k in from..result: is_space(src[k]) }
 {
     let mut i = from;
-    while i < src.len() && (src[i] == 32 || src[i] == 9 || src[i] == 10 || src[i] == 13)
+    while i < src.len() && (src[i] == b' ' || src[i] == b'\t' || src[i] == b'\n' || src[i] == b'\r')
         invariant { from <= i, i <= src.len(), forall k in from..i: is_space(src[k]) }
         decreases src.len() - i
     { i = i + 1; }
@@ -108,13 +226,13 @@ fn line_end(src: [u8], from: u64) -> u64
     requires { from <= src.len() }
     ensures {
         from <= result, result <= src.len(),
-        forall k in from..result: src[k] != 10,
-        result == src.len() || src[result] == 10,
+        forall k in from..result: src[k] != b'\n',
+        result == src.len() || src[result] == b'\n',
     }
 {
     let mut i = from;
-    while i < src.len() && src[i] != 10
-        invariant { from <= i, i <= src.len(), forall k in from..i: src[k] != 10 }
+    while i < src.len() && src[i] != b'\n'
+        invariant { from <= i, i <= src.len(), forall k in from..i: src[k] != b'\n' }
         decreases src.len() - i
     { i = i + 1; }
     i
@@ -130,52 +248,249 @@ fn word_end(src: [u8], from: u64) -> u64
 {
     let mut i = from;
     while i < src.len()
-        && (48 <= src[i] && src[i] <= 57 || 65 <= src[i] && src[i] <= 90 || src[i] == 95 || 97 <= src[i] && src[i] <= 122)
+        && (b'0' <= src[i] && src[i] <= b'9' || b'A' <= src[i] && src[i] <= b'Z' || src[i] == b'_' || b'a' <= src[i] && src[i] <= b'z')
         invariant { from <= i, i <= src.len(), forall k in from..i: is_word(src[k]) }
         decreases src.len() - i
     { i = i + 1; }
     i
 }
 
-/// The token at `at`: its kind and its end. Kind 0 means that there is none.
-fn token(src: [u8], at: u64) -> (u8, u64)
+/// The kind of a number, or 0 and an error.
+fn number(src: [u8], a: u64, b: u64) -> (u8, u8)
+    requires { a < b, b <= src.len(), is_digit(src[a]) }
+    ensures {
+        result.0 == PLAIN || result.0 == NUMBER || result.0 == 0 && (result.1 == BAD_NUMBER || result.1 == TOO_LARGE),
+        is_plain(src, result.0, a, b),
+    }
+{
+    let hex = b - a >= 2 && src[a] == b'0' && src[a + 1] == b'x';
+    // The digits of 2^127 - 1.
+    let largest: [u8] = if hex {
+        [7, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15]
+    } else {
+        [1, 7, 0, 1, 4, 1, 1, 8, 3, 4, 6, 0, 4, 6, 9, 2, 3, 1, 7, 3, 1, 6, 8, 7, 3, 0, 3, 7, 1, 5, 8, 8, 4, 1, 0, 5, 7, 2, 7]
+    };
+    let mut plain = !hex && (src[a] != b'0' || b == a + 1);
+    let mut any = false;
+    // Digits after the zeros in front, and whether the first ones that differ from `largest` are above it.
+    let mut digits: u64 = 0;
+    let mut differs = false;
+    let mut above = false;
+    let mut i = if hex { a + 2 } else { a };
+    while i < b
+        invariant { a <= i, i <= b, digits <= i, plain ==> !hex && (forall k in a..i: is_digit(src[k])) && (src[a] != b'0' || b == a + 1) }
+        decreases b - i
+    {
+        let c = src[i];
+        let mut d: u8 = 16;
+        if b'0' <= c && c <= b'9' { d = c - b'0'; }
+        if hex && b'a' <= c && c <= b'f' { d = c - b'a' + 10; }
+        if hex && b'A' <= c && c <= b'F' { d = c - b'A' + 10; }
+        if c == b'_' {
+            plain = false;
+        } else {
+            if d == 16 { return (0, BAD_NUMBER); }
+            any = true;
+            if digits > 0 || d > 0 {
+                if digits < largest.len() && !differs && d != largest[digits] { differs = true; above = d > largest[digits]; }
+                digits = digits + 1;
+            }
+        }
+        i = i + 1;
+    }
+    if !any { return (0, BAD_NUMBER); }
+    if digits > largest.len() || digits == largest.len() && above { return (0, TOO_LARGE); }
+    if plain { (PLAIN, 0) } else { (NUMBER, 0) }
+}
+
+/// The kind of a word that isn't a number.
+fn word(src: [u8], a: u64, b: u64) -> u8
+    requires { a < b, b <= src.len() }
+    ensures {
+        result == NAME || is_keyword(result) || result == b'_' && b == a + 1 && src[a] == b'_',
+        is_keyword2(src, result, a, b), is_keyword3(src, result, a, b), is_keyword4(src, result, a, b), is_keyword5(src, result, a, b), is_keyword6(src, result, a, b), is_keyword7(src, result, a, b), is_keyword8(src, result, a, b), is_keyword9(src, result, a, b), is_keyword11(src, result, a, b),
+    }
+{
+    let n = b - a;
+    if n == 1 && src[a] == b'_' { return b'_'; }
+    if n == 2 {
+        if src[a] == b'f' && src[a + 1] == b'n' { return FN; }
+        if src[a] == b'i' && src[a + 1] == b'f' { return IF; }
+        if src[a] == b'a' && src[a + 1] == b's' { return AS; }
+        if src[a] == b'i' && src[a + 1] == b'n' { return IN; }
+    }
+    if n == 3 {
+        if src[a] == b'l' && src[a + 1] == b'e' && src[a + 2] == b't' { return LET; }
+        if src[a] == b'm' && src[a + 1] == b'u' && src[a + 2] == b't' { return MUT; }
+        if src[a] == b'o' && src[a + 1] == b'l' && src[a + 2] == b'd' { return OLD; }
+        if src[a] == b'l' && src[a + 1] == b'e' && src[a + 2] == b'n' { return LEN; }
+    }
+    if n == 4 {
+        if src[a] == b's' && src[a + 1] == b'p' && src[a + 2] == b'e' && src[a + 3] == b'c' { return SPEC; }
+        if src[a] == b'e' && src[a + 1] == b'n' && src[a + 2] == b'u' && src[a + 3] == b'm' { return ENUM; }
+        if src[a] == b'e' && src[a + 1] == b'l' && src[a + 2] == b's' && src[a + 3] == b'e' { return ELSE; }
+        if src[a] == b't' && src[a + 1] == b'r' && src[a + 2] == b'u' && src[a + 3] == b'e' { return TRUE; }
+    }
+    if n == 5 {
+        if src[a] == b'c' && src[a + 1] == b'o' && src[a + 2] == b'n' && src[a + 3] == b's' && src[a + 4] == b't' { return CONST; }
+        if src[a] == b'm' && src[a + 1] == b'a' && src[a + 2] == b't' && src[a + 3] == b'c' && src[a + 4] == b'h' { return MATCH; }
+        if src[a] == b'w' && src[a + 1] == b'h' && src[a + 2] == b'i' && src[a + 3] == b'l' && src[a + 4] == b'e' { return WHILE; }
+        if src[a] == b'p' && src[a + 1] == b'r' && src[a + 2] == b'o' && src[a + 3] == b'v' && src[a + 4] == b'e' { return PROVE; }
+        if src[a] == b'f' && src[a + 1] == b'a' && src[a + 2] == b'l' && src[a + 3] == b's' && src[a + 4] == b'e' { return FALSE; }
+        if src[a] == b'f' && src[a + 1] == b'i' && src[a + 2] == b'n' && src[a + 3] == b'a' && src[a + 4] == b'l' { return FINAL; }
+    }
+    if n == 6 {
+        if src[a] == b's' && src[a + 1] == b't' && src[a + 2] == b'r' && src[a + 3] == b'u' && src[a + 4] == b'c' && src[a + 5] == b't' { return STRUCT; }
+        if src[a] == b'r' && src[a + 1] == b'e' && src[a + 2] == b't' && src[a + 3] == b'u' && src[a + 4] == b'r' && src[a + 5] == b'n' { return RETURN; }
+        if src[a] == b'a' && src[a + 1] == b's' && src[a + 2] == b's' && src[a + 3] == b'e' && src[a + 4] == b'r' && src[a + 5] == b't' { return ASSERT; }
+        if src[a] == b'f' && src[a + 1] == b'o' && src[a + 2] == b'r' && src[a + 3] == b'a' && src[a + 4] == b'l' && src[a + 5] == b'l' { return FORALL; }
+        if src[a] == b'e' && src[a + 1] == b'x' && src[a + 2] == b'i' && src[a + 3] == b's' && src[a + 4] == b't' && src[a + 5] == b's' { return EXISTS; }
+        if src[a] == b'r' && src[a + 1] == b'e' && src[a + 2] == b's' && src[a + 3] == b'u' && src[a + 4] == b'l' && src[a + 5] == b't' { return RESULT; }
+    }
+    if n == 7 {
+        if src[a] == b'e' && src[a + 1] == b'n' && src[a + 2] == b's' && src[a + 3] == b'u' && src[a + 4] == b'r' && src[a + 5] == b'e' && src[a + 6] == b's' { return ENSURES; }
+    }
+    if n == 8 {
+        if src[a] == b'r' && src[a + 1] == b'e' && src[a + 2] == b'q' && src[a + 3] == b'u' && src[a + 4] == b'i' && src[a + 5] == b'r' && src[a + 6] == b'e' && src[a + 7] == b's' { return REQUIRES; }
+    }
+    if n == 9 {
+        if src[a] == b'i' && src[a + 1] == b'n' && src[a + 2] == b'v' && src[a + 3] == b'a' && src[a + 4] == b'r' && src[a + 5] == b'i' && src[a + 6] == b'a' && src[a + 7] == b'n' && src[a + 8] == b't' { return INVARIANT; }
+        if src[a] == b'd' && src[a + 1] == b'e' && src[a + 2] == b'c' && src[a + 3] == b'r' && src[a + 4] == b'e' && src[a + 5] == b'a' && src[a + 6] == b's' && src[a + 7] == b'e' && src[a + 8] == b's' { return DECREASES; }
+    }
+    if n == 11 {
+        if src[a] == b'p' && src[a + 1] == b'e' && src[a + 2] == b'r' && src[a + 3] == b'm' && src[a + 4] == b'u' && src[a + 5] == b't' && src[a + 6] == b'a' && src[a + 7] == b't' && src[a + 8] == b'i' && src[a + 9] == b'o' && src[a + 10] == b'n' { return PERMUTATION; }
+    }
+    NAME
+}
+
+/// The end of the byte literal at `a`, or 0.
+fn byte_end(src: [u8], a: u64) -> u64
+    requires { a + 1 < src.len(), src[a] == b'b', src[a + 1] == b'\'' }
+    ensures {
+        if result == 0 { !is_byte(src, BYTE, a, a + 4) && !is_byte(src, BYTE, a, a + 5) } else { result <= src.len() && is_byte(src, BYTE, a, result) }
+    }
+{
+    if a + 3 >= src.len() { return 0; }
+    let c = src[a + 2];
+    let d = src[a + 3];
+    if c != b'\\' {
+        if b' ' <= c && c <= b'~' && c != b'\'' && d == b'\'' { return a + 4; }
+        return 0;
+    }
+    if a + 4 < src.len() && src[a + 4] == b'\'' && (d == b'n' || d == b't' || d == b'r' || d == b'0' || d == b'\\' || d == b'\'') { return a + 5; }
+    0
+}
+
+/// The token at `at`: its kind and its end. Kind 0 means that there is none, and then the error comes instead of the end.
+fn token(src: [u8], at: u64) -> (u8, u64, u8)
     requires { at < src.len() }
-    ensures { if result.0 == 0 { is_wrong(src, at) } else { is_token(src, result.0, at, result.1) } }
+    ensures {
+        result.0 == 0 ==> is_wrong(src, result.2, at) && result.2 != CONTROL,
+        result.0 != 0 ==> at < result.1 && result.1 <= src.len(),
+        result.0 != 0 ==> is_blank(src, result.0, at, result.1),
+        result.0 != 0 ==> is_comment(src, result.0, at, result.1),
+        result.0 != 0 ==> is_long(src, result.0, at, result.1),
+        result.0 != 0 ==> is_whole(src, result.0, at, result.1),
+        result.0 != 0 ==> is_plain(src, result.0, at, result.1),
+        result.0 != 0 ==> is_byte(src, result.0, at, result.1),
+        result.0 != 0 ==> is_single(src, result.0, at, result.1),
+        result.0 != 0 ==> is_alone(src, result.0, result.1),
+        result.0 != 0 ==> is_lonely(src, result.0, result.1),
+        result.0 != 0 ==> is_double(src, result.0, at, result.1),
+        result.0 != 0 ==> is_triple(src, result.0, at, result.1),
+        result.0 != 0 ==> is_keyword2(src, result.0, at, result.1),
+        result.0 != 0 ==> is_keyword3(src, result.0, at, result.1),
+        result.0 != 0 ==> is_keyword4(src, result.0, at, result.1),
+        result.0 != 0 ==> is_keyword5(src, result.0, at, result.1),
+        result.0 != 0 ==> is_keyword6(src, result.0, at, result.1),
+        result.0 != 0 ==> is_keyword7(src, result.0, at, result.1),
+        result.0 != 0 ==> is_keyword8(src, result.0, at, result.1),
+        result.0 != 0 ==> is_keyword9(src, result.0, at, result.1),
+        result.0 != 0 ==> is_keyword11(src, result.0, at, result.1),
+    }
 {
     let c = src[at];
     let next: u8 = if at + 1 < src.len() { src[at + 1] } else { 0 };
-    if c == 32 || c == 9 || c == 10 || c == 13 { return (1, space_end(src, at + 1)); }
-    if c == 47 && next == 47 { return (2, line_end(src, at + 2)); }
-    if 48 <= c && c <= 57 { return (3, word_end(src, at + 1)); }
-    if 65 <= c && c <= 90 || c == 95 || 97 <= c && c <= 122 { return (4, word_end(src, at + 1)); }
-    if c == 61 && next == 61 && at + 2 < src.len() && src[at + 2] == 62 { return (254, at + 3); }
-    if c == 61 && next == 62 { return (253, at + 2); }
-    if next == 61 && (c == 33 || 60 <= c && c <= 62) || c == 45 && next == 62
-        || c == next && (c == 46 || c == 58 || c == 38 || c == 124) { return (c + 128, at + 2); }
-    if c == 33 || 37 <= c && c <= 38 || 40 <= c && c <= 47 || 58 <= c && c <= 62 || c == 91 || c == 93 || c == 123 || c == 125 {
-        return (c, at + 1);
+    if c == b' ' || c == b'\t' || c == b'\n' || c == b'\r' { return (SPACE, space_end(src, at + 1), 0); }
+    if c == b'/' && next == b'/' { return (COMMENT, line_end(src, at + 2), 0); }
+    if c == b'b' && next == b'\'' {
+        let end = byte_end(src, at);
+        if end == 0 { return (0, 0, BAD_BYTE); }
+        return (BYTE, end, 0);
     }
-    (0, at)
+    if b'0' <= c && c <= b'9' {
+        let end = word_end(src, at + 1);
+        let (kind, error) = number(src, at, end);
+        return (kind, end, error);
+    }
+    if b'A' <= c && c <= b'Z' || c == b'_' || b'a' <= c && c <= b'z' {
+        let end = word_end(src, at + 1);
+        return (word(src, at, end), end, 0);
+    }
+    if c == b'=' && next == b'=' && at + 2 < src.len() && src[at + 2] == b'>' { return (IMPLIES, at + 3, 0); }
+    if c == b'=' && next == b'>' { return (ARROW, at + 2, 0); }
+    if next == b'=' && (c == b'!' || b'<' <= c && c <= b'>') || c == b'-' && next == b'>'
+        || c == next && (c == b'.' || c == b':' || c == b'&' || c == b'|') { return (c + 128, at + 2, 0); }
+    if c == b'!' || b'%' <= c && c <= b'&' || b'(' <= c && c <= b'/' || b':' <= c && c <= b'>' || c == b'[' || c == b']' || c == b'{' || c == b'}' {
+        return (c, at + 1, 0);
+    }
+    (0, 0, UNEXPECTED)
+}
+
+/// The first control character, or the length of the text.
+fn control(src: [u8]) -> u64
+    ensures { result <= src.len(), result < src.len() ==> is_control(src, result), forall k in 0..result: !is_control(src, k) }
+{
+    let n = src.len();
+    let mut i: u64 = 0;
+    while i < n
+        invariant { i <= n, n == src.len(), forall k in 0..i: !is_control(src, k) }
+        decreases n - i
+    {
+        let c = src[i];
+        let next: u8 = if i + 1 < n { src[i + 1] } else { 0 };
+        let third: u8 = if i + 2 < n { src[i + 2] } else { 0 };
+        if c < 32 && c != b'\t' && c != b'\n' && !(c == b'\r' && next == b'\n') || c == 127 { return i; }
+        if c == 0xc2 && 0x80 <= next && next <= 0x9f || c == 0xd8 && next == 0x9c { return i; }
+        if c == 0xe2 && (next == 0x80 && (0x8e <= third && third <= 0x8f || 0xa8 <= third && third <= 0xae)
+            || next == 0x81 && 0xa6 <= third && third <= 0xa9) { return i; }
+        i = i + 1;
+    }
+    n
 }
 
 fn main(src: [u8]) -> Tokens
     ensures {
-        covers(result, src), blanks(result, src), comments(result, src), longs(result, src), wholes(result, src),
-        singles(result, src), alones(result, src), lonelies(result, src), doubles(result, src), triples(result, src),
-        result.upto == src.len() || is_wrong(src, result.upto),
+        covers(result, src), blanks(result, src), comments(result, src), longs(result, src), wholes(result, src), plains(result, src),
+        bytes(result, src), singles(result, src), alones(result, src), lonelies(result, src), doubles(result, src), triples(result, src),
+        twos(result, src), threes(result, src), fours(result, src), fives(result, src), sixes(result, src), sevens(result, src), eights(result, src), nines(result, src), elevens(result, src),
+        if result.error == 0 { result.upto == src.len() } else { is_wrong(src, result.error, result.at) },
+        result.error != CONTROL ==> (result.error != 0 ==> result.at == result.upto) && (forall k in 0..src.len(): !is_control(src, k)),
     }
 {
     let n = src.len();
-    let mut t = Tokens { kind: [0; n], start: [0; n], end: [0; n], count: 0, upto: 0 };
+    let mut t = Tokens { kind: [0; n], start: [0; n], end: [0; n], count: 0, upto: 0, error: 0, at: 0 };
+    let bad = control(src);
+    if bad < n {
+        t.error = CONTROL;
+        t.at = bad;
+        return t;
+    }
     while t.upto < src.len()
         invariant {
-            covers(t, src), blanks(t, src), comments(t, src), longs(t, src), wholes(t, src),
-            singles(t, src), alones(t, src), lonelies(t, src), doubles(t, src), triples(t, src), t.kind.len() == src.len(), t.count <= t.upto,
+            covers(t, src), blanks(t, src), comments(t, src), longs(t, src), wholes(t, src), plains(t, src), bytes(t, src),
+            singles(t, src), alones(t, src), lonelies(t, src), doubles(t, src), triples(t, src),
+            twos(t, src), threes(t, src), fours(t, src), fives(t, src), sixes(t, src), sevens(t, src), eights(t, src), nines(t, src), elevens(t, src),
+            t.kind.len() == src.len(), t.count <= t.upto, t.error == 0,
         }
         decreases src.len() - t.upto
     {
-        let (kind, end) = token(src, t.upto);
-        if kind == 0 { return t; }
+        let (kind, end, error) = token(src, t.upto);
+        if kind == 0 {
+            t.error = error;
+            t.at = t.upto;
+            return t;
+        }
         t.kind[t.count] = kind;
         t.start[t.count] = t.upto;
         t.end[t.count] = end;
