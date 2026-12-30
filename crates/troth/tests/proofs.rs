@@ -34,6 +34,22 @@ fn binary_search() {
 }
 
 #[test]
+fn matching() {
+    let last_come_first_served = (
+        "s.key[p - 1] >= key\n        invariant { p <= n, forall k in p..n: s.key[k] >= key }",
+        "s.key[p - 1] > key\n        invariant { p <= n, forall k in p..n: s.key[k] > key }",
+    );
+    let stops_too_early = ("if s.key[i] + key < 0 { return; }", "if s.key[i] + key <= 0 { return; }");
+    let loses_the_rest = ("    s.qty[i] = s.qty[i] - left;\n", "    s.len = i;\n");
+    let refuses_everybody = ("if own.len == PLACES {", "if own.len <= PLACES {");
+    let cancels_nothing = ("let p = find(b.sell, id);", "let p = b.sell.len;");
+    example(
+        "loops/matching",
+        &[last_come_first_served, stops_too_early, loses_the_rest, refuses_everybody, cancels_nothing],
+    );
+}
+
+#[test]
 fn bounded() {
     let rounds_up = ("result == (a + b) / 2", "result == (a + b + 1) / 2");
     let returns_the_smaller = ("if a > b { a } else { b }", "if a > b { b } else { a }");

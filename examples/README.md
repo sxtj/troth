@@ -14,7 +14,13 @@ All of these verify, and every function in them is proved to return. Times are i
 | [buffer.troth](buffer.troth) | `&mut` parameters, `final(b)` | What is written to a buffer arrives, what was there stays, and it never holds more than fits |
 | [ring_buffer.troth](ring_buffer.troth) | A struct with an invariant that all functions keep | A queue that wraps around returns its elements in order |
 
-A larger program is the [lexer of Troth, in Troth](../frontend/README.md).
+Larger programs are the [lexer and the parser of Troth, in Troth](../frontend/README.md), and three that read and write in [loops/](loops):
+
+| Program | What it does | What is proved, besides no faults |
+|---|---|---|
+| [upper.troth](loops/upper.troth) | Makes small letters large | Every byte of the output |
+| [count.troth](loops/count.troth) | Counts lines and bytes | The number of bytes |
+| [matching.troth](loops/matching.troth) | A [matching engine](../docs/design/MATCHING_ENGINE.md): orders to buy and sell come in, and trades go out | The best price goes first and then the oldest order, nothing gets lost, nobody trades beyond their limit, and nobody waits who could trade. Not that it reads and writes text correctly |
 
 ```sh
 troth prove examples/sort.troth

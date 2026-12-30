@@ -1,0 +1,562 @@
+// A matching engine: orders come in, and trades go out, the best price first and then the oldest order.
+//
+//     troth build examples/loops/matching.troth matching && printf 'B 100 5\nS 99 2\nC 1\n' | ./matching
+//
+// Each line in is an order to buy (`B PRICE QUANTITY`) or to sell (`S PRICE QUANTITY`), or cancels one (`C NUMBER`).
+// Lines out are `A NUMBER` for a new order, `T NUMBER PRICE QUANTITY` for its trade with an order that waited, `R QUANTITY` if so
+// much is left and waits, `F QUANTITY` if so much is left and there is no room, `C QUANTITY` for so much that is cancelled, and `E`
+// for a line that makes no sense. docs/design/MATCHING_ENGINE.md says it exactly.
+//
+// What it does with the book is proved: see `order` and `cancel`. How it reads and writes text is only tested.
+
+/// How many orders can wait on each side.
+const PLACES: u64 = 100;
+/// The largest price, quantity and number of an order.
+const LARGEST: i64 = 1000000000000000;
+
+/// The orders that wait on one side, the best one last. `key` is the price for buyers, and minus the price for sellers, so that a
+/// larger one is better on both sides. Two orders agree on a price if the sum of their keys isn't negative.
+struct Side { key: [i64], id: [i64], qty: [i64], len: u64 }
+
+spec fn sorted(s: Side) -> bool {
+    forall i in 0..s.len: forall j in i + 1..s.len: s.key[i] < s.key[j] || s.key[i] == s.key[j] && s.id[i] > s.id[j]
+}
+
+spec fn distinct(s: Side) -> bool { forall i in 0..s.len: forall j in i + 1..s.len: s.id[i] != s.id[j] }
+
+/// Numbers from `next` on aren't given yet. Keys are from `low` to `high`.
+spec fn is_side(s: Side, next: i64, low: i64, high: i64) -> bool {
+    s.len <= PLACES && s.key.len() == PLACES && s.id.len() == PLACES && s.qty.len() == PLACES && sorted(s) && distinct(s)
+        && (forall i in 0..s.len: 0 < s.id[i] && s.id[i] < next && 0 < s.qty[i] && s.qty[i] <= LARGEST)
+        && (forall i in 0..s.len: low <= s.key[i] && s.key[i] <= high)
+}
+
+/// What an order with this key could trade with isn't there.
+spec fn nobody_agrees(s: Side, key: i64) -> bool { s.len == 0 || s.key[s.len - 1] + key < 0 }
+
+/// `new` is `before` with one more order, at `p`.
+spec fn has_new(new: Side, before: Side, p: u64, key: i64, id: i64, qty: i64) -> bool {
+    new.len == before.len + 1 && p < new.len && new.key[p] == key && new.id[p] == id && new.qty[p] == qty
+        && (forall k in 0..p: new.key[k] == before.key[k] && new.id[k] == before.id[k] && new.qty[k] == before.qty[k])
+        && (forall k in p + 1..new.len:
+            new.key[k] == before.key[k - 1] && new.id[k] == before.id[k - 1] && new.qty[k] == before.qty[k - 1])
+}
+
+/// `new` is `before` without the order at `p`.
+spec fn lost_one(new: Side, before: Side, p: u64) -> bool {
+    new.len + 1 == before.len && p < before.len
+        && (forall k in 0..p: new.key[k] == before.key[k] && new.id[k] == before.id[k] && new.qty[k] == before.qty[k])
+        && (forall k in p..new.len:
+            new.key[k] == before.key[k + 1] && new.id[k] == before.id[k + 1] && new.qty[k] == before.qty[k + 1])
+}
+
+/// Puts `x` at `p`, and what was there and behind it one place further.
+fn insert_at(a: &mut [i64], n: u64, p: u64, x: i64)
+    requires { p <= n, n < a.len() }
+    ensures {
+        final(a).len() == old(a).len(), final(a)[p] == x,
+        forall k in 0..p: final(a)[k] == old(a)[k],
+        forall k in p + 1..n + 1: final(a)[k] == old(a)[k - 1],
+    }
+{
+    let mut i = n;
+    while i > p
+        invariant {
+            p <= i, i <= n, a.len() == old(a).len(),
+            forall k in 0..i: a[k] == old(a)[k],
+            forall k in i + 1..n + 1: a[k] == old(a)[k - 1],
+        }
+        decreases i
+    {
+        a[i] = a[i - 1];
+        i = i - 1;
+    }
+    a[p] = x;
+}
+
+fn remove_at(a: &mut [i64], n: u64, p: u64)
+    requires { p < n, n <= a.len() }
+    ensures {
+        final(a).len() == old(a).len(),
+        forall k in 0..p: final(a)[k] == old(a)[k],
+        forall k in p..n - 1: final(a)[k] == old(a)[k + 1],
+    }
+{
+    let mut i = p;
+    while i + 1 < n
+        invariant {
+            p <= i, i < n, a.len() == old(a).len(),
+            forall k in 0..p: a[k] == old(a)[k],
+            forall k in p..i: a[k] == old(a)[k + 1],
+            forall k in i..n: a[k] == old(a)[k],
+        }
+        decreases n - i
+    {
+        a[i] = a[i + 1];
+        i = i + 1;
+    }
+}
+
+/// Puts a new order behind those that are at least as good, and returns where.
+fn insert(s: &mut Side, key: i64, id: i64, qty: i64, low: i64, high: i64) -> u64
+    requires { is_side(s, id, low, high), s.len < PLACES, 0 < id, 0 < qty, qty <= LARGEST, low <= key, key <= high }
+    ensures { is_side(final(s), id + 1, low, high), has_new(final(s), old(s), result, key, id, qty) }
+{
+    let n = s.len;
+    let mut p = n;
+    while p > 0 && s.key[p - 1] >= key
+        invariant { p <= n, forall k in p..n: s.key[k] >= key }
+        decreases p
+    {
+        p = p - 1;
+    }
+    insert_at(&mut s.key, n, p, key);
+    insert_at(&mut s.id, n, p, id);
+    insert_at(&mut s.qty, n, p, qty);
+    s.len = n + 1;
+    p
+}
+
+fn remove(s: &mut Side, p: u64, next: i64, low: i64, high: i64)
+    requires { is_side(s, next, low, high), p < s.len }
+    ensures { is_side(final(s), next, low, high), lost_one(final(s), old(s), p) }
+{
+    let n = s.len;
+    remove_at(&mut s.key, n, p);
+    remove_at(&mut s.id, n, p);
+    remove_at(&mut s.qty, n, p);
+    s.len = n - 1;
+}
+
+/// The first `count` trades of a new order: with whom, at which key and how much. `left[i]` is left of the new order after `i` of them.
+struct Trades { id: [i64], key: [i64], qty: [i64], left: [i64], count: u64 }
+
+spec fn has_room(t: Trades) -> bool {
+    t.id.len() == PLACES && t.key.len() == PLACES && t.qty.len() == PLACES && t.left.len() == PLACES + 1
+}
+
+/// The trades are with the best orders of `before`, one after the other, at their price, and each of them agrees with `key`.
+spec fn by_priority(t: Trades, before: Side, key: i64) -> bool {
+    t.count <= before.len
+        && (forall i in 0..t.count:
+            t.id[i] == before.id[before.len - 1 - i] && t.key[i] == before.key[before.len - 1 - i] && t.key[i] + key >= 0)
+}
+
+/// Every trade takes from the new order what it says.
+spec fn adds_up(t: Trades, qty: i64) -> bool {
+    t.left[0] == qty && (forall i in 0..t.count: 0 < t.qty[i] && t.left[i + 1] == t.left[i] - t.qty[i])
+        && 0 <= t.left[t.count] && t.left[t.count] <= qty
+}
+
+/// Every trade takes from the order that waited what it says: all of it, except perhaps the last one, if nothing is left of the new
+/// order then. The other orders are as before.
+spec fn taken(after: Side, before: Side, t: Trades) -> bool {
+    after.key == before.key && after.id == before.id
+        && (forall i in 0..t.count: i + 1 < t.count ==> t.qty[i] == before.qty[before.len - 1 - i])
+        && (if t.count == 0 {
+            after.len == before.len && after.qty == before.qty
+        } else {
+            after.len == before.len - t.count && t.qty[t.count - 1] == before.qty[after.len]
+                    && (forall k in 0..after.len: after.qty[k] == before.qty[k])
+                || after.len == before.len - t.count + 1 && t.left[t.count] == 0
+                    && after.qty[after.len - 1] == before.qty[after.len - 1] - t.qty[t.count - 1]
+                    && (forall k in 0..after.len - 1: after.qty[k] == before.qty[k])
+        })
+}
+
+/// Trades a new order with those that wait on the other side.
+fn trade(s: &mut Side, t: &mut Trades, key: i64, qty: i64, next: i64, low: i64, high: i64)
+    requires {
+        is_side(s, next, low, high), has_room(t), 0 < qty, qty <= LARGEST,
+        -LARGEST <= key, key <= LARGEST, -LARGEST <= low, high <= LARGEST,
+    }
+    ensures {
+        is_side(final(s), next, low, high), has_room(final(t)),
+        by_priority(final(t), old(s), key), adds_up(final(t), qty), taken(final(s), old(s), final(t)),
+        final(t).left[final(t).count] > 0 ==> nobody_agrees(final(s), key),
+    }
+{
+    let n = s.len;
+    let mut left = qty;
+    t.count = 0;
+    t.left[0] = qty;
+    while s.len > 0 && s.key[s.len - 1] + key >= 0 && s.qty[s.len - 1] <= left
+        invariant {
+            s.key == old(s).key, s.id == old(s).id, s.qty == old(s).qty, n == old(s).len, has_room(t),
+            t.count <= n, s.len == n - t.count, 0 <= left, left <= qty, t.left[t.count] == left, t.left[0] == qty,
+            forall i in 0..t.count: t.id[i] == s.id[n - 1 - i] && t.key[i] == s.key[n - 1 - i] && t.key[i] + key >= 0,
+            forall i in 0..t.count: t.qty[i] == s.qty[n - 1 - i],
+            forall i in 0..t.count: 0 < t.qty[i] && t.left[i + 1] == t.left[i] - t.qty[i],
+        }
+        decreases s.len
+    {
+        let i = s.len - 1;
+        let c = t.count;
+        left = left - s.qty[i];
+        t.id[c] = s.id[i];
+        t.key[c] = s.key[i];
+        t.qty[c] = s.qty[i];
+        t.left[c + 1] = left;
+        t.count = c + 1;
+        s.len = i;
+    }
+    if left == 0 || s.len == 0 { return; }
+    let i = s.len - 1;
+    if s.key[i] + key < 0 { return; }
+    let c = t.count;
+    s.qty[i] = s.qty[i] - left;
+    t.id[c] = s.id[i];
+    t.key[c] = s.key[i];
+    t.qty[c] = left;
+    t.left[c + 1] = 0;
+    t.count = c + 1;
+}
+
+/// What became of the part of a new order that didn't trade: it waits at this place, or there was no room.
+enum Rest { Nothing, Waits(u64), Refused }
+
+/// No number is on both sides, and the best orders of the two don't agree.
+spec fn apart(a: Side, b: Side) -> bool {
+    (forall i in 0..a.len: forall j in 0..b.len: a.id[i] != b.id[j]) && (a.len > 0 ==> nobody_agrees(b, a.key[a.len - 1]))
+}
+
+/// What became of a new order, `own` its side and `other` the other one: it traded with all who agree, or until nothing was left.
+/// What is left waits, and is refused only if `own` was full.
+spec fn matched(
+    own: Side, own_before: Side, other: Side, other_before: Side, t: Trades, rest: Rest, key: i64, id: i64, qty: i64,
+) -> bool {
+    by_priority(t, other_before, key) && adds_up(t, qty) && taken(other, other_before, t)
+        && (t.left[t.count] > 0 ==> nobody_agrees(other, key))
+        && (match rest {
+            Rest::Nothing => t.left[t.count] == 0 && own == own_before,
+            Rest::Waits(p) => t.left[t.count] > 0 && has_new(own, own_before, p, key, id, t.left[t.count]),
+            Rest::Refused => t.left[t.count] > 0 && own == own_before && own.len == PLACES,
+        })
+}
+
+/// A new order, for either side.
+fn submit(own: &mut Side, other: &mut Side, t: &mut Trades, key: i64, id: i64, qty: i64, low: i64, high: i64) -> Rest
+    requires {
+        is_side(own, id, low, high), is_side(other, id, -high, -low), apart(own, other), has_room(t),
+        0 < id, 0 < qty, qty <= LARGEST, low <= key, key <= high, -LARGEST <= low, high <= LARGEST,
+    }
+    ensures {
+        is_side(final(own), id + 1, low, high), is_side(final(other), id + 1, -high, -low), apart(final(own), final(other)),
+        has_room(final(t)), matched(final(own), old(own), final(other), old(other), final(t), result, key, id, qty),
+    }
+{
+    trade(&mut other, &mut t, key, qty, id, -high, -low);
+    let left = t.left[t.count];
+    if left == 0 { return Rest::Nothing; }
+    if own.len == PLACES { return Rest::Refused; }
+    Rest::Waits(insert(&mut own, key, id, left, low, high))
+}
+
+/// The orders that wait, and the number of the next one.
+struct Book { buy: Side, sell: Side, next: i64 }
+
+spec fn is_book(b: Book) -> bool {
+    0 < b.next && b.next <= LARGEST + 1 && is_side(b.buy, b.next, 1, LARGEST) && is_side(b.sell, b.next, -LARGEST, -1)
+        && apart(b.buy, b.sell)
+}
+
+/// A new order to buy for at most `price` each, or to sell for at least that. Its number is `b.next`.
+fn order(b: &mut Book, t: &mut Trades, buys: bool, price: i64, qty: i64) -> Rest
+    requires { is_book(b), has_room(t), 0 < price, price <= LARGEST, 0 < qty, qty <= LARGEST, b.next <= LARGEST }
+    ensures {
+        is_book(final(b)), has_room(final(t)), final(b).next == old(b).next + 1,
+        if buys {
+            matched(final(b).buy, old(b).buy, final(b).sell, old(b).sell, final(t), result, price, old(b).next, qty)
+        } else {
+            matched(final(b).sell, old(b).sell, final(b).buy, old(b).buy, final(t), result, -price, old(b).next, qty)
+        },
+    }
+{
+    let id = b.next;
+    b.next = id + 1;
+    if buys { return submit(&mut b.buy, &mut b.sell, &mut t, price, id, qty, 1, LARGEST); }
+    submit(&mut b.sell, &mut b.buy, &mut t, -price, id, qty, -LARGEST, -1)
+}
+
+spec fn is_absent(s: Side, id: i64) -> bool { forall k in 0..s.len: s.id[k] != id }
+
+/// Where the order with this number is, or `s.len`.
+fn find(s: Side, id: i64) -> u64
+    requires { s.len <= s.id.len() }
+    ensures { result <= s.len, result < s.len ==> s.id[result] == id, result == s.len ==> is_absent(s, id) }
+{
+    let mut i: u64 = 0;
+    while i < s.len && s.id[i] != id
+        invariant { i <= s.len, forall k in 0..i: s.id[k] != id }
+        decreases s.len - i
+    {
+        i = i + 1;
+    }
+    i
+}
+
+/// Where a cancelled order was, and how much was left of it.
+enum Gone { Nowhere, Buy(u64, i64), Sell(u64, i64) }
+
+/// Takes the order with this number out of the book. Nothing else changes.
+fn cancel(b: &mut Book, id: i64) -> Gone
+    requires { is_book(b) }
+    ensures {
+        is_book(final(b)), final(b).next == old(b).next, is_absent(final(b).buy, id), is_absent(final(b).sell, id),
+        match result {
+            Gone::Nowhere => final(b) == old(b),
+            Gone::Buy(p, qty) => lost_one(final(b).buy, old(b).buy, p) && old(b).buy.id[p] == id && old(b).buy.qty[p] == qty
+                && final(b).sell == old(b).sell,
+            Gone::Sell(p, qty) => lost_one(final(b).sell, old(b).sell, p) && old(b).sell.id[p] == id && old(b).sell.qty[p] == qty
+                && final(b).buy == old(b).buy,
+        },
+    }
+{
+    let next = b.next;
+    let p = find(b.buy, id);
+    if p < b.buy.len {
+        let qty = b.buy.qty[p];
+        remove(&mut b.buy, p, next, 1, LARGEST);
+        return Gone::Buy(p, qty);
+    }
+    let p = find(b.sell, id);
+    if p < b.sell.len {
+        let qty = b.sell.qty[p];
+        remove(&mut b.sell, p, next, -LARGEST, -1);
+        return Gone::Sell(p, qty);
+    }
+    Gone::Nowhere
+}
+
+// From here on, only the lengths and the ranges of numbers are proved, and that the book stays one.
+
+/// Bytes to write: the first `len` of `bytes`.
+struct Out { bytes: [u8], len: u64 }
+
+/// More than a line has.
+const LINE: u64 = 70;
+/// More bytes than one call of `step` is ever given.
+const LONGEST: u64 = 1000000000000;
+/// More bytes than one call of `step` writes.
+const MOST: u64 = 1000000000000000000;
+
+/// What was there stays, and at most `n` bytes are new.
+spec fn grows(new: Out, before: Out, n: u64) -> bool {
+    before.len <= new.len && new.len <= before.len + n && new.len <= new.bytes.len()
+        && (forall k in 0..before.len: new.bytes[k] == before.bytes[k])
+}
+
+/// The first `o.len` bytes, in an array of `size`.
+fn resized(o: Out, size: u64) -> [u8]
+    requires { o.len <= o.bytes.len(), o.len <= size, size <= 3 * MOST }
+    ensures { result.len() == size, forall k in 0..o.len: result[k] == o.bytes[k] }
+{
+    let mut out: [u8] = [0; size];
+    let mut i: u64 = 0;
+    while i < o.len
+        invariant { i <= o.len, out.len() == size, forall k in 0..i: out[k] == o.bytes[k] }
+        decreases o.len - i
+    {
+        out[i] = o.bytes[i];
+        i = i + 1;
+    }
+    out
+}
+
+/// Makes room for a line.
+fn reserve(o: &mut Out)
+    requires { o.len <= o.bytes.len(), o.len <= MOST }
+    ensures { grows(final(o), old(o), 0), final(o).len + LINE <= final(o).bytes.len() }
+{
+    if o.bytes.len() - o.len < LINE { o.bytes = resized(o, 2 * o.len + LINE); }
+}
+
+fn put(o: &mut Out, x: u8)
+    requires { o.len < o.bytes.len() }
+    ensures {
+        grows(final(o), old(o), 1), final(o).bytes.len() == old(o).bytes.len(),
+        final(o).len == old(o).len + 1, final(o).bytes[old(o).len] == x,
+    }
+{
+    o.bytes[o.len] = x;
+    o.len = o.len + 1;
+}
+
+/// A space, and `n` in decimal digits.
+fn put_number(o: &mut Out, n: i64)
+    requires { 0 <= n, o.len + 20 <= o.bytes.len() }
+    ensures { grows(final(o), old(o), 20), final(o).bytes.len() == old(o).bytes.len() }
+{
+    put(&mut o, b' ');
+    let mut digits: [u8] = [0; 19];
+    let mut rest = n;
+    let mut i: u64 = 0;
+    while i == 0 || rest > 0 && i < 19
+        invariant { i <= 19, 0 <= rest, digits.len() == 19, forall k in 0..i: digits[k] <= 9 }
+        decreases 19 - i
+    {
+        digits[i] = (rest % 10) as u8;
+        rest = rest / 10;
+        i = i + 1;
+    }
+    while i > 0
+        invariant {
+            i <= 19, digits.len() == 19, forall k in 0..i: digits[k] <= 9,
+            grows(o, old(o), 20 - i), o.bytes.len() == old(o).bytes.len(),
+        }
+        decreases i
+    {
+        i = i - 1;
+        put(&mut o, b'0' + digits[i]);
+    }
+}
+
+/// A line with one number.
+fn put_line(o: &mut Out, what: u8, n: i64)
+    requires { o.len <= o.bytes.len(), o.len <= MOST, 0 <= n }
+    ensures { grows(final(o), old(o), LINE) }
+{
+    reserve(&mut o);
+    put(&mut o, what);
+    put_number(&mut o, n);
+    put(&mut o, b'\n');
+}
+
+fn put_trade(o: &mut Out, id: i64, price: i64, qty: i64)
+    requires { o.len <= o.bytes.len(), o.len <= MOST, 0 <= id, 0 <= price, 0 <= qty }
+    ensures { grows(final(o), old(o), LINE) }
+{
+    reserve(&mut o);
+    put(&mut o, b'T');
+    put_number(&mut o, id);
+    put_number(&mut o, price);
+    put_number(&mut o, qty);
+    put(&mut o, b'\n');
+}
+
+fn put_error(o: &mut Out)
+    requires { o.len <= o.bytes.len(), o.len <= MOST }
+    ensures { grows(final(o), old(o), LINE) }
+{
+    reserve(&mut o);
+    put(&mut o, b'E');
+    put(&mut o, b'\n');
+}
+
+const WRONG: u8 = 1;
+
+/// The part of a line that was read: its letter, which is 0 before there is one and `WRONG` if the line makes no sense, the number of
+/// spaces, the number after each of them, and whether there was a carriage return.
+struct Line { kind: u8, spaces: u8, a: i64, b: i64, ends: bool }
+
+spec fn is_line(l: Line) -> bool { l.spaces <= 2 && 0 <= l.a && l.a <= LARGEST && 0 <= l.b && l.b <= LARGEST }
+
+spec fn is_order(l: Line) -> bool { (l.kind == b'B' || l.kind == b'S') && l.a > 0 && l.b > 0 }
+
+fn no_line() -> Line
+    ensures { is_line(result), result.kind == 0 }
+{
+    Line { kind: 0, spaces: 0, a: 0, b: 0, ends: false }
+}
+
+/// The line with one more byte, which isn't a line feed.
+fn read(mut l: Line, x: u8) -> Line
+    requires { is_line(l) }
+    ensures { is_line(result) }
+{
+    if l.ends { l.kind = WRONG; }
+    if x == b'\r' { l.ends = true; return l; }
+    if l.kind == WRONG { return l; }
+    if l.kind == 0 {
+        l.kind = if x == b'B' || x == b'S' || x == b'C' { x } else { WRONG };
+        return l;
+    }
+    if x == b' ' && (l.spaces == 0 || l.spaces == 1 && l.a > 0 && l.kind != b'C') { l.spaces = l.spaces + 1; return l; }
+    if x < b'0' || x > b'9' || l.spaces == 0 { l.kind = WRONG; return l; }
+    let n = (if l.spaces == 1 { l.a } else { l.b }) * 10 + (x - b'0') as i64;
+    if n > LARGEST { l.kind = WRONG; return l; }
+    if l.spaces == 1 { l.a = n; } else { l.b = n; }
+    l
+}
+
+/// Does what a line says, and writes what came of it.
+fn act(b: &mut Book, t: &mut Trades, o: &mut Out, l: Line)
+    requires { is_book(b), has_room(t), is_line(l), o.len <= o.bytes.len(), o.len <= MOST / 2 }
+    ensures {
+        is_book(final(b)), has_room(final(t)), grows(final(o), old(o), (PLACES + 2) * LINE),
+        l.kind == b'C' ==> is_absent(final(b).buy, l.a) && is_absent(final(b).sell, l.a),
+        final(b).next == (if is_order(l) && old(b).next <= LARGEST { old(b).next + 1 } else { old(b).next }),
+        l.kind != b'C' && final(b).next == old(b).next ==> final(b) == old(b),
+    }
+{
+    if l.kind == b'C' {
+        match cancel(&mut b, l.a) {
+            Gone::Nowhere => { put_error(&mut o); }
+            Gone::Buy(p, qty) => { put_line(&mut o, b'C', qty); }
+            Gone::Sell(p, qty) => { put_line(&mut o, b'C', qty); }
+        }
+        return;
+    }
+    if l.kind != b'B' && l.kind != b'S' || l.a == 0 || l.b == 0 || b.next > LARGEST { put_error(&mut o); return; }
+    put_line(&mut o, b'A', b.next);
+    let rest = order(&mut b, &mut t, l.kind == b'B', l.a, l.b);
+    let mut i: u64 = 0;
+    while i < t.count
+        invariant {
+            i <= t.count, t.count <= PLACES, grows(o, old(o), (i + 1) * LINE),
+            forall k in 0..t.count: 0 < t.id[k] && -LARGEST <= t.key[k] && t.key[k] <= LARGEST && 0 < t.qty[k],
+        }
+        decreases t.count - i
+    {
+        put_trade(&mut o, t.id[i], if t.key[i] < 0 { -t.key[i] } else { t.key[i] }, t.qty[i]);
+        i = i + 1;
+    }
+    match rest {
+        Rest::Nothing => { }
+        Rest::Waits(p) => { put_line(&mut o, b'R', t.left[t.count]); }
+        Rest::Refused => { put_line(&mut o, b'F', t.left[t.count]); }
+    }
+}
+
+struct State { book: Book, line: Line }
+
+spec fn valid(s: State) -> bool { is_book(s.book) && is_line(s.line) }
+
+fn nobody() -> Side
+    ensures { is_side(result, 1, 1, LARGEST), is_side(result, 1, -LARGEST, -1), result.len == 0 }
+{
+    Side { key: [0; PLACES], id: [0; PLACES], qty: [0; PLACES], len: 0 }
+}
+
+fn start() -> State
+    ensures { valid(result), result.book.buy.len == 0, result.book.sell.len == 0 }
+{
+    State { book: Book { buy: nobody(), sell: nobody(), next: 1 }, line: no_line() }
+}
+
+fn step(mut s: State, input: [u8]) -> (State, [u8])
+    requires { valid(s) }
+    ensures { valid(result.0) }
+{
+    if input.len() > LONGEST { return (s, [b'E', b'\n']); }
+    let mut t = Trades { id: [0; PLACES], key: [0; PLACES], qty: [0; PLACES], left: [0; PLACES + 1], count: 0 };
+    let mut o = Out { bytes: [0; LINE], len: 0 };
+    let mut i: u64 = 0;
+    while i < input.len()
+        invariant {
+            i <= input.len(), input.len() <= LONGEST, valid(s), has_room(t),
+            o.len <= i * ((PLACES + 2) * LINE), o.len <= o.bytes.len(),
+        }
+        decreases input.len() - i
+    {
+        if input[i] == b'\n' {
+            // A line without anything says nothing.
+            if s.line.kind != 0 { act(&mut s.book, &mut t, &mut o, s.line); }
+            s.line = no_line();
+        } else {
+            s.line = read(s.line, input[i]);
+        }
+        i = i + 1;
+    }
+    (s, resized(o, o.len))
+}

@@ -1,6 +1,9 @@
 //! `start` and `step` in a loop, on real input and output: `troth serve`, which runs them in the Lean semantics, and native
 //! programs.
 
+mod engine;
+
+use engine::engine;
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -360,4 +363,140 @@ fn the_checker_checks_again() {
     let never = "fn start() -> u64 requires { 1 > 2 } { 0 } fn step(s: u64, input: [u8]) -> (u64, [u8]) { (s, input) }";
     let (code, out, messages) = run(never, None, "2\nhi0\n");
     assert!(code == Some(1) && out.is_empty() && messages.contains("`requires` of `start`"), "{messages}");
+}
+
+/// Lines for the matching engine: orders with few or many prices, cancelled orders, and lines that make no sense.
+fn orders(seed: u32, lines: usize) -> Vec<u8> {
+    let mut x = seed.wrapping_mul(2_654_435_761).wrapping_add(1);
+    let mut below = |n: u64| {
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        u64::from(x) % n
+    };
+    const MAX: u64 = 1_000_000_000_000_000;
+    let (prices, sizes) = ([2, 20, 400][below(3) as usize], [3, 30, 1000][below(3) as usize]);
+    // With buyers below sellers, both sides of the book get full.
+    let gap = [0, 0, prices][below(3) as usize];
+    let mut out = String::new();
+    let mut given = 0u64;
+    for _ in 0..lines {
+        let price = 1000 + below(prices);
+        let line = match below(20) {
+            0 => {
+                let odd = [
+                    "",
+                    "\r",
+                    "\r\r",
+                    "B",
+                    "b 1 1",
+                    "B 1",
+                    "B 1 ",
+                    "B 1 1 ",
+                    "B  1 1",
+                    " B 1 1",
+                    "S1 1",
+                    "S 1 1 1",
+                    "S 1\r1 1",
+                    "B 0 1",
+                    "S 1 0",
+                    "B 1 +1",
+                    "S 1 -1",
+                    "B 1 1/",
+                    "S 1 1:",
+                    "C",
+                    "C ",
+                    "C 0",
+                    "C 1 1",
+                    "C 1 ",
+                    "X 1 1",
+                    "B\t1 1",
+                    "\u{1} 1 1",
+                    "é 1 1",
+                    "B 1000000000000001 1",
+                    "S 1 1000000000000001",
+                    "B 99999999999999999999999999 1",
+                    "S 1 18446744073709551617",
+                    "\r1",
+                    "BB 1 1",
+                    "CC 1",
+                    "C 1000000000000001",
+                ];
+                odd[below(odd.len() as u64) as usize].into()
+            }
+            1 => format!("B {} {}", MAX, 1 + below(sizes)),
+            2 => format!("S 0001 {}", 1 + below(3) * (MAX / 2 - 1)),
+            // Mostly of the newest, which are still there.
+            3..7 => {
+                let back = if below(4) == 0 { given + 2 } else { 40 };
+                format!("C {}", (given + 2).saturating_sub(below(back)))
+            }
+            n => {
+                given += 1;
+                let side = if n % 2 == 0 { "B" } else { "S" };
+                format!("{side} {} {}", if n % 2 == 0 { price } else { price + gap }, 1 + below(sizes))
+            }
+        };
+        out += &line;
+        out += if below(9) == 0 { "\r\n" } else { "\n" };
+    }
+    out += ["", "B 1 1", "C 1\r"][below(3) as usize];
+    out.into_bytes()
+}
+
+/// The matching engine writes what a second one writes, however its input is cut.
+#[test]
+fn matching() {
+    let dir = Folder::new();
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/loops/matching.troth");
+    let exe = dir.0.join("program");
+    let (code, _, messages) = run(&mut troth(&["build", file, exe.to_str().unwrap()]), b"");
+    assert_eq!(code, Some(0), "{messages}");
+    let mut kinds = [0; 128];
+    for seed in 0..200 {
+        let input = orders(seed, 1000);
+        let expected = engine(&input);
+        expected.split(|b| *b == b'\n').filter_map(|line| line.first()).for_each(|b| kinds[*b as usize] += 1);
+        let (code, out, messages) = run(&mut Command::new(&exe), &input);
+        assert!(code == Some(0) && out == expected, "seed {seed}: {messages}");
+    }
+    for kind in b"ATRFCE" {
+        assert!(kinds[*kind as usize] > 2000, "{kinds:?}");
+    }
+    // Every part of the input ends anywhere in a line, and the next one waits for the answers to this one. So it is read alone.
+    let (mut child, input) = (spawn(&mut Command::new(&exe)), orders(1, 600));
+    let (mut stdin, mut stdout) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
+    let (mut at, mut seen) = (0, 0);
+    let mut sizes = bytes(20_000).into_iter().map(|b| 1 + b as usize % 30);
+    while at < input.len() {
+        let mut end = at;
+        let answers = loop {
+            end = input.len().min(end + sizes.next().unwrap_or(30));
+            let answers = engine(&input[..end]);
+            if answers.len() > seen || end == input.len() {
+                break answers;
+            }
+        };
+        stdin.write_all(&input[at..end]).unwrap();
+        let mut answer = vec![0; answers.len() - seen];
+        stdout.read_exact(&mut answer).unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&answer),
+            String::from_utf8_lossy(&answers[seen..]),
+            "after {end} bytes"
+        );
+        (at, seen) = (end, answers.len());
+    }
+    drop(stdin);
+    let mut rest = vec![];
+    stdout.read_to_end(&mut rest).unwrap();
+    assert!(rest.is_empty() && child.wait().unwrap().success());
+    // The meaning in Lean, which checks `requires` before each call.
+    let input = orders(2, 500);
+    let (code, out, messages) = run(&mut troth(&["serve", file]), &input);
+    assert_eq!(
+        (code, String::from_utf8_lossy(&out)),
+        (Some(0), String::from_utf8_lossy(&engine(&input))),
+        "{messages}"
+    );
 }
