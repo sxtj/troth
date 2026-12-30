@@ -1,0 +1,3 @@
+# Who has to approve a pull request, for the files that a pattern matches. The last match counts.
+# GitHub asks them for a review by itself. They need write access to the repository.
+* @sxtj
