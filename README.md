@@ -84,19 +84,19 @@ reference.
 
 ## Performance so far
 
-`troth prove` from start to end, on an Apple M3 Pro. Each time is the median of 3 to 7 runs.
+`troth prove` from start to end, on an Apple M3 Pro. Each time is the median of 7 runs.
 
 | Program | Lines | Obligations | Time |
 |---|---|---|---|
-| [binary_search](examples/binary_search.troth) | 41 | 30 | 22 ms |
-| [prefix_sums](examples/prefix_sums.troth) | 46 | 39 | 24 ms |
-| [ledger](examples/ledger.troth) | 48 | 31 | 24 ms |
-| [sort](examples/sort.troth) | 52 | 45 | 25 ms |
-| [buffer](examples/buffer.troth) | 66 | 58 | 25 ms |
-| [bounded](examples/bounded.troth) | 61 | 39 | 27 ms |
-| [array_ops](examples/array_ops.troth) | 120 | 72 | 36 ms |
-| [orders](examples/orders.troth) | 88 | 63 | 77 ms |
-| [ring_buffer](examples/ring_buffer.troth) | 81 | 56 | 156 ms |
+| [binary_search](examples/binary_search.troth) | 41 | 39 | 25 ms |
+| [prefix_sums](examples/prefix_sums.troth) | 46 | 58 | 28 ms |
+| [ledger](examples/ledger.troth) | 48 | 60 | 28 ms |
+| [bounded](examples/bounded.troth) | 61 | 39 | 29 ms |
+| [sort](examples/sort.troth) | 52 | 53 | 30 ms |
+| [buffer](examples/buffer.troth) | 66 | 70 | 30 ms |
+| [array_ops](examples/array_ops.troth) | 128 | 103 | 46 ms |
+| [orders](examples/orders.troth) | 88 | 69 | 83 ms |
+| [ring_buffer](examples/ring_buffer.troth) | 81 | 66 | 197 ms |
 
 These programs are small, and nobody has written and verified a longer one. Some things grow badly: a claim about all
 elements of an array after nine `if`s that each change one needs a `prove` in between. Native code takes 1.5 to 10 times as long as

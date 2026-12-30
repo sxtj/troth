@@ -46,6 +46,10 @@
 - Each `if` or `match` inside a term of a specification multiplies the formula around it by the number of its cases, also through
   calls of `spec fn`s, and memory grows with the square of that. Ten nested calls of a `spec fn` with one `if` give 1,024 obligations
   and take 2 GB, and one more is too much. `if`s that aren't inside a term, as in `if c { x < y } else { x == y }`, don't multiply.
+- Calls with many elements of arrays as `&mut` arguments are expensive together. The limit of 32 is for one call, but each obligation lists the earlier
+  ones of the whole function: four calls with 32 elements of one array take 0.6 GB, and six 1.3 GB. 200 calls with two elements take 3 s.
+- One such element in a call makes sample runs slow if there are many arguments by value, because each is copied to a variable first:
+  20 calls with 100 values take 16 s instead of 1 s. `trothck check` itself takes 0.1 s for them.
 - Obligations of `n` stores in a row, such as those of an array literal, grow with the square of `n`. A claim about
   all of its elements needs a case for each store, which grows with the cube: 100 elements take 0.8 seconds. `[x; n]` has neither problem.
 - A function whose variables have thousands of parts takes minutes to verify. Nested `match`es with `_` on an enum with

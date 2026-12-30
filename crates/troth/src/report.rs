@@ -490,7 +490,7 @@ impl Show<'_> {
                 // Where the function returns, `x` and `final(x)` are the same.
                 let last = names.clone().find(|name| name.starts_with("final("));
                 let param = self.names[..self.params].get(*x as usize);
-                let written = names.clone().find(|name| *name != INDEX);
+                let written = names.clone().find(|name| !name.starts_with(INDEX));
                 last.or(written).or(param).or(names.clone().next()).cloned().unwrap_or(format!("?{x}"))
             }
             Term::BVar(n) => depth.checked_sub(n + 1).map_or("?".into(), |level| self.bound(level)),

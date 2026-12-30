@@ -19,7 +19,8 @@ new calls.
 isn't enough: `f(&mut a, &mut a[0])` assigns `a` and a new variable. Now `apart` in `Source.lean` says which places a
 call can have, and the lowering asks it. If it didn't, the proof of `source_run` would fail, because such a call is `stuck` in the
 source and a lowered program never is. `apart` also refuses a place that holds the index of another one, which the store after
-the call would read. The compiler never prints that. It also notices overlaps of places without any integer inside, which
+the call would read. The compiler never prints that, nor a part of a tuple of places such as `(fst (pair (var 1) (var 0)))`, which `trothck`
+accepted before and now refuses. It also notices overlaps of places without any integer inside, which
 [decision 12](0012-mutable-parameters.md) left open.
 
 **Alternatives.** The front end could rewrite the call to copies, an `assert` and stores. That needs no change in Lean, but then
