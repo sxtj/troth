@@ -51,27 +51,29 @@ fn output(command: &str, args: &[&str]) -> String {
 /// Looks at the memory of one process again and again.
 struct Meter {
     pid: String,
-    /// The time that the process had run for at the last look, and what `footprint` said then.
-    ran: String,
+    /// What `footprint` said the last time, and the digits of the time that the process had run for, such as 123 for 0:01.23.
     footprint: u64,
+    ran: u64,
 }
 
 impl Meter {
     fn new(pid: u32) -> Meter {
-        Meter { pid: pid.to_string(), ran: String::new(), footprint: 0 }
+        Meter { pid: pid.to_string(), footprint: 0, ran: 0 }
     }
 
     /// The memory that the process uses now, or 0 if nothing tells.
     fn memory(&mut self) -> u64 {
         let line = output("ps", &["-o", "rss=,time=", "-p", &self.pid]);
         let (resident, ran) = line.trim().split_once(' ').unwrap_or_default();
+        let ran = ran.chars().filter(char::is_ascii_digit).collect::<String>().parse().unwrap_or(0);
         // Resident memory leaves out what macOS has compressed, so on a full computer it stops growing. `footprint` doesn't, but
-        // takes ten times as long as `ps`, and a process that hasn't run since then has no more memory. A server may wait for days.
-        if cfg!(target_os = "macos") && ran != self.ran {
+        // takes ten times as long as `ps`. A process that has run for 0.02 s since then can't have much more memory, and starting
+        // `ps` takes that long after a while. A server may wait for days.
+        if cfg!(target_os = "macos") && ran > self.ran + 2 {
             let text = output("footprint", &["-f", "bytes", "--noCategories", "-p", &self.pid]);
             let bytes = |l: &str| l.trim().strip_prefix("phys_footprint: ")?.split(' ').next()?.parse().ok();
             self.footprint = text.lines().find_map(bytes).unwrap_or(0);
-            self.ran = ran.into();
+            self.ran = ran;
         }
         self.footprint.max(resident.parse::<u64>().unwrap_or(0) * 1024)
     }

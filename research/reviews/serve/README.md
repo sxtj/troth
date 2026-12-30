@@ -9,7 +9,7 @@ and `Loop.lean` proves it except for two steps that I only read. Nobody but me h
 
 | File | What it does |
 |---|---|
-| `Loop.lean` | What `serve_sound` leaves out, a stronger theorem, and that the two functions of `step.rs` cover every call |
+| `Loop.lean` | What `serve_sound` leaves out. The stronger theorem and the one about the two functions of `step.rs` were here too, see the end |
 | `states.py` | Random programs with nested states, run by `troth serve` and natively on the same chunks |
 | `closed.sh` | Finding 1 |
 | `planted.py` | By the author, not a part of this review, and not run by it |
@@ -135,3 +135,13 @@ Without `requires`, ten calls with 100,000 elements took 0.02 s in all. A quanti
 - Native programs against the semantics with chunks of more than 1,024 bytes, except for `upper` and a program that returns the chunk before.
 - Random programs have no `requires` for `step`. Only those written by hand do.
 - A `trothck` that lies, and files in the temporary folder that somebody else changes. THREAT_MODEL.md excludes both.
+
+## What the author did with it
+
+1. Reading and writing go through files, so input or output that can't be used ends with 2. What is closed before the program starts still ends with 0, and is in KNOWN_LIMITATIONS.md.
+2. `serve_exact` is in `Serve.lean`, and `linked_enough` in `formal/Troth/Link.lean`. The author of `Serve.lean` has read their statements and definitions, and `audit.sh` covers them.
+3. `tests/serve.rs` notices all five, and `planted.py` has them.
+4. `footprint` only runs after the process did, for more than 0.02 s.
+5. KNOWN_LIMITATIONS.md has it.
+6. `step-requires` points at all clauses. The message about memory still waits.
+7. Corrected.

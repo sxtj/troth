@@ -132,7 +132,7 @@ writes something at the end does it there, as [count.troth](../examples/loops/co
 `step` return has to say the same in `ensures`. Don't rely on how the input is cut into pieces: `troth serve` passes on at most 1,024 bytes at a time and a native
 program 64 kB, and from a terminal it is a line.
 
-`troth serve` runs the Lean semantics, which is slow: about 170 kB per second for `upper`. It ends with exit code 0 at the end of the input, 1 if the program isn't proved or a `requires` is
+`troth serve` runs the Lean semantics, which is slow: about 240 kB per second for `upper`. It ends with exit code 0 at the end of the input, 1 if the program isn't proved or a `requires` is
 false, and 2 if something else went wrong. The report of a failed proof goes to standard error.
 
 ## When a proof fails

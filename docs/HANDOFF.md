@@ -153,10 +153,9 @@ and [BENCHMARKS.md](../BENCHMARKS.md#native-code) has first times.
 `troth serve FILE` proves a file and then runs its functions `start() -> S` and `step(s: S, input: [u8]) -> (S, [u8])` on standard input and output, in the Lean
 semantics. `troth build` makes a native program of them. [Decision 16](decisions/0016-programs-that-run-in-a-loop.md) says how it works and what is trusted.
 
-- **Files:** `serve` in `formal/Main.lean`, the theorems in [Serve.lean](../formal/Troth/Serve.lean), `step.rs`, `Checker::serve`, `serve` in `native.rs`, `tests/serve.rs`,
+- **Files:** `serve` in `formal/Main.lean`, the theorems in [Serve.lean](../formal/Troth/Serve.lean) and [Link.lean](../formal/Troth/Link.lean), `step.rs`, `Checker::serve`, `serve` in `native.rs`, `tests/serve.rs`,
   [examples/loops/](../examples/loops). `research/reviews/serve/planted.py` plants bugs.
-- **Left out:** ending before the input does, files, exit codes, and a theorem that the two extra proofs for native programs cover the whole loop.
-  [EFFECTS.md](design/EFFECTS.md) guesses 120 to 150 lines for a similar one.
+- **Left out:** ending before the input does, files and exit codes.
 - **Trap:** `research/models/Native.lean` compiles at commit `8bedcd4` and not today, because `End.done` now also carries the final values of the
   `&mut` parameters. The other models compile.
 

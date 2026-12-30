@@ -85,19 +85,17 @@ theorem serve_total (h : S.check cs = true) (hf : S[i]? = some f) (hd : f.dec.is
     ∃ n, ∀ m, n ≤ m → (serve S i f m s xs).2 ≠ .timeout
 ```
 
-Both are **proved in [Serve.lean](../../formal/Troth/Serve.lean)**, and `audit.sh` covers them. Nobody but the author has reviewed them.
+Both are **proved in [Serve.lean](../../formal/Troth/Serve.lean)**, and `audit.sh` covers them. A [review](../../research/reviews/serve/README.md) found that a loop which refuses every call would satisfy
+both, and proved `serve_exact`, which says exactly what `serve` does. It is there too.
 For a function of another shape, `stepShape` is false and `serve_sound` says nothing. `serve` doesn't make up a state or an output for it: it
 stops as `refused` if the parameters don't fit, and as `failed` if a call returns something else, or final values of `&mut` parameters.
 
 - **Servers.** The statement is about every finite list of inputs, so it covers each moment of a run that never ends.
 - **Dialogue.** An input may depend on earlier outputs. Whatever the outside world answers, the inputs so far are some list, and
   the theorem holds for all of them (inference).
-- **`step_link`** should make the check of `requires` at run time unnecessary. A single step of this is proved from
-  `source_claims` (`link_sound` in [Link.lean](../../research/models/Link.lean), about 40 lines): after a call, `requires` holds for the next one. This is for a simplified
-  body, without the extra `seq`, `unit` and positions that the real tree has. **Not proved:** that `serve` never refuses.
-  The induction is short, but it needs that `requires` of `step` implies that of `step_link` for all values, and no runner can test that.
-  It could test that both are the same tree. That takes a proof that a specification depends only on the variables that it names,
-  and a test for the shape of the real body. I guess 120 to 150 lines in all, and it wouldn't help if `requires` mentions the input. So the check at run time stays.
+- **`step_link`** makes the check of `requires` at run time unnecessary, if `ensures` of `start` and `step` imply it for any input. This is proved as `linked_enough` in
+  [Link.lean](../../formal/Troth/Link.lean), for two functions: one that calls `step` after `start`, and one that calls `step` after `step`. Native programs rely on it.
+  `troth serve` still checks, so it can also run a `step` whose `requires` depends on the input.
 - **What a runner has to do itself:** see that `trothck` accepts this same tree, that function `i` is the step, and that `stepShape` is true. To
   promise that each call ends, it also has to see that `dec` is there. If it calls `serveOne`, the types and `requires` are checked there. If it
   runs core instead, as `trothck run` does, it has to check them itself. `source_run` and `Fn.pre_core` relate the two, but `drive` and
@@ -192,8 +190,8 @@ Lines, not days, because I have no basis for days. The measure is what earlier c
 
 | Step | Guess | Why |
 |---|---|---|
-| 1, theorems | Done: 145 lines. The rest of `step_link` isn't, see above | Counted |
-| 1, runner | Done: 50 lines in `Main.lean`, and 230 in `troth` with native programs | Counted |
+| 1, theorems | Done: 210 lines, and 130 for `step_link` | Counted |
+| 1, runner | Done: 50 lines in `Main.lean`, and about 270 more in `troth` with native programs | Counted |
 | 2, after `&mut` | 200–400 lines in `formal/` | One operation in source and core, one term and a few lemmas. Similar to `permutation`, which I didn't measure |
 | 3 | 1,500–3,000 lines in `formal/` | Two to four times the largest commit above, because core and its logic change and not only the lowering. A weak guess |
 
