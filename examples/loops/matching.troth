@@ -572,7 +572,7 @@ fn start() -> State
 
 fn step(mut s: State, input: [u8]) -> (State, [u8])
     requires { valid(s) }
-    // This doesn't say that each line is applied.
+    // This doesn't say that each line is applied, or that nothing else happens to the book.
     ensures { valid(result.0), old(s).book.next <= result.0.book.next }
 {
     if input.len() > LONGEST { return (s, [b'E', b'\n']); }

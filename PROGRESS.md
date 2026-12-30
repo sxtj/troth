@@ -55,8 +55,8 @@ The random programs run with 1,500 seeds in `cargo test`. The larger numbers are
 |---|---|---|---|
 | 318 | 247 | 33 | 38 |
 
-That is without the programs in `examples/loops`. The matching engine has 673, and 203 of them still meet the contract, all but two in the part that reads and writes text. The test against the second engine notices 167 of the 203, and the other 36 do the
-same as the original ([log](research/LOG.md#16-what-does-a-program-with-a-state-that-has-to-stay-valid-cost)).
+That is without the programs in `examples/loops`. The matching engine has 673: 83 killed by a run, 203 that still meet the contract, and 387 unknown, because random arguments are never a book, and the search gets fewer steps there. Of the 203, all but two
+are in the part that reads and writes text. The test against the second engine notices 167 of them, and the other 36 do the same as the original ([log](research/LOG.md#16-what-does-a-program-with-a-state-that-has-to-stay-valid-cost)).
 
 The first milestone had 306, without `orders` and `buffer`. Mutants are now made from the source tree, so statements that the lowering adds, such as
 one store for each element of an array literal, are no longer changed. Of the 33, 10 change the test data in the `main`
@@ -272,7 +272,7 @@ Nobody but the author has read these fixes. The reviewer's own list of all trees
 
 **The matching engine** ([review](research/reviews/matching/README.md) at `661bc34`). No wrong behaviour, in 7 million lines with all short sequences of orders and 960,000 lines with all short texts, against a second engine. The reviewer
 proved that the contracts of `order` and `cancel` allow only one result. But nothing was proved about the function that called them: ten wrong versions of it verified, while the documents spoke about the whole program. That function has the whole
-contract now, and eight of the ten don't verify any more. The other two write something wrong, which the test notices. The author made these changes, and nobody else has read them.
+contract now, and eight of the ten don't verify any more. The other two write something wrong. The loop around it is still not proved: a version that empties the book after each line verifies. The test notices all of these. The author made these changes, and nobody else has read them.
 
 **The definitions and statements once more** (`Source.lean` and `Statements.lean` at `f9aceb7`), by another AI agent, which compared
 them with the documents and with about 45 small cases. No error in a definition or a theorem. Four comments and one sentence

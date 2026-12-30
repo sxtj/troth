@@ -11,8 +11,8 @@ never sends a piece of input without a line feed, and it misses 16 of the mistak
 
 By whoever wrote the program, on 2026-12-30:
 
-1. Changed as suggested. `act` is now `apply`, whose contract has `ordered` and `cancelled`, and `write`, which doesn't get the book. The contracts of `start` and `step` say more too: the first number is 1, and the next one never goes down. Of the ten versions in the table, only `act-hides-trades` and `act-invents-trades` still verify, which write something wrong. `unique.troth` proves that the
-   contract of `apply` allows only one result too, and a test in `proofs.rs` runs it. The words say what is left: how bytes become a line, that `step` calls `apply` for each line, and what is written.
+1. Changed as suggested. `act` is now `apply`, whose contract has `ordered` and `cancelled`, and `write`, which doesn't get the book. The contracts of `start` and `step` say more too: the first number is 1, and the next one never goes down. Of the ten versions in the table, only `act-hides-trades` and `act-invents-trades` still verify, which write something wrong. But `step` is still free: `step-empties-book` in `planted.py` empties both sides after each line, keeps the next number, and verifies. The test notices it. `unique.troth` proves that the
+   contract of `apply` allows only one result too, and a test in `proofs.rs` runs it. The words say what isn't proved: how bytes become a line, that `step` calls `apply` for each line and does nothing else to the book, and what is written.
 2. The test writes single bytes now, with a short wait after each, and one input of 20,000 lines from a file, which a native program reads in pieces of 65,536 bytes.
 3. The test has these lines now. No input of a reasonable length shows `step-new-book-late` and `no-numbers-left`, but these two don't verify any more.
 4. The test doesn't wait for single answers any more, so it can't hang there.
@@ -22,11 +22,11 @@ By whoever wrote the program, on 2026-12-30:
 
 The scripts ran again on the new version (tested by the author, not by the reviewer):
 
-- Of the 49 changes in `planted.py`, the proof refuses 26 and the test notices 22. The last one, `empties-arrays-behind`, is harmless.
+- Of the 50 changes in `planted.py`, the proof refuses 26 and the test notices 23. The last one, `empties-arrays-behind`, is harmless.
 - `edges.py`: no difference in any of its inputs, also in pieces of 1 byte.
 - `vacuous.py`: `prove 1 > 2;` is refused at all 169 places.
 
-The contracts of `start` and `step` changed after `planted.py` had run. The three versions of the two that verified before were tried again.
+The contracts of `start` and `step` changed after `planted.py` had run. The three versions of the two that verified before were tried again, and `step-empties-book` is new.
 
 ## Findings
 

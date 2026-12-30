@@ -59,8 +59,8 @@ About cancelling: that order goes, no other one changes, and the answer says how
 result**: two books, lists of trades and answers that meet it for the same line are the same. A [reviewer](../../research/reviews/matching/README.md) had the idea, and proved it in Troth for `order` and `cancel`. The test
 `matching_has_one_result` checks that proof, for `apply` too. So an engine that meets the contract does what this one does.
 
-**Not proved**, only tested against [a second engine](../../crates/troth/tests/engine/mod.rs), which an agent wrote from this description without seeing the program: how bytes become a line, that `step` calls `apply` for each line, and what is written. A `step` that ignores its input would have
-the same contract. A sum over an array can't be said in a contract, so number 5 speaks about what is left after each trade, as reports of real exchanges do.
+**Not proved**, only tested against [a second engine](../../crates/troth/tests/engine/mod.rs), which an agent wrote from this description without seeing the program: how bytes become a line, that `step` calls `apply` for each line and does nothing else to the book, and what is written. A `step` that ignores its input would have
+the same contract, and so would one that empties the book after each line. A sum over an array can't be said in a contract, so number 5 speaks about what is left after each trade, as reports of real exchanges do.
 
 The input comes in pieces that are cut anywhere, so the state has the part of a line that was read. The same input has to give the same output however it is cut, which is tested with pieces of 1, 1,024 and
 65,536 bytes. The answer to a line comes before more input is read.

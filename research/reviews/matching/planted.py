@@ -53,6 +53,7 @@ PLANTS = {
     "start-at-5": [("sell: nobody(), next: 1 }", "sell: nobody(), next: 5 }")],
     "read-refuses-all": [("    l\n}\n\n/// Writes what", "    l.kind = WRONG;\n    l\n}\n\n/// Writes what")],
     "step-new-book": [("            s.line = no_line();\n", "            s.line = no_line();\n            s.book = Book { buy: nobody(), sell: nobody(), next: 1 };\n")],
+    "step-empties-book": [("            s.line = no_line();\n", "            s.line = no_line();\n            s.book.buy.len = 0;\n            s.book.sell.len = 0;\n")],
     "step-new-book-late": [("    (s, resized(o, o.len))", "    if s.book.next > 1000000 { s = start(); }\n    (s, resized(o, o.len))")],
     # Text that the first version of the test didn't have.
     "piece-without-end": [
