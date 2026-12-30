@@ -328,6 +328,28 @@ fn copies_that_cost_nothing() {
     batch.check(&["-O"]);
 }
 
+/// Only a constant factor of time, so no other test would notice.
+#[test]
+fn arrays_that_are_never_copied() {
+    let text = |body: &str| {
+        let src = format!(
+            "fn get(a: [i64], i: u64) -> i64 {{ a[i] }}
+            fn main(n: u64) -> u64 {{ let mut a = [1; n]; {body} a[0] = get(a, 1); a.len() }}"
+        );
+        native::functions(&Checker::find().unwrap().core(&troth::compile(&src).unwrap().tree).unwrap(), &[1])
+            .unwrap()
+    };
+    let (never, once) = (text(""), text("let b = a; a[1] = b[0];"));
+    assert!(
+        never.contains("&'a [i64]") && never.contains("Arr<i64>") && !never.contains("Shared"),
+        "{never}"
+    );
+    assert!(
+        once.contains("&'a [i64]") && once.contains("Shared<i64>") && !once.contains("Arr<i64>"),
+        "{once}"
+    );
+}
+
 /// What `Semantics.lean` allows and the lowering never prints.
 #[test]
 fn core_by_hand() {
@@ -344,7 +366,9 @@ fn core_by_hand() {
         (fn joined (params (0 (arr 0 9)) (1 (arr 0 9))) (locals (3 (arr 0 9)) (4 (int 0 9))) (rets (2 (int 0 9)))
             (req true) (ens true) (dec 0 0)
             (seq (assign 0 4 (cast 0 9 (len (var 3)))) (seq (assign 0 3 (var 1)) (seq (assign 0 0 (var 3))
-                (ret 0 ((add 0 9 (var 4) (idx (var 0) 0)))))))))";
+                (ret 0 ((add 0 9 (var 4) (idx (var 0) 0))))))))
+        (fn first (params (0 (arr 0 9)) (1 (int 0 9))) (locals) (rets (2 (arr 0 9)) (3 (int 0 9)) (4 (int 0 9)))
+            (req true) (ens true) (dec 0 0) (ret 0 ((var 0) (div 0 9 1 (var 1)) (idx (var 0) (var 1))))))";
     let runs = [
         ("0 0 7", "done 9"),
         ("0 0 18446744073709551615", "overflow"),
@@ -355,8 +379,12 @@ fn core_by_hand() {
         ("0 4 [3,7]", "done (arr 4 7) (arr 4 7)"),
         ("0 5 [1] [2]", "done 2"),
         ("0 5 [1] []", "bounds"),
+        // The array is moved, so both integers come before it, and the division before the element.
+        ("0 6 [3,7] 1", "done (arr 3 7) 1 7"),
+        ("0 6 [] 0", "div-zero"),
+        ("0 6 [] 1", "bounds"),
     ];
-    let mut batch = Batch { parts: vec![native::functions(core, &every(6)).unwrap()], ..Batch::default() };
+    let mut batch = Batch { parts: vec![native::functions(core, &every(7)).unwrap()], ..Batch::default() };
     for (line, expected) in runs {
         batch.input += &format!("{line}\n");
         batch.expected.push((expected.into(), line.into()));

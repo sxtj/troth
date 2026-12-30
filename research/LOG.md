@@ -188,3 +188,14 @@ entry says otherwise. "Commit" is where the change or the measurement can be rep
   times, which a plain `Vec` would copy each time. That is why such parameters are references.
 - **What was built.** `Vec`, references for parameters that are only read, and no look at the stack in functions that call nothing. All checks stay.
 - **Repeat.** `benchmarks/native/measure.py` for what was built. The variants were changed by hand and aren't in the repository. Branch `native-arrays`.
+
+## 13. Is one owner for each array enough?
+
+- **Hypothesis.** `Vec`, moves at the last use, and references for parameters that are only read avoid nearly all copies.
+- **Result.** Wrong. The [review](reviews/arrays/README.md) found ten usual ways to write a loop that copied an array that nobody changes, among them `get(a, half(i))`, because the lowering saves `a`
+  in a variable before it calls `half`. A verified parser that keeps the state before each step for its proof took 25 MB before, and ran out of 4 GB. No test had noticed,
+  because the ones for copies passed only variables and constants beside an array.
+- **What was built.** The printer runs once to see where it copies. Only arrays that can end up in such a place share their elements until one of the owners changes them. All others stay a `Vec`.
+  All shapes of the review take 0.01 s, the parser takes 14 MB, and the programs in section 12 are as fast as with `Vec` alone.
+- **Lesson.** Compare a faster version with the one before it on programs that nobody made fast on purpose, and measure memory too.
+- **Repeat.** `research/reviews/arrays/shapes.py`, `cargo test -p troth --test native copies`. Branch `native-arrays`.

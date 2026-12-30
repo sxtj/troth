@@ -222,8 +222,9 @@ an evaluator written from `Semantics.lean`, each also under nine small memory li
 After the fixes, the scripts of the review found no difference in 1,051 new programs with 5,903 calls. The fixes themselves have been reviewed by nobody but their author.
 The author planted 42 bugs in all, and the tests notice each of them. They missed eight at first.
 
-**How native code stores arrays** changed after that review. An array has one owner now, and parameters that are only read are references. The scripts of the
-review found no difference in 1,220 new programs with 7,184 calls, and the tests notice 46 planted bugs.
+**How native code stores arrays** changed twice after that review ([second review](research/reviews/arrays/README.md) at `dc81c42`). First each array got one owner. No result was wrong in 4,638 random programs
+with 30,300 calls, but usual ways to write a call copied whole arrays, and a verified parser ran out of memory. Now arrays that are copied somewhere are shared until one of the owners changes
+them, and the others still have one owner. TODO
 
 **The definitions and statements once more** (`Source.lean` and `Statements.lean` at `f9aceb7`), by another AI agent, which compared
 them with the documents and with about 45 small cases. No error in a definition or a theorem. Four comments and one sentence

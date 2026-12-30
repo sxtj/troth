@@ -145,7 +145,7 @@ and [BENCHMARKS.md](../BENCHMARKS.md#native-code) has first times.
   `research/reviews/native/planted.py` plants bugs.
 - **Left out:** `requires` of `main` (error `native-requires`), so `bounded` and `ledger` can't be built. It would take native code for formulas. The
   evidence of `troth prove` still says `"native_code":"none"`, because that command makes none.
-- **If speed matters:** three of the four programs in `benchmarks/native/` take as long as Rust, or up to a fifth longer. Recursion takes half as long again, for looking at the stack. Leaving out a check
+- **If speed matters:** three of the four programs in `benchmarks/native/` take as long as Rust, or up to a fifth longer. Recursion takes half as long again, about half of that for looking at the stack. An array that is copied anywhere is slower everywhere. Leaving out a check
   because it was proved is a new decision.
 
 ### C. Input and output

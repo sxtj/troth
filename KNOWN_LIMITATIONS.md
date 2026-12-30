@@ -8,7 +8,7 @@
   `if i != j { .. }` around it, or pass the whole array.
 - No borrowing beyond that, moves, recursive types, generics, modules, closures, effects, error handling, strings,
   floating point or concurrency. Arrays hold only integers and booleans, and assigning one copies it. Native code
-  leaves the copy out if the original isn't read later, and for a parameter that a function only reads.
+  does that only when one of two copies changes, and never if nobody reads the other one later.
 - Patterns can't be nested, and enums can't be compared with `==` in code. Use `match`.
 - Native code is an experiment, **tested and not proved**. `troth build` needs `rustc`, and refuses a `main` with `requires`. The program does
   nothing but print the result of `main` for the arguments of the command line. Both interpreters are for reference, not speed.
