@@ -10,6 +10,7 @@ quadratic, and a verified parser that needed 25 MB now ends with "out of memory"
 | File | What it does |
 |---|---|
 | `shapes.py` | Verified programs that copy an array that nobody changes, with time and memory, to compare two versions (findings 1 to 3) |
+| `hand.troth` | One program with moves and references that the random ones seldom have |
 | `refs.py` | Random core programs in which most parameters are references, with the evaluator of [`../native/core.py`](../native/core.py) |
 
 ```sh
@@ -20,6 +21,8 @@ python3 tools/limit.py --seconds 170 4 cargo run -q --manifest-path research/rev
 ```
 
 ## Findings
+
+1 to 3 are worse than before, except where they say otherwise.
 
 ### 1. A verified parser runs out of memory where it didn't before (observed)
 
@@ -33,18 +36,20 @@ python3 tools/limit.py --seconds 170 4 cargo run -q --manifest-path research/rev
 | 10,000 | 25 MB, `Parsed::Node(10000)` | **exit code 3, "out of memory or stack"**, at 4,437 MB |
 
 `binary` starts with `let entry = p;`, for its invariant and a lemma, and then calls itself through others. Each level holds a copy now. Before, they shared
-one until somebody changed it. A copy of the state for a proof is something that verified programs need often. The smallest program is `depth` in `shapes.py`:
+one until somebody changed it. A copy of the state for a proof is something that verified programs need often. The smallest program is `snapshot` in `shapes.py`:
 
 ```troth
-fn f(mut a: [i64], d: u64) -> u64 decreases d {
-    if d == 0 { if a.len() > 0 { a[0] = 1; } return a.len(); }
-    let r = f(a, d - 1);
-    if r < a.len() { r } else { a.len() }
+fn f(a: &mut [i64], d: u64) -> u64 decreases d {
+    let before = a;
+    if d == 0 { if a.len() > 0 { a[0] = 1; } return 0; }
+    let r = f(&mut a, d - 1);
+    if r < before.len() { r } else { 0 }
 }
-fn main(n: u64) -> u64 { if n > 1000000 { return 0; } f([0; n], 1000) }
+fn main(n: u64) -> u64 { if n > 1000000 { return 0; } let mut a = [0; n]; f(&mut a, 1000) }
 ```
 
-With n = 200,000 it took 5 MB, and takes 1,617 MB. With n = 1,000,000 it took 18 MB, and ends with exit code 3.
+With n = 200,000 it took 5 MB, and takes 1,619 MB. The same happens without a snapshot in `depth`, where `f(mut a: [i64], d: u64)` reads its own `a` after it has
+passed it on: 1,617 MB. With n = 1,000,000, `depth` took 18 MB, and ends with exit code 3.
 
 ### 2. A call that only reads an array copies it if another argument has a call or an `if` (observed)
 
@@ -73,7 +78,7 @@ and constants as further arguments. Expected: the variable is a reference too, o
 
 ### 3. More copies of arrays that nobody changes (observed)
 
-Each of these takes 1.0 s for n = 100,000 and 3.9 s for 200,000 in a loop, and 0.01 s before. How likely they are is my opinion.
+Each of these takes about 1 s for n = 100,000 and 4 s for 200,000 in a loop, and 0.01 s before. How likely they are is my opinion.
 
 | Name in `shapes.py` | In the loop | Likely? |
 |---|---|---|
@@ -86,6 +91,9 @@ Each of these takes 1.0 s for n = 100,000 and 3.9 s for 200,000 in a loop, and 0
 
 - Decision 15 has a sentence about `let b = a`, which covers `struct`, `either` and, with good will, `match`. Nothing says that it is worse than before.
 - `first` contradicts "A parameter that a function never changes, returns or passes to a function that does is a reference". `spread` makes `a` owned, because `b` is.
+- `a = set(a, a.len() / 2)`, where `set` changes its parameter and returns it, copies `a` each time: 4.3 s for n = 200,000. Decision 15 says that `a = f(a)` "copies nothing,
+  also in a loop". It was as slow before, 4.8 s. `values` goes from the last argument to the first, so an array that a later argument reads can't be moved. With
+  `&mut a` the lowering puts the array last, and nothing is copied.
 - A variable that only `prove` or an invariant reads is copied too, as in `let before = a; a[i] = 1; prove a.len() == before.len();`. That is as slow as before
   (3.9 s, before 4.7 s for n = 200,000). The printer knows that nothing reads `before` later, so it could leave the assignment out.
 
@@ -102,6 +110,12 @@ Time of `native::functions` alone, with `--release`, for core programs that nobo
 | One function with 4,000 variables, `let x1 = x0; let x2 = x1; ..`, all of them integers | 0.01 s | 0.2 s |
 | The same with 9,000 | 0.01 s | 1.2 s |
 
+```troth
+fn f0(a: [i64], n: u64) -> u64 { f1(a, n) }
+fn f1(a: [i64], n: u64) -> u64 { f2(a, n) }     // and so on
+fn f2(mut a: [i64], n: u64) -> u64 { if n < a.len() { a[n] = 1; } a.len() }
+```
+
 Each round of `borrow` moves one step up a chain of callers, and looks at all functions again. `spread` goes through `same` in the order of the text and moves one step in each
 pass if the last variable is the one that is returned. It also does this for integers, which are never references. It matters little: for 2,000 functions, `rustc` takes 16 s,
 and `troth prove` took 31 s for 500. With both together, and `MAX_EXPS`, about a minute seems possible (inferred, not tried).
@@ -110,20 +124,28 @@ and `troth prove` took 31 s for 500. With both together, and `MAX_EXPS`, about a
 
 - docs/HANDOFF.md says that recursion "takes half as long again, for looking at the stack". That is about half of the reason. `calls` took 0.57 s, without the look
   0.47 to 0.50 s, and in Rust 0.38 s. BENCHMARKS.md has the right numbers. (observed)
-- `troth build` isn't only slow for many variables with arrays. One variable that gets a new array 200 times, `a = [1; 3];`, takes 12 s in `rustc`, and with 400 it wasn't
-  done after 30 s. Before it was the same. (observed)
+- `troth build` isn't only slow for many variables with arrays. One variable that gets a new array 200 times, `a = [1; 3];`, takes 12 s in `rustc`, before 9 s, and with 400 it wasn't
+  done after 30 s in either version. (observed)
 - PROGRESS.md doesn't say which seeds gave 7,363 runs that returned and 14,490 that faulted. The 2,500 from 0 on give 7,297 and 14,637, also without a difference. (observed)
 
 ## The questions
 
 Frames and the times of `rustc` alone were measured with core programs that nobody proved. The runtime was in front of them, as in a real program.
 
-- **Does `rustc` take longer?** No, for programs with references far less. A function with 500 names for one array it only reads: 20 s before, 0.2 s now. A call with 199 arrays: more than
-  90 s, now 0.9 s. A result with 100 arrays 8.6 s, now 10.4 s, and with 150 34 s, now 38 s. 200 arrays that are moved: 7.8 s, now 11.4 s. (observed)
-- **Can a function that calls nothing run over the end of the stack?** I found no way. The largest frame was 24 kB, for 3,000 numbers that are all needed at the end. It grows with
-  8 bytes for each number, so `MAX_VARS` allows about 80 kB, or 160 kB if all were `i128` (inferred). 100 fills in one function gave 4.6 kB, and `rustc` needs too long
-  for many more. Twenty calls that change a struct with 250 numbers gave 5 kB. Before `rustc` makes a frame of 16 MB, it would need far more than an hour or
-  the memory of the computer (inferred). Recursion that calls a function with a frame of 16 kB at each level ended with `resource` at the usual place, for three depths. (observed)
+- **Does `rustc` take longer?** A bit longer for arrays with an owner, and far less for references. (observed)
+
+  | Program | Before | Now |
+  |---|---|---|
+  | A result with 100 arrays, and with 150 | 8.6 s, 33.9 s | 10.4 s, 38.0 s |
+  | One function with 200 arrays, all read at the end | 12.8 s | 14.9 s |
+  | One array that is moved through 200 variables | 7.8 s | 11.4 s |
+  | A function that only reads, with 500 names for its array | 19.9 s | 0.2 s |
+  | A call with one array for 199 parameters that are only read | more than 90 s | 0.9 s |
+
+- **Can a function that calls nothing run over the end of the stack?** I found no way, and 16 MB look like enough. This is measured, not proved. The largest frame was 47 kB, in a function that calls
+  another one with 10 `&mut` structs of 200 numbers. It was the same for 5 calls and for 20. The largest one of a function that calls nothing was 24 kB, for 3,000 numbers that are all
+  needed at the end. (observed) Both grow with the parts of the variables, 8 to 23 bytes for each, and `MAX_VARS` allows 10,000, so I'd expect less than 1 MB (inferred). 100 new arrays in one function gave 4.6 kB,
+  and `rustc` takes too long for many more. Recursion that calls a function with a frame of 16 kB at each level ended with `resource` for three depths that are too large, and never in another way. (observed)
 - **Can the counter wrap around?** No. `reserve` keeps it below `isize::MAX`, all arrays are made after a `reserve` of the same size, their length never changes,
   and each is dropped once (inferred). With `TROTH_MEMORY_MB=1099511627775` and lengths of 2^62 and 2^63 - 1, the exit code was 3. (observed)
 
@@ -137,7 +159,7 @@ Frames and the times of `rustc` alone were measured with core programs that nobo
 - `random_programs` with 1,000 programs from seed 700,000 on, and with 2,500 from 0 on (observed).
 - **Can `refs.py` fail?** Yes. Four bugs planted in a copy, with 40 programs: `rustc` refuses 1 without `borrowed.for_each`, 15 without the first `spread`, 24
   without the second one, and 11 if a loop forgets what the next round reads.
-- **By hand** (observed): one program with 20 functions, 50 runs compared with `troth run`. Functions that nobody calls, also with recursion in a circle; three parameters
+- **`hand.troth`** (observed): 20 functions, 50 runs compared with `troth run`. Functions that nobody calls, also with recursion in a circle; three parameters
   that swap in a loop; two functions that call each other, of which one changes its array; `f(&mut a, a, a)`; arrays moved in one branch and assigned again; `return` in the middle of a loop and before
   other code; enums with structs with arrays as variables of a loop, as `&mut`, and as parts of tuples in the result.
 - **`planted.py`**: 6 of its 46 bugs, `never-borrowed`, `borrowed-live`, `passed-on`, `same-owned`, `copy-free` and `never-freed`. The tests notice each.

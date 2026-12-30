@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verified programs in which native code copies an array that nobody changes, each in a loop, and how long they take.
+"""Verified programs in which native code copies an array although nobody changes it, and how long they take.
 
     python3 tools/limit.py --seconds 170 4 python3 research/reviews/arrays/shapes.py TROTH [NAME..]
 
@@ -13,6 +13,7 @@ fn add(sum: &mut i64, a: [i64], i: u64) { if i < a.len() && sum < 1000 && a[i] <
 fn rare(mut a: [i64], c: bool) -> u64 { if c && a.len() > 0 { a[0] = 1; } a.len() }
 fn first(a: [i64], c: bool) -> i64 { let mut b = a; if c { b = [0; 3]; } if b.len() > 0 { b[0] } else { 0 } }
 fn put(mut a: [i64], i: u64) -> ([i64], u64) { if i < a.len() { a[i] = 1; } (a, a.len()) }
+fn set(mut a: [i64], i: u64) -> [i64] { if i < a.len() { a[i] = 1; } a }
 enum E { None, Some([i64]) }
 struct S { items: [i64], k: u64 }
 """
@@ -35,22 +36,34 @@ SHAPES = {
     "either": ("let b = a;", "let c = if x > 0 { a } else { b }; if i < c.len() { x = c[i]; }"),
     "rare": ("", "k = rare(a, false);"),
     "first": ("", "x = first(a, false);"),
+    "set": ("", "a = set(a, a.len() / 2);"),
     "length": ("", "let (b, m) = put(a, i); a = b; k = m;"),
 }
-DEPTH = """fn f(mut a: [i64], d: u64) -> u64 decreases d {
+# Recursion: each level keeps an array that it reads afterwards, or a copy of what it got.
+DEEP = {
+    "depth": """fn f(mut a: [i64], d: u64) -> u64 decreases d {
     if d == 0 { if a.len() > 0 { a[0] = 1; } return a.len(); }
     let r = f(a, d - 1);
     if r < a.len() { r } else { a.len() }
 }
 fn main(n: u64) -> u64 { if n > 1000000 { return 0; } f([0; n], 1000) }
-"""
+""",
+    "snapshot": """fn f(a: &mut [i64], d: u64) -> u64 decreases d {
+    let before = a;
+    if d == 0 { if a.len() > 0 { a[0] = 1; } return 0; }
+    let r = f(&mut a, d - 1);
+    if r < before.len() { r } else { 0 }
+}
+fn main(n: u64) -> u64 { if n > 1000000 { return 0; } let mut a = [0; n]; f(&mut a, 1000) }
+""",
+}
 
 if __name__ == "__main__":
     troth, *names = sys.argv[1:]
     with tempfile.TemporaryDirectory() as d:
-        for name in names or [*SHAPES, "depth"]:
+        for name in names or [*SHAPES, *DEEP]:
             before, body = SHAPES.get(name, ("", ""))
-            with open(f"{d}/a", "w") as f: f.write(DEPTH if name == "depth" else HELP + LOOP.format(before=before, body=body))
+            with open(f"{d}/a", "w") as f: f.write(DEEP.get(name) or HELP + LOOP.format(before=before, body=body))
             built = subprocess.run([troth, "build", f"{d}/a", f"{d}/p"], capture_output=True, text=True)
             assert built.returncode == 0, (name, built.stdout, built.stderr)
             row = []
