@@ -12,7 +12,7 @@ If this file and the code disagree, the code is right. Fix the file in the same 
 - The last three things that were added: the check that no index in a contract is out of bounds
   ([decision 13](decisions/0013-indices-in-contracts.md)), the logo, and `&mut` arguments that are elements of arrays
   ([decision 14](decisions/0014-elements-as-mutable-arguments.md)). Run `gh pr list` to see whether something still waits.
-- There is no native code, no input or output except the arguments and the result of a function, no modules, generics or strings.
+- Native code is an experiment that is tested and not proved. There is no input or output except the arguments and the result of a function, no modules, generics or strings.
 - Nobody independent has reviewed Troth. The owner has accepted the [seven rules](../PROGRESS.md#reviews) that say what a verified
   program means, from a summary. That lets the work go on. It isn't a review.
 
@@ -142,31 +142,20 @@ F needs nobody and is a good way to get to know the code. Two packages that both
 
 **After it:** moves, so that arrays aren't copied. That has no design yet. Write one first, and ask the owner before building it.
 
-### B. Native code
+### B. Native code: built as an experiment
 
-**Started** on branch `native`: `native.rs` (core to Rust text) and `native_runtime.rs` (what every native program needs). Never compiled so far. Missing: the
-command `troth build FILE OUTPUT`, all tests, and the documents. The commit there says what was decided.
+`troth build FILE PROGRAM` proves the file and then makes a native program: core as safe Rust, compiled by `rustc`. Tested, not proved.
+[Decision 15](decisions/0015-native-code-through-rust.md) says how it works and what is trusted, [PROGRESS.md](../PROGRESS.md) what was tested,
+and [BENCHMARKS.md](../BENCHMARKS.md#native-code) has first times.
 
-**Goal.** `troth build FILE` turns a verified program into a program that runs fast. Tested, not proved, and it says so.
-
-- **Read first:** [NATIVE_CODE.md](design/NATIVE_CODE.md), above all "What native code has to preserve" and "The first step in detail".
-- **Do:** prove the program with `verify::prove`, which ends in `trothck check`, and stop if that fails. Take core from `trothck core`
-  (`Checker::core`), so that there is no second lowering. Print one safe Rust function for each core function and let `rustc` compile it.
-  Keep every range, bounds and division check and every `assert`.
-- **Files:** a new `crates/troth/src/native.rs`, `main.rs`, a new test beside `crates/troth/tests/differential.rs`.
-  In `report.rs`, the manifest says `"native_code":"none"`. Nothing in `formal/`.
-- **Done when:** all examples and at least 1,500 generated programs give the same results and the same kinds of fault in three ways:
-  `interp.rs`, `trothck run` and native. Planted bugs in the emitter are found. Running out of memory or stack ends as `resource`,
-  with an exit code of its own. BENCHMARKS.md has first times. Most random programs don't verify, so this test calls the emitter
-  directly and not through `troth build`.
-- **Traps:** `MIN % -1` is an overflow, where plain `%` on `i128` gives 0. Division by zero is tested before overflow. Two `u64` can
-  have a product above 2^127. Both interpreters stop at arrays of 10,000 elements, so larger ones need tests of their own.
-  Names from the source never go into the Rust text. One run of `rustc` for each generated program is slow: put many programs into one file.
-  Nothing in Rust reads the statements of core yet, so a small reader comes first.
-- **Settle first:** CORE.md says that the text of core is printed for people. If `troth build` reads it, that sentence and the tests of the format
-  have to change. The design wants `requires` of `main` evaluated before the start, but nothing evaluates formulas natively. A first version
-  can refuse such a `main` with an error code. Two examples have one, `bounded` and `ledger`.
-- **Open:** is needing `rustc` fine for users, or is this an experiment behind its own command? The proposal is the second.
+- **Files:** `native.rs` (the printer), `native_runtime.rs` (Rust text that is put in front of each program), `tests/native.rs`. Core is read
+  from the text that `trothck core` prints, so a change of that format changes `native.rs` too.
+- **To test more:** `FIRST=5000 PROGRAMS=600 cargo test -p troth --test native random`, with `OPTIMIZE=1` for `rustc -O`. The script
+  `research/reviews/native/planted.py` plants bugs.
+- **Left out:** `requires` of `main` (error `native-requires`), so `bounded` and `ledger` can't be built. It would take native code for formulas. The
+  evidence of `troth prove` still says `"native_code":"none"`, because that command makes none.
+- **If speed matters:** `benchmarks/native/sort.troth` takes ten times as long as Rust. Measure first which check costs it. Leaving out a check
+  because it was proved is a new decision.
 
 ### C. Input and output
 
@@ -231,8 +220,8 @@ Until there is an answer, do what the last column says.
 
 | Question | Until then |
 |---|---|
-| Moves, which come after A, or native code (B) first? Moves have no design yet | B |
-| May `troth build` need `rustc`? | Yes, as an experiment with a label |
+| Moves in the language, or input and output (C) first? Moves have no design yet | C |
+| May `troth build` stay dependent on `rustc`? | Yes, as an experiment with a label |
 | Should the runner of C be in `trothck` first? | Yes |
 | Who that knows Lean, and isn't an AI, can read `Source.lean` and `Statements.lean`? | The documents say that nobody has |
 | Is Troth the final name? | It is provisional |

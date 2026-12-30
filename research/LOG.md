@@ -155,3 +155,15 @@ entry says otherwise. "Commit" is where the change or the measurement can be rep
   with more inputs, each has an input with an index outside.
 - **Repeat.** `cargo test -p troth --test proofs indices`, `research/reviews/indices/oracle.py` with seeds 5000 to 5700 and 6000 to 6700.
   Branch `index-check`.
+
+## 11. Do tests notice mistakes in the printer of native code?
+
+- **Question.** Nothing about native code is proved, so what the tests notice is all there is. Do 400 random programs, the runs with known
+  results and a few cases by hand notice typical mistakes?
+- **Result.** Not at first. Of 37 planted bugs nine were missed or only seen as a test that ran for minutes. Random programs hardly ever have two faults
+  in one statement, or numbers of different types beside each other. Three of the nine can't matter for a program that the lowering prints, such as the order in
+  which `fill` evaluates its two parts. They have a test with core written by hand now.
+- **Moves.** The analysis of what is read later needs no test for safety: `rustc` refuses a program that uses a moved array. A mistake in the other direction
+  only costs copies. One test would take 8 TB of copying with such a mistake, and so notices it.
+- **Memory.** `try_reserve` doesn't help on macOS or Linux, which promise more than they have. So the program counts.
+- **Repeat.** `research/reviews/native/planted.py`. Branch `native`.
