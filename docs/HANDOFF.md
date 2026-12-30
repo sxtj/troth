@@ -1,6 +1,6 @@
 # Handoff: how to continue Troth
 
-For whoever continues the roadmap, agent or person, starting from a clone and nothing else. Written on 2026-12-29.
+For whoever continues the roadmap, agent or person, starting from a clone and nothing else. Written on 2026-12-29, brought up to date on 2026-12-30.
 [ROADMAP.md](../ROADMAP.md) says what comes next, and in which order. This file says how to do it.
 
 If this file and the code disagree, the code is right. Fix the file in the same pull request.
@@ -10,8 +10,9 @@ If this file and the code disagree, the code is right. Fix the file in the same 
 - `troth prove` works from the text of a program to a verdict by a checker that is proved sound in Lean. All nine
   small [examples](../examples) verify, 557 obligations, and so do a [matching engine](design/MATCHING_ENGINE.md), 1,345, and a [lexer and a parser](../frontend/README.md) of Troth, 15,317. [PROGRESS.md](../PROGRESS.md) has the tests, reviews and known gaps.
 - The last things that were added: programs that read and write ([decision 16](decisions/0016-programs-that-run-in-a-loop.md)), named constants and byte literals, a search that needs
-  fewer lemmas ([log](../research/LOG.md#14-can-the-search-do-without-lemmas)), the parser in Troth, and the matching engine. Run `gh pr list` and `git branch -a` to see whether something still waits.
+  fewer lemmas ([log](../research/LOG.md#14-can-the-search-do-without-lemmas)), the parser in Troth, and the matching engine. All but the engine is on `main`. The engine is pull request 13 and waits for the owner. Run `git fetch`, and `gh pr list` if there is `gh`, to see whether that has changed.
 - Native code is an experiment that is tested and not proved. There are no modules, generics or strings.
+- Only their author has read the changes that followed the [review of the matching engine](../research/reviews/matching/README.md): the contract of `apply`, `write`, and the tests against the second engine.
 - Nobody independent has reviewed Troth. The owner has accepted the [seven rules](../PROGRESS.md#reviews) that say what a verified
   program means, from a summary. That lets the work go on. It isn't a review.
 
@@ -116,7 +117,13 @@ people who come from outside.
 
 ## Work packages
 
-A to E are in the order of the roadmap. **A and B are done. If the owner hasn't said otherwise, go on with C.**
+A, B, C and E are done. **If the owner hasn't said otherwise, go on in this order:**
+
+1. **The design for arrays of structs** (in H), as a document. Build nothing of it. When it is committed, tell the owner that it waits for a yes, and go on with 2.
+2. **Samples that satisfy `requires`** (at the end of E). It needs no yes.
+3. **The design document of D.** Build nothing of it either.
+4. **F**, in any order.
+
 F needs nobody and is a good way to get to know the code. Two packages that both change `formal/` shouldn't run at the same time.
 
 ### A. `&mut` to elements of arrays: done
@@ -177,8 +184,14 @@ semantics. `troth build` makes a native program of them. [Decision 16](decisions
 language, and [the log](../research/LOG.md#16-what-does-a-program-with-a-state-that-has-to-stay-valid-cost) what the mutants showed.
 
 - **Left out:** any proof about the text, several instruments, owners, orders that never wait.
-- **Next, if somebody wants to go on with it:** the samples in item 2 of that list. It needs no yes, since nobody has to trust samples. With them, `troth mutate` can kill mutants of the engine, which only the test in
-  `crates/troth/tests/serve.rs` does now.
+
+**Next: samples that satisfy `requires`**, item 2 of that list. It needs no yes, since nobody has to trust samples.
+
+- **Goal.** `troth prove` and `troth mutate` run functions on arguments that satisfy `requires`, also if those are as special as a sorted book.
+- **Read first:** `crates/troth/src/sample.rs`, where `sample` makes the arguments up, `mutate.rs`, which uses them, and the numbers in [the log](../research/LOG.md#16-what-does-a-program-with-a-state-that-has-to-stay-valid-cost).
+- **An idea, not tried:** take arguments from calls. What `start` and `order` return is a book, so the results of functions, and the arguments that they pass on, can be samples for others of the same type.
+- **Done when:** the functions about the book no longer get the warning that nothing may satisfy their contract, and fewer than 387 of the engine's 673 mutants are unknown. Give both numbers before and after, and the times of `troth prove` on all examples.
+- **Traps:** a contract that nothing satisfies must still get the warning. The same file must give the same samples each time. Samples must never decide a verdict: that is the exit code of `trothck check`.
 
 ### F. Small starters
 
@@ -197,7 +210,16 @@ conjuncts of one formula should share what they have in common. This changes `ob
 ### H. A larger language
 
 Arrays of structs, modules, generics, strings, effects in signatures. None has a design. Each starts with one in `docs/design/`, with what
-[Rattle and Blood](../research/FEATURE_MATRIX.md) do and what it costs in `formal/`, and with the owner's yes. Arrays of structs come first: [the matching engine](../ROADMAP.md#what-the-matching-engine-said) missed them most.
+[Rattle and Blood](../research/FEATURE_MATRIX.md) do and what it costs in `formal/`, and with the owner's yes.
+
+**Arrays of structs come first**: [the matching engine](../ROADMAP.md#what-the-matching-engine-said) missed them most. Write `docs/design/ARRAYS_OF_STRUCTS.md`, and answer at least:
+
+- What exactly is refused today, and by which rule? Try it, and look at how [Source.lean](../formal/Troth/Source.lean) and [Syntax.lean](../formal/Troth/Syntax.lean) define arrays.
+- Does core get arrays of structs, or does the lowering turn one into an array for each field? The second may leave the checker alone, but then the lengths have to agree, and somebody has to prove that. Compare both by what changes in `formal/`.
+- What do `a[i].x`, `a[i] = v`, `&mut a[i].x`, `old`, `forall`, `==` on whole elements, enums inside of structs and arrays inside of structs mean? Which of them stay errors, with which codes?
+- What happens to the certificates, the search, the native code and the differential tests?
+- How would the matching engine look with it: how many lines and obligations fewer? Write the part about the book by hand as it would be.
+- What is the smallest first step that is worth having?
 
 ## Questions for the owner
 
