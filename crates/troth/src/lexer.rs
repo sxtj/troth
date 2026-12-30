@@ -73,7 +73,7 @@ pub fn lex(src: &str) -> Res<Vec<(Tok, Span)>> {
         let rest = &src[pos..];
         let word_len = rest.bytes().take_while(|b| b.is_ascii_alphanumeric() || *b == b'_').count();
         let mut span = Span { start: pos, end: pos + word_len };
-        let tok = if c.is_whitespace() {
+        let tok = if c.is_ascii_whitespace() {
             pos += c.len_utf8();
             continue;
         } else if rest.starts_with("//") {

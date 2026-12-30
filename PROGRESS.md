@@ -31,7 +31,7 @@ The step from the text of a program to its tree isn't proved. The next section i
 | Test | Result |
 |---|---|
 | `cargo test` | 108 tests pass, 1 is skipped because it only prints times |
-| Programs that must be rejected, with their error codes | 273 of 273 |
+| Programs that must be rejected, with their error codes | 274 of 274 |
 | Runs with a known result (`// run:` lines) | 283 of 283 |
 | Examples with a wrong contract or a broken implementation | 34 of 34 rejected |
 | Source interpreter against the Lean semantics of the source tree, 60,000 random programs with enums and `&mut` parameters: 541,000 runs, 700,000 values of contracts, 29,819 calls with `&mut` arguments inside of runs that returned | no difference |

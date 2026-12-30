@@ -39,8 +39,9 @@ fn find(a: [i64], target: i64) -> u64
 
 ## Lexical structure
 
-Identifiers are `[A-Za-z_][A-Za-z0-9_]*`. Integers are decimal, or hexadecimal with `0x`, with optional `_`
-separators, and at most 2^127 - 1. `//` starts a comment that ends with the line.
+Identifiers are `[A-Za-z_][A-Za-z0-9_]*`. Integers are decimal, or hexadecimal with `0x`, and at most 2^127 - 1. After
+the first digit or `0x`, a `_` may stand anywhere and means nothing. `//` starts a comment that ends with the line. White space is
+spaces, tabs and ends of lines. Others, such as a no-break space, are errors outside of comments.
 
 A line ends with a line feed, or with a carriage return and a line feed. Tabs are allowed. Other control characters,
 other line and paragraph separators, and marks that change the direction of text are errors, even in comments,

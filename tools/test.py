@@ -6,17 +6,21 @@
 The same tests as `cargo test`, `cargo clippy` and `cargo fmt --check`, in the time of the slowest. Prints the output of
 what failed, and the time of each part. Run it under limit.py, whose limit is for all parts together.
 """
-import json, os, subprocess, sys, time
+import contextlib, json, os, subprocess, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
+RUSTC = threading.Lock()
+
 
 def run(part):
     name, command, folder = part
-    start = time.time()
-    p = subprocess.run(command, cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
-    return name, p.returncode, time.time() - start, p.stdout
+    # Both start several `rustc`. One after the other, everything together fits into 3 GB.
+    with RUSTC if name in ("troth/native", "troth/serve") else contextlib.nullcontext():
+        start = time.time()
+        p = subprocess.run(command, cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+        return name, p.returncode, time.time() - start, p.stdout
 
 
 build = subprocess.run(["cargo", "test", "--no-run", "--message-format=json-render-diagnostics"], cwd=ROOT, stdout=subprocess.PIPE, text=True)
