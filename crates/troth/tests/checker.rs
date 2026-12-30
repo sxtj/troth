@@ -658,6 +658,15 @@ fn messages_name_the_values_of_the_source() {
             ],
             &["?", "index"],
         ),
+        // It is all there is if no variable has that value. The overflow is at the index and not at the call.
+        (
+            "fn two(x: &mut i64, y: &mut i64) { }
+             fn g(i: u8) -> u8 { i }
+             fn f(mut a: [i64], i: u8, j: u8) { two(&mut a[g(i)], &mut a[g(j
+                )]); two(&mut a[i], &mut a[j + 1]); }",
+            &["to prove: index(g(i)) != index(g(j ))\n", "a:4:44: error[overflow]"],
+            &["?"],
+        ),
         // About an index that the contract doesn't guard.
         (
             "fn f(a: [u8], i: u64) requires { a[i] == 0 } { }",

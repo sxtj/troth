@@ -39,11 +39,14 @@ BUGS = {
         (LOWER, "((takeOut l us).then ((differ C l (clashes p.parts)).then call))", "((differ C l (clashes p.parts)).then ((takeOut l us).then call))")),
     "reader-index": ("`trothck` reads an element as the one before it in the list of variables", ("formal/Main.lean", "return .elem (← readPlace p) (← nat i)", "return .elem (← readPlace p) ((← nat i) - 1)")),
     # The tree.
-    "tree-index-last": ("indices are evaluated after the arguments by value", (SRC + "tree.rs", "        let values = parts.into_iter()", "        parts.sort_by_key(|p| p.0.is_some());\n        let values = parts.into_iter()")),
-    "tree-index-first": ("indices are evaluated before the arguments by value", (SRC + "tree.rs", "        let values = parts.into_iter()", "        parts.sort_by_key(|p| p.0.is_none());\n        let values = parts.into_iter()")),
-    "tree-shared-index": ("all indices of one type share a variable", (SRC + "tree.rs", "                        self.vars.push(ty(self.p, &i.ty));\n                        self.hidden.push(INDEX.into());\n", "                        let t = ty(self.p, &i.ty);\n                        let x = if x > 0 && self.vars[x - 1] == t && parts.iter().any(|p: &(Option<Place>, Exp)| p.0 == Some(Place::Var(x - 1))) { x - 1 } else { self.vars.push(t); self.hidden.push(INDEX.into()); x };\n")),
-    "tree-index-type": ("the variable of an index is always `u64`", (SRC + "tree.rs", "self.vars.push(ty(self.p, &i.ty));\n                        self.hidden.push(INDEX", "self.vars.push(Ty::Int(0, u64::MAX as i128));\n                        self.hidden.push(INDEX")),
-    "tree-position": ("an index has no position of its own", (SRC + "tree.rs", "parts.push((Some(Place::Var(x)), self.at(i.span, value)));", "parts.push((Some(Place::Var(x)), value));")),
+    "tree-index-last": ("indices are evaluated after the arguments by value", (SRC + "tree.rs", "        let values = parts.into_iter()", "        parts.sort_by_key(|p| p.0);\n        let values = parts.into_iter()")),
+    "tree-index-first": ("indices are evaluated before the arguments by value", (SRC + "tree.rs", "        let values = parts.into_iter()", "        parts.sort_by_key(|p| !p.0);\n        let values = parts.into_iter()")),
+    "tree-shared-index": ("all indices of one type share a variable",
+        (SRC + "tree.rs", "                        self.vars.push(ty(self.p, &i.ty));\n", "                        let t = ty(self.p, &i.ty);\n                        let shared = parts.iter().any(|p: &(bool, Exp)| matches!(&p.1, Exp::At(_, a) if matches!(&**a, Exp::Assign(Place::Var(y), _) if y + 1 == x))) && self.vars[x - 1] == t;\n                        let x = if shared { x - 1 } else { self.vars.push(t); x };\n"),
+        (SRC + "tree.rs", "let assign = Exp::Assign(", "if shared { self.hidden.pop(); }\n                        let assign = Exp::Assign(")),
+    "tree-index-type": ("the variable of an index is always `u64`", (SRC + "tree.rs", "self.vars.push(ty(self.p, &i.ty));", "self.vars.push(Ty::Int(0, u64::MAX as i128));")),
+    "tree-index-name": ("all indices have the same name", (SRC + "tree.rs", 'self.hidden.push(format!("{INDEX}{text})"));', 'self.hidden.push(format!("{INDEX})"));')),
+    "tree-position": ("an index has no position of its own", (SRC + "tree.rs", "parts.push((true, self.at(i.span, assign)));", "parts.push((true, assign));")),
     # In what the interpreter and the tree share.
     "types-places-first": ("places come before the arguments by value", (SRC + "types.rs", "            Ok((Kind::Call(id, all), sig.ret.clone()))", "            all.sort_by_key(|a| matches!(a, Arg::Value(_)));\n            Ok((Kind::Call(id, all), sig.ret.clone()))")),
     "types-values-first": ("the arguments by value come before the places", (SRC + "types.rs", "            Ok((Kind::Call(id, all), sig.ret.clone()))", "            all.sort_by_key(|a| matches!(a, Arg::Place(_)));\n            Ok((Kind::Call(id, all), sig.ret.clone()))")),
@@ -63,7 +66,7 @@ BUGS = {
     # Messages and mutants.
     "says-assert": ("the message is the one of an `assert`", (SRC + "report.rs", "c.ob.kind == \"assert\" && is_call(", "false && is_call(")),
     "says-overlap": ("every `assert` gets the message about elements", (SRC + "report.rs", "matches!(e, Exp::At(l, a) if *l == label && matches!(**a, Exp::Call(..)))", "matches!(e, Exp::At(l, _) if *l == label)")),
-    "says-index": ("the hidden variable is named and not the one of the source", (SRC + "report.rs", "names.clone().find(|name| *name != INDEX)", "names.clone().next()")),
+    "says-index": ("the hidden variable is named and not the one of the source", (SRC + "report.rs", "names.clone().find(|name| !name.starts_with(INDEX))", "names.clone().next()")),
     "mutates-hidden": ("a mutant doesn't assign the hidden index", (SRC + "mutate.rs", "Exp::Assign(Place::Var(x), _) if *x >= vars => vec![],", "Exp::Assign(Place::Var(x), _) if *x >= usize::MAX - vars => vec![],")),
 }
 TESTS = [["corpus", "checker", "differential"], ["claims", "proofs", "hostile"]]

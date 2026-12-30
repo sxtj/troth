@@ -193,6 +193,19 @@ afterwards). No soundness bug. In Lean, the merged `source_run` implies the vers
   Giving up on products takes up to 8 times as long.
 - Open: `troth` can leave `trothck` running if it is killed in the moment after it started it.
 
+**Elements of arrays as `&mut` arguments** ([decision 14](docs/decisions/0014-elements-as-mutable-arguments.md),
+[review](research/reviews/elements/README.md) at `fe32ca5`). No soundness bug: a second evaluator, written from LANGUAGE_SPEC.md, agreed on
+275,120 runs that called 32,779 functions with an element, and none of 4,315 false claims about such calls was proved. `trothck` alone refused all of 31
+wrong trees. The review planted no bugs. The author planted 41, of which the tests and proofs missed six at first. One of them would have mattered,
+as for `&mut` parameters before: with `&mut a[i]` taking an outer `a` of the same type, a false claim could pass. All are caught now. What the review found:
+
+- Messages couldn't tell two indices apart that aren't variables. They say `index(g(i)) != index(g(j))` now.
+- A fault inside an index was reported at the whole call. It has the position of the index now.
+- Open: several calls with 32 elements in one function take memory with the square of their number, and calls with an element and many arguments by value make
+  sample runs slow ([limitations](KNOWN_LIMITATIONS.md)).
+
+The fixes have been tested, but only their author has looked at them.
+
 **The definitions and statements once more** (`Source.lean` and `Statements.lean` at `f9aceb7`), by another AI agent, which compared
 them with the documents and with about 45 small cases. No error in a definition or a theorem. Four comments and one sentence
 were wrong, and are corrected: `a % 0` is `a` and not 0 in specifications, audited runs do evaluate invariants and `prove`, one example of

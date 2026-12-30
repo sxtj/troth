@@ -393,7 +393,7 @@ Guesses. The measure is the commit that added enums and `match` (`4dadc57`): 643
 
 ## 9. Known limitations
 
-- No returned or stored references, no slices, no payloads of enums, and until stage 2 no array elements.
+- No returned or stored references, no slices, no payloads of enums, and no elements of arrays of structs, which don't exist.
 - `final(r)` for a large struct needs a clause for every field that stays the same. Pass the smaller place instead.
 - The same for arrays: a callee that changes `a[i]` must say `forall k in 0..a.len(): k != i ==> final(a)[k] == old(a)[k]`.
 - A caller that wants to mention a value from before a call has to copy it to a variable first. That copy costs time at run

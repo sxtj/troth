@@ -17,8 +17,8 @@ const MAX_EXPS: usize = 1_000_000;
 /// Limit on the core variables of a function. `trothck` looks them up in a list.
 const MAX_VARS: usize = 10_000;
 
-/// The name of a variable that holds the index of a `&mut` argument.
-pub(crate) const INDEX: &str = "index";
+/// The name of a variable that holds the index of a `&mut` argument starts with this. Its text in the source follows.
+pub(crate) const INDEX: &str = "index(";
 
 const BOOL: Ty = Ty::Int(0, 1);
 const UNIT: types::Ty = types::Ty::Tuple(vec![]);
@@ -33,9 +33,10 @@ pub struct Tree {
     pub indexed: Vec<bool>,
 }
 
-pub fn tree(p: &Program) -> Res<Tree> {
+pub fn tree(p: &Program, src: &str) -> Res<Tree> {
     let mut m = Maker {
         p,
+        src,
         spans: vec![],
         names: vec![],
         vars: vec![],
@@ -60,6 +61,8 @@ pub fn tree(p: &Program) -> Res<Tree> {
 
 struct Maker<'a> {
     p: &'a Program,
+    /// Only for names in messages.
+    src: &'a str,
     spans: Vec<Span>,
     names: Vec<Vec<String>>,
     /// The types of the variables of the current function. The ones that aren't in the source come last, and `hidden`
@@ -605,26 +608,32 @@ impl<'p> Maker<'p> {
 
     /// An index is put in a new variable when it is its turn: between the arguments by value.
     fn call(&mut self, f: usize, args: &[Arg]) -> Res<Exp> {
+        // The values, and the assignments of indices, which are marked.
         let (mut parts, mut places) = (vec![], vec![]);
         for arg in args {
             match arg {
-                Arg::Value(e) => parts.push((None, self.value(e)?)),
+                Arg::Value(e) => parts.push((false, self.value(e)?)),
                 Arg::Place(place) => places.push(match &place.index {
                     None => part_of(place),
                     Some(i) => {
                         let value = self.value(i)?;
                         let x = self.vars.len();
                         self.vars.push(ty(self.p, &i.ty));
-                        self.hidden.push(INDEX.into());
-                        parts.push((Some(Place::Var(x)), self.at(i.span, value)));
+                        let text = self.src[i.span.start..i.span.end].split_whitespace().collect::<Vec<_>>();
+                        let mut text: String = text.join(" ");
+                        if let Some((end, _)) = text.char_indices().nth(40) {
+                            text.replace_range(end.., "..");
+                        }
+                        self.hidden.push(format!("{INDEX}{text})"));
+                        let assign = Exp::Assign(Place::Var(x), value.into());
+                        parts.push((true, self.at(i.span, assign)));
                         Place::Elem(part_of(place).into(), x)
                     }
                 }),
             }
         }
-        let values = parts.into_iter().rfold(Exp::Unit, |rest, (index, e)| match index {
-            None => Exp::Pair(e.into(), rest.into()),
-            Some(x) => Exp::Seq(Exp::Assign(x, e.into()).into(), rest.into()),
+        let values = parts.into_iter().rfold(Exp::Unit, |rest, (index, e)| {
+            if index { Exp::Seq(e.into(), rest.into()) } else { Exp::Pair(e.into(), rest.into()) }
         });
         Ok(Exp::Call(f, values.into(), tuple(places, Place::Unit, Place::Pair)))
     }
