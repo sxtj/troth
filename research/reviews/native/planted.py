@@ -13,7 +13,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location("planted", os.path.join(HERE, "../elements/planted.py"))
 planted = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(planted)
-EMIT, RUN, MAIN = (f"crates/troth/src/{f}.rs" for f in ("native", "native_runtime", "main"))
+EMIT, RUN, MAIN, UNREAD = (f"crates/troth/src/{f}.rs" for f in ("native", "native_runtime", "main", "unread"))
 
 planted.TESTS = [["native"]]
 planted.BUGS = {
@@ -73,6 +73,20 @@ planted.BUGS = {
     "share-same": ("a variable that gets a shared array isn't shared", (EMIT, "uses.same.iter().chain(&uses.passed).chain", "uses.passed.iter().chain")),
     "share-passed": ("a parameter that gets a shared array isn't shared", (EMIT, "uses.same.iter().chain(&uses.passed).chain", "uses.same.iter().chain")),
     "share-returned": ("a result that is a shared array isn't shared", (EMIT, ".chain(&uses.returned).filter(", ".filter(")),
+    # What only proofs need.
+    "proof-never": ("nothing is left out", (EMIT, "        if verified {\n", "        if false {\n")),
+    "proof-always": ("something is left out of programs that aren't verified", (EMIT, "        if verified {\n", "        if true {\n")),
+    "proof-build": ("nothing is left out of a program that is built", (EMIT, "functions(core, &[main], true)?", "functions(core, &[main], false)?")),
+    "proof-partial": ("a call that may never return is left out", (UNREAD, "== Some(&true) =>", "!= None =>")),
+    "proof-first": ("only the first variable that a call changes counts", (UNREAD, "=> xs.list().ok(),", "=> xs.list().ok().map(|xs| &xs[..xs.len().min(1)]),")),
+    "proof-any": ("a call is left out if nobody needs one of the variables that it changes", (UNREAD, "!xs.iter().any(is_needed)", "!xs.iter().all(is_needed)")),
+    "proof-sources": ("what a needed variable is made of isn't needed", (UNREAD, "                next.extend(self.sources.get(&x).into_iter().flatten());\n", "")),
+    "proof-if": ("the condition of an `if` isn't needed", (UNREAD, '            ("ite", [_, b, s, t]) => {\n                reads(b, &mut self.needed);\n', '            ("ite", [_, _, s, t]) => {\n')),
+    "proof-while": ("the condition of a loop isn't needed", (UNREAD, '            ("while", [_, b, .., body]) => {\n                reads(b, &mut self.needed);\n', '            ("while", [.., body]) => {\n')),
+    "proof-invariant": ("what an invariant reads is needed", (UNREAD, '            ("while", [_, b, .., body]) => {\n                reads(b, &mut self.needed);\n', '            ("while", [_, parts @ .., body]) => {\n                parts.iter().for_each(|e| reads(e, &mut self.needed));\n')),
+    "proof-return": ("what is returned isn't needed", (UNREAD, "            _ => parts.iter().for_each(|e| reads(e, &mut self.needed)),", "            _ => {}")),
+    "proof-store": ("a store is never left out", (UNREAD, '("assign" | "assignb" | "store" | "fill", [_, x, ..])', '("assign" | "assignb" | "fill", [_, x, ..])')),
+    "proof-loop": ("the body of a loop isn't looked at", (UNREAD, "                self.look(body);\n", "")),
     # Memory and stack.
     "results-free": ("the memory for results isn't counted", (RUN, "        reserve(a.len().checked_mul(size_of::<i128>()))?;\n", "")),
     "no-enter": ("nothing looks at the stack", (EMIT, "if f.calls.is_empty() {", "if true {")),

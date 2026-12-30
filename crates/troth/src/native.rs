@@ -8,6 +8,7 @@ use crate::limits;
 use crate::step;
 use crate::tree::halves;
 use crate::types::{self, Program};
+use crate::unread;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 use std::fs::File;
@@ -736,19 +737,23 @@ fn circles(funs: &mut [Fun]) {
 }
 
 /// The functions of a core program in Rust, `f0` and so on, and `call(i, arguments)`, which calls function `entries[i]`.
-/// It takes for granted that `core` type checks, as `trothck core` makes sure.
-pub fn functions(core: &str, entries: &[usize]) -> Read<String> {
-    print(core, None, |funs| by_number(funs, entries))
+/// It takes for granted that `core` type checks, as `trothck core` makes sure. Only if it is `verified`, what is there for proofs can be left out.
+pub fn functions(core: &str, entries: &[usize], verified: bool) -> Read<String> {
+    print(core, None, verified, |funs| by_number(funs, entries))
 }
 
 /// The functions, and what `rest` makes of them. `turns` are `start` and `step` if there is a loop around them.
 fn print(
     core: &str,
     turns: Option<(usize, usize)>,
+    verified: bool,
     rest: impl FnOnce(&[Fun]) -> Read<String> + Send,
 ) -> Read<String> {
     crate::on_big_stack(|| {
-        let program = sexpr::parse(core)?;
+        let mut program = sexpr::parse(core)?;
+        if verified {
+            program.iter_mut().for_each(unread::leave_out);
+        }
         let [program] = &program[..] else { return Err("expected one program".into()) };
         let ("program", fns) = program.node()? else { return Err("expected a program".into()) };
         let mut funs = vec![];
@@ -931,12 +936,12 @@ fn show_variant(p: &Program, e: usize, variants: Range<usize>, next: &mut usize,
     rust.push_str("}\n");
 }
 
-/// The Rust text of a whole program.
+/// The Rust text of a whole program that is verified.
 fn text(p: &Program, entry: Entry, core: &str) -> Read<String> {
     let main = match entry {
         Entry::Main(main) => main,
         Entry::Loop(start, step) => {
-            let part = print(core, Some((start, step)), |funs| serve(funs, start, step))?;
+            let part = print(core, Some((start, step)), true, |funs| serve(funs, start, step))?;
             let start = "fn main() -> std::process::ExitCode {\nstart(&[], |_| p0::serve())\n}\n";
             return Ok(program(&[part], start));
         }
@@ -955,7 +960,7 @@ fn text(p: &Program, entry: Entry, core: &str) -> Read<String> {
         "fn show(r: &[Val], out: &mut dyn std::io::Write) -> std::io::Result<()> {{\n{lines}Ok(())\n}}\n\
          fn main() -> std::process::ExitCode {{\nstart(&[{params}], |a| Ok(print(&p0::call(0, a)?, show)))\n}}\n"
     );
-    Ok(program(&[functions(core, &[main])?], &start))
+    Ok(program(&[functions(core, &[main], true)?], &start))
 }
 
 /// Moves a finished program to `to`, which is replaced in one step or left as it was.
