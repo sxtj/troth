@@ -1,0 +1,62 @@
+// run: main [105,102,40] 0 2 => 1
+// run: main [102,110,40] 0 2 => 0
+// run: main [105,110,40] 0 2 => 2
+// EXPERIMENT for docs/design/FRONT_END_IN_TROTH.md, not part of the compiler.
+//
+// Looks a word up in a list of words, instead of string literals and hash maps. A name is a range in the text.
+
+/// Word `i` is `text[start[i]..start[i + 1]]`.
+struct Words { text: [u8], start: [u64], count: u64 }
+
+spec fn valid(w: Words) -> bool {
+    w.count < w.start.len() && (forall i in 0..w.count: w.start[i] <= w.start[i + 1] && w.start[i + 1] <= w.text.len())
+}
+
+spec fn equal(x: [u8], a: u64, b: u64, y: [u8], c: u64, d: u64) -> bool {
+    b - a == d - c && (forall k in 0..b - a: x[a + k] == y[c + k])
+}
+
+/// Whether `x[a..b]` and `y[c..d]` are the same bytes.
+fn is_equal(x: [u8], a: u64, b: u64, y: [u8], c: u64, d: u64) -> bool
+    requires { a <= b, b <= x.len(), c <= d, d <= y.len() }
+    ensures { result == equal(x, a, b, y, c, d) }
+{
+    let n = b - a;
+    if n != d - c { return false; }
+    let mut i: u64 = 0;
+    while i < n
+        invariant { i <= n, forall k in 0..i: x[a + k] == y[c + k] }
+        decreases n - i
+    {
+        if x[a + i] != y[c + i] { return false; }
+        i = i + 1;
+    }
+    true
+}
+
+/// The first of `w` that is `src[a..b]`, or the number of words.
+fn find(w: Words, src: [u8], a: u64, b: u64) -> u64
+    requires { valid(w), a <= b, b <= src.len() }
+    ensures {
+        result <= w.count,
+        result < w.count ==> equal(src, a, b, w.text, w.start[result], w.start[result + 1]),
+        forall i in 0..result: !equal(src, a, b, w.text, w.start[i], w.start[i + 1]),
+    }
+{
+    let mut i: u64 = 0;
+    while i < w.count
+        invariant { i <= w.count, forall j in 0..i: !equal(src, a, b, w.text, w.start[j], w.start[j + 1]) }
+        decreases w.count - i
+    {
+        if is_equal(src, a, b, w.text, w.start[i], w.start[i + 1]) { return i; }
+        i = i + 1;
+    }
+    i
+}
+
+/// Looks for `fn` and `if`, in this order.
+fn main(src: [u8], a: u64, b: u64) -> u64
+{
+    if a > b || b > src.len() { return 9; }
+    find(Words { text: [102, 110, 105, 102], start: [0, 2, 4], count: 2 }, src, a, b)
+}
