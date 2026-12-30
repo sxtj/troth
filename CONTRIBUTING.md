@@ -73,6 +73,17 @@ The random tests take more programs if you ask: `PROGRAMS=60000 cargo test --rel
 3. Run the commands above. GitHub runs them again on macOS and Linux.
 4. Open a pull request, and fill in the short template.
 
+| Step | Who |
+|---|---|
+| Open a pull request | Anyone, from a fork |
+| Let GitHub run the tests for it | A maintainer, each time, for people without write access |
+| Review and approve it | The owners in [CODEOWNERS](.github/CODEOWNERS). GitHub asks them by itself. Other reviews help, but don't count as approval |
+| Merge it | A maintainer, once the tests pass on Linux and macOS, `formal/audit.sh` passes, an owner has approved the last version, and all comments are resolved |
+
+Nobody can push to `main` directly, and nobody can merge while a test fails. Nobody can approve their own pull request, so the
+owner, who is the only maintainer so far, may merge their own without an approval. That isn't a review, and the rule about soundness
+claims above still holds.
+
 You may use AI tools. Say so in the pull request, read what they wrote, and be ready to explain it. The same rules
 and reviews apply.
 
