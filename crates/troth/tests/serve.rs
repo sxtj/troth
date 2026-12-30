@@ -83,6 +83,20 @@ const SHARED: &str = "struct S { a: [u8], b: [u8] }
         (S { a: b, b: s.a }, input)
     }";
 
+/// Writes what it reads. Only the arrays from `start` have several owners.
+const FIRST: &str = "struct S { a: [u8], b: [u8] }
+    fn start() -> S { let x: [u8] = [33]; S { a: x, b: x } }
+    fn step(s: S, input: [u8]) -> (S, [u8]) {
+        let mut a = s.a;
+        if a.len() > 0 { a[0] = 33; }
+        (S { a: a, b: s.b }, input)
+    }";
+
+/// Writes `!` and what it reads, a chunk later. Only the arrays from `step` have several owners.
+const NEXT: &str = "struct S { a: [u8], b: [u8] }
+    fn start() -> S { S { a: [33], b: [33] } }
+    fn step(s: S, input: [u8]) -> (S, [u8]) { (S { a: input, b: input }, s.a) }";
+
 #[test]
 fn filters() {
     let dir = Folder::new();
@@ -101,11 +115,14 @@ fn filters() {
     };
     type Expected<'a> = &'a dyn Fn(&[u8]) -> Vec<u8>;
     let shared = |input: &[u8]| [input, b"!"].concat();
-    let programs: [(PathBuf, Expected, Expected); 4] = [
+    let next = |input: &[u8]| [b"!", input].concat();
+    let programs: [(PathBuf, Expected, Expected); 6] = [
         (format!("{examples}/upper.troth").into(), &upper, &upper),
         (format!("{examples}/count.troth").into(), &count, &count),
         (dir.file("late.troth", LATE), &late(1024), &late(1 << 16)),
         (dir.file("shared.troth", SHARED), &shared, &shared),
+        (dir.file("first.troth", FIRST), &<[u8]>::to_vec, &<[u8]>::to_vec),
+        (dir.file("next.troth", NEXT), &next, &next),
     ];
     for (file, served, built) in programs {
         let file = file.to_str().unwrap();
