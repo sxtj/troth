@@ -36,7 +36,7 @@ The step from the text of a program to its tree isn't proved. The next section i
 | Source interpreter against the Lean semantics of the source tree, 60,000 random programs with enums and `&mut` parameters: 541,000 runs, 700,000 values of contracts, 29,819 calls with `&mut` arguments inside of runs that returned | no difference |
 | The same since contracts demand that no index is out of bounds, 12,000 random programs: 104,615 runs that ended, 139,968 values of contracts | no difference |
 | The same since elements can be `&mut` arguments, 20,000 random programs: 174,589 runs that ended, 233,355 values of contracts. In runs that returned, 8,735 calls with `&mut` arguments, 1,553 of them with an element. 396 runs faulted because an element was there twice | no difference |
-| Native programs against the Lean semantics, 2,500 random programs: 7,363 runs that returned and 14,490 that faulted | no difference |
+| Native programs against the Lean semantics, 2,500 random programs: 7,297 runs that returned and 14,637 that faulted | no difference |
 | Search against brute force on small values | proved nothing invalid |
 | Rust certificate check against the one in Lean, about 105,000 certificates | they agree, except for one harmless case below |
 | Broken, missing, lying or too hungry `trothck`, 11 kinds | never reported as verified |
@@ -222,9 +222,15 @@ an evaluator written from `Semantics.lean`, each also under nine small memory li
 After the fixes, the scripts of the review found no difference in 1,051 new programs with 5,903 calls. The fixes themselves have been reviewed by nobody but their author.
 The author planted 42 bugs in all, and the tests notice each of them. They missed eight at first.
 
-**How native code stores arrays** changed twice after that review ([second review](research/reviews/arrays/README.md) at `dc81c42`). First each array got one owner. No result was wrong in 4,638 random programs
-with 30,300 calls, but usual ways to write a call copied whole arrays, and a verified parser ran out of memory. Now arrays that are copied somewhere are shared until one of the owners changes
-them, and the others still have one owner. TODO
+**How native code stores arrays** changed three times after that review ([second review](research/reviews/arrays/README.md) at `dc81c42` and `c961e17`). No result was ever wrong, in 8,107 random programs of the reviewer. What was
+wrong is time and memory:
+
+- First each array got one owner. Usual ways to write a call then copied whole arrays, and a verified parser ran out of memory. Now arrays that are copied somewhere are shared until one of
+  the owners changes them, and the others still have one owner.
+- Arrays that a function only looks at stayed until it returned, so recursion could keep one for each level, 1.6 GB in one program instead of 5 MB. Now each array is dropped right after its last use.
+- One copy anywhere makes an array as slow as before, up to ten times slower than without ([decision 15](docs/decisions/0015-native-code-through-rust.md)).
+
+The author has run 1,324 more random programs from the scripts of the reviews and 1,500 from the test since then, without a difference, and planted 63 bugs in all, which the tests notice.
 
 **The definitions and statements once more** (`Source.lean` and `Statements.lean` at `f9aceb7`), by another AI agent, which compared
 them with the documents and with about 45 small cases. No error in a definition or a theorem. Four comments and one sentence
