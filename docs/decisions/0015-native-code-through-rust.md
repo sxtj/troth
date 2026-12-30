@@ -14,10 +14,13 @@ collector, and needs no new dependency. [NATIVE_CODE.md](../design/NATIVE_CODE.m
   back end is more likely to stop the program than to give a wrong result.
 - Each operation is computed in the first of `i64`, `u64` and `i128` that has room for the ranges of its operands and of its result. An array
   has the smallest type that fits for its elements.
-- An array has one owner and is a plain `Vec`. The printer goes backwards through a function to see which arrays are read later. Those that
-  aren't are moved, so `a = f(a)`, which is what a `&mut` argument is in core, copies nothing, also in a loop. The others are copied at once.
-- A parameter that a function never changes, returns or passes to a function that does is a reference. So calling a function that only reads
-  an array copies nothing. The printer finds these for the whole program: first all, and then fewer until nothing changes.
+- The printer goes backwards through a function to see which arrays are read later. Those that aren't are moved, so `a = f(a)`, which is what a
+  `&mut` argument is in core, copies nothing, also in a loop.
+- A parameter that a function never changes, returns, gives to a variable that it changes, or passes to a function that does is a reference.
+- An array that is never copied anywhere has one owner and is a plain `Vec` (`Arr` in the runtime). If a program has to copy one, as for `let b = a` when both are read later, then all variables, parameters and
+  results that can hold this array are `Shared`: a copy only counts one more owner, and the elements are copied when one of several owners changes them. The printer
+  decides this for the whole program, before it runs, so an array that is never copied costs nothing extra.
+- A copy that only a proof reads isn't made, such as `let before = a;` for a later `prove`.
 - If the printer gets moves or references wrong, `rustc` refuses the program, because safe Rust can't use a value after it was moved or
   change one that is borrowed. A copy too many isn't noticed that way. The tests have programs that would copy terabytes.
 - The text has `#![forbid(unsafe_code)]`. Variables and functions have numbers in it. Names from the source are in it only as
@@ -34,12 +37,13 @@ collector, and needs no new dependency. [NATIVE_CODE.md](../design/NATIVE_CODE.m
 but not its printing, the reader for it (`sexpr.rs`), the printer (`native.rs`), the runtime (`native_runtime.rs`), `rustc` with LLVM and
 the standard library, and the linker. `trothck check` never sees that text.
 
-**Given up.** `rustc` 1.88 or newer has to be installed, and takes about 0.3 s for a small program. With hundreds of arrays in one function it takes minutes. `let b = a` copies the whole array if `a` is read
-later, even if neither changes.
+**Given up.** `rustc` 1.88 or newer has to be installed, and takes about 0.3 s for a small program. With hundreds of arrays in one function it takes minutes. One copy
+makes an array slower everywhere that it goes: the sort of the benchmarks takes 0.69 s instead of 0.07 s if its `main` keeps the array from before, and the first change after a copy still takes time for all elements.
 
 **Alternatives.** `i128` for everything would be simpler, and slower. `Vec` with a copy at each assignment is what the interpreters do. Sharing with `Rc` until somebody changes
-an array was the first version. Each access asked for the number of owners, and a sort took ten times as long as in Rust ([times](../../BENCHMARKS.md#native-code)). A `Vec` that
-becomes an `Rc` when it is shared was tried too, and took half the time of the first version. Real
+an array was the first version, for all arrays. Each access asked for the number of owners, and a sort took ten times as long as in Rust ([times](../../BENCHMARKS.md#native-code)). A `Vec` that
+becomes an `Rc` when it is shared, decided while the program runs, took half the time of the first version. `Vec` for everything, with a copy at once, was the second version. It made some verified
+programs quadratic, and one ran out of memory ([review](../../research/reviews/arrays/README.md)). Real
 pointers for `&mut` need a proof that they do the same as copies ([decision 12](0012-mutable-parameters.md)). Moving
 values needs none, because core only has values.
 

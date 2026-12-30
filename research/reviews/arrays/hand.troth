@@ -1,0 +1,75 @@
+// Moves and references that the random programs seldom have. `troth run FILE main N ARRAY` and the program that `troth build` makes have
+// to print the same. Tried with N from 0 to 7, 100 and 255, each with [], [3], [1, 2, 3], [-9223372036854775808, 9] and [999].
+enum E { None, One([i64]), Two([i64], P), Last(P, u8) }
+struct P { a: [i64], b: [i64], n: u64 }
+struct Q { p: P, e: E, t: ([bool], [i64]) }
+
+// Nobody calls these.
+fn lonely(a: [i64], b: [bool]) -> u64 { 0 }
+fn lonely2(a: [i64], n: u64) -> u64 decreases n { if n > 0 { lonely3(a, n - 1) } else { a.len() } }
+fn lonely3(b: [i64], n: u64) -> u64 decreases n { if n > 0 { lonely2(b, n - 1) } else { 1 } }
+fn lonely4(a: [i64], n: u64) -> [i64] decreases n { if n > 0 { lonely4(a, n - 1) } else { a } }
+fn lonely5(a: [i64]) { }
+fn lonely6(a: P) -> P { return a; }
+
+fn first(a: [i64]) -> i64 { if a.len() > 0 { a[0] } else { -1 } }
+// Parameters that are assigned to each other, in a loop.
+fn turn(mut a: [i64], mut b: [i64], mut c: [i64], n: u64) -> i64 {
+    let mut i: u64 = 0;
+    while i < n decreases n - i {
+        let t = a; a = b; b = c; c = t;
+        if first(a) == 3 { return first(b); }
+        i = i + 1;
+    }
+    let x = first(a); let y = first(b);
+    if x < 1000 && x > -1000 && y < 1000 && y > -1000 { x * 100 + y } else { 0 }
+}
+// Mutual recursion: one reads, the other changes its own copy.
+fn ping(a: [i64], n: u64) -> i64 decreases n { if n == 0 { first(a) } else { pong(a, n - 1) } }
+fn pong(mut a: [i64], n: u64) -> i64 decreases n {
+    if a.len() > 0 && a[0] < 1000 { a[0] = a[0] + 1; }
+    if n == 0 { first(a) } else { ping(a, n - 1) }
+}
+fn both(x: &mut [i64], y: [i64], z: [i64]) -> i64 {
+    if x.len() > 0 && y.len() > 0 && y[0] < 1000 { x[0] = y[0] + 1; }
+    first(z)
+}
+fn grow(a: [i64], b: [i64]) -> ([i64], [i64], u64) { let k = a.len(); (b, a, k) }
+// Moved in one branch only, or in a loop that ends.
+fn moved(c: bool, n: u64) -> ([i64], [i64]) {
+    let mut a = [1, 2, 3]; let mut b = [4]; let mut i: u64 = 0;
+    if c { b = a; a = [7]; } else { let t = b; b = [9, 9]; a = t; }
+    while i < n decreases n - i {
+        if i == 2 { return (a, b); }
+        if i == 1 { b = a; a = [i as i64; 2]; }
+        i = i + 1;
+    }
+    let r = a; a = b; b = r;
+    (a, b)
+}
+fn wrap(p: P, k: u8) -> E {
+    if k == 0 { E::None } else if k == 1 { E::One(p.a) } else if k == 2 { E::Two(p.b, p) } else { E::Last(p, k) }
+}
+fn unwrap(e: E) -> [i64] {
+    match e { E::None => [0; 0], E::One(a) => a, E::Two(a, p) => { if first(a) == first(p.a) { a } else { p.b } } E::Last(p, k) => p.a }
+}
+fn size(e: E) -> u64 { match e { E::None => 0, E::One(a) => a.len(), E::Two(a, p) => p.b.len(), E::Last(p, k) => p.n } }
+fn after(mut a: [i64]) -> [i64] { let b = a; if a.len() > 0 { a[0] = 5; return b; } return a; }
+fn change(e: &mut E) { match e { E::None => { e = E::One([6]); } E::One(a) => { e = E::Two(a, P { a: a, b: a, n: a.len() }); } E::Two(a, p) => { e = E::Last(p, 1); } _ => { } } }
+fn flags(q: Q) -> [bool] { q.t.0 }
+
+fn main(n: u8, a: [i64]) -> (i64, i64, i64, ([i64], [i64]), ([i64], [i64]), E, E, [i64], u64, Q, ([i64], [i64], u64), [bool], (i64, [i64])) {
+    let b = [3, 4]; let c = [5];
+    let x = turn(a, b, c, n as u64);
+    let y = ping(a, n as u64);
+    let mut m = a;
+    let z = both(&mut m, m, m);
+    let p = P { a: a, b: b, n: n as u64 };
+    let e = wrap(p, n % 4);
+    let u = unwrap(e);
+    let mut e2 = e; let mut i: u64 = 0;
+    while i < 3 decreases 3 - i { change(&mut e2); i = i + 1; }
+    let q = Q { p: p, e: e2, t: ([true, false], u) };
+    let g = grow(a, a);
+    (x, y, z, moved(n % 2 == 0, n as u64), (m, after(a)), e, e2, u, size(e), q, g, flags(q), (first(a), a))
+}

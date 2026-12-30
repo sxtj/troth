@@ -4,6 +4,7 @@
 use std::fmt::{self, Display};
 use std::io::{self, ErrorKind, Read, Write};
 use std::ops::Deref;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,7 +119,7 @@ pub fn enter() -> Run<()> {
     }
 }
 
-/// An array with one owner. A function that only looks at one gets `&[T]` instead.
+/// An array with one owner, for programs that never copy it. A function that only looks at one gets `&[T]` instead.
 pub struct Arr<T>(Vec<T>);
 
 impl<T> Default for Arr<T> {
@@ -142,6 +143,11 @@ impl<T> Drop for Arr<T> {
 }
 
 impl<T: Copy> Arr<T> {
+    fn copy(items: &[T]) -> Run<Self> {
+        reserve(Some(size_of_val(items)))?;
+        Ok(Arr(items.to_vec()))
+    }
+
     pub fn fill<I>(e: T, n: I) -> Run<Self>
     where
         usize: TryFrom<I>,
@@ -160,12 +166,62 @@ impl<T: Copy> Arr<T> {
     }
 }
 
-/// What an array and a borrowed one can do.
+/// An array for programs that copy it somewhere. A copy has the same elements, until one of the owners changes them. `None` is empty.
+pub struct Shared<T>(Option<Rc<Arr<T>>>);
+
+impl<T> Default for Shared<T> {
+    fn default() -> Self {
+        Shared(None)
+    }
+}
+
+impl<T> Clone for Shared<T> {
+    fn clone(&self) -> Self {
+        Shared(self.0.clone())
+    }
+}
+
+impl<T> From<Arr<T>> for Shared<T> {
+    fn from(a: Arr<T>) -> Self {
+        Shared(Some(Rc::new(a)))
+    }
+}
+
+impl<T> Deref for Shared<T> {
+    type Target = [T];
+
+    fn deref(&self) -> &[T] {
+        self.0.as_deref().map_or(&[], |a| a)
+    }
+}
+
+impl<T: Copy> Shared<T> {
+    pub fn fill<I>(e: T, n: I) -> Run<Self>
+    where
+        usize: TryFrom<I>,
+    {
+        Arr::fill(e, n).map(Self::from)
+    }
+
+    pub fn put<I>(&mut self, i: I, e: T) -> Run<()>
+    where
+        usize: TryFrom<I>,
+    {
+        let i = usize::try_from(i).ok().filter(|i| *i < self.len()).ok_or(Stop::Bounds)?;
+        let a = self.0.as_mut().ok_or(Stop::Bounds)?;
+        if Rc::get_mut(a).is_none() {
+            *a = Rc::new(Arr::copy(a)?);
+        }
+        Rc::get_mut(a).expect("it has no other owner").0[i] = e;
+        Ok(())
+    }
+}
+
+/// What each kind of array can do, also a borrowed one.
 pub trait Items<T> {
     fn at<I>(&self, i: I) -> Run<T>
     where
         usize: TryFrom<I>;
-    fn copy(&self) -> Run<Arr<T>>;
 }
 
 impl<T: Copy> Items<T> for [T] {
@@ -174,11 +230,6 @@ impl<T: Copy> Items<T> for [T] {
         usize: TryFrom<I>,
     {
         usize::try_from(i).ok().and_then(|i| self.get(i)).copied().ok_or(Stop::Bounds)
-    }
-
-    fn copy(&self) -> Run<Arr<T>> {
-        reserve(Some(size_of_val(self)))?;
-        Ok(Arr(self.to_vec()))
     }
 }
 
@@ -297,7 +348,7 @@ pub fn read() -> Run<io::Result<Arr<u8>>> {
     let mut chunk = [0; 1 << 16];
     loop {
         match io::stdin().read(&mut chunk) {
-            Ok(n) => return Ok(Ok(chunk[..n].copy()?)),
+            Ok(n) => return Ok(Ok(Arr::copy(&chunk[..n])?)),
             Err(e) if e.kind() == ErrorKind::Interrupted => {}
             Err(e) => return Ok(Err(e)),
         }

@@ -73,6 +73,16 @@ const LATE: &str = "struct S { last: [u8], calls: u8 }
         (S { last: input, calls: calls }, s.last)
     }";
 
+/// Writes what it reads, and `!` at the end. The arrays of the state have several owners in a native program, and the input has one.
+const SHARED: &str = "struct S { a: [u8], b: [u8] }
+    fn start() -> S { let x: [u8] = [33]; S { a: x, b: x } }
+    fn step(s: S, input: [u8]) -> (S, [u8]) {
+        if input.len() == 0 { return (s, s.a); }
+        let mut b = s.b;
+        if b.len() > 0 { b[0] = 33; }
+        (S { a: b, b: s.a }, input)
+    }";
+
 #[test]
 fn filters() {
     let dir = Folder::new();
@@ -90,10 +100,12 @@ fn filters() {
         }
     };
     type Expected<'a> = &'a dyn Fn(&[u8]) -> Vec<u8>;
-    let programs: [(PathBuf, Expected, Expected); 3] = [
+    let shared = |input: &[u8]| [input, b"!"].concat();
+    let programs: [(PathBuf, Expected, Expected); 4] = [
         (format!("{examples}/upper.troth").into(), &upper, &upper),
         (format!("{examples}/count.troth").into(), &count, &count),
         (dir.file("late.troth", LATE), &late(1024), &late(1 << 16)),
+        (dir.file("shared.troth", SHARED), &shared, &shared),
     ];
     for (file, served, built) in programs {
         let file = file.to_str().unwrap();

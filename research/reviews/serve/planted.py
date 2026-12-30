@@ -41,9 +41,11 @@ planted.BUGS = {
     "link-next": ("the first call isn't proved to be allowed", (STEP, "tree.iter().cloned().chain(links)", "tree.iter().cloned().chain(links.into_iter().skip(1))")),
     "link-input": ("the second call gets the input of the first", (STEP, "call(Exp::Fst(Exp::Var(3).into()), 2)", "call(Exp::Fst(Exp::Var(3).into()), 1)")),
     "native-state": ("each native call gets the first state", (EMIT, 'format!("s{i} = r{i};\\n")', 'format!("s{i} = s{i}.clone();\\n")')),
+    "native-types": ("the state of `start` may have other types than that of `step`", (EMIT, "uses.returned.push((Slot::Ret(start, i), Slot::Ret(step, i)));", "")),
+    "native-param": ("a state that `step` returns may have another type than its parameter", (EMIT, "uses.passed.push((Slot::Ret(step, i), Slot::Var(step, funs[step].params[i].0)));", "")),
     "native-end": ("a native program ends before the last call", (EMIT, "         let end = s{state}.is_empty();\\n", "         let end = s{state}.is_empty();\\nif end {{ return Ok(Ok(())); }}\\n")),
     "native-flush": ("a native program keeps its output until there is a line break", (RUN, "    out.write_all(bytes)?;\n    out.flush()\n", "    out.write_all(bytes)\n")),
-    "native-half": ("a native program reads less than it takes from the input", (RUN, "Ok(n) => return Ok(Ok(chunk[..n].copy()?)),", "Ok(n) => return Ok(Ok(chunk[..n.min(60000)].copy()?)),")),
+    "native-half": ("a native program reads less than it takes from the input", (RUN, "Arr::copy(&chunk[..n])?", "Arr::copy(&chunk[..n.min(60000)])?")),
 }
 
 if __name__ == "__main__":

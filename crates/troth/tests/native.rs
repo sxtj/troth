@@ -267,6 +267,89 @@ fn large_runs() {
     batch.check(&[]);
 }
 
+/// Each of these would take minutes or gigabytes if an array that nobody changes were copied, or one whose other owners are done with it.
+#[test]
+fn copies_that_cost_nothing() {
+    let help = "fn get(a: [i64], i: u64) -> i64 { if i < a.len() { a[i] } else { 0 } }
+        fn half(i: u64) -> u64 { i / 2 }
+        fn add(sum: &mut i64, a: [i64], i: u64) { sum = get(a, i); }
+        fn rare(mut a: [i64], c: bool) -> u64 { if c { a[0] = 1; } a.len() }
+        fn first(a: [i64], c: bool) -> i64 { let mut b = a; if c { b = [0; 3]; } b[0] }
+        fn put(mut a: [i64], i: u64) -> ([i64], u64) { a[i] = 1; (a, a.len()) }
+        fn set(mut a: [i64], i: u64) -> [i64] { a[i] = 1; a }
+        enum E { None, Some([i64], [i64]) }
+        struct S { items: [i64], k: u64 }
+        fn below(mut a: [i64], d: u64) -> u64 {
+            if d == 0 { a[0] = 1; return 0; }
+            let r = below(a, d - 1);
+            r + a.len() - a.len()
+        }
+        fn change(a: &mut [i64], d: u64) -> u64 {
+            let before = a;
+            if d == 0 { a[0] = 1; return 0; }
+            let r = change(&mut a, d - 1);
+            r + before.len() - a.len()
+        }
+        fn done(n: u64, d: u64) -> u64 { let a = [1; n]; let x = get(a, 0); if d == 0 { 0 } else { done(n, d - 1) } }
+        fn deep(n: u64) -> u64 { let mut a = [1; n]; below(a, 1000) + change(&mut a, 1000) + done(n, 1000) + a.len() }";
+    // Before a loop, and in it.
+    let loops = [
+        ("", "x = get(a, half(i));"),
+        ("", "x = get(a, if i > 5 { i - 5 } else { 0 }); a[i] = x;"),
+        ("let mut s = [0; 9];", "add(&mut s[i % 9], a, i); a[i] = 1;"),
+        ("let e = E::Some(a, a);", "match e { E::None => { } E::Some(b, c) => { x = b[i]; } }"),
+        ("let s = S { items: a, k: 1 };", "let t = s; k = t.k;"),
+        ("let b = a;", "let c = if i > 9 { a } else { b }; x = c[i];"),
+        ("", "k = rare(a, false);"),
+        ("", "x = first(a, false);"),
+        ("", "a = set(a, a.len() / 2);"),
+        ("", "let (b, m) = put(a, i); a = b; k = m;"),
+        ("", "let b = a; x = get(b, i); a[i] = 1;"),
+        ("", "let before = a; a[i] = 1; prove a.len() == before.len();"),
+    ];
+    let mut src = help.to_string();
+    for (i, (before, body)) in loops.iter().enumerate() {
+        src += &format!(
+            "fn loop{i}(n: u64) -> u64 {{ let mut a = [1; n]; {before}
+                let mut i: u64 = 0; let mut x = 0; let mut k: u64 = 0;
+                while i < n && i < 300000 {{ {body} i = i + 1; }} a.len() }}\n"
+        );
+    }
+    let c = troth::compile(&src).unwrap_or_else(|d| panic!("{d:?}"));
+    let core = Checker::find().unwrap().core(&c.tree).unwrap();
+    let mut batch = Batch::default();
+    batch.parts.push(native::functions(&core, &every(c.tree.len())).unwrap());
+    for (f, sig) in
+        c.program.fns.iter().enumerate().filter(|f| f.1.name == "deep" || f.1.name.starts_with("loop"))
+    {
+        batch.input += &format!("0 {f} 1000000\n");
+        batch.expected.push(("done 1000000".into(), sig.name.clone()));
+    }
+    batch.check(&["-O"]);
+}
+
+/// Only a constant factor of time, so no other test would notice.
+#[test]
+fn arrays_that_are_never_copied() {
+    let text = |body: &str| {
+        let src = format!(
+            "fn get(a: [i64], i: u64) -> i64 {{ a[i] }}
+            fn main(n: u64) -> u64 {{ let mut a = [1; n]; {body} a[0] = get(a, 1); a.len() }}"
+        );
+        native::functions(&Checker::find().unwrap().core(&troth::compile(&src).unwrap().tree).unwrap(), &[1])
+            .unwrap()
+    };
+    let (never, once) = (text(""), text("let b = a; a[1] = b[0];"));
+    assert!(
+        never.contains("&'a [i64]") && never.contains("Arr<i64>") && !never.contains("Shared"),
+        "{never}"
+    );
+    assert!(
+        once.contains("&'a [i64]") && once.contains("Shared<i64>") && !once.contains("Arr<i64>"),
+        "{once}"
+    );
+}
+
 /// What `Semantics.lean` allows and the lowering never prints.
 #[test]
 fn core_by_hand() {
@@ -283,7 +366,9 @@ fn core_by_hand() {
         (fn joined (params (0 (arr 0 9)) (1 (arr 0 9))) (locals (3 (arr 0 9)) (4 (int 0 9))) (rets (2 (int 0 9)))
             (req true) (ens true) (dec 0 0)
             (seq (assign 0 4 (cast 0 9 (len (var 3)))) (seq (assign 0 3 (var 1)) (seq (assign 0 0 (var 3))
-                (ret 0 ((add 0 9 (var 4) (idx (var 0) 0)))))))))";
+                (ret 0 ((add 0 9 (var 4) (idx (var 0) 0))))))))
+        (fn first (params (0 (arr 0 9)) (1 (int 0 9))) (locals) (rets (2 (arr 0 9)) (3 (int 0 9)) (4 (int 0 9)))
+            (req true) (ens true) (dec 0 0) (ret 0 ((var 0) (div 0 9 1 (var 1)) (idx (var 0) (var 1))))))";
     let runs = [
         ("0 0 7", "done 9"),
         ("0 0 18446744073709551615", "overflow"),
@@ -294,8 +379,12 @@ fn core_by_hand() {
         ("0 4 [3,7]", "done (arr 4 7) (arr 4 7)"),
         ("0 5 [1] [2]", "done 2"),
         ("0 5 [1] []", "bounds"),
+        // The array is moved, so both integers come before it, and the division before the element.
+        ("0 6 [3,7] 1", "done (arr 3 7) 1 7"),
+        ("0 6 [] 0", "div-zero"),
+        ("0 6 [] 1", "bounds"),
     ];
-    let mut batch = Batch { parts: vec![native::functions(core, &every(6)).unwrap()], ..Batch::default() };
+    let mut batch = Batch { parts: vec![native::functions(core, &every(7)).unwrap()], ..Batch::default() };
     for (line, expected) in runs {
         batch.input += &format!("{line}\n");
         batch.expected.push((expected.into(), line.into()));
