@@ -316,7 +316,8 @@ pub fn functions(core: &str, entries: &[usize]) -> Read<String> {
             let rets = declared(rets)?.into_iter().map(|v| v.1).collect();
             parts.push((Sig { params: declared(params)?, rets }, declared(locals)?, body));
         }
-        let sigs: Vec<Sig> = parts.iter().map(|p| Sig { params: p.0.params.clone(), rets: p.0.rets.clone() }).collect();
+        let sigs: Vec<Sig> =
+            parts.iter().map(|p| Sig { params: p.0.params.clone(), rets: p.0.rets.clone() }).collect();
         let mut out = String::new();
         for (i, (sig, locals, body)) in parts.into_iter().enumerate() {
             let types = sig.params.iter().chain(&locals).copied().collect();
@@ -351,7 +352,8 @@ pub fn functions(core: &str, entries: &[usize]) -> Read<String> {
 
 /// A whole Rust program: the runtime, `parts` as modules, and what comes after them.
 pub fn program(parts: &[String], rest: &str) -> String {
-    let mut out = String::from("#![forbid(unsafe_code)]\n#![allow(warnings)]\nmod runtime {\n") + RUNTIME + "}\n";
+    let mut out =
+        String::from("#![forbid(unsafe_code)]\n#![allow(warnings)]\nmod runtime {\n") + RUNTIME + "}\n";
     for (i, part) in parts.iter().enumerate() {
         writeln!(out, "mod p{i} {{\nuse super::runtime::*;\n{part}}}").unwrap();
     }
@@ -363,16 +365,8 @@ pub fn entry(p: &Program) -> Res<Option<usize>> {
     let Some(i) = p.fns.iter().position(|f| f.name == "main") else { return Ok(None) };
     let f = &p.fns[i];
     if let Some(clause) = f.requires.first() {
-        let message = "a native program can't check what `main` requires. Check it in `main`, and leave this out";
+        let message = "a native program can't check what `main` requires. Leave this out, and use an `if`";
         return err("native-requires", clause.span, message);
-    }
-    let simple = |t: &types::Ty| match t {
-        types::Ty::Arr(t) => matches!(**t, types::Ty::Int(..) | types::Ty::Bool),
-        t => matches!(t, types::Ty::Int(..) | types::Ty::Bool),
-    };
-    if let Some(v) = f.vars[..f.params].iter().find(|v| !simple(&v.ty)) {
-        let message = format!("a native program can't read `{}`, only integers, booleans and arrays of them", v.name);
-        return err("native-parameter", f.span, message);
     }
     Ok(Some(i))
 }
@@ -414,11 +408,6 @@ fn show_variant(p: &Program, e: usize, variants: Range<usize>, next: &mut usize)
 /// The Rust text of a program that runs function `main` with the arguments of the command line.
 fn text(p: &Program, main: usize, core: &str) -> Read<String> {
     let f = &p.fns[main];
-    let mut next = 0;
-    let mut lines = vec![show(p, &f.ret, &mut next)];
-    for v in &f.vars[f.vals..f.params] {
-        lines.push(format!("format!(\"final({{}}) = {{}}\", {:?}, {})", v.name, show(p, &v.ty, &mut next)));
-    }
     let param = |v: &types::Var| {
         let (one, is_array) = if let types::Ty::Arr(t) = &v.ty { (&**t, true) } else { (&v.ty, false) };
         let (lo, hi) = if let types::Ty::Int(lo, hi) = one { (*lo, *hi) } else { (0, 1) };
@@ -427,9 +416,8 @@ fn text(p: &Program, main: usize, core: &str) -> Read<String> {
     };
     let params: String = f.vars[..f.params].iter().map(param).collect();
     let start = format!(
-        "fn show(r: &[Val]) -> String {{\n[{}].join(\"\\n\")\n}}\nfn main() -> std::process::ExitCode {{\nstart(&[{params}], &{:?}, p0::call, show)\n}}\n",
-        lines.join(",\n"),
-        f.order
+        "fn show(r: &[Val]) -> String {{\n{}\n}}\nfn main() -> std::process::ExitCode {{\nstart(&[{params}], p0::call, show)\n}}\n",
+        show(p, &f.ret, &mut 0)
     );
     Ok(program(&[functions(core, &[main])?], &start))
 }

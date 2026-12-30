@@ -95,7 +95,12 @@ impl Checker {
     }
 
     fn call(&self, command: &str, files: &[&Path], input: &str) -> Result<Output, String> {
-        limits::run(Command::new(&self.path).arg(command).args(files), &format!("trothck {command}"), input, self.limits)
+        limits::run(
+            Command::new(&self.path).arg(command).args(files),
+            &format!("trothck {command}"),
+            input,
+            self.limits,
+        )
     }
 
     /// The output, and whether the verdict is positive.

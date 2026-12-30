@@ -109,7 +109,11 @@ fn reserve(bytes: Option<usize>) -> Run<()> {
 /// At the start of every function.
 pub fn enter() -> Run<()> {
     let here = 0u8;
-    if (std::hint::black_box(&raw const here) as usize) < FLOOR.load(Relaxed) { Err(Stop::Resource) } else { Ok(()) }
+    if (std::hint::black_box(&raw const here) as usize) < FLOOR.load(Relaxed) {
+        Err(Stop::Resource)
+    } else {
+        Ok(())
+    }
 }
 
 /// An array. Copying one shares it until one of the owners changes it. `None` is empty.
@@ -253,14 +257,17 @@ pub fn on_stack<T: Send>(limit: usize, f: impl FnOnce() -> T + Send) -> std::thr
         f()
     };
     std::thread::scope(|s| {
-        std::thread::Builder::new().stack_size(STACK).spawn_scoped(s, run).expect("can't start a thread").join()
+        std::thread::Builder::new()
+            .stack_size(STACK)
+            .spawn_scoped(s, run)
+            .expect("can't start a thread")
+            .join()
     })
 }
 
-/// The program itself. `order[i]` is the place of argument `i` among the parameters.
+/// The program itself. `call(0, ..)` is `main`.
 pub fn start(
     params: &[Param],
-    order: &[usize],
     call: fn(usize, &[Val]) -> Run<Vec<Val>>,
     show: fn(&[Val]) -> String,
 ) -> std::process::ExitCode {
@@ -273,18 +280,23 @@ pub fn start(
         Err(_) => return fail(2, "TROTH_MEMORY_MB must be a whole number".into()),
     };
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.len() != order.len() {
-        return fail(2, format!("this program takes {} arguments, not {}", order.len(), args.len()));
+    if args.len() != params.len() {
+        return fail(2, format!("this program takes {} arguments, not {}", params.len(), args.len()));
     }
-    let mut values = vec![Val::Int(0); args.len()];
-    for (text, &i) in args.iter().zip(order) {
-        let Param { lo, hi, is_bool, is_array } = &params[i];
-        let Some(v) = params[i].read(text) else {
-            let one = if *is_bool { "`true` or `false`".into() } else { format!("a number from {lo} to {hi}") };
-            let want = if *is_array { format!("an array such as `[1,2]`, where each element is {one}") } else { one };
+    let mut values = vec![];
+    for (text, param) in args.iter().zip(params) {
+        let Param { lo, hi, is_bool, is_array } = param;
+        let Some(v) = param.read(text) else {
+            let one =
+                if *is_bool { "`true` or `false`".into() } else { format!("a number from {lo} to {hi}") };
+            let want = if *is_array {
+                format!("an array such as `[1,2]`, where each element is {one}")
+            } else {
+                one
+            };
             return fail(2, format!("{text:?} isn't {want}"));
         };
-        values[i] = v;
+        values.push(v);
     }
     match on_stack(limit, || call(0, &values).map(|results| show(&results))) {
         Ok(Ok(text)) => {
