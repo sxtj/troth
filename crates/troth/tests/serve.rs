@@ -5,6 +5,7 @@ use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 use troth::checker::Checker;
 
 struct Folder(PathBuf);
@@ -133,16 +134,33 @@ fn dialogue() {
     for mut command in [troth(&["serve", file]), Command::new(&exe)] {
         let mut child = spawn(&mut command);
         let (mut stdin, mut stdout) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
-        for question in ["one\n", "two\n"] {
+        let (send, answers) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for _ in 0..2 {
+                let mut answer = [0; 4];
+                stdout.read_exact(&mut answer).unwrap();
+                send.send(answer).unwrap();
+            }
+            // Now nobody reads any more. Says so by dropping `send`, and only then.
+            drop(stdout);
+            drop(send);
+        });
+        let long = Duration::from_secs(20);
+        for question in ["one\n", "two "] {
             stdin.write_all(question.as_bytes()).unwrap();
-            let mut answer = [0; 4];
-            stdout.read_exact(&mut answer).unwrap();
-            assert_eq!(answer, question.to_uppercase().as_bytes());
+            assert_eq!(answers.recv_timeout(long).unwrap(), question.to_uppercase().as_bytes());
         }
-        // Nobody reads any more.
-        drop(stdout);
+        assert!(answers.recv_timeout(long).is_err());
         stdin.write_all(b"three\n").unwrap();
-        assert_eq!(child.wait_with_output().unwrap().status.code(), Some(2));
+        let start = Instant::now();
+        let code = loop {
+            match child.try_wait().unwrap() {
+                Some(status) => break status.code(),
+                None => assert!(start.elapsed() < long, "it waits for more input"),
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(code, Some(2));
     }
 }
 
@@ -168,7 +186,11 @@ fn requires_is_checked_before_each_call() {
     let first = "fn start() -> u64 { 9 } fn step(s: u64, input: [u8]) -> (u64, [u8]) requires { s < 3 } ensures { result.0 == 0 }
         { (0, input) }";
     let input = "fn start() -> u64 { 0 } fn step(s: u64, input: [u8]) -> (u64, [u8]) requires { input.len() < 9 } { (0, input) }";
-    for src in [THREE, first, input] {
+    // Right only if both chunks are the same.
+    let same = "fn start() -> u64 ensures { result == 0 } { 0 }
+        fn step(s: u64, input: [u8]) -> (u64, [u8]) requires { s <= input.len() } ensures { result.0 == input.len() }
+        { (input.len(), input) }";
+    for src in [THREE, first, input, same] {
         let (code, _, messages) = build(src);
         assert!(code == Some(1) && messages.contains("error[step-requires]"), "{messages}");
         assert!(!exe.exists());
