@@ -74,7 +74,7 @@ pub fn prove(tree: &Prog, checker: &Checker, limits: &Limits) -> Result<Report, 
 }
 
 /// For every function, whether `requires` can't be satisfied, so that its contract says nothing. Only for a
-/// warning, so the checker doesn't see it.
+/// warning, so the checker doesn't see it, and with a tenth of the steps, because nearly every function has no contradiction to find.
 pub fn vacuous(tree: &Prog, checker: &Checker, limits: &Limits) -> Result<Vec<bool>, String> {
     // Asks for a proof of a contradiction in a function that has nothing but the same `requires`.
     let probe = |f: &Fn| Fn {
@@ -86,8 +86,9 @@ pub fn vacuous(tree: &Prog, checker: &Checker, limits: &Limits) -> Result<Vec<bo
         ..f.clone()
     };
     let vcgen = checker.vcgen(&tree.iter().map(probe).collect())?;
+    let limits = Limits { steps: limits.steps / 10 };
     let mut proved = vec![false; tree.len()];
-    let is_proved = |ob: &Ob| matches!(troth_prover::prove(ob, limits), Outcome::Proved(_));
+    let is_proved = |ob: &Ob| matches!(troth_prover::prove(ob, &limits), Outcome::Proved(_));
     for (f, contradiction) in search(&vcgen, |ob| (ob.func as usize, ob.kind == "prove" && is_proved(&ob)))? {
         proved[f] |= contradiction;
     }
