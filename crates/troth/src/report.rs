@@ -203,7 +203,7 @@ impl Proof<'_> {
             (line_col(self.src, span.start), line_col(self.src, span.end));
         let mut out = format!(
             "{{\"id\":{},\"kind\":{},\"line\":{line},\"col\":{col},\"end_line\":{end_line},\"end_col\":{end_col},\"proved\":{}",
-            quote(&id(&c.ob)),
+            quote(&c.id),
             quote(self.kind(c).0),
             c.verdict == Verdict::Ok
         );
@@ -335,12 +335,6 @@ pub fn clear_evidence(dir: &Path) -> Result<(), String> {
 
 fn array(items: impl Iterator<Item = String>) -> String {
     format!("[{}]", items.collect::<Vec<_>>().join(","))
-}
-
-/// Depends only on the formulas, so edits elsewhere don't change it.
-fn id(ob: &Ob) -> String {
-    let text: String = ob.hyps.iter().chain([&ob.goal]).map(|p| format!("{p}\n")).collect();
-    format!("{}-{}", ob.kind, &sha256::hex(text.as_bytes())[..12])
 }
 
 /// The hypotheses without types and conditional facts of variables that have nothing to do with the goal. An `if` or

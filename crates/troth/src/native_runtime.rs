@@ -2,7 +2,10 @@
 //! module of the compiler. Nothing here is proved. The meaning that it has to have is in `formal/Troth/Semantics.lean`.
 
 use std::fmt::{self, Display};
-use std::io::Write;
+use std::fs::File;
+use std::io::{self, ErrorKind, Read, Write};
+use std::ops::Deref;
+use std::os::fd::AsFd;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
@@ -94,7 +97,7 @@ static LIMIT: AtomicUsize = AtomicUsize::new(usize::MAX);
 static FLOOR: AtomicUsize = AtomicUsize::new(0);
 
 const STACK: usize = 256 << 20;
-/// More than one function needs.
+/// More than two functions need. Those that call nothing don't look.
 const MARGIN: usize = 16 << 20;
 
 /// Counts bytes before they are allocated. macOS and Linux promise more memory than there is, so asking them doesn't help.
@@ -108,7 +111,7 @@ fn reserve(bytes: Option<usize>) -> Run<()> {
     Ok(())
 }
 
-/// At the start of every function.
+/// At the start of every function that calls another one.
 pub fn enter() -> Run<()> {
     let here = 0u8;
     if (std::hint::black_box(&raw const here) as usize) < FLOOR.load(Relaxed) {
@@ -118,54 +121,88 @@ pub fn enter() -> Run<()> {
     }
 }
 
-/// An array. Copying one shares it until one of the owners changes it. `None` is empty.
-pub struct Arr<T>(Option<Rc<[T]>>);
+/// An array with one owner, for programs that never copy it. A function that only looks at one gets `&[T]` instead.
+pub struct Arr<T>(Vec<T>);
 
 impl<T> Default for Arr<T> {
     fn default() -> Self {
-        Arr(None)
+        Arr(vec![])
     }
 }
 
-impl<T> Clone for Arr<T> {
-    fn clone(&self) -> Self {
-        Arr(self.0.clone())
+impl<T> Deref for Arr<T> {
+    type Target = [T];
+
+    fn deref(&self) -> &[T] {
+        &self.0
     }
 }
 
 impl<T> Drop for Arr<T> {
     fn drop(&mut self) {
-        if let Some(items) = &self.0
-            && Rc::strong_count(items) == 1
-        {
-            USED.store(USED.load(Relaxed) - size_of_val(&**items), Relaxed);
-        }
+        USED.store(USED.load(Relaxed) - size_of_val(&**self), Relaxed);
     }
 }
 
 impl<T: Copy> Arr<T> {
+    fn copy(items: &[T]) -> Run<Self> {
+        reserve(Some(size_of_val(items)))?;
+        Ok(Arr(items.to_vec()))
+    }
+
     pub fn fill<I>(e: T, n: I) -> Run<Self>
     where
         usize: TryFrom<I>,
     {
         let n = usize::try_from(n).map_err(|_| Stop::Resource)?;
         reserve(n.checked_mul(size_of::<T>()))?;
-        Ok(Arr(Some(std::iter::repeat_n(e, n).collect())))
+        Ok(Arr(vec![e; n]))
     }
 
-    pub fn items(&self) -> &[T] {
-        self.0.as_deref().unwrap_or(&[])
-    }
-
-    pub fn len(&self) -> usize {
-        self.items().len()
-    }
-
-    pub fn at<I>(&self, i: I) -> Run<T>
+    pub fn put<I>(&mut self, i: I, e: T) -> Run<()>
     where
         usize: TryFrom<I>,
     {
-        usize::try_from(i).ok().and_then(|i| self.items().get(i)).copied().ok_or(Stop::Bounds)
+        *usize::try_from(i).ok().and_then(|i| self.0.get_mut(i)).ok_or(Stop::Bounds)? = e;
+        Ok(())
+    }
+}
+
+/// An array for programs that copy it somewhere. A copy has the same elements, until one of the owners changes them. `None` is empty.
+pub struct Shared<T>(Option<Rc<Arr<T>>>);
+
+impl<T> Default for Shared<T> {
+    fn default() -> Self {
+        Shared(None)
+    }
+}
+
+impl<T> Clone for Shared<T> {
+    fn clone(&self) -> Self {
+        Shared(self.0.clone())
+    }
+}
+
+impl<T> From<Arr<T>> for Shared<T> {
+    fn from(a: Arr<T>) -> Self {
+        Shared(Some(Rc::new(a)))
+    }
+}
+
+impl<T> Deref for Shared<T> {
+    type Target = [T];
+
+    fn deref(&self) -> &[T] {
+        self.0.as_deref().map_or(&[], |a| a)
+    }
+}
+
+impl<T: Copy> Shared<T> {
+    pub fn fill<I>(e: T, n: I) -> Run<Self>
+    where
+        usize: TryFrom<I>,
+    {
+        Arr::fill(e, n).map(Self::from)
     }
 
     pub fn put<I>(&mut self, i: I, e: T) -> Run<()>
@@ -173,13 +210,28 @@ impl<T: Copy> Arr<T> {
         usize: TryFrom<I>,
     {
         let i = usize::try_from(i).ok().filter(|i| *i < self.len()).ok_or(Stop::Bounds)?;
-        if self.0.as_mut().and_then(Rc::get_mut).is_none() {
-            reserve(Some(size_of_val(self.items())))?;
-            *self = Arr(Some(self.items().into()));
+        let a = self.0.as_mut().ok_or(Stop::Bounds)?;
+        if Rc::get_mut(a).is_none() {
+            *a = Rc::new(Arr::copy(a)?);
         }
-        let items = self.0.as_mut().and_then(Rc::get_mut);
-        items.expect("it has no other owner")[i] = e;
+        Rc::get_mut(a).expect("it has no other owner").0[i] = e;
         Ok(())
+    }
+}
+
+/// What each kind of array can do, also a borrowed one.
+pub trait Items<T> {
+    fn at<I>(&self, i: I) -> Run<T>
+    where
+        usize: TryFrom<I>;
+}
+
+impl<T: Copy> Items<T> for [T] {
+    fn at<I>(&self, i: I) -> Run<T>
+    where
+        usize: TryFrom<I>,
+    {
+        usize::try_from(i).ok().and_then(|i| self.get(i)).copied().ok_or(Stop::Bounds)
     }
 }
 
@@ -205,12 +257,12 @@ impl Val {
     pub fn arr<T: TryFrom<i128>>(&self) -> Run<Arr<T>> {
         reserve(self.ints().len().checked_mul(size_of::<T>()))?;
         let item = |n: &i128| T::try_from(*n).ok().expect("it has the type of the parameter");
-        Ok(Arr(Some(self.ints().iter().map(item).collect())))
+        Ok(Arr(self.ints().iter().map(item).collect()))
     }
 
-    pub fn of<T: Copy + Into<i128>>(a: &Arr<T>) -> Run<Val> {
+    pub fn of<T: Copy + Into<i128>>(a: &[T]) -> Run<Val> {
         reserve(a.len().checked_mul(size_of::<i128>()))?;
-        Ok(Val::Arr(a.items().iter().map(|n| (*n).into()).collect()))
+        Ok(Val::Arr(a.iter().map(|n| (*n).into()).collect()))
     }
 
     /// Writes it as `troth run` prints it. Takes no memory, because nothing would count that.
@@ -285,12 +337,42 @@ pub fn on_stack<T: Send>(limit: usize, f: impl FnOnce() -> T + Send) -> std::thr
     })
 }
 
-/// The program itself. `call(0, ..)` is `main`.
-pub fn start(
-    params: &[Param],
-    call: fn(usize, &[Val]) -> Run<Vec<Val>>,
-    show: fn(&[Val], &mut dyn Write) -> std::io::Result<()>,
-) -> std::process::ExitCode {
+// `io::stdin` and `io::stdout` hide the error if a program can't use them at all, as after `< in 1< in`. Files don't.
+
+fn stdin() -> io::Result<File> {
+    Ok(File::from(io::stdin().as_fd().try_clone_to_owned()?))
+}
+
+fn stdout() -> io::Result<File> {
+    Ok(File::from(io::stdout().as_fd().try_clone_to_owned()?))
+}
+
+/// Prints the result of `main`.
+pub fn print(results: &[Val], show: fn(&[Val], &mut dyn Write) -> io::Result<()>) -> io::Result<()> {
+    let mut out = io::BufWriter::new(stdout()?);
+    show(results, &mut out)?;
+    writeln!(out)?;
+    out.flush()
+}
+
+/// What there is to read now, at most 64 kB. Empty at the end of the input.
+pub fn read() -> Run<io::Result<Arr<u8>>> {
+    let mut chunk = [0; 1 << 16];
+    loop {
+        match stdin().and_then(|mut file| file.read(&mut chunk)) {
+            Ok(n) => return Ok(Ok(Arr::copy(&chunk[..n])?)),
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(e) => return Ok(Err(e)),
+        }
+    }
+}
+
+pub fn write(bytes: &[u8]) -> io::Result<()> {
+    stdout()?.write_all(bytes)
+}
+
+/// The program itself. `run` gets the arguments and prints what comes out.
+pub fn start(params: &[Param], run: fn(&[Val]) -> Run<io::Result<()>>) -> std::process::ExitCode {
     let fail = |code: u8, message: String| {
         eprintln!("{message}");
         std::process::ExitCode::from(code)
@@ -324,15 +406,9 @@ pub fn start(
         };
         values.push(v);
     }
-    let print = |results: Vec<Val>| {
-        let mut out = std::io::BufWriter::new(std::io::stdout().lock());
-        show(&results, &mut out)?;
-        writeln!(out)?;
-        out.flush()
-    };
-    match on_stack(limit, || call(0, &values).map(print)) {
+    match on_stack(limit, || run(&values)) {
         Ok(Ok(Ok(()))) => std::process::ExitCode::SUCCESS,
-        Ok(Ok(Err(e))) => fail(2, format!("can't write the result: {e}")),
+        Ok(Ok(Err(e))) => fail(2, format!("can't read the input or write the output: {e}")),
         Ok(Err(Stop::Resource)) => fail(3, "out of memory or stack".into()),
         Ok(Err(fault)) => fail(1, format!("fault: {fault}")),
         // Rust has printed why.

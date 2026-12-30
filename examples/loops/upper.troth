@@ -1,0 +1,32 @@
+// Makes the small letters of its input large: `echo hello | troth serve examples/loops/upper.troth`
+
+spec fn upper(b: u8) -> u8 { if 97 <= b && b <= 122 { b - 32 } else { b } }
+
+/// The bytes seen so far, as an example of a state.
+struct State { seen: u64 }
+
+fn start() -> State
+    ensures { result.seen == 0 }
+{ State { seen: 0 } }
+
+fn step(s: State, input: [u8]) -> (State, [u8])
+    ensures {
+        result.1.len() == input.len(),
+        forall i in 0..input.len(): result.1[i] == upper(input[i]),
+    }
+{
+    let mut out = input;
+    let mut i: u64 = 0;
+    while i < out.len()
+        invariant {
+            out.len() == input.len(), i <= out.len(),
+            forall k in 0..i: out[k] == upper(input[k]),
+            forall k in i..out.len(): out[k] == input[k],
+        }
+        decreases out.len() - i
+    {
+        if 97 <= out[i] && out[i] <= 122 { out[i] = out[i] - 32; }
+        i = i + 1;
+    }
+    (s, out)
+}

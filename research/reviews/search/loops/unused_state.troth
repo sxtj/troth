@@ -1,0 +1,4 @@
+struct S { a: [u8], b: [i64] }
+fn ghost(mut a: [u8], b: [i64], d: u64) -> u64 decreases d { if d == 0 || a.len() == 0 { return 0; } a[0] = 1; let r = ghost(a, b, d - 1); a[0] = 2; if r < b.len() { r } else { 0 } }
+fn start() -> S { S { a: [1; 100], b: [1; 100] } }
+fn step(s: S, input: [u8]) -> (S, [u8]) { let k = ghost(s.a, s.b, 5); let j = ghost(input, s.b, 3); (S { a: input, b: s.b }, s.a) }

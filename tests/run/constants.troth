@@ -1,0 +1,41 @@
+// run: bytes => [97, 32, 126, 39, 92, 10, 9, 13, 0, 34]
+// run: is_space 32 => true
+// run: is_space 98 => false
+// run: limits => (255, -128, 18446744073709551615, true)
+// run: filled => [7, 7, 7]
+// run: spread 5 => 12
+// run: spread 9 => assert
+// run: later => 3
+// run: minus => -97
+
+const BIG: u8 = 0xff;
+const SMALL: i8 = -128;
+const HUGE: u64 = 18_446_744_073_709_551_615;
+const ON: bool = true;
+const N: u64 = 3;
+const SEVEN: i64 = 7;
+
+fn bytes() -> [u8] { [b'a', b' ', b'~', b'\'', b'\\', b'\n', b'\t', b'\r', b'\0', b'"'] }
+
+spec fn space(c: u8) -> bool { c == b' ' || c == b'\n' }
+
+fn is_space(c: u8) -> bool ensures { result == space(c) } { c == b' ' || c == b'\n' }
+
+fn limits() -> (u8, i8, u64, bool) { (BIG, SMALL, HUGE, ON) }
+
+fn filled() -> [i64] ensures { result.len() == N, forall k in 0..N: result[k] == SEVEN } { [SEVEN; N] }
+
+fn spread(x: i64) -> i64 {
+    assert x < SEVEN;
+    // A field can have the name of a constant.
+    let p = Pair { N: x, b: SEVEN };
+    p.N + p.b
+}
+
+struct Pair { N: i64, b: i64 }
+
+fn later() -> u64 { LATER }
+
+const LATER: u64 = 3;
+
+fn minus() -> i64 { -b'a' }

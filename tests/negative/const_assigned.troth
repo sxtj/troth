@@ -1,0 +1,3 @@
+// error: undefined-name
+const A: u8 = 1;
+fn f() { A = 2; }

@@ -443,6 +443,47 @@ def current (vars : List (Var × Term)) : List String :=
     | some (_, .var n) => some s!"({x} {n})"
     | _ => none
 
+/-! ## A step function in a loop -/
+
+/-- Runs `Src.serveOne` on real input and output, starting with the state that `start` returns. The input is a sequence of
+chunks: their length on a line, and then the bytes. An empty chunk is the end of the input. `step` sees it too, and then the
+loop is over. `S.check` has to be true, or `Src.serve_sound` says nothing. -/
+def serve (S : Src.Prog) (cs : List Cert) (input output : IO.FS.Stream) : IO UInt32 := do
+  let fail {α : Type} (message : String) : IO α := throw (.userError message)
+  unless S.check cs do fail "the program isn't proved"
+  let some i := S.findIdx? (·.name == "start") | fail "no function `start`"
+  let some j := S.findIdx? (·.name == "step") | fail "no function `step`"
+  let (some start, some step) := (S[i]?, S[j]?) | fail "no such function"
+  let bytes : Src.Ty := .arr 0 255
+  unless step.stepShape && step.params == [start.ret, bytes] && step.ret == .pair start.ret (.pair bytes .unit) do
+    fail "`step` has to be a function from a state and an input of type `[u8]` to a new state and an output of type `[u8]`"
+  unless start.params.isEmpty do fail "`start` has parameters"
+  -- More than any run can use up.
+  let fuel := 2 ^ 62
+  unless start.admits true [] do
+    IO.eprintln "`requires` of `start` is false"
+    return 1
+  let .done s _ := Src.runFn S fuel i [] | fail "`start` didn't return"
+  let mut state := s
+  let mut call := 0
+  repeat
+    call := call + 1
+    let line ← input.getLine
+    let some size := line.trimAscii.toNat? | fail "the input was cut off"
+    let chunk ← input.read size.toUSize
+    unless chunk.size == size do fail "the input was cut off"
+    match Src.serveOne S j step fuel state (.arr (chunk.toList.map fun b => Int.ofNat b.toNat)) with
+    | .ok (t, .arr ys) =>
+      output.write (ys.map (·.toNat.toUInt8)).toByteArray
+      output.flush
+      state := t
+    | .error .refused =>
+      IO.eprintln s!"`requires` of `step` is false for call {call}, so `step` wasn't called"
+      return 1
+    | _ => fail s!"call {call} of `step` didn't return"
+    if size == 0 then break
+  return 0
+
 def main (args : List String) : IO UInt32 := do
   let out ← IO.getStdout
   try
@@ -491,8 +532,11 @@ def main (args : List String) : IO UInt32 := do
         if line.trimAscii.isEmpty then continue
         out.putStrLn (← IO.ofExcept (runLine P line))
       return 0
+    | ["serve", file, certs] =>
+      let some cs := (← IO.ofExcept (readCerts (← IO.FS.readFile certs))).mapM id | throw (.userError "the program isn't proved")
+      serve (← load file) cs (← IO.getStdin) out
     | _ =>
-      IO.eprintln "usage: trothck types|core|vcgen|run TREE\n       trothck check TREE CERTS\n       trothck refute OBLIGATIONS CERTS"
+      IO.eprintln "usage: trothck types|core|vcgen|run TREE\n       trothck check|serve TREE CERTS\n       trothck refute OBLIGATIONS CERTS"
       return 2
   catch e =>
     IO.eprintln s!"trothck: {e}"

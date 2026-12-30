@@ -10,9 +10,9 @@
 //! closes the branch above too, and the other side is never searched. Unused steps are dropped, so
 //! `emit` numbers the remaining facts and skolem variables again.
 
+use crate::Reason;
 use crate::checker::*;
 use crate::simplex::{Farkas, Rat, Simplex, Snapshot, Sum};
-use crate::{Limits, Reason};
 use std::cmp::{Ordering, Reverse};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
@@ -149,23 +149,41 @@ pub struct Search {
     /// A fact was ignored because its numbers are too large.
     overflow: bool,
     model: Option<Model>,
+    /// See `refute`.
+    keep: bool,
 }
 
-/// Finds a certificate for a context, or says why not, with a candidate model if a branch is open.
-pub fn refute(context: Vec<Form>, limits: &Limits) -> Result<Cert, (Reason, Option<Model>)> {
-    match attempt(context.clone(), limits, false) {
-        // Looking for bounds of factors finds some proofs and loses others.
-        (Err(e), true) => attempt(context, limits, true).0.or(Err(e)),
-        (result, _) => result,
-    }
-}
-
-/// Also says whether there were products.
-fn attempt(
+/// Finds a certificate for a context, or says why not, with a candidate model if a branch is open. Variables from `fresh` on are free.
+/// Linear forms of closed branches stay if `keep`, and only equal arrays are taken for the same. Otherwise also those that have equal elements,
+/// which finds more proofs, but tries far more where many calls leave an array as it is. Also says how many steps it took, at most twice the limit.
+pub fn refute(
     context: Vec<Form>,
-    limits: &Limits,
-    factors: bool,
-) -> (Result<Cert, (Reason, Option<Model>)>, bool) {
+    fresh: u64,
+    limit: u64,
+    keep: bool,
+) -> (Result<Cert, (Reason, Option<Model>)>, u64) {
+    let first = attempt(context.clone(), fresh, limit, keep, false);
+    let mut used = first.used;
+    let result = match first.result {
+        // Looking for bounds of factors finds some proofs and loses others.
+        Err(e) if first.products => {
+            let second = attempt(context, fresh, limit, keep, true);
+            used += second.used;
+            second.result.map_err(|(reason, _)| if reason == Reason::Timeout { (reason, e.1) } else { e })
+        }
+        result => result,
+    };
+    (result, used)
+}
+
+struct Attempt {
+    result: Result<Cert, (Reason, Option<Model>)>,
+    /// Whether there were products.
+    products: bool,
+    used: u64,
+}
+
+fn attempt(context: Vec<Form>, fresh: u64, limit: u64, keep: bool, factors: bool) -> Attempt {
     let mut search = Search {
         facts: vec![],
         done: 0,
@@ -174,9 +192,9 @@ fn attempt(
         ground: vec![],
         present: HashSet::new(),
         skolems: vec![],
-        first_skolem: 0,
+        first_skolem: fresh,
         resolved: vec![],
-        lp: Simplex::new(limits.steps),
+        lp: Simplex::new(limit, keep),
         atoms: HashMap::new(),
         lens: HashMap::new(),
         products: HashMap::new(),
@@ -186,11 +204,9 @@ fn attempt(
         derived: vec![],
         overflow: false,
         model: None,
+        keep,
     };
     let n = context.len() as u32;
-    for p in &context {
-        terms(p, &mut |t| search.first_skolem = search.first_skolem.max(above_vars(t)));
-    }
     let proof = context.into_iter().try_for_each(|p| search.push(p, 0)).and_then(|()| search.solve(1, 0));
     let result = match proof {
         Ok(p) => {
@@ -199,7 +215,7 @@ fn attempt(
         }
         Err(reason) => Err((reason, search.model)),
     };
-    (result, !search.products.is_empty())
+    Attempt { result, products: !search.products.is_empty(), used: search.lp.work() }
 }
 
 fn is_disjunction(p: &Form) -> bool {
@@ -310,7 +326,18 @@ impl Search {
         self.bounded = mark.bounded;
         self.derived.truncate(mark.derived);
         self.lp.tick(self.names.len())?;
-        self.lp.restore(&mark.lp)
+        self.lp.restore(&mark.lp)?;
+        for (x, t) in self.names.split_off(&self.lp.variables()) {
+            if let Term::Len(a) = &t {
+                self.lens.remove(&**a);
+            }
+            for map in [&mut self.atoms, &mut self.products] {
+                if map.get(&t) == Some(&x) {
+                    map.remove(&t);
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Wraps the steps since `base` around a proof, except those it doesn't use.
@@ -339,7 +366,8 @@ impl Search {
         let Fact { form, generation, .. } = &self.facts[id];
         let (form, generation, i) = (Rc::clone(form), *generation, id as u32);
         let (side, key) = signed(&form);
-        if self.known[side].contains_key(key) {
+        // `true` says nothing, and may stand for a fact that was left out.
+        if *form == Form::Lit(true) || self.known[side].contains_key(key) {
             self.facts[id].duplicate = true;
             return Ok(None);
         }
@@ -1225,7 +1253,7 @@ impl Search {
     fn instantiate(&mut self, level: u32) -> Res<bool> {
         let facts: Vec<_> =
             self.facts.iter().map(|f| (Rc::clone(&f.form), f.generation, f.duplicate)).collect();
-        let classes = Classes::new(facts.iter().map(|f| &*f.0));
+        let classes = Classes::new(facts.iter().map(|f| &*f.0), !self.keep);
         let indices: Vec<(Term, Term, u32)> = self
             .ground
             .iter()
@@ -1445,10 +1473,20 @@ fn root(mut a: &Term) -> &Term {
 }
 
 impl<'a> Classes<'a> {
-    fn new(facts: impl Iterator<Item = &'a Form>) -> Self {
+    /// With `links`, arrays that a fact about all elements says to be equal are joined too.
+    fn new(facts: impl Iterator<Item = &'a Form>, links: bool) -> Self {
         let mut classes: Vec<Vec<&Term>> = vec![];
         for fact in facts {
-            if let Form::AEq(a, b) = fact {
+            let same = match fact {
+                Form::AEq(a, b) => Some((a, b)),
+                // `forall k in x..y: a[k] == b[k]`
+                Form::All(_, _, p) if links => match &**p {
+                    Form::Cmp(Cmp::Eq, Term::Sel(a, i), Term::Sel(b, j)) if i == j => Some((&**a, &**b)),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some((a, b)) = same {
                 let pair = [root(a), root(b)];
                 let (joined, mut rest): (Vec<_>, Vec<_>) =
                     classes.into_iter().partition(|c| c.iter().any(|t| pair.contains(t)));

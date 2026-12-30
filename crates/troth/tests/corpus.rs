@@ -1,4 +1,4 @@
-//! The programs in `examples/`, `tests/run/` and `tests/negative/`.
+//! The programs in `examples/`, `frontend/`, `tests/run/` and `tests/negative/`.
 
 use std::path::{Path, PathBuf};
 use troth::checker::{self, Checker};
@@ -34,7 +34,7 @@ fn rejected_programs() {
 fn expected_results() {
     let lean = Checker::find().unwrap();
     let mut runs = 0;
-    for (path, src) in [programs("examples"), programs("tests/run")].concat() {
+    for (path, src) in [programs("examples"), programs("frontend"), programs("tests/run")].concat() {
         let path = path.display();
         let c = troth::compile(&src).unwrap_or_else(|d| panic!("{path}: {d:?}"));
         assert_eq!(lean.well_typed(&c.tree), Ok(true), "{path}");

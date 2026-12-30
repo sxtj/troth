@@ -5,9 +5,11 @@ use crate::Compiled;
 use crate::checker::{Checker, Scratch};
 use crate::diag::{Res, err};
 use crate::limits;
+use crate::step;
 use crate::tree::halves;
 use crate::types::{self, Program};
-use std::collections::{HashMap, HashSet};
+use crate::unread;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 use std::fs::File;
 use std::ops::Range;
@@ -40,11 +42,16 @@ fn item(lo: Int, hi: Int) -> Read<&'static str> {
     first_with_room(&ints!(u8 i8 u16 i16 u32 i32 u64 i64 i128), &[(lo, hi)])
 }
 
-fn rust_type(t: Ty) -> Read<String> {
+/// `shared` is only for arrays, see `Fun`.
+fn rust_type(t: Ty, shared: bool) -> Read<String> {
     match t {
         Ty::Int(lo, hi) => Ok(word(&[(lo, hi)])?.into()),
-        Ty::Arr(lo, hi) => Ok(format!("Arr<{}>", item(lo, hi)?)),
+        Ty::Arr(lo, hi) => Ok(format!("{}<{}>", array_type(shared), item(lo, hi)?)),
     }
+}
+
+fn array_type(shared: bool) -> &'static str {
+    if shared { "Shared" } else { "Arr" }
 }
 
 /// An integer expression, the Rust type that it has, and the range that it is in.
@@ -69,19 +76,195 @@ impl Num {
     }
 }
 
-struct Sig {
+struct Fun<'a> {
     params: Vec<(Var, Ty)>,
+    locals: Vec<(Var, Ty)>,
     rets: Vec<Ty>,
+    body: &'a Sexpr,
+    calls: Vec<usize>,
+    /// The same number as another function if each of them can call the other one in the end.
+    circle: usize,
+    /// Arrays that are references to an argument, because the function only looks at them.
+    refs: HashSet<Var>,
+    /// Arrays that may have several owners, until one of them changes it. The others have one, which is faster.
+    shared: HashSet<Var>,
+    shared_rets: Vec<bool>,
+}
+
+impl Fun<'_> {
+    fn arrays(&self) -> impl Iterator<Item = Var> {
+        self.params.iter().chain(&self.locals).filter(|v| matches!(v.1, Ty::Arr(..))).map(|v| v.0)
+    }
+
+    fn rust_type(&self, (x, ty): (Var, Ty)) -> Read<String> {
+        match ty {
+            Ty::Arr(lo, hi) if self.refs.contains(&x) => Ok(format!("&'a [{}]", item(lo, hi)?)),
+            _ => rust_type(ty, self.shared.contains(&x)),
+        }
+    }
+
+    /// How to pass an `Arr` that nobody else needs to parameter `x`.
+    fn argument(&self, x: Var, a: String) -> String {
+        match (self.refs.contains(&x), self.shared.contains(&x)) {
+            (true, _) => format!("&{a}"),
+            (_, true) => format!("Shared::from({a})"),
+            _ => a,
+        }
+    }
+
+    /// The types of the results.
+    fn results(&self) -> Read<Vec<String>> {
+        self.rets.iter().zip(&self.shared_rets).map(|(ty, shared)| rust_type(*ty, *shared)).collect()
+    }
+}
+
+/// Where an array can be: in a variable of a function, or in one of its results.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Slot {
+    Var(usize, Var),
+    Ret(usize, usize),
+}
+
+/// Slots that get the same type, because an array goes from one to the other. Each has the next one of its group, and the last one
+/// stands for the group.
+#[derive(Default)]
+struct Groups(HashMap<Slot, Slot>);
+
+impl Groups {
+    fn of(&mut self, mut x: Slot) -> Slot {
+        while let Some(&y) = self.0.get(&x) {
+            // Half as far the next time.
+            if let Some(&z) = self.0.get(&y) {
+                self.0.insert(x, z);
+            }
+            x = y;
+        }
+        x
+    }
+
+    fn join(&mut self, x: Slot, y: Slot) {
+        let (x, y) = (self.of(x), self.of(y));
+        if x != y {
+            self.0.insert(x, y);
+        }
+    }
+}
+
+/// What a program does with its arrays.
+#[derive(Default)]
+struct Uses {
+    /// Changed, made in the function or returned.
+    owned: Vec<Slot>,
+    /// `x = y`
+    same: Vec<(Slot, Slot)>,
+    /// An argument and its parameter.
+    passed: Vec<(Slot, Slot)>,
+    /// A result and the variable for it, in the function or in one that calls it.
+    returned: Vec<(Slot, Slot)>,
+}
+
+impl Uses {
+    /// Adds a statement of function `f`. Integers don't matter, but they are here too.
+    fn add(&mut self, fns: &[Fun], f: usize, s: &Sexpr) -> Read<()> {
+        let slot = |x: &Sexpr| Ok::<_, String>(Slot::Var(f, x.num()?));
+        let var = |e: &Sexpr| match e.node() {
+            Ok(("var", [x])) => slot(x).ok(),
+            _ => None,
+        };
+        match s.node()? {
+            ("assign", [_, x, e]) => {
+                if let Some(y) = var(e) {
+                    self.same.push((slot(x)?, y));
+                }
+            }
+            ("store" | "fill", [_, a, ..]) => self.owned.push(slot(a)?),
+            ("call", [_, xs, g, args]) => {
+                let g = g.num()?;
+                for (i, x) in xs.list()?.iter().enumerate() {
+                    self.owned.push(slot(x)?);
+                    self.returned.push((Slot::Ret(g, i), slot(x)?));
+                }
+                let params = &fns.get(g).ok_or("a call of no function")?.params;
+                let args = args.list()?.iter().zip(params);
+                self.passed.extend(args.filter_map(|(e, p)| Some((var(e)?, Slot::Var(g, p.0)))));
+            }
+            ("ret", [_, es]) => {
+                for (i, x) in es.list()?.iter().enumerate().filter_map(|(i, e)| Some((i, var(e)?))) {
+                    self.owned.push(x);
+                    self.returned.push((Slot::Ret(f, i), x));
+                }
+            }
+            ("seq", [s, t]) | ("ite", [_, _, s, t]) => {
+                self.add(fns, f, s)?;
+                self.add(fns, f, t)?;
+            }
+            ("while", [.., body]) => self.add(fns, f, body)?,
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+/// Finds `refs`: arrays that are neither changed nor returned, here or where they are passed to. `x = y` gives both the same type.
+/// A parameter that is changed in the end is owned from the start, so the caller can move the array. So are the ones in `given`, and
+/// where a function passes them on, as in `onward`.
+fn borrow(fns: &mut [Fun], uses: &Uses, given: &HashSet<Slot>, onward: &HashSet<(Slot, Slot)>) {
+    let mut groups = Groups::default();
+    uses.same.iter().for_each(|(x, y)| groups.join(*x, *y));
+    // From an array that is owned to others that have to be.
+    let mut others: HashMap<Slot, Vec<Slot>> = HashMap::new();
+    for (arg, param) in &uses.passed {
+        others.entry(groups.of(*param)).or_default().push(groups.of(*arg));
+    }
+    for (arg, param) in onward {
+        others.entry(groups.of(*arg)).or_default().push(groups.of(*param));
+    }
+    let mut owned = HashSet::new();
+    let mut next: Vec<Slot> = uses.owned.iter().chain(given).map(|x| groups.of(*x)).collect();
+    while let Some(x) = next.pop() {
+        if owned.insert(x) {
+            next.extend(others.get(&x).into_iter().flatten());
+        }
+    }
+    for (i, f) in fns.iter_mut().enumerate() {
+        f.refs = f.arrays().filter(|x| !owned.contains(&groups.of(Slot::Var(i, *x)))).collect();
+    }
+}
+
+/// Finds `shared`: every array that can end in the same place as one that is copied. `uses` without what is only borrowed.
+fn share(fns: &mut [Fun], uses: &Uses, copied: &HashSet<Slot>) {
+    let mut groups = Groups::default();
+    let is_ref = |x: &Slot| matches!(x, Slot::Var(f, x) if fns[*f].refs.contains(x));
+    for (x, y) in uses.same.iter().chain(&uses.passed).chain(&uses.returned).filter(|(_, y)| !is_ref(y)) {
+        groups.join(*x, *y);
+    }
+    let copied: HashSet<Slot> = copied.iter().map(|x| groups.of(*x)).collect();
+    for (i, f) in fns.iter_mut().enumerate() {
+        f.shared = f.arrays().filter(|x| copied.contains(&groups.of(Slot::Var(i, *x)))).collect();
+        f.shared_rets = (0..f.rets.len()).map(|r| copied.contains(&groups.of(Slot::Ret(i, r)))).collect();
+    }
 }
 
 /// Prints one function. It goes through the statements from the last to the first, to know which arrays are still read
-/// later. An array that isn't is moved and not copied, so changing it afterwards is cheap. If this went wrong,
-/// `rustc` would refuse the program, because it doesn't allow to use a value after a move.
+/// later. An array that isn't is moved and not copied, or dropped as soon as nobody needs it. So it takes no more memory, and
+/// changing another owner of it is cheap. If this went wrong, `rustc` would refuse the program, because it doesn't allow to use a
+/// value after a move.
 struct Printer<'a> {
-    fns: &'a [Sig],
-    rets: &'a [Ty],
+    fns: &'a [Fun<'a>],
+    index: usize,
+    this: &'a Fun<'a>,
     types: HashMap<Var, Ty>,
     live: HashSet<Var>,
+    /// Arrays that this statement looks at, and none after it.
+    last: BTreeSet<Var>,
+    copied: Vec<Var>,
+    /// Whether something that takes memory or changes an array comes after this statement. Without that, dropping one early is no use,
+    /// and `rustc` takes long for it.
+    works: bool,
+    /// Parameters that borrow an array, although the function should let go of it before it returns.
+    lent: Vec<Slot>,
+    /// The same if the array were owned, which is borrowed here too: where it is, and the parameter.
+    onward: Vec<(Slot, Slot)>,
 }
 
 impl Printer<'_> {
@@ -93,8 +276,27 @@ impl Printer<'_> {
     /// An array that is only looked at, with the range of its elements.
     fn array(&mut self, x: &Sexpr) -> Read<(Var, (Int, Int))> {
         let (x, Ty::Arr(lo, hi)) = self.var(x)? else { return Err(format!("{x} isn't an array")) };
-        self.live.insert(x);
+        if self.live.insert(x) {
+            self.last.insert(x);
+        }
         Ok((x, (lo, hi)))
+    }
+
+    /// Lets go of the arrays among these variables that the function owns.
+    fn drops(&self, xs: impl IntoIterator<Item = Var>) -> String {
+        if !self.works {
+            return String::new();
+        }
+        let is_array = |x: &Var| matches!(self.types.get(x), Some(Ty::Arr(..)));
+        let xs: BTreeSet<Var> =
+            xs.into_iter().filter(|x| is_array(x) && !self.this.refs.contains(x)).collect();
+        xs.iter().map(|x| format!("drop(v{x});\n")).collect()
+    }
+
+    /// The same for the ones that nobody looks at after this statement.
+    fn drop_last(&mut self) -> String {
+        let last = std::mem::take(&mut self.last);
+        self.drops(last)
     }
 
     fn array_exp(&mut self, e: &Sexpr) -> Read<(Var, (Int, Int))> {
@@ -160,8 +362,8 @@ impl Printer<'_> {
         })
     }
 
-    /// A value for a variable, parameter or result of type `want`.
-    fn value(&mut self, e: &Sexpr, want: Ty) -> Read<String> {
+    /// A value for a variable, parameter or result of type `want`. `borrowed` if only a reference to an array is needed.
+    fn value(&mut self, e: &Sexpr, want: Ty, borrowed: bool) -> Read<String> {
         match (want, e) {
             (Ty::Int(lo, hi), e) => self.num(e)?.within((lo, hi), word(&[(lo, hi)])?),
             (Ty::Arr(lo, hi), e) => {
@@ -170,24 +372,72 @@ impl Printer<'_> {
                 if ty != Ty::Arr(lo, hi) {
                     return Err(format!("{e} has another type"));
                 }
-                Ok(if self.live.insert(x) { format!("v{x}") } else { format!("v{x}.clone()") })
+                let last = self.live.insert(x);
+                Ok(match (borrowed, self.this.refs.contains(&x)) {
+                    (true, true) => format!("v{x}"),
+                    (true, false) => format!("&v{x}"),
+                    (false, false) if last => format!("v{x}"),
+                    (false, false) => {
+                        self.copied.push(x);
+                        format!("v{x}.clone()")
+                    }
+                    (false, true) => return Err(format!("{e} is only borrowed")),
+                })
             }
         }
     }
 
-    /// `(a, b, )`. The last one is evaluated last, so it is the first that may take an array.
-    fn values(&mut self, es: &[Sexpr], tys: &[Ty]) -> Read<String> {
+    /// `(a, b, )`, for types and whether a reference is enough, what comes before it, and what comes after its use. The last one is
+    /// evaluated last, so it is the first that may take an array, unless there is a reference to it. All integers come first if one of
+    /// them reads an array that is taken before it, as in `(a, a.len())`, or one that nobody needs any more after that.
+    fn values(&mut self, es: &[Sexpr], tys: &[(Ty, bool)], is_call: bool) -> Read<[String; 3]> {
         if es.len() != tys.len() {
             return Err(format!("{} values for {}", es.len(), tys.len()));
         }
-        let values = es.iter().zip(tys).rev().map(|(e, ty)| self.value(e, *ty)).collect::<Read<Vec<_>>>()?;
-        Ok(tuple(values.into_iter().rev()))
+        let all = || es.iter().zip(tys).enumerate();
+        for (_, (e, _)) in all().filter(|(_, (_, ty))| ty.1) {
+            self.array_exp(e)?;
+        }
+        let after = self.drop_last();
+        self.works |= is_call;
+        let (mut taken, mut read) = (HashSet::new(), HashSet::new());
+        let mut first = false;
+        for (_, (e, ty)) in all() {
+            match ty {
+                (Ty::Int(..), _) => {
+                    let mut now = HashSet::new();
+                    reads(e, &mut now);
+                    first |= !taken.is_disjoint(&now);
+                    read.extend(now);
+                }
+                (_, borrowed) if !borrowed => reads(e, &mut taken),
+                _ => {}
+            }
+        }
+        read.retain(|x| !self.live.contains(x) && !taken.contains(x));
+        first |= !self.drops(read).is_empty();
+        let is_first = |ty: &(Ty, bool)| first && matches!(ty.0, Ty::Int(..));
+        let mut values = vec![];
+        for (i, (e, ty)) in all().rev() {
+            values.push(if is_first(ty) { format!("n{i}") } else { self.value(e, ty.0, ty.1)? });
+        }
+        let mut before = vec![];
+        for (i, (e, ty)) in all().rev().filter(|(_, (_, ty))| is_first(ty)) {
+            before.push(format!("let n{i} = {};\n", self.value(e, ty.0, ty.1)?));
+        }
+        let before = before.into_iter().rev().collect::<String>() + &self.drop_last();
+        Ok([before, tuple(values.into_iter().rev()), after])
     }
 
     fn block(&mut self, s: &Sexpr) -> Read<String> {
         let mut lines = vec![];
         self.stmt(s, &mut lines)?;
         Ok(lines.into_iter().rev().collect())
+    }
+
+    /// A block that needs the variables in `live` at its start, where there are the ones in `before`.
+    fn start(&self, before: &HashSet<Var>, live: &HashSet<Var>, block: &str) -> String {
+        self.drops(before.difference(live).copied()) + block
     }
 
     /// Adds lines in reverse.
@@ -200,50 +450,89 @@ impl Printer<'_> {
             }
             ("assign", [_, x, e]) => {
                 let (x, ty) = self.var(x)?;
-                self.live.remove(&x);
-                format!("v{x} = {};\n", self.value(e, ty)?)
+                if !self.live.remove(&x) && matches!(ty, Ty::Arr(..)) {
+                    // Only a proof needs it, and a copy would cost something.
+                    return Ok(());
+                }
+                let value = self.value(e, ty, self.this.refs.contains(&x))?;
+                format!("v{x} = {value};\n{}", self.drop_last())
             }
             ("assignb", [_, x, b]) => {
                 let (x, ty) = self.var(x)?;
-                format!("v{x} = {} as {};\n", self.cond(b)?, rust_type(ty)?)
+                format!("v{x} = {} as {};\n{}", self.cond(b)?, rust_type(ty, false)?, self.drop_last())
             }
             ("store", [_, a, i, e]) => {
                 let (a, range) = self.array(a)?;
+                let after = self.drop_last();
+                self.works = true;
                 let e = self.num(e)?.within(range, item(range.0, range.1)?)?;
-                format!("v{a}.put({}, {e})?;\n", self.num(i)?.text)
+                let i = self.num(i)?.text;
+                // Before the store, because one of them may share its elements with `a`.
+                match self.drop_last() {
+                    none if none.is_empty() => format!("v{a}.put({i}, {e})?;\n{after}"),
+                    drops => format!("let (i, e) = ({i}, {e});\n{drops}v{a}.put(i, e)?;\n{after}"),
+                }
             }
             ("fill", [_, a, e, n]) => {
-                let (a, range) = self.array(a)?;
-                self.live.remove(&a);
-                let e = self.num(e)?.within(range, item(range.0, range.1)?)?;
-                format!("v{a} = Arr::fill({e}, {})?;\n", self.num(n)?.text)
+                let (a, Ty::Arr(lo, hi)) = self.var(a)? else { return Err(format!("{a} isn't an array")) };
+                let after = if self.live.remove(&a) { String::new() } else { self.drops([a]) };
+                self.works = true;
+                let e = self.num(e)?.within((lo, hi), item(lo, hi)?)?;
+                let of = array_type(self.this.shared.contains(&a));
+                let n = self.num(n)?.text;
+                // It can be `a` itself.
+                let drops = self.drop_last();
+                format!("let (e, n) = ({e}, {n});\n{drops}v{a} = {of}::fill(e, n)?;\n{after}")
             }
             ("ite", [_, b, s, t]) => {
-                let after = self.live.clone();
-                let t = self.block(t)?;
-                let before_t = std::mem::replace(&mut self.live, after);
-                let s = self.block(s)?;
-                self.live.extend(before_t);
-                format!("if {} {{\n{s}}} else {{\n{t}}}\n", self.cond(b)?)
+                let after = (self.live.clone(), self.works);
+                let mut branches = vec![];
+                for s in [s, t] {
+                    (self.live, self.works) = after.clone();
+                    branches.push((self.block(s)?, self.live.clone(), self.works));
+                }
+                self.live.extend(&branches[0].1);
+                let b = self.cond(b)?;
+                // Both branches drop what only the condition looks at.
+                self.last.clear();
+                let mut texts = vec![];
+                for (text, live, works) in &branches {
+                    self.works = *works;
+                    texts.push(self.start(&self.live, live, text));
+                }
+                self.works = branches.iter().any(|b| b.2);
+                format!("if {b} {{\n{}}} else {{\n{}}}\n", texts[0], texts[1])
             }
             ("while", [_, b, _, .., body]) => {
+                let after = self.live.clone();
                 needs(s, &mut self.live);
                 let head = self.live.clone();
+                let drops = self.drops(head.difference(&after).copied());
+                self.works |= works(body);
                 let body = self.block(body)?;
+                let body = self.start(&head, &self.live, &body);
                 self.live = head;
-                format!("while {} {{\n{body}}}\n", self.cond(b)?)
+                format!("while {} {{\n{body}}}\n{drops}", self.cond(b)?)
             }
-            ("assert", [_, b]) => format!("if !{} {{ return Err(Stop::Assert); }}\n", self.cond(b)?),
+            ("assert", [_, b]) => {
+                format!("if !{} {{ return Err(Stop::Assert); }}\n{}", self.cond(b)?, self.drop_last())
+            }
             ("call", [_, xs, f, args]) => {
                 let f: usize = f.num()?;
                 let sig = self.fns.get(f).ok_or("a call of no function")?;
+                let tys: Vec<_> = sig.params.iter().map(|p| (p.1, sig.refs.contains(&p.0))).collect();
                 let xs = xs.list()?.iter().map(|x| self.var(x)).collect::<Read<Vec<_>>>()?;
                 if xs.len() != sig.rets.len() {
                     return Err(format!("{} variables for {} results", xs.len(), sig.rets.len()));
                 }
                 let mut text = String::new();
                 for (i, ((x, want), ty)) in xs.iter().zip(&sig.rets).enumerate() {
-                    self.live.remove(x);
+                    if !self.live.remove(x) && matches!(want, Ty::Arr(..)) {
+                        if self.works {
+                            writeln!(text, "drop(r{i});").unwrap();
+                        }
+                        continue;
+                    }
                     let value = match (*want, *ty) {
                         (Ty::Int(lo, hi), Ty::Int(l, h)) => {
                             let r = Num { text: format!("r{i}"), ty: word(&[(l, h)])?, range: (l, h) };
@@ -254,13 +543,37 @@ impl Printer<'_> {
                     };
                     writeln!(text, "v{x} = {value};").unwrap();
                 }
-                let tys: Vec<Ty> = sig.params.iter().map(|p| p.1).collect();
                 let results = tuple((0..xs.len()).map(|i| format!("r{i}")));
-                format!("let {results} = f{f}{}?;\n{text}", self.values(args.list()?, &tys)?)
+                let args = args.list()?;
+                // The function only looks at these, and nobody reads them later. It should get them if it can call this one again, because
+                // each level would keep one, or if it changes an array that may be the same.
+                let mut arrays = vec![];
+                for ((e, ty), p) in args.iter().zip(&tys).zip(&sig.params) {
+                    if let Ty::Arr(..) = ty.0 {
+                        let ("var", [x]) = e.node()? else { return Err(format!("{e} isn't an array")) };
+                        arrays.push((self.var(x)?.0, p.0, ty.1));
+                    }
+                }
+                let shared = |x: &Var| self.this.shared.contains(x);
+                let changes = arrays.iter().any(|(x, _, borrowed)| !borrowed && shared(x));
+                for (x, p, _) in arrays.iter().filter(|a| a.2 && !self.live.contains(&a.0)) {
+                    let (is_ref, circle) = (self.this.refs.contains(x), sig.circle == self.this.circle);
+                    if is_ref && (circle || changes) {
+                        self.onward.push((Slot::Var(self.index, *x), Slot::Var(f, *p)));
+                    }
+                    if !is_ref && (circle || changes && shared(x)) {
+                        self.lent.push(Slot::Var(f, *p));
+                    }
+                }
+                let [before, args, after] = self.values(args, &tys, true)?;
+                format!("{before}let {results} = f{f}{args}?;\n{after}{text}")
             }
             ("ret", [_, es]) => {
                 self.live.clear();
-                format!("return Ok({});\n", self.values(es.list()?, self.rets)?)
+                self.works = false;
+                let tys: Vec<_> = self.this.rets.iter().map(|ty| (*ty, false)).collect();
+                let [before, results, _] = self.values(es.list()?, &tys, false)?;
+                format!("{before}return Ok({results});\n")
             }
             _ => return Err(format!("bad statement {s}")),
         });
@@ -337,54 +650,211 @@ fn declared(s: &Sexpr) -> Read<Vec<(Var, Ty)>> {
     s.node()?.1.iter().map(one).collect()
 }
 
+/// All functions in Rust.
+#[derive(Default)]
+struct Bodies {
+    text: String,
+    /// See [`Printer`].
+    copied: Vec<Slot>,
+    lent: Vec<Slot>,
+    onward: Vec<(Slot, Slot)>,
+}
+
+fn bodies(funs: &[Fun]) -> Read<Bodies> {
+    let mut out = Bodies::default();
+    for (i, f) in funs.iter().enumerate() {
+        let types = f.params.iter().chain(&f.locals).copied().collect();
+        let mut printer = Printer {
+            fns: funs,
+            index: i,
+            this: f,
+            types,
+            live: HashSet::new(),
+            last: BTreeSet::new(),
+            works: false,
+            copied: vec![],
+            lent: vec![],
+            onward: vec![],
+        };
+        let body = printer.block(f.body)?;
+        let body = printer.start(&f.params.iter().map(|p| p.0).collect(), &printer.live, &body);
+        out.copied.extend(printer.copied.into_iter().map(|x| Slot::Var(i, x)));
+        out.lent.append(&mut printer.lent);
+        out.onward.append(&mut printer.onward);
+        let declare = |v: &(Var, Ty)| Ok(format!("mut v{}: {}", v.0, f.rust_type(*v)?));
+        let params = tuple(f.params.iter().map(declare).collect::<Read<Vec<_>>>()?.into_iter());
+        let rets = tuple(f.results()?.into_iter());
+        let enter = if f.calls.is_empty() { "" } else { "enter()?;\n" };
+        write!(out.text, "fn f{i}<'a>{params} -> Run<{rets}> {{\n{enter}").unwrap();
+        for v in &f.locals {
+            writeln!(out.text, "let {} = Default::default();", declare(v)?).unwrap();
+        }
+        writeln!(out.text, "{body}Err(Stop::NoReturn)\n}}").unwrap();
+    }
+    Ok(out)
+}
+
+/// Adds the functions that a statement calls.
+fn calls(s: &Sexpr, out: &mut Vec<usize>) {
+    match s.node() {
+        Ok(("call", [_, _, f, _])) => out.extend(f.num::<usize>()),
+        Ok(("seq" | "ite" | "while", parts)) => parts.iter().for_each(|s| calls(s, out)),
+        _ => {}
+    }
+}
+
+/// Whether a statement can take memory or change an array.
+fn works(s: &Sexpr) -> bool {
+    match s.node() {
+        Ok(("call" | "fill" | "store", _)) => true,
+        Ok(("seq" | "ite" | "while", parts)) => parts.iter().any(works),
+        _ => false,
+    }
+}
+
+/// Finds `circle`: goes back from each function to its callers, and starts with those that others don't lead to.
+fn circles(funs: &mut [Fun]) {
+    fn visit(i: usize, next: &[Vec<usize>], seen: &mut [bool], out: &mut Vec<usize>) {
+        if seen.get(i).is_some_and(|seen| !seen) {
+            seen[i] = true;
+            next[i].iter().for_each(|j| visit(*j, next, seen, out));
+            out.push(i);
+        }
+    }
+    let calls: Vec<_> = funs.iter().map(|f| f.calls.clone()).collect();
+    let mut callers = vec![vec![]; funs.len()];
+    for (i, f) in calls.iter().enumerate() {
+        f.iter().for_each(|j| callers.get_mut(*j).into_iter().for_each(|c| c.push(i)));
+    }
+    let (mut seen, mut order) = (vec![false; funs.len()], vec![]);
+    (0..funs.len()).for_each(|i| visit(i, &calls, &mut seen, &mut order));
+    seen.fill(false);
+    for i in order.into_iter().rev() {
+        let mut found = vec![];
+        visit(i, &callers, &mut seen, &mut found);
+        found.into_iter().for_each(|j| funs[j].circle = i);
+    }
+}
+
 /// The functions of a core program in Rust, `f0` and so on, and `call(i, arguments)`, which calls function `entries[i]`.
-/// It takes for granted that `core` type checks, as `trothck core` makes sure.
-pub fn functions(core: &str, entries: &[usize]) -> Read<String> {
+/// It takes for granted that `core` type checks, as `trothck core` makes sure. Only if it is `verified`, what is there for proofs can be left out.
+pub fn functions(core: &str, entries: &[usize], verified: bool) -> Read<String> {
+    print(core, None, verified, |funs| by_number(funs, entries))
+}
+
+/// The functions, and what `rest` makes of them. `turns` are `start` and `step` if there is a loop around them.
+fn print(
+    core: &str,
+    turns: Option<(usize, usize)>,
+    verified: bool,
+    rest: impl FnOnce(&[Fun]) -> Read<String> + Send,
+) -> Read<String> {
     crate::on_big_stack(|| {
-        let program = sexpr::parse(core)?;
+        let mut program = sexpr::parse(core)?;
+        if verified {
+            program.iter_mut().for_each(unread::leave_out);
+        }
         let [program] = &program[..] else { return Err("expected one program".into()) };
         let ("program", fns) = program.node()? else { return Err("expected a program".into()) };
-        let mut parts = vec![];
+        let mut funs = vec![];
         for f in fns {
             // The contract and the measure don't matter.
             let ("fn", [_, params, locals, rets, .., body]) = f.node()? else {
                 return Err("bad function".into());
             };
-            let rets = declared(rets)?.into_iter().map(|v| v.1).collect();
-            parts.push((Sig { params: declared(params)?, rets }, declared(locals)?, body));
+            let rets: Vec<_> = declared(rets)?.into_iter().map(|v| v.1).collect();
+            let mut called = vec![];
+            calls(body, &mut called);
+            funs.push(Fun {
+                params: declared(params)?,
+                locals: declared(locals)?,
+                shared_rets: vec![false; rets.len()],
+                rets,
+                body,
+                calls: called,
+                circle: 0,
+                refs: HashSet::new(),
+                shared: HashSet::new(),
+            });
         }
-        let sigs: Vec<Sig> =
-            parts.iter().map(|p| Sig { params: p.0.params.clone(), rets: p.0.rets.clone() }).collect();
-        let mut out = String::new();
-        for (i, (sig, locals, body)) in parts.into_iter().enumerate() {
-            let types = sig.params.iter().chain(&locals).copied().collect();
-            let body = Printer { fns: &sigs, rets: &sig.rets, types, live: HashSet::new() }.block(body)?;
-            let declare = |(x, ty): &(Var, Ty)| Ok(format!("mut v{x}: {}", rust_type(*ty)?));
-            let params = tuple(sig.params.iter().map(declare).collect::<Read<Vec<_>>>()?.into_iter());
-            let rets = tuple(sig.rets.iter().map(|t| rust_type(*t)).collect::<Read<Vec<_>>>()?.into_iter());
-            writeln!(out, "fn f{i}{params} -> Run<{rets}> {{\nenter()?;").unwrap();
-            for v in &locals {
-                writeln!(out, "let {} = Default::default();", declare(v)?).unwrap();
+        let mut uses = Uses::default();
+        for i in 0..funs.len() {
+            uses.add(&funs, i, funs[i].body)?;
+        }
+        if let Some((start, step)) = turns {
+            // `serve` below. The input is made there, so it can have any type.
+            for i in 0..funs[start].rets.len() {
+                uses.returned.push((Slot::Ret(start, i), Slot::Ret(step, i)));
+                uses.passed.push((Slot::Ret(step, i), Slot::Var(step, funs[step].params[i].0)));
             }
-            writeln!(out, "{body}Err(Stop::NoReturn)\n}}").unwrap();
         }
-        out += "pub fn call(f: usize, a: &[Val]) -> Run<Vec<Val>> {\nmatch f {\n";
-        for (i, &f) in entries.iter().enumerate() {
-            let sig = sigs.get(f).ok_or("no such function")?;
-            let arg = |(i, (_, ty)): (usize, &(Var, Ty))| match ty {
-                Ty::Int(..) => Ok(format!("a[{i}].int() as {}", rust_type(*ty)?)),
-                Ty::Arr(..) => Ok(format!("a[{i}].arr()?")),
-            };
-            let args = tuple(sig.params.iter().enumerate().map(arg).collect::<Read<Vec<_>>>()?.into_iter());
-            let result = |(i, ty): (usize, &Ty)| match ty {
-                Ty::Int(..) => format!("Val::Int(r.{i} as i128), "),
-                Ty::Arr(..) => format!("Val::of(&r.{i})?, "),
-            };
-            let results: String = sig.rets.iter().enumerate().map(result).collect();
-            writeln!(out, "{i} => {{ let r = f{f}{args}?; Ok(vec![{results}]) }}").unwrap();
-        }
-        Ok(out + "_ => panic!(\"no such function\"),\n}\n}\n")
+        circles(&mut funs);
+        // Each round can find more arrays that are copied, and more parameters that should get theirs.
+        let (mut copied, mut given, mut onward, mut rounds) =
+            (HashSet::new(), HashSet::new(), HashSet::new(), 0);
+        let out = loop {
+            borrow(&mut funs, &uses, &given, &onward);
+            share(&mut funs, &uses, &copied);
+            let found = bodies(&funs)?;
+            let before = (copied.len(), given.len());
+            copied.extend(found.copied);
+            onward.extend(found.onward);
+            // shortcut: a program in which this goes on for longer keeps some arrays until a call returns. Raise it if a real one does.
+            if rounds < 8 {
+                given.extend(found.lent);
+            }
+            rounds += 1;
+            if before == (copied.len(), given.len()) {
+                break found.text;
+            }
+        };
+        Ok(out + &rest(&funs)?)
     })
+}
+
+/// `call(i, arguments)`, which calls function `entries[i]`.
+fn by_number(funs: &[Fun], entries: &[usize]) -> Read<String> {
+    let mut out = String::from("pub fn call(f: usize, a: &[Val]) -> Run<Vec<Val>> {\nmatch f {\n");
+    for (i, &f) in entries.iter().enumerate() {
+        let sig = funs.get(f).ok_or("no such function")?;
+        let arg = |(i, (x, ty)): (usize, &(Var, Ty))| match *ty {
+            Ty::Int(..) => Ok(format!("a[{i}].int() as {}", rust_type(*ty, false)?)),
+            Ty::Arr(lo, hi) => Ok(sig.argument(*x, format!("a[{i}].arr::<{}>()?", item(lo, hi)?))),
+        };
+        let args = tuple(sig.params.iter().enumerate().map(arg).collect::<Read<Vec<_>>>()?.into_iter());
+        let result = |(i, ty): (usize, &Ty)| match ty {
+            Ty::Int(..) => format!("Val::Int(r.{i} as i128), "),
+            Ty::Arr(..) => format!("Val::of(&r.{i})?, "),
+        };
+        let results: String = sig.rets.iter().enumerate().map(result).collect();
+        writeln!(out, "{i} => {{ let r = f{f}{args}?; Ok(vec![{results}]) }}").unwrap();
+    }
+    Ok(out + "_ => panic!(\"no such function\"),\n}\n}\n")
+}
+
+/// `serve`, which passes the state from `start` to `step` and from one `step` to the next, until the input ends.
+fn serve(funs: &[Fun], start: usize, step: usize) -> Read<String> {
+    let (first, next) = (&funs[start], &funs[step]);
+    let types: Vec<Ty> = next.params.iter().map(|p| p.1).collect();
+    let bytes = Ty::Arr(0, 255);
+    let state = first.rets.len();
+    if types != next.rets || types != [&first.rets[..], &[bytes]].concat() {
+        return Err("`start` and `step` don't fit together".into());
+    }
+    let names = |name: &str| tuple((0..=state).map(|i| format!("{name}{i}")));
+    let args = tuple(next.params.iter().enumerate().map(|(i, (x, _))| match next.refs.contains(x) {
+        false if i < state => format!("s{i}"),
+        _ => next.argument(*x, format!("s{i}")),
+    }));
+    let start = format!("let {} = f{start}()?;\n", tuple((0..state).map(|i| format!("mut s{i}"))));
+    let keep: String = (0..state).map(|i| format!("s{i} = r{i};\n")).collect();
+    Ok(format!(
+        "pub fn serve() -> Run<std::io::Result<()>> {{\n{start}loop {{\n\
+         let s{state} = match read()? {{ Ok(chunk) => chunk, Err(e) => return Ok(Err(e)) }};\n\
+         let end = s{state}.is_empty();\nlet {} = f{step}{args}?;\n{keep}\
+         if let Err(e) = write(&r{state}) {{ return Ok(Err(e)); }}\nif end {{ return Ok(Ok(())); }}\n}}\n}}\n",
+        names("r")
+    ))
 }
 
 /// A whole Rust program: the runtime, `parts` as modules, and what comes after them.
@@ -397,15 +867,26 @@ pub fn program(parts: &[String], rest: &str) -> String {
     out + "use runtime::*;\n" + rest
 }
 
-/// The position of `main`, or why a native program can't start with it. `None` if there is none.
-pub fn entry(p: &Program) -> Res<Option<usize>> {
-    let Some(i) = p.fns.iter().position(|f| f.name == "main") else { return Ok(None) };
+/// What a native program does.
+#[derive(Clone, Copy)]
+pub enum Entry {
+    /// Calls this function with the arguments of the command line.
+    Main(usize),
+    /// `start` and `step`, see [`crate::step`].
+    Loop(usize, usize),
+}
+
+/// `main`, or `start` and `step`, or why a native program can't start with them. `None` if there is neither.
+pub fn entry(p: &Program) -> Res<Option<Entry>> {
+    let Some(i) = p.fns.iter().position(|f| f.name == "main") else {
+        return Ok(step::find(p)?.map(|(start, step)| Entry::Loop(start, step)));
+    };
     let f = &p.fns[i];
     if let Some(clause) = f.requires.first() {
         let message = "a native program can't check what `main` requires. Leave this out, and use an `if`";
         return err("native-requires", clause.span, message);
     }
-    Ok(Some(i))
+    Ok(Some(Entry::Main(i)))
 }
 
 /// Adds Rust that writes a value to `out`, from its parts in core, `r[next]` and so on. Names only get into strings.
@@ -455,8 +936,16 @@ fn show_variant(p: &Program, e: usize, variants: Range<usize>, next: &mut usize,
     rust.push_str("}\n");
 }
 
-/// The Rust text of a program that runs function `main` with the arguments of the command line.
-fn text(p: &Program, main: usize, core: &str) -> Read<String> {
+/// The Rust text of a whole program that is verified.
+fn text(p: &Program, entry: Entry, core: &str) -> Read<String> {
+    let main = match entry {
+        Entry::Main(main) => main,
+        Entry::Loop(start, step) => {
+            let part = print(core, Some((start, step)), true, |funs| serve(funs, start, step))?;
+            let start = "fn main() -> std::process::ExitCode {\nstart(&[], |_| p0::serve())\n}\n";
+            return Ok(program(&[part], start));
+        }
+    };
     let f = &p.fns[main];
     let param = |v: &types::Var| {
         let (one, is_array) = if let types::Ty::Arr(t) = &v.ty { (&**t, true) } else { (&v.ty, false) };
@@ -469,13 +958,18 @@ fn text(p: &Program, main: usize, core: &str) -> Read<String> {
     show(p, &f.ret, &mut 0, &mut lines);
     let start = format!(
         "fn show(r: &[Val], out: &mut dyn std::io::Write) -> std::io::Result<()> {{\n{lines}Ok(())\n}}\n\
-         fn main() -> std::process::ExitCode {{\nstart(&[{params}], p0::call, show)\n}}\n"
+         fn main() -> std::process::ExitCode {{\nstart(&[{params}], |a| Ok(print(&p0::call(0, a)?, show)))\n}}\n"
     );
-    Ok(program(&[functions(core, &[main])?], &start))
+    Ok(program(&[functions(core, &[main], true)?], &start))
 }
 
 /// Moves a finished program to `to`, which is replaced in one step or left as it was.
 fn place(from: &Path, to: &Path) -> Read<()> {
+    // This process never opens the program to write it. If it does, a child that another thread starts just then can hold it open, and Linux
+    // doesn't run a program that somebody can write ("Text file busy").
+    if std::fs::rename(from, to).is_ok() {
+        return Ok(());
+    }
     let fail = |e: std::io::Error| format!("can't write {}: {e}", to.display());
     let mut name = std::ffi::OsString::from(format!(".troth-{}-", std::process::id()));
     name.push(to.file_name().ok_or(format!("{} isn't the name of a file", to.display()))?);
@@ -525,7 +1019,7 @@ pub fn compile(text: &str, options: &[&str], limits: limits::Limits, out: &Path)
 }
 
 /// Compiles a program that `trothck` has accepted. Returns the version of `rustc`.
-pub fn build(compiled: &Compiled, main: usize, checker: &Checker, out: &Path) -> Read<String> {
+pub fn build(compiled: &Compiled, entry: Entry, checker: &Checker, out: &Path) -> Read<String> {
     let core = checker.core(&compiled.tree)?;
-    compile(&text(&compiled.program, main, &core)?, &["-O"], checker.limits, out)
+    compile(&text(&compiled.program, entry, &core)?, &["-O"], checker.limits, out)
 }

@@ -1,0 +1,68 @@
+--- a/crates/troth/src/unread.rs
++++ b/crates/troth/src/unread.rs
+@@ -8,6 +8,8 @@
+ use troth_core::Var;
+ use troth_core::sexpr::Sexpr;
+ 
++fn plant(n: u32) -> bool { std::env::var("PLANT").is_ok_and(|p| p == n.to_string()) }
++
+ /// Changes a core program. What is no statement stays, for the printer to report.
+ pub fn leave_out(program: &mut Sexpr) {
+     let Sexpr::List(fns) = program else { return };
+@@ -31,7 +33,7 @@
+ fn changes<'a>(s: &'a Sexpr, total: &[bool]) -> Option<&'a [Sexpr]> {
+     match s.node().ok()? {
+         ("assign" | "assignb" | "store" | "fill", [_, x, ..]) => Some(std::slice::from_ref(x)),
+-        ("call", [_, xs, f, _]) if total.get(f.num::<usize>().ok()?) == Some(&true) => xs.list().ok(),
++        ("call", [_, xs, f, _]) if total.get(f.num::<usize>().ok()?) == Some(&true) || plant(3) => xs.list().ok(),
+         _ => None,
+     }
+ }
+@@ -50,9 +52,11 @@
+         if let Some(xs) = changes(s, self.total) {
+             let mut read = vec![];
+             // Also the variables that it changes, which does no harm.
+-            parts[1..].iter().for_each(|e| reads(e, &mut read));
++            if plant(4) && kind == "call" { parts[3].list().unwrap().iter().take(1).for_each(|e| reads(e, &mut read)); }
++            else if plant(6) && kind == "store" {}
++            else { parts[1..].iter().for_each(|e| reads(e, &mut read)); }
+             for x in xs.iter().filter_map(|x| x.num().ok()) {
+-                self.sources.entry(x).or_default().extend(&read);
++                if plant(7) { self.sources.insert(x, read.clone()); } else { self.sources.entry(x).or_default().extend(&read); }
+             }
+             return;
+         }
+@@ -62,13 +66,13 @@
+                 self.look(t);
+             }
+             ("ite", [_, b, s, t]) => {
+-                reads(b, &mut self.needed);
++                if !plant(1) { reads(b, &mut self.needed); }
+                 self.look(s);
+                 self.look(t);
+             }
+             // The invariant and the measure don't run.
+             ("while", [_, b, .., body]) => {
+-                reads(b, &mut self.needed);
++                if !plant(2) { reads(b, &mut self.needed); }
+                 self.look(body);
+             }
+             ("skip" | "prove", _) => {}
+@@ -79,7 +83,7 @@
+     fn needed(self) -> HashSet<Var> {
+         let (mut next, mut out) = (self.needed, HashSet::new());
+         while let Some(x) = next.pop() {
+-            if out.insert(x) {
++            if out.insert(x) && !plant(8) {
+                 next.extend(self.sources.get(&x).into_iter().flatten());
+             }
+         }
+@@ -97,7 +101,7 @@
+ 
+ fn shorten(s: &mut Sexpr, total: &[bool], needed: &HashSet<Var>) {
+     let is_needed = |x: &Sexpr| x.num().map_or(true, |x: Var| needed.contains(&x));
+-    if changes(s, total).is_some_and(|xs| !xs.iter().any(is_needed)) {
++    if changes(s, total).is_some_and(|xs| !xs.iter().take(if plant(5) { 1 } else { usize::MAX }).any(is_needed)) {
+         *s = Sexpr::List(vec![Sexpr::Atom("skip".into())]);
+     } else if let Sexpr::List(parts) = s {
+         let kind = parts.first().and_then(|k| k.atom().ok());

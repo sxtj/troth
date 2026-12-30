@@ -1,0 +1,2 @@
+// error: literal-out-of-range
+fn f() -> i8 { -b'a' * 2 + b'a' + 128 }

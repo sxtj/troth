@@ -1,0 +1,5 @@
+// error: pattern-shadows
+const n: u8 = 1;
+enum E { A(u8) }
+spec fn f(e: E) -> bool { match e { E::A(n) => true } }
+fn g() { }

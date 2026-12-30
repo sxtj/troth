@@ -82,10 +82,11 @@ struct Batch {
 }
 
 impl Batch {
-    /// Adds the calls that end in Lean. `calls` have the function and the values as in `trothck run`.
+    /// Adds the calls that end in Lean. `calls` have the function and the values as in `trothck run`. Those that return are also made
+    /// in a program without what a verified one can leave out.
     fn add(&mut self, lean: &Checker, c: &Compiled, calls: &[(usize, String)], source: &str) {
         let runs = lean.run(&c.tree, calls, FUEL).unwrap_or_else(|e| panic!("{source}: {e}"));
-        let part = lean.core(&c.tree).and_then(|core| native::functions(&core, &every(c.tree.len())));
+        let core = lean.core(&c.tree).unwrap_or_else(|e| panic!("{source}: {e}"));
         for ((f, args), run) in calls.iter().zip(runs) {
             let expected = match run.expect("the arguments have the right types").outcome {
                 Outcome::Done(text, _) => format!("done {text}"),
@@ -99,10 +100,18 @@ impl Batch {
                 }
             };
             let words: String = sexpr::parse(args).unwrap().iter().map(word).collect();
-            self.input += &format!("{} {f}{words}\n", self.parts.len());
-            self.expected.push((expected, format!("function {f} with {args}\n{source}")));
+            // Nothing faulted or ran forever, so for this run it doesn't matter whether the program is verified.
+            let parts = if expected.starts_with("done") { 0..2 } else { 0..1 };
+            for part in parts {
+                self.input += &format!("{} {f}{words}\n", self.parts.len() + part);
+                self.expected
+                    .push((expected.clone(), format!("part {part}, function {f} with {args}\n{source}")));
+            }
         }
-        self.parts.push(part.unwrap_or_else(|e| panic!("{source}: {e}")));
+        for verified in [false, true] {
+            let part = native::functions(&core, &every(c.tree.len()), verified);
+            self.parts.push(part.unwrap_or_else(|e| panic!("{source}: {e}")));
+        }
     }
 
     /// The number of runs that returned and that faulted.
@@ -136,7 +145,7 @@ fn random_programs() {
     let options: &[&str] = if std::env::var("OPTIMIZE").is_ok() { &["-O"] } else { &[] };
     let threads = std::thread::available_parallelism().map_or(3, |n| n.get().min(3)) as u64;
     // More at once would take over a gigabyte in `rustc`.
-    let size = 40;
+    let size = 20;
     let next = AtomicUsize::new(0);
     let work = |from: u64| {
         let mut batch = Batch::default();
@@ -166,15 +175,15 @@ fn random_programs() {
     });
     let (done, faults) = counts.iter().fold((0, 0), |n, c| (n.0 + c.0, n.1 + c.1));
     println!("{done} returned and {faults} faulted, in {programs} programs from {first} on");
-    assert!(done as u64 > programs / 2 && faults as u64 > programs / 2);
+    assert!(done as u64 > programs && faults as u64 > programs / 2);
 }
 
-/// The runs in `examples/` and `tests/run/`, whose results `corpus.rs` compares with Lean and the interpreter.
+/// The runs in `examples/`, `frontend/` and `tests/run/`, whose results `corpus.rs` compares with Lean and the interpreter.
 #[test]
 fn programs_with_known_results() {
     let lean = Checker::find().unwrap();
     let mut batch = Batch::default();
-    for dir in ["examples", "tests/run"] {
+    for dir in ["examples", "frontend", "tests/run"] {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(dir);
         for path in std::fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().path()) {
             if path.extension().is_none_or(|e| e != "troth") {
@@ -195,10 +204,11 @@ fn programs_with_known_results() {
     }
     let (done, faults) = batch.check(&["-O"]);
     println!("{done} returned and {faults} faulted");
-    assert!(done > 100 && faults > 50);
+    assert!(done > 200 && faults > 50);
 }
 
-/// More than the interpreters can run, so nothing to compare with. Without moving arrays, `big` would copy 8 TB.
+/// More than the interpreters can run, so nothing to compare with. Without moving arrays, `big` would copy 8 TB, and `looked`
+/// 2 TB if a function that only reads one got a copy.
 #[test]
 fn large_runs() {
     let src = "fn touch(a: &mut [i64], i: u64) { a[i] = a[i] + 1; }
@@ -215,9 +225,21 @@ fn large_runs() {
         fn assigned(n: u64) -> u64 {
             let mut a = [0; n];
             let mut i: u64 = 0;
-            while i < n && i < 300000 { a = set(a, i); i = i + 1; }
+            while i < n && i < 300000 { a = through(a, i); i = i + 1; }
             a.len()
         }
+        fn through(a: [i64], i: u64) -> [i64] { set(a, i) }
+        fn at(a: [i64], i: u64) -> i64 { a[i] }
+        fn either(a: [i64], b: [i64], i: u64) -> i64 { if i < 100 { at(b, i) } else { let c = a; at(c, i) } }
+        fn looked(n: u64) -> i64 {
+            let mut a = [1; n];
+            let mut i: u64 = 0;
+            let mut sum = 0;
+            while i < n && i < 300000 { sum = sum + either(a, a, i); a[i] = 2; i = i + 1; }
+            sum
+        }
+        fn count(a: [i64], i: u64) -> u64 { if i < 10000 { 1 + count(a, i + 1) } else { a.len() } }
+        fn counted(n: u64) -> u64 { let a = [0; n]; count(a, 0) }
         fn deep(n: u64) -> u64 { if n == 0 { 0 } else { 1 + deep(n - 1) } }
         fn length(n: u64) -> u64 { let a = [0; n]; a.len() }
         fn again(n: u64) -> u64 { let mut i: u64 = 0; while i < n { i = i + length(100000) / 100000; } i }
@@ -227,6 +249,9 @@ fn large_runs() {
         // This would copy 720 GB, and the second one doesn't fit twice.
         ("assigned", "300000", "done 300000"),
         ("assigned", "20000000", "done 20000000"),
+        ("looked", "1000000", "done 300000"),
+        ("looked", "20000000", "done 300000"),
+        ("counted", "20000000", "done 20010000"),
         ("deep", "10000", "done 10000"),
         ("deep", "1000000000000", "resource"),
         ("length", "10000000", "done 10000000"),
@@ -240,8 +265,10 @@ fn large_runs() {
     ];
     let c = troth::compile(src).unwrap_or_else(|d| panic!("{d:?}"));
     let core = Checker::find().unwrap().core(&c.tree).unwrap();
-    let mut batch =
-        Batch { parts: vec![native::functions(&core, &every(c.tree.len())).unwrap()], ..Batch::default() };
+    let mut batch = Batch {
+        parts: vec![native::functions(&core, &every(c.tree.len()), false).unwrap()],
+        ..Batch::default()
+    };
     for (name, args, expected) in runs {
         let f = c.program.fns.iter().position(|f| f.name == name).unwrap();
         batch.input += &format!("0 {f} {args}\n");
@@ -249,6 +276,205 @@ fn large_runs() {
     }
     batch.check(&["-O"]);
     batch.check(&[]);
+}
+
+/// Each of these would take minutes or gigabytes if an array that nobody changes were copied, or one whose other owners are done with it.
+#[test]
+fn copies_that_cost_nothing() {
+    let help = "fn get(a: [i64], i: u64) -> i64 { if i < a.len() { a[i] } else { 0 } }
+        fn half(i: u64) -> u64 { i / 2 }
+        fn add(sum: &mut i64, a: [i64], i: u64) { sum = get(a, i); }
+        fn rare(mut a: [i64], c: bool) -> u64 { if c { a[0] = 1; } a.len() }
+        fn first(a: [i64], c: bool) -> i64 { let mut b = a; if c { b = [0; 3]; } b[0] }
+        fn put(mut a: [i64], i: u64) -> ([i64], u64) { a[i] = 1; (a, a.len()) }
+        fn set(mut a: [i64], i: u64) -> [i64] { a[i] = 1; a }
+        fn step(was: [i64], a: &mut [i64], i: u64) { let x = get(was, i); a[i] = x; }
+        fn look(was: [i64], a: &mut [i64], i: u64) { a[i] = was[i]; }
+        fn one(was: [i64], a: &mut [i64], i: u64) { a[i] = was[i]; }
+        fn two(was: [i64], a: &mut [i64], i: u64) { one(was, &mut a, i); }
+        fn ends(a: &mut [i64], i: u64, x: i64) -> [i64] { a[i] = x; a }
+        enum E { None, Some([i64], [i64]) }
+        struct S { items: [i64], k: u64 }
+        fn below(mut a: [i64], d: u64) -> u64 {
+            if d == 0 { a[0] = 1; return 0; }
+            let r = below(a, d - 1);
+            r + a.len() - a.len()
+        }
+        fn change(a: &mut [i64], d: u64) -> u64 {
+            let before = a;
+            if d == 0 { a[0] = 1; return 0; }
+            let r = change(&mut a, d - 1);
+            r + before.len() - a.len()
+        }
+        fn done(n: u64, d: u64) -> u64 { let a = [1; n]; let x = get(a, 0); if d == 0 { 0 } else { done(n, d - 1) } }
+        fn next(a: [i64]) -> [i64] { let mut b = [1; a.len()]; b[0] = a[0]; b }
+        fn stages(a: [i64], d: u64) -> u64 { if d == 0 { return 0; } let b = next(a); stages(b, d - 1) }
+        fn turns(a: [i64], d: u64) -> u64 { if d == 0 { return 0; } let b = next(a); other(d - 1, b) }
+        fn other(d: u64, a: [i64]) -> u64 { turns(a, d) }
+        fn item(x: i64, n: u64, d: u64) -> u64 { if d == 0 { return 0; } let a = [x; n]; item(a[0], n, d - 1) }
+        fn arm(n: u64, d: u64) -> u64 { if d == 0 { return 0; } let a = [1; n]; if a[0] == 1 { arm(n, d - 1) } else { a.len() } }
+        fn before(n: u64, d: u64) -> u64 {
+            let a = [1; n];
+            let x = a[0];
+            let mut r: u64 = 0;
+            if x != 1 || d == 0 { } else { r = before(n, d - 1); }
+            r
+        }
+        fn deep(n: u64) -> u64 {
+            let mut a = [1; n];
+            let zero = below(a, 1000) + change(&mut a, 1000) + done(n, 1000) + stages(a, 1000) + turns(a, 999)
+                + item(1, n, 1000) + arm(n, 1000) + circle(a, 1000) + before(n, 1000);
+            zero + a.len()
+        }";
+    // Before a loop, and in it.
+    let loops = [
+        ("", "x = get(a, half(i));"),
+        ("", "x = get(a, if i > 5 { i - 5 } else { 0 }); a[i] = x;"),
+        ("let mut s = [0; 9];", "add(&mut s[i % 9], a, i); a[i] = 1;"),
+        ("let e = E::Some(a, a);", "match e { E::None => { } E::Some(b, c) => { x = b[i]; } }"),
+        ("let s = S { items: a, k: 1 };", "let t = s; k = t.k;"),
+        ("let b = a;", "let c = if i > 9 { a } else { b }; x = c[i];"),
+        ("", "k = rare(a, false);"),
+        ("", "x = first(a, false);"),
+        ("", "a = set(a, a.len() / 2);"),
+        ("", "let (b, m) = put(a, i); a = b; k = m;"),
+        ("", "let b = a; x = get(b, i); a[i] = 1;"),
+        ("", "let before = a; a[i] = 1; prove a.len() == before.len();"),
+        ("", "let was = a; step(was, &mut a, i);"),
+        ("", "step(a, &mut a, i);"),
+        ("", "two(a, &mut a, i);"),
+        ("", "let was = a; look(was, &mut a, i);"),
+        ("", "let was = a; long0(was, &mut a, i);"),
+        ("", "let was = a; a[i] = was[i];"),
+        ("", "let was = a; a = ends(&mut a, i, was[i]);"),
+        ("", "let b = ends(&mut a, i, 1); a[i] = 2;"),
+        ("", "a[i] = 1; let b = a; k = b.len();"),
+        ("let c = [0; 1];", "let mut b = a; x = b[i]; b = c; a[i] = 1;"),
+        ("", "let b = a; if b[i] == 7 { x = b[0]; } else { a[i] = 1; }"),
+        ("", "let b = a; let mut j = 0; while j < 2 { x = b[j]; j = j + 1; } a[i] = 1;"),
+        ("let mut last = [0; 1];", "a[i] = 1; last = a; if i + 1 == n { k = last.len(); }"),
+    ];
+    let mut src = help.to_string();
+    // The arrays pass through more functions than the printer has rounds.
+    for i in 0..12 {
+        let to = |last: &str| if i < 11 { format!("{last}{}", i + 1) } else { last.into() };
+        src += &format!(
+            "fn long{i}(was: [i64], a: &mut [i64], i: u64) {{ {}(was, &mut a, i); }}
+            fn circle{i}(a: [i64], d: u64) -> u64 {{ {}(a, d) }}\n",
+            to("long"),
+            to("circle"),
+        );
+    }
+    src += "fn long(was: [i64], a: &mut [i64], i: u64) { a[i] = was[i]; }
+        fn circle(a: [i64], d: u64) -> u64 { if d == 0 { return 0; } let b = next(a); circle0(b, d - 1) }\n";
+    for (i, (before, body)) in loops.iter().enumerate() {
+        src += &format!(
+            "fn loop{i}(n: u64) -> u64 {{ let mut a = [1; n]; {before}
+                let mut i: u64 = 0; let mut x = 0; let mut k: u64 = 0;
+                while i < n && i < 300000 {{ {body} i = i + 1; }} a.len() }}\n"
+        );
+    }
+    let c = troth::compile(&src).unwrap_or_else(|d| panic!("{d:?}"));
+    let core = Checker::find().unwrap().core(&c.tree).unwrap();
+    let mut batch = Batch::default();
+    batch.parts.push(native::functions(&core, &every(c.tree.len()), false).unwrap());
+    for (f, sig) in
+        c.program.fns.iter().enumerate().filter(|f| f.1.name == "deep" || f.1.name.starts_with("loop"))
+    {
+        batch.input += &format!("0 {f} 1000000\n");
+        batch.expected.push(("done 1000000".into(), sig.name.clone()));
+    }
+    batch.check(&["-O"]);
+}
+
+/// Only a constant factor of time, so no other test would notice.
+#[test]
+fn arrays_that_are_never_copied() {
+    let text = |body: &str| {
+        let src = format!(
+            "fn get(a: [i64], i: u64) -> i64 {{ a[i] }}
+            fn main(n: u64) -> u64 {{ let mut a = [1; n]; {body} a[0] = get(a, 1); a.len() }}"
+        );
+        native::functions(
+            &Checker::find().unwrap().core(&troth::compile(&src).unwrap().tree).unwrap(),
+            &[1],
+            false,
+        )
+        .unwrap()
+    };
+    let (never, once) = (text(""), text("let b = a; a[1] = b[0];"));
+    assert!(
+        never.contains("&'a [i64]") && never.contains("Arr<i64>") && !never.contains("Shared"),
+        "{never}"
+    );
+    assert!(
+        once.contains("&'a [i64]") && once.contains("Shared<i64>") && !once.contains("Arr<i64>"),
+        "{once}"
+    );
+}
+
+/// What is there for proofs only is left out of a verified program, and nothing else.
+#[test]
+fn what_only_proofs_need() {
+    let help = "fn lemma(a: [i64], b: [i64]) requires { a.len() == b.len() } { }
+        fn count(a: [i64]) -> u64 { let mut i: u64 = 0; while i < a.len() decreases a.len() - i { i = i + 1; } i }
+        fn set(a: &mut [i64], x: i64) -> i64 requires { a.len() > 0 } { a[0] = x; x }
+        fn partial(n: u64) -> u64 { let mut i = n; while i > 0 { i = i - 1; } i }";
+    let lean = Checker::find().unwrap();
+    // The statements, how often each function is called in Rust, and whether there is still a copy of an array.
+    let cases = [
+        ("let b = a; a[0] = 5; lemma(a, b);", [0, 0, 0, 0], false),
+        ("let b = a; a[0] = 5; lemma(a, b); x = b[0];", [0, 0, 0, 0], true),
+        ("let n = count(a); let m = n + 1; let k = m / 2;", [0, 0, 0, 0], false),
+        ("let n = count(a); if n > 1 { x = 4; }", [0, 1, 0, 0], false),
+        ("let n = count(a); if n > 1 { let y = n; } else { lemma(a, a); }", [0, 0, 0, 0], false),
+        (
+            "let n = count(a); let mut y = x; if n > 1 { y = 2; if x > 0 { lemma(a, a); } } x = y;",
+            [0, 1, 0, 0],
+            false,
+        ),
+        (
+            "let n = count(a); if n > 1 { if x > 5 { return (a, 9); } } else { lemma(a, a); }",
+            [0, 1, 0, 0],
+            false,
+        ),
+        (
+            "let b = a; a[0] = 5; if b[1] > 0 && b.len() == a.len() { lemma(a, b); prove a.len() == b.len(); }",
+            [0; 4],
+            false,
+        ),
+        ("let y = set(&mut a, 7);", [0, 0, 1, 0], false),
+        ("let mut b = a; let y = set(&mut b, 7);", [0, 0, 0, 0], false),
+        ("let mut b = a; x = set(&mut b, 7);", [0, 0, 1, 0], true),
+        ("let y = partial(9);", [0, 0, 0, 1], false),
+        ("let mut b = [0; 3]; b[1] = 2; let c = b; b[2] = c[1];", [0, 0, 0, 0], false),
+        (
+            "let mut b = a; let mut i: u64 = 0; while i < 2 { b[0] = b[1] + 1; b[1] = x; i = i + 1; }",
+            [0; 4],
+            false,
+        ),
+        ("let mut y = x; let mut i: u64 = 0; while i < 3 { x = y; y = x + 1; i = i + 1; }", [0; 4], false),
+        (
+            "let mut b = a; b[0] = 9; while x < 3 invariant { a.len() == b.len() } { a[0] = x; x = x + 1; }",
+            [0; 4],
+            false,
+        ),
+        ("if a.len() > 9 { let b = a; lemma(a, b); return (a, 1); }", [0; 4], false),
+    ];
+    let mut batch = Batch::default();
+    for (body, calls, copies) in cases {
+        let src =
+            format!("{help} fn main(mut a: [i64]) -> ([i64], i64) {{ let mut x: i64 = 1; {body} (a, x) }}");
+        let c = troth::compile(&src).unwrap_or_else(|d| panic!("{src}: {d:?}"));
+        let text = native::functions(&lean.core(&c.tree).unwrap(), &[4], true).unwrap();
+        let main = &text[text.find("fn f4<").unwrap()..text.find("pub fn call").unwrap()];
+        for (f, n) in calls.into_iter().enumerate() {
+            assert_eq!(main.matches(&format!("= f{f}(")).count(), n, "f{f} in {body}\n{main}");
+        }
+        assert_eq!(main.contains(".clone()"), copies, "{body}\n{main}");
+        batch.add(&lean, &c, &[(4, "(arr 1 2 3)".into())], &src);
+    }
+    assert_eq!(batch.check(&[]), (2 * cases.len(), 0));
 }
 
 /// What `Semantics.lean` allows and the lowering never prints.
@@ -259,15 +485,34 @@ fn core_by_hand() {
             (ret 0 ((add 0 9 (var 0) 2))))
         (fn fill (params (0 (int 0 9))) (locals (2 (arr 0 9))) (rets (1 (arr 0 9))) (req true) (ens true) (dec 0 0)
             (seq (fill 0 2 (div 0 9 1 (var 0)) (sub 0 9 (var 0) 1)) (ret 0 ((var 2)))))
-        (fn falls (params (0 (int 0 9))) (locals) (rets (1 (int 0 9))) (req true) (ens true) (dec 0 0) (skip)))";
+        (fn falls (params (0 (int 0 9))) (locals) (rets (1 (int 0 9))) (req true) (ens true) (dec 0 0) (skip))
+        (fn next (params (0 (arr 0 9)) (1 (arr 0 9))) (locals) (rets (2 (arr 0 9))) (req true) (ens true) (dec 0 0)
+            (seq (store 0 1 0 (add 0 9 (idx (var 0) 0) 1)) (ret 0 ((var 1)))))
+        (fn twice (params (0 (arr 0 9))) (locals) (rets (1 (arr 0 9)) (2 (arr 0 9))) (req true) (ens true) (dec 0 0)
+            (seq (call 0 (0) 3 ((var 0) (var 0))) (ret 0 ((var 0) (var 0)))))
+        (fn joined (params (0 (arr 0 9)) (1 (arr 0 9))) (locals (3 (arr 0 9)) (4 (int 0 9))) (rets (2 (int 0 9)))
+            (req true) (ens true) (dec 0 0)
+            (seq (assign 0 4 (cast 0 9 (len (var 3)))) (seq (assign 0 3 (var 1)) (seq (assign 0 0 (var 3))
+                (ret 0 ((add 0 9 (var 4) (idx (var 0) 0))))))))
+        (fn first (params (0 (arr 0 9)) (1 (int 0 9))) (locals) (rets (2 (arr 0 9)) (3 (int 0 9)) (4 (int 0 9)))
+            (req true) (ens true) (dec 0 0) (ret 0 ((var 0) (div 0 9 1 (var 1)) (idx (var 0) (var 1))))))";
     let runs = [
         ("0 0 7", "done 9"),
         ("0 0 18446744073709551615", "overflow"),
         ("0 1 0", "div-zero"),
         ("0 1 3", "done (arr 0 0)"),
         ("0 2 0", "no-return"),
+        // One array as an argument that is borrowed and as one that is changed, and references assigned to parameters.
+        ("0 4 [3,7]", "done (arr 4 7) (arr 4 7)"),
+        ("0 5 [1] [2]", "done 2"),
+        ("0 5 [1] []", "bounds"),
+        // The array is moved, so both integers come before it, and the division before the element.
+        ("0 6 [3,7] 1", "done (arr 3 7) 1 7"),
+        ("0 6 [] 0", "div-zero"),
+        ("0 6 [] 1", "bounds"),
     ];
-    let mut batch = Batch { parts: vec![native::functions(core, &every(3)).unwrap()], ..Batch::default() };
+    let mut batch =
+        Batch { parts: vec![native::functions(core, &every(7), false).unwrap()], ..Batch::default() };
     for (line, expected) in runs {
         batch.input += &format!("{line}\n");
         batch.expected.push((expected.into(), line.into()));
@@ -363,6 +608,14 @@ fn build() {
     }
     let (code, out) = output(Command::new(exe).args(["[]", "0", "true", "18446744073709551615"]));
     assert!(code == Some(3) && out.contains("out of memory or stack"), "{out}");
+
+    // Two of these arrays wouldn't fit, and the second one is only there for a proof.
+    let (code, out) = build(
+        "fn same(a: [u8], b: [u8]) requires { a.len() == b.len() } { }
+        fn main() -> u64 { let mut a: [u8] = [1; 600000]; let b = a; a[0] = 2; same(a, b); a.len() }",
+    );
+    assert_eq!(code, Some(0), "{out}");
+    assert_eq!(output(Command::new(exe).env("TROTH_MEMORY_MB", "1")), (Some(0), "600000\n".into()));
 }
 
 /// What is written where, apart from the program itself.

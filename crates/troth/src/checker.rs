@@ -1,10 +1,14 @@
 //! Talks to `trothck`, the checker that is proved sound in Lean.
 
 use crate::limits::{self, Limits};
-use std::io::ErrorKind;
+use crate::step::CHUNK;
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
+use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{ChildStdin, ChildStdout, Command, Output};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
 use troth_core::sexpr::{self, Sexpr};
 use troth_core::source::{self, Prog};
 use troth_core::{Cert, Ob};
@@ -42,6 +46,28 @@ impl Scratch {
 impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// What `trothck vcgen` printed, with one obligation on each line. It stays in a file, because every obligation has all that is known
+/// at its place, so together they can be larger than everything else.
+pub struct Obligations {
+    path: PathBuf,
+    _dir: Scratch,
+}
+
+impl Obligations {
+    pub fn lines(&self) -> Result<impl Iterator<Item = Result<String, String>>, String> {
+        let fail = |e: io::Error| format!("can't read {}: {e}", self.path.display());
+        let file = File::open(&self.path).map_err(fail)?;
+        Ok(BufReader::new(file).lines().map(move |line| line.map_err(fail)))
+    }
+}
+
+pub fn read_ob(line: &str) -> Result<Ob, String> {
+    match &sexpr::parse(line)?[..] {
+        [ob] => Ob::read(ob),
+        _ => Err(format!("bad obligation {line}")),
     }
 }
 
@@ -146,15 +172,27 @@ impl Checker {
         String::from_utf8(out.stdout).map_err(|e| e.to_string())
     }
 
-    pub fn obligations(&self, tree: &Prog) -> Result<Vec<Ob>, String> {
+    pub fn vcgen(&self, tree: &Prog) -> Result<Obligations, String> {
         let dir = Scratch::new()?;
-        let (text, _) = self.text("vcgen", &[&dir.file("tree", &source::program(tree))?], "")?;
-        // One at a time, because the text can be large, and what `parse` makes of it takes many times as much.
-        let read = |line: &str| match &sexpr::parse(line)?[..] {
-            [ob] => Ob::read(ob),
-            _ => Err(format!("bad obligation {line}")),
+        let tree = dir.file("tree", &source::program(tree))?;
+        let path = dir.file("obligations", "")?;
+        let mut file = File::create(&path).map_err(|e| format!("can't write {}: {e}", path.display()))?;
+        let most = self.limits.memory;
+        let save = move |trothck: ChildStdout| match io::copy(&mut trothck.take(most + 1), &mut file)? {
+            n if n > most => Err(io::Error::other(format!("printed more than {} MB", most >> 20))),
+            _ => Ok(vec![]),
         };
-        text.lines().map(read).collect()
+        let mut command = Command::new(&self.path);
+        let out = limits::connect(command.arg("vcgen").arg(tree), "trothck vcgen", drop, save, self.limits)?;
+        if !out.status.success() {
+            return Err(no_answer("vcgen", &out));
+        }
+        Ok(Obligations { path, _dir: dir })
+    }
+
+    /// All of them at once.
+    pub fn obligations(&self, tree: &Prog) -> Result<Vec<Ob>, String> {
+        self.vcgen(tree)?.lines()?.map(|line| read_ob(&line?)).collect()
     }
 
     /// A verdict per obligation, and whether the checker accepts the program as a whole.
@@ -178,6 +216,29 @@ impl Checker {
         Ok((verdicts, accepted))
     }
 
+    /// Runs `start`, and then `step` on the input of this process until it ends. `trothck` checks the program again before it
+    /// starts. An error in the first `Result` means that something went wrong, and in the second that `requires` was false.
+    pub fn serve(&self, tree: &Prog, certs: &[Option<Cert>]) -> Result<Result<(), String>, String> {
+        let dir = Scratch::new()?;
+        let tree = dir.file("tree", &source::program(tree))?;
+        let certs = dir.file("certs", &certs_text(certs))?;
+        // A server has no limit on time.
+        let limits = Limits { time: Duration::MAX, ..self.limits };
+        let mut command = Command::new(&self.path);
+        let out = limits::connect(
+            command.arg("serve").args([tree, certs]),
+            "trothck serve",
+            send,
+            receive,
+            limits,
+        )?;
+        match out.status.code() {
+            Some(0) => Ok(Ok(())),
+            Some(1) => Ok(Err(String::from_utf8_lossy(&out.stderr).trim().into())),
+            _ => Err(no_answer("serve", &out)),
+        }
+    }
+
     /// Runs functions in the Lean semantics, once per argument list.
     pub fn run(&self, tree: &Prog, calls: &[(usize, String)], fuel: u64) -> Result<Vec<Option<Run>>, String> {
         let dir = Scratch::new()?;
@@ -187,6 +248,42 @@ impl Checker {
             return Err(format!("trothck run: {} results for {} calls", lines.len(), calls.len()));
         }
         lines.iter().map(read_run).collect()
+    }
+}
+
+/// Passes on what there is to read as soon as it is there: the number of bytes on a line, and then the bytes. If reading
+/// fails, `trothck` misses the empty chunk at the end.
+fn send(mut trothck: ChildStdin) {
+    // `io::stdin` hides the error if it can't be used at all, and so does `io::stdout` below. Files don't.
+    let mut stdin = match io::stdin().as_fd().try_clone_to_owned() {
+        Ok(fd) => File::from(fd),
+        Err(e) => return eprintln!("can't read the input: {e}"),
+    };
+    let mut chunk = [0; CHUNK];
+    loop {
+        let n = match stdin.read(&mut chunk) {
+            Ok(n) => n,
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(e) => return eprintln!("can't read the input: {e}"),
+        };
+        let frame = [format!("{n}\n").as_bytes(), &chunk[..n]].concat();
+        if trothck.write_all(&frame).is_err() || n == 0 {
+            return;
+        }
+    }
+}
+
+/// Writes what `step` returns as soon as it is there.
+fn receive(mut trothck: ChildStdout) -> io::Result<Vec<u8>> {
+    let mut chunk = [0; 1 << 16];
+    let mut out = File::from(io::stdout().as_fd().try_clone_to_owned()?);
+    loop {
+        match trothck.read(&mut chunk)? {
+            0 => return Ok(vec![]),
+            n => out
+                .write_all(&chunk[..n])
+                .map_err(|e| io::Error::new(e.kind(), format!("can't write the output: {e}")))?,
+        }
     }
 }
 

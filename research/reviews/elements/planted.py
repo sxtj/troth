@@ -6,7 +6,7 @@
 The author of the change wrote this, not the reviewer. DIR is where the copies go. Three run side by side, and are used again
 the next time. Without names, all bugs. Run a few at a time, because each takes half a minute. Exit code 1 if nothing notices a bug.
 """
-import json, os, queue, re, subprocess, sys
+import json, os, queue, re, shutil, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
@@ -119,7 +119,11 @@ def main(folder, *names):
         if not os.path.exists(copy):
             subprocess.run(["cp", "-Rc", ROOT, copy], check=True)
             os.remove(f"{copy}/.git")
+            # What is built there still looks for `trothck` and the examples in the original.
+            shutil.rmtree(f"{copy}/target", ignore_errors=True)
         restore(copy)
+        # A run that was stopped can have left a `trothck` with a bug.
+        assert sh(f"{copy}/formal", "lake", "build").returncode == 0
         copies.put(copy)
 
     def plant(name):

@@ -1,6 +1,8 @@
 //! Tokens to syntax tree. Stops at the first error.
 
-use crate::ast::{Arm, BinOp, Block, Enum, Expr, ExprKind as E, File, Fn, Ident, Param, Pattern, SpecFn};
+use crate::ast::{
+    Arm, BinOp, Block, Const, Enum, Expr, ExprKind as E, File, Fn, Ident, Param, Pattern, SpecFn,
+};
 use crate::ast::{Stmt, StmtKind, Struct, Type, TypeKind};
 use crate::diag::{Res, Span, err};
 use crate::lexer::{Tok, lex};
@@ -24,7 +26,13 @@ pub fn parse(src: &str) -> Res<File> {
     let mut p = Parser { src, toks: lex(src)?, pos: 0, depth: 0, height: 0, no_struct: false };
     let mut file = File::default();
     while *p.peek() != Tok::Eof {
-        if p.eat("struct") {
+        if p.eat("const") {
+            let (name, ty) = (p.ident()?, p.annotation()?);
+            p.expect("=")?;
+            let value = p.constant()?;
+            p.expect(";")?;
+            file.consts.push(Const { name, ty, value });
+        } else if p.eat("struct") {
             let name = p.ident()?;
             p.expect("{")?;
             let fields = p.list("}", |p| Ok((p.ident()?, p.annotation()?)))?;
@@ -50,7 +58,7 @@ pub fn parse(src: &str) -> Res<File> {
         } else if p.eat("fn") {
             file.fns.push(p.function()?);
         } else {
-            return p.expected("`fn`, `spec fn`, `struct` or `enum`");
+            return p.expected("`fn`, `spec fn`, `struct`, `enum` or `const`");
         }
     }
     Ok(file)
@@ -89,7 +97,7 @@ impl Parser<'_> {
 
     fn expected<T>(&self, what: &str) -> Res<T> {
         let found = match self.peek() {
-            Tok::Int(n) => format!("`{n}`"),
+            Tok::Int(_) => format!("`{}`", &self.src[self.span().start..self.span().end]),
             Tok::Name(s) => format!("`{s}`"),
             Tok::Sym(s) => format!("`{s}`"),
             Tok::Eof => "the end of the file".into(),
@@ -230,6 +238,21 @@ impl Parser<'_> {
         let decreases = self.measure()?;
         let body = self.block()?;
         Ok(Fn { name, params, ret, requires, ensures, decreases, body })
+    }
+
+    fn constant(&mut self) -> Res<Expr> {
+        let start = self.span();
+        let neg = self.eat("-");
+        let kind = match *self.peek() {
+            Tok::Int(n) => E::Int(if neg { -n } else { n }),
+            Tok::Sym(word @ ("true" | "false")) if !neg => E::Bool(word == "true"),
+            _ => {
+                let message = "the value of a constant must be a number, `true` or `false`";
+                return err("const-value", self.span(), message);
+            }
+        };
+        self.advance();
+        Ok(Expr { kind, span: self.since(start) })
     }
 
     fn measure(&mut self) -> Res<Option<Expr>> {

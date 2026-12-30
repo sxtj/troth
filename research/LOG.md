@@ -169,3 +169,68 @@ entry says otherwise. "Commit" is where the change or the measurement can be rep
   result, so no comparison of results can show it. Five more bugs of this kind are planted now, 42 together.
 - **Memory.** `try_reserve` wasn't tried again, because macOS and Linux can promise more than they have. The program counts instead.
 - **Repeat.** `research/reviews/native/planted.py`. Branch `native`.
+
+## 12. What makes native programs slower than Rust?
+
+- **Hypothesis.** The checks for ranges and bounds, because a verified program doesn't need them.
+- **Result.** Wrong. It was how arrays are stored. The first version shared an array until somebody changed it, and each access asked for the number of
+  owners. With the programs changed by hand, median of 3 or 5 runs:
+
+  | Variant | sort | primes | calls | search |
+  |---|---|---|---|---|
+  | Shared arrays (`Rc`), all checks | 0.69 s | 0.56 s | 0.55 s | 0.07 s |
+  | `Vec`, all checks | 0.12 s | 0.32 s | 0.57 s | |
+  | `Vec`, no look at the stack | 0.06 s | 0.31 s | 0.47 s | |
+  | The same without range checks and the check that two elements differ | 0.26 s | 0.28 s | 0.48 s | |
+  | `Vec` that becomes an `Rc` when it is shared, all checks | 0.36 s | 0.36 s | 0.59 s | 0.13 s |
+
+  Without range checks, `sort` was slower than with them. Why wasn't looked at. `search` calls a reading function with an array of 100,000 three million
+  times, which a plain `Vec` would copy each time. That is why such parameters are references.
+- **What was built.** `Vec`, references for parameters that are only read, and no look at the stack in functions that call nothing. All checks stay.
+- **Repeat.** `benchmarks/native/measure.py` for what was built. The variants were changed by hand and aren't in the repository. Branch `native-arrays`.
+
+## 13. Is one owner for each array enough?
+
+- **Hypothesis.** `Vec`, moves at the last use, and references for parameters that are only read avoid nearly all copies.
+- **Result.** Wrong. The [review](reviews/arrays/README.md) found ten usual ways to write a loop that copied an array that nobody changes, among them `get(a, half(i))`, because the lowering saves `a`
+  in a variable before it calls `half`. A verified parser that keeps the state before each step for its proof took 25 MB before, and ran out of 4 GB. No test had noticed,
+  because the ones for copies passed only variables and constants beside an array.
+- **What was built.** The printer runs once to see where it copies. Only arrays that can end up in such a place share their elements until one of the owners changes them. All others stay a `Vec`.
+  All shapes of the review take 0.01 s, the parser takes 14 MB, and the programs in section 12 are as fast as with `Vec` alone.
+- **Second try.** The reviewer looked at that too, and found three more shapes that were worse than before, all because an array stayed longer than needed: a caller kept what it had lent until the call returned, so recursion
+  that makes a new array at each level took 1.6 GB instead of 5 MB. Now arrays are dropped right after their last use, and a function gets the array instead of a reference where the caller would only keep it.
+- **Third try.** The first version of that made `rustc` take 132 s instead of 3 for a function with 100 arrays and 200 returns, because each branch dropped everything, and it didn't follow an array through more than eight
+  functions. Both are fixed. The reviewer's `cost.py` compares the bytes that two versions count for random programs, which finds such mistakes without anybody thinking of the shape first.
+- **Lesson.** Compare a faster version with the one before it on programs that nobody made fast on purpose, and measure memory too. A fix needs that as much as the change did.
+- **Repeat.** `research/reviews/arrays/shapes.py`, `cargo test -p troth --test native copies`. Branch `native-arrays`.
+
+## 14. Can the search do without lemmas?
+
+- **Question.** In a verified parser, claims such as "all old nodes stay as they were" failed when many of them were together. The way out was a function without a body for each claim. The
+  first idea was to try only the facts first that have to do with the goal.
+- **What was tried**, each on top of the one before. "Unproved" is for the parser in section 15.
+  1. **Goals taken apart, and facts that share something with the goal first.** The prototype of a parser without lemmas verified, which it never had before. The new parser had failures left, because nearly
+     every fact about its arrays has to do with nearly every goal.
+  2. **Facts of the same shape first**: the same quantifier over the same comparison, of other versions of the arrays. Five obligations unproved, in 541 s of processor time.
+  3. **Goal and facts side by side.** The goal is taken apart to a claim about one element. Then each fact of the same shape is used for that element alone, and what is left is a small search without
+     quantifiers. If the element isn't in the range of the fact, that is a case of its own. All verified, in 73 s.
+- **Result.** The third works because these proofs are all of one kind: the element is old, and an old fact says it, or it is new, and one line of code says it.
+- **A lesson about steps.** The first version of the third one lost 14 loops of the lexer. A search that comes first must be cheap when it fails, so it gets a thousandth of the steps, and it has to stop following facts
+  that need another quantified claim first.
+- **Also found.** A [review](reviews/search/README.md) found a program that verified before the first change and not after, because arrays that are equal were treated as one in all searches. A comparison of 4,676 obligations
+  from this repository had shown nothing lost.
+- **Repeat.** `cargo test -p troth-prover`, `troth prove frontend/parser.troth`. Branch `prover`.
+
+## 15. What does a program of 2,000 lines cost, and what should its contract say?
+
+- **Question.** Is Troth good for a program such as its own parser, and can one say in a contract that a tree is right?
+- **First try.** Each reading function says which nodes it made. That was the way of the experiment for expressions, where contracts and lemmas were 40 % of the lines, and it took an `ensures` for each array and
+  for each kind of node in every function.
+- **What was built.** The reading functions promise nothing about the tree. A second pass checks the finished tree node by node against rules that are written as `spec fn`s, and the contract of `main` is those rules.
+- **Result.** 2,244 lines, 11,701 obligations, 13 s. Of the lines, about 950 read, 270 are rules and 830 check.
+- **What that means.** A bug in the reading functions usually doesn't make the proof fail. It can't give a tree that breaks a rule either: that ends in an error that says so. So such bugs have to be found by tests. Of 28 planted ones,
+  the comparison with the Rust found 21, and the proof the 7 that make the check too weak ([table](reviews/frontend/README.md)).
+- **The first contract was too weak**, and its author hadn't noticed. A [reviewer](reviews/parser/README.md) wrote five wrong parsers that met it. One ignored the last token, and one never made an `if` the value of a block. What found the
+  gaps was a list of all trees that the rules allow for short texts. The rules were extended, and that list agrees with them now. The five parsers still verify, since only the last check decides, but three of them return an error now instead of a wrong tree.
+- **What it doesn't say.** That a text which is refused has no tree, that a struct literal doesn't start in a condition, and that there are no nodes outside of the tree.
+- **Repeat.** `cargo test -p troth --test frontend`, with `PROGRAMS=1500` for more. Branch `prover`.

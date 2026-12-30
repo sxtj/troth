@@ -8,11 +8,10 @@ If this file and the code disagree, the code is right. Fix the file in the same 
 ## Where things stand
 
 - `troth prove` works from the text of a program to a verdict by a checker that is proved sound in Lean. All nine
-  [examples](../examples) verify, 557 obligations. [PROGRESS.md](../PROGRESS.md) has the tests, reviews and known gaps.
-- The last three things that were added: the check that no index in a contract is out of bounds
-  ([decision 13](decisions/0013-indices-in-contracts.md)), the logo, and `&mut` arguments that are elements of arrays
-  ([decision 14](decisions/0014-elements-as-mutable-arguments.md)). Run `gh pr list` to see whether something still waits.
-- Native code is an experiment that is tested and not proved. There is no input or output except the arguments and the result of a function, no modules, generics or strings.
+  [examples](../examples) verify, 557 obligations, and so do a [lexer and a parser](../frontend/README.md) of Troth, 15,317. [PROGRESS.md](../PROGRESS.md) has the tests, reviews and known gaps.
+- The last things that were added: programs that read and write ([decision 16](decisions/0016-programs-that-run-in-a-loop.md)), named constants and byte literals, a search that needs
+  fewer lemmas ([log](../research/LOG.md#14-can-the-search-do-without-lemmas)), and the parser in Troth. Run `gh pr list` and `git branch -a` to see whether something still waits.
+- Native code is an experiment that is tested and not proved. There are no modules, generics or strings.
 - Nobody independent has reviewed Troth. The owner has accepted the [seven rules](../PROGRESS.md#reviews) that say what a verified
   program means, from a summary. That lets the work go on. It isn't a review.
 
@@ -84,7 +83,7 @@ The checker has taken down the owner's computer by filling its memory. So every 
 **The roadmap already covers this**, on a branch and without asking again:
 
 - B: the emitter and `rustc`, as an experiment that says "tested, not proved".
-- C: the small runner, as a command of its own that the documents call trusted.
+- C: the small loop, as a command of its own that the documents call trusted (done).
 - E and F, and the design document of D.
 - G, if the meaning of programs stays the same. It is under "Later" in the roadmap, so A to E come first.
 
@@ -145,23 +144,19 @@ and [BENCHMARKS.md](../BENCHMARKS.md#native-code) has first times.
   `research/reviews/native/planted.py` plants bugs.
 - **Left out:** `requires` of `main` (error `native-requires`), so `bounded` and `ledger` can't be built. It would take native code for formulas. The
   evidence of `troth prove` still says `"native_code":"none"`, because that command makes none.
-- **If speed matters:** `benchmarks/native/sort.troth` takes ten times as long as Rust. Measure first which check costs it. Leaving out a check
+- **If speed matters:** three of the four programs in `benchmarks/native/` take as long as Rust, or up to a fifth longer. Recursion takes half as long again, about half of that for looking at the stack. An array that is copied anywhere is slower everywhere. Leaving out a check
   because it was proved is a new decision.
 
-### C. Input and output
+### C. Input and output: works for bytes
 
-**Goal.** A verified function `step(state, input) -> (state, output)` runs in a loop with real input and output.
+`troth serve FILE` proves a file and then runs its functions `start() -> S` and `step(s: S, input: [u8]) -> (S, [u8])` on standard input and output, in the Lean
+semantics. `troth build` makes a native program of them. [Decision 16](decisions/0016-programs-that-run-in-a-loop.md) says how it works and what is trusted.
 
-- **Read first:** [EFFECTS.md](design/EFFECTS.md), "Step 1".
-- **Do:** first get [Effects.lean](../research/models/Effects.lean) and [Link.lean](../research/models/Link.lean) to compile again, see
-  the traps. Move `serve`, `serve_sound` and `serve_total` to `formal/`, and their statements to `Statements.lean`. Then write the runner around
-  `drive` and `tryEval` in `formal/Main.lean`, and a command in `troth`.
-- **Done when:** a small filter from standard input to standard output verifies and runs, a `step` whose `requires` is false stops with a message
-  before it is called, and a `partial` step is refused without a flag. SOUNDNESS.md says what is proved, and that the runner is trusted.
-- **Traps:** the models compile at commit `8bedcd4` and not today. Since then, `End.done` also carries the final values of the `&mut` parameters,
-  `Exp.call` takes a `Place`, and `f.post` takes these values too. `Native.lean` has the same problem, `MutRef.lean` doesn't. The runner must be a
-  command of its own, so that `trothck check` doesn't grow.
-- **Open:** is the runner part of `trothck` (slow, close to the theorem) or of `troth`? The proposal is `trothck` first. How does a program say that it is done?
+- **Files:** `serve` in `formal/Main.lean`, the theorems in [Serve.lean](../formal/Troth/Serve.lean) and [Link.lean](../formal/Troth/Link.lean), `step.rs`, `Checker::serve`, `serve` in `native.rs`, `tests/serve.rs`,
+  [examples/loops/](../examples/loops). `research/reviews/serve/planted.py` plants bugs.
+- **Left out:** ending before the input does, files and exit codes.
+- **Trap:** `research/models/Native.lean` compiles at commit `8bedcd4` and not today, because `End.done` now also carries the final values of the
+  `&mut` parameters. The other models compile.
 
 ### D. Approved contracts that can't be weakened unnoticed
 
@@ -192,7 +187,7 @@ and [BENCHMARKS.md](../BENCHMARKS.md#native-code) has first times.
    their author has read them. Start from the [report](../research/reviews/indices/README.md).
 2. `troth run` doesn't say that an index in `requires` is out of bounds. `troth prove` does.
 3. `--json` prints nothing on standard output if the exit code is 2.
-4. A long chain of `&&` in one clause can be too much for the search: 60 calls of a `spec fn` with 26 parts work, 120 don't.
+4. A long chain of `&&` in one clause can be too much for the search: 60 calls of a `spec fn` with 26 parts work, 120 don't. The search was changed since, which didn't help here.
 
 ### G. Specifications that explode
 
@@ -212,8 +207,8 @@ Until there is an answer, do what the last column says.
 | Question | Until then |
 |---|---|
 | Moves in the language, or input and output (C) first? Moves have no design yet | C |
+| The lexer and the parser exist in [Troth](../frontend/README.md) now. Should a type checker follow, in Troth or in Lean? [The design](design/FRONT_END_IN_TROTH.md#the-decision-about-the-rest) compares them | Neither |
 | May `troth build` stay dependent on `rustc`? | Yes, as an experiment with a label |
-| Should the runner of C be in `trothck` first? | Yes |
 | Who that knows Lean, and isn't an AI, can read `Source.lean` and `Statements.lean`? | The documents say that nobody has |
 | Is Troth the final name? | It is provisional |
 

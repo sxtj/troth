@@ -1,26 +1,28 @@
 # Progress
 
-State with elements of arrays as `&mut` arguments and first native code, 2026-12-29. What is next: [ROADMAP.md](ROADMAP.md). Times: [BENCHMARKS.md](BENCHMARKS.md).
+State with first native code, programs that read and write, named constants, and a parser of Troth in Troth, 2026-12-30. What is next: [ROADMAP.md](ROADMAP.md). Times: [BENCHMARKS.md](BENCHMARKS.md).
 
 ## What runs
 
 `troth` parses and type checks a program, runs it, prints its typed source tree, searches for proofs of its
 contracts, and has `trothck` check them. `trothck` lowers the tree to core and checks it there. It is compiled from the
 Lean code that the soundness theorems are about. All nine programs in [examples/](examples) verify, with termination: 557 obligations.
+So do the lexer and the parser of Troth, in Troth ([frontend/](frontend/README.md)), with 3,616 and 11,701. The compiler doesn't use them.
 
-- **Language**: integers of 8 to 64 bits, `bool`, structs, enums and `match`, tuples, arrays with creation and update,
+- **Language**: integers of 8 to 64 bits, `bool`, named constants, byte literals, structs, enums and `match`, tuples, arrays with creation and update,
   functions with `&mut` parameters, also for elements as in `swap(&mut a[i], &mut a[j])`, loops, recursion, early return, `assert`.
 - **Contracts**: `requires`, `ensures`, `invariant`, `decreases`, `prove`, `spec fn`, `old`, `final`, bounded `forall`
   and `exists`, `permutation`.
-- **Commands**: `check`, `tree`, `core`, `run`, `prove` (with JSON and exported evidence), `mutate`, and as an experiment `build`, which makes a
-  native program through `rustc`. That is tested, not proved.
+- **Commands**: `check`, `tree`, `core`, `run`, `prove` (with JSON and exported evidence), `mutate`, `serve`, which runs a
+  function `step` on standard input and output, and as an experiment `build`, which makes a native program through `rustc`. That is tested, not proved.
 
 ## What is proved
 
 See [SOUNDNESS.md](SOUNDNESS.md) for the statements and what they leave out. In short: if `trothck` accepts a source
 tree, no run that satisfies `requires` faults, results satisfy `ensures`, and functions with a measure
 return. This includes the lowering to core, which was trusted Rust in the first milestone. Type safety of core and the
-erasure of ghost code are proved too. `formal/audit.sh`: ok, with only `propext`,
+erasure of ghost code are proved too. So is what a function `step(state, input) -> (state, output)` does in a loop
+over a list of inputs. The code that reads and writes isn't. `formal/audit.sh`: ok, with only `propext`,
 `Classical.choice` and `Quot.sound`.
 
 The step from the text of a program to its tree isn't proved. The next section is all there is for it.
@@ -29,14 +31,16 @@ The step from the text of a program to its tree isn't proved. The next section i
 
 | Test | Result |
 |---|---|
-| `cargo test` | 103 tests pass, 1 is skipped because it only prints times |
-| Programs that must be rejected, with their error codes | 273 of 273 |
-| Runs with a known result (`// run:` lines) | 283 of 283 |
-| Examples with a wrong contract or a broken implementation | 34 of 34 rejected |
+| `cargo test` | 117 tests pass, 1 is skipped because it only prints times |
+| Programs that must be rejected, with their error codes | 303 of 303 |
+| Runs with a known result (`// run:` lines) | 305 of 305 |
+| Examples with a wrong contract or a broken implementation | 38 of 38 rejected |
 | Source interpreter against the Lean semantics of the source tree, 60,000 random programs with enums and `&mut` parameters: 541,000 runs, 700,000 values of contracts, 29,819 calls with `&mut` arguments inside of runs that returned | no difference |
 | The same since contracts demand that no index is out of bounds, 12,000 random programs: 104,615 runs that ended, 139,968 values of contracts | no difference |
 | The same since elements can be `&mut` arguments, 20,000 random programs: 174,589 runs that ended, 233,355 values of contracts. In runs that returned, 8,735 calls with `&mut` arguments, 1,553 of them with an element. 396 runs faulted because an element was there twice | no difference |
-| Native programs against the Lean semantics, 2,500 random programs: 7,319 runs that returned and 14,530 that faulted | no difference |
+| Native programs against the Lean semantics, 2,500 random programs: 7,297 runs that returned and 14,637 that faulted | no difference |
+| Lexer and parser in Troth, built natively, against the ones in Rust: 47,114 texts, 9,119 of them without an error, the others with 12 kinds of errors | no difference |
+| 28 bugs planted in the lexer and the parser in Troth ([table](research/reviews/frontend/README.md)) | 21 noticed by that comparison, the other 7 by the proof |
 | Search against brute force on small values | proved nothing invalid |
 | Rust certificate check against the one in Lean, about 105,000 certificates | they agree, except for one harmless case below |
 | Broken, missing, lying or too hungry `trothck`, 11 kinds | never reported as verified |
@@ -221,6 +225,45 @@ an evaluator written from `Semantics.lean`, each also under nine small memory li
 
 After the fixes, the scripts of the review found no difference in 1,051 new programs with 5,903 calls. The fixes themselves have been reviewed by nobody but their author.
 The author planted 42 bugs in all, and the tests notice each of them. They missed eight at first.
+
+**How native code stores arrays** changed three times after that review ([second review](research/reviews/arrays/README.md) at `dc81c42`, `c961e17` and `9cabe4f`). No result was ever wrong, in 9,752 random programs of the
+reviewer. What was wrong is time and memory:
+
+- First each array got one owner. Usual ways to write a call then copied whole arrays, and a verified parser ran out of memory. Now arrays that are copied somewhere are shared until one of
+  the owners changes them, and the others still have one owner.
+- Arrays that a function only looks at stayed until it returned, so recursion could keep one for each level, 1.6 GB in one program instead of 5 MB. Now each array is dropped right after its last use.
+- With the first version of that, `rustc` took 132 s for a function with 100 arrays and 200 returns. It takes 2 s now, as before.
+- Open: one copy anywhere makes an array up to ten times slower than without, as slow as it was before all this ([decision 15](docs/decisions/0015-native-code-through-rust.md)), and some arrays still stay for
+  too long ([limitations](KNOWN_LIMITATIONS.md)).
+
+The author compared the final version with both older ones on 1,746 new random programs with 8,949 calls: the same results, never more bytes in all, and in 6 calls up to 9 bytes more at once. The author also planted 65
+bugs in all, which the tests notice. Only the author has looked at the last fix.
+
+**Programs that run in a loop** ([decision 16](docs/decisions/0016-programs-that-run-in-a-loop.md), [review](research/reviews/serve/README.md) at `9b029d2`). No `step` ran without
+a proof or with a false `requires`, and `troth serve` and native programs never differed, in 662 random programs with 13,734 calls. What was wrong, and is fixed:
+
+- Input or output that can't be used was lost, with exit code 0. It ends with 2 now, except for what was closed before the program started ([limitations](KNOWN_LIMITATIONS.md)).
+- `serve_sound` said less than its comment: a loop that refuses every call would satisfy it. The reviewer proved what `serve` does exactly, and also that the two functions that `troth build`
+  adds are enough. Both are part of the proofs now. The author of the first theorems has read them.
+- The tests missed five mistakes that the reviewer planted, such as a `requires` of `start` that nobody looks at. They notice all 31 planted bugs now.
+- An idle `troth serve` used 24 % of a processor. It uses 7 % now. This was measured, and no test looks at it.
+
+Nobody but the author has read these fixes, apart from the theorems. Since the arrays changed again, 149 more random programs with 3,237 calls showed no difference.
+
+**Native code without proofs, the search and obligations in a file** ([review](research/reviews/search/README.md) at `a8de8b0`). No wrong result in 2,797 random programs, no certificate that `trothck` refused, and nothing counted
+as verified that wasn't. What was wrong: a program that verified before didn't any more, and the work of the search wasn't bounded by its steps. Both are fixed. Open: leaving out what only proofs need can make a
+deep recursion run out of memory ([limitations](KNOWN_LIMITATIONS.md)).
+
+**Constants, the parser in Troth and the search once more** ([review](research/reviews/parser/README.md) at `2ef90b8`). The reviewer wrote 641 texts from LANGUAGE_SPEC.md before opening a parser. The two parsers agree on them and on
+10,574 random and changed ones, except for the number in `a.18446744073709551616`, which no program can use. No finding about constants. What was wrong:
+
+- The contract of the parser in Troth was weaker than the words about it: five wrong versions of the parser verified. All five still do, but the wrong trees of three of them don't fit the contract any more, so these parsers end with error 9 instead. A missing comma after an arm of a `match` is ruled out too. The other two are a parser that adds nodes
+  that belong to nothing, and one that refuses every text. The contract still allows both, and the documents say so.
+- LANGUAGE_SPEC.md didn't say that a statement which starts with `if` or `match` ends with it, and five smaller things. It does now.
+- The search tried every subset of the facts that look like the goal, which took seconds for 16 of them. Now it takes milliseconds.
+- Open: of 2,400 odd random claims, `2ef90b8` lost 13 that the search proved a few commits earlier, with 3 % of the usual limit on steps. After the fixes, 6 of the first 1,200 are lost, and four of these with the usual limit too. No natural claim is among them.
+
+Nobody but the author has read these fixes. The reviewer's own list of all trees for 2,131 texts agrees with the new contract, except for struct literals in conditions, which it leaves open.
 
 **The definitions and statements once more** (`Source.lean` and `Statements.lean` at `f9aceb7`), by another AI agent, which compared
 them with the documents and with about 45 small cases. No error in a definition or a theorem. Four comments and one sentence

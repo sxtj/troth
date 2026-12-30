@@ -13,8 +13,10 @@ pub mod parser;
 pub mod report;
 pub mod sample;
 pub mod sha256;
+pub mod step;
 pub mod tree;
 pub mod types;
+mod unread;
 pub mod verify;
 
 use diag::{Diag, Span};

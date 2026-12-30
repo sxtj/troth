@@ -76,14 +76,14 @@ fn main() {
         for path in batch {
             let core = std::fs::read_to_string(path).unwrap();
             let all: Vec<usize> = (0..core.matches("(fn ").count()).collect();
-            let text = native::functions(&core, &all).unwrap_or_else(|e| panic!("{path:?}: {e}"));
+            let text = native::functions(&core, &all, false).unwrap_or_else(|e| panic!("{path:?}: {e}"));
             for line in std::fs::read_to_string(path.with_extension("calls")).unwrap().lines() {
                 let [f, args, want] = line.split('|').collect::<Vec<_>>()[..] else { continue };
                 input += &format!("{} {f} {args}\n", texts.len());
                 expected.push((path, line.to_string(), want.to_string()));
             }
             count("programs", 1);
-            count("arrays shared", text.matches(".clone()").count());
+            count("arrays copied", text.matches(".clone()").count());
             texts.push(text);
         }
         if let Err(e) = build(&texts, &exe) {

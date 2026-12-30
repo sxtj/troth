@@ -122,6 +122,7 @@ pub struct Simplex {
     trail: Vec<(usize, usize, Option<Bound>)>,
     work: u64,
     limit: u64,
+    keep: bool,
 }
 
 /// A feasible assignment and the bounds it satisfies.
@@ -158,13 +159,17 @@ fn combine(a: &[(usize, Rat)], k: Rat, b: &[(usize, Rat)], skip: Option<usize>) 
 }
 
 impl Simplex {
-    pub fn new(limit: u64) -> Simplex {
-        Simplex { limit, ..Simplex::default() }
+    pub fn new(limit: u64, keep: bool) -> Simplex {
+        Simplex { limit, keep, ..Simplex::default() }
     }
 
     pub fn tick(&mut self, n: usize) -> Res<()> {
         self.work = self.work.saturating_add(n as u64);
         if self.work > self.limit { Err(Reason::Timeout) } else { Ok(()) }
+    }
+
+    pub fn work(&self) -> u64 {
+        self.work
     }
 
     pub fn new_atom(&mut self) -> usize {
@@ -361,21 +366,57 @@ impl Simplex {
         Snapshot { values: self.columns.iter().map(|c| c.value).collect(), trail: self.trail.len() }
     }
 
-    /// Restores the bounds and the values. Variables that were added since then stay, without bounds.
+    /// Restores the bounds and the values. Variables that were added since then are gone, because each makes everything slower,
+    /// or stay without bounds if `keep`.
     pub fn restore(&mut self, to: &Snapshot) -> Res<()> {
         while self.trail.len() > to.trail {
             if let Some((x, side, old)) = self.trail.pop() {
                 self.columns[x].bounds[side] = old;
             }
         }
-        for x in 0..self.columns.len() {
-            self.columns[x].value = match to.values.get(x) {
-                Some(&v) => v,
-                None if self.is_atom(x) => Rat::ZERO,
-                None => self.eval(&self.columns[x].form)?,
-            };
+        if self.keep {
+            for x in 0..self.columns.len() {
+                self.columns[x].value = match to.values.get(x) {
+                    Some(&v) => v,
+                    None if self.is_atom(x) => Rat::ZERO,
+                    None => self.eval(&self.columns[x].form)?,
+                };
+            }
+            return Ok(());
+        }
+        for x in to.values.len()..self.columns.len() {
+            if !self.is_atom(x) {
+                self.drop_form(x)?;
+            }
+        }
+        // No row has one of the new atoms any more, because the older forms don't.
+        self.columns.truncate(to.values.len());
+        self.columns.iter_mut().zip(&to.values).for_each(|(c, v)| c.value = *v);
+        Ok(())
+    }
+
+    /// Drops the row of a variable that has no bounds.
+    fn drop_form(&mut self, x: usize) -> Res<()> {
+        self.forms.remove(&self.columns[x].form);
+        if self.columns[x].row.is_none() {
+            self.tick(self.rows.len())?;
+            let has = |(r, row): (usize, &Row)| Some((row.cols.len(), r, coefficient(&row.cols, x)?));
+            let shortest = self.rows.iter().enumerate().filter_map(has).min_by_key(|c| c.0);
+            // Its form has atoms, so it depends on the variables of some row.
+            let (_, r, k) = fit(shortest)?;
+            self.pivot(r, x, k)?;
+        }
+        if let Some(r) = self.columns[x].row {
+            self.rows.swap_remove(r);
+            if let Some(moved) = self.rows.get(r) {
+                self.columns[moved.basic].row = Some(r);
+            }
         }
         Ok(())
+    }
+
+    pub fn variables(&self) -> usize {
+        self.columns.len()
     }
 
     fn is_atom(&self, x: usize) -> bool {
@@ -494,7 +535,7 @@ mod tests {
 
     #[test]
     fn multipliers_cancel_the_atoms() {
-        let mut lp = Simplex::new(1000);
+        let mut lp = Simplex::new(1000, false);
         let [x, y] = [lp.new_atom(), lp.new_atom()];
         // x - 2y >= 0, 3y - 4 >= 0 and 2 - x >= 0
         let rows: [(Sum, Int); 3] = [(vec![(x, 1), (y, -2)], 0), (vec![(y, 3)], -4), (vec![(x, -1)], 2)];

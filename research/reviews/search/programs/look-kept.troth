@@ -1,0 +1,5 @@
+fn next(a: [i64]) -> [i64] requires { a.len() > 0 } ensures { result.len() == a.len() } { let mut b = [1; a.len()]; b[0] = a[0] / 2; b }
+fn same(a: [i64], b: [i64]) { }
+fn look(s: [i64], n: u64, d: u64) -> u64 requires { s.len() > 0, n > 0, n < 1000001 } decreases 2 * d { let mut t = s; t[0] = 7; same(t, s);  let k = s.len(); if d == 0 { return k; } walk(n, d - 1) }
+fn walk(n: u64, d: u64) -> u64 requires { n > 0, n < 1000001 } decreases 2 * d + 1 { let a = [1; n]; look(a, n, d) }
+fn main(n: u64) -> u64 { if n > 1000000 || n == 0 { return 0; } walk(n, 500) }

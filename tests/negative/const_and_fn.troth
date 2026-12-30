@@ -1,0 +1,3 @@
+// error: duplicate-name
+fn a() { }
+const a: u8 = 1;

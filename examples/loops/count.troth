@@ -1,0 +1,69 @@
+// Counts lines and bytes: `troth serve examples/loops/count.troth < FILE`
+
+struct State { lines: u64, bytes: u64 }
+
+/// More than anybody reads. Beyond it, nothing is counted.
+spec fn valid(s: State) -> bool { s.lines <= s.bytes && s.bytes <= 1000000000000000000 }
+
+fn start() -> State
+    ensures { valid(result), result.bytes == 0 }
+{ State { lines: 0, bytes: 0 } }
+
+/// Writes nothing until the input ends.
+fn step(s: State, input: [u8]) -> (State, [u8])
+    requires { valid(s) }
+    ensures {
+        valid(result.0),
+        s.bytes + input.len() <= 1000000000000000000 ==> result.0.bytes == s.bytes + input.len(),
+        input.len() > 0 ==> result.1.len() == 0,
+    }
+{
+    if input.len() == 0 { return (s, report(s)); }
+    if s.bytes > 1000000000000000000 || input.len() > 1000000000000000000 - s.bytes { return (s, [0; 0]); }
+    let mut lines = s.lines;
+    let mut i: u64 = 0;
+    while i < input.len()
+        invariant { i <= input.len(), lines <= s.lines + i, s.lines + input.len() <= 1000000000000000000 }
+        decreases input.len() - i
+    {
+        if input[i] == 10 { lines = lines + 1; }
+        i = i + 1;
+    }
+    (State { lines: lines, bytes: s.bytes + input.len() }, [0; 0])
+}
+
+/// Both numbers with a space between them, and a line break.
+fn report(s: State) -> [u8]
+    ensures { result.len() == 42, result[20] == 32, result[41] == 10 }
+{
+    let mut out: [u8] = [32; 42];
+    write(&mut out, 19, s.lines);
+    write(&mut out, 40, s.bytes);
+    out[41] = 10;
+    out
+}
+
+/// Writes `n` in decimal digits, so that the last one is at `last`.
+fn write(out: &mut [u8], last: u64, n: u64)
+    requires { 19 <= last, last < out.len() }
+    ensures {
+        final(out).len() == old(out).len(),
+        final(out)[last] == 48 + n % 10,
+        forall k in 0..old(out).len(): k < last - 19 || last < k ==> final(out)[k] == old(out)[k],
+    }
+{
+    out[last] = 48 + (n % 10) as u8;
+    let mut rest = n / 10;
+    let mut i: u64 = 1;
+    while rest > 0 && i < 20
+        invariant {
+            1 <= i, i <= 20, out.len() == old(out).len(), out[last] == 48 + n % 10,
+            forall k in 0..out.len(): k < last - 19 || last < k ==> out[k] == old(out)[k],
+        }
+        decreases 20 - i
+    {
+        out[last - i] = 48 + (rest % 10) as u8;
+        rest = rest / 10;
+        i = i + 1;
+    }
+}

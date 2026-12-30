@@ -785,7 +785,12 @@ impl<'p> Maker<'p> {
                 (Spec::Len(a.into()), Size::join(&[n]))
             }
             Kind::Field(a, i) => {
-                let (a, n) = self.spec(a, frame)?;
+                let (a, mut n) = self.spec(a, frame)?;
+                if n.depth == 1 {
+                    // Only this field of a variable.
+                    n.nodes = weight(&ty(self.p, &e.ty)) + 1;
+                    n.largest = n.nodes;
+                }
                 (component(a, *i, Spec::Fst, Spec::Snd), n)
             }
             Kind::Index(a, i) => {

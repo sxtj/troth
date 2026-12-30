@@ -14,6 +14,8 @@ All of these verify, and every function in them is proved to return. Times are i
 | [buffer.troth](buffer.troth) | `&mut` parameters, `final(b)` | What is written to a buffer arrives, what was there stays, and it never holds more than fits |
 | [ring_buffer.troth](ring_buffer.troth) | A struct with an invariant that all functions keep | A queue that wraps around returns its elements in order |
 
+A larger program is the [lexer of Troth, in Troth](../frontend/README.md).
+
 ```sh
 troth prove examples/sort.troth
 troth run examples/binary_search.troth 5

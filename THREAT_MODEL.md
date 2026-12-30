@@ -55,4 +55,5 @@ verified". The search counts steps and has a depth limit.
 ## Untrusted source
 
 `troth run` interprets the program. The language has no file, network or foreign calls, so a program can use
-only time and memory. `troth build` gives `rustc` a text in which names from the source are only in escaped strings.
+only time and memory. `troth serve` and native programs with `step` also read standard input and write standard output. What they read is only ever
+bytes for `step`, whose contract has to hold for any. What they write can control a terminal, as with every other program. `troth build` gives `rustc` a text in which names from the source are only in escaped strings.

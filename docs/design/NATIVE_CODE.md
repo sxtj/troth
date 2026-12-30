@@ -1,7 +1,7 @@
 # Native code
 
 Status: a proposal, 2026-12-28. The first step exists since 2026-12-29, and [decision 15](../decisions/0015-native-code-through-rust.md) says
-what was built and where it differs. No theorem of it does. Only its author has reviewed this page. Keys such as
+what was built and where it differs. It copies an array only if one of several owners changes it. No theorem of it does. Only its author has reviewed this page. Keys such as
 `leroy2009compcert` refer to [REFERENCES.bib](../../research/REFERENCES.bib). [What was read](#what-was-read) says how much of
 each source was opened. **Inference** marks a conclusion of mine that no source and no proof backs.
 

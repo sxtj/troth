@@ -39,21 +39,24 @@ fn find(a: [i64], target: i64) -> u64
 
 ## Lexical structure
 
-Identifiers are `[A-Za-z_][A-Za-z0-9_]*`. Integers are decimal, or hexadecimal with `0x`, with optional `_`
-separators, and at most 2^127 - 1. `//` starts a comment that ends with the line.
+Identifiers are `[A-Za-z_][A-Za-z0-9_]*`. Integers are decimal, or hexadecimal with `0x`, and at most 2^127 - 1. After
+the first digit or `0x`, a `_` may stand anywhere and means nothing. A byte literal, such as `b'a'`, is another way to write an integer,
+here 97. Between the quotes stands one character from a space to `~`, except `'` and `\`, or one of `\n`, `\t`, `\r`, `\0`, `\\` and `\'`. `//` starts a comment that ends with the line. White space is
+spaces, tabs and ends of lines. Others, such as a no-break space, are errors outside of comments.
 
 A line ends with a line feed, or with a carriage return and a line feed. Tabs are allowed. Other control characters,
 other line and paragraph separators, and marks that change the direction of text are errors, even in comments,
 because an editor could show such a program differently from what the compiler reads.
 
-Keywords: `fn spec struct enum let mut if else match while return assert prove true false as requires ensures
+Keywords: `const fn spec struct enum let mut if else match while return assert prove true false as requires ensures
 invariant decreases forall exists in result old final permutation _`. They can't be identifiers.
 
 ## Grammar
 
 ```
 file      ::= item*
-item      ::= fn | specfn | struct | enum
+item      ::= fn | specfn | struct | enum | const
+const     ::= "const" NAME ":" type "=" ("-"? INTEGER | "true" | "false") ";"
 struct    ::= "struct" NAME "{" (NAME ":" type),* "}"
 enum      ::= "enum" NAME "{" (NAME ("(" type,* ")")?),* "}"
 fn        ::= "fn" NAME "(" param,* ")" ("->" type)? ("requires" clauses)? ("ensures" clauses)?
@@ -77,21 +80,28 @@ pattern   ::= "_" | NAME "::" NAME ("(" ("_" | "mut"? NAME),* ")")?
 ```
 
 `X,*` is a list separated by commas, which may end with one. The last arm of a `match` needs no comma. The parentheses
-of a variant can't be empty.
+of a variant can't be empty. A place, or its beginning, may stand in parentheses, as in `(s.a)[0] = 1;`.
+
+A statement, or the end of a block, that starts with `if` or `match` is only that `if` or `match`: `if c { 1 } else { 2 } - 1` is a statement and then `-1`. With
+parentheses around it, it can be a part of an expression. If it comes last in a block, without a `;`, it is the value of the block.
+
+Of several errors in the text, the compiler reports one: the first character that no program may contain, or else the first malformed or
+unknown token, or else the first place where the grammar doesn't go on. Errors in types and names come after these.
 
 Expressions, loosest first: `||`; `&&`; `== != < <= > >=` (not associative); `+ -`; `* / %`; `as type`;
 unary `- !`; postfix `.field`, `.0`, `[i]`, `.len()`, `f(..)`. Primaries: literals, names, `( .. )`, tuples
 `(a, b)`, struct literals `Name { field: e, .. }`, variants `Name::Variant(a, b)` and `Name::Variant`, arrays `[a, b, c]`
 and `[element; length]`, `if c { .. } else { .. }` and `match`. An argument of a call is an expression, or `&mut` and a
 place. A struct literal can't appear directly in the condition
-of an `if` or `while`, in the value of a `match`, or in a measure.
+of an `if` or `while`, in the value of a `match`, or in a measure. Inside of parentheses, brackets or braces there, it can.
 
 A tuple has at least two components, in types, values and patterns: `(T)` is `T`, and `(e)` is `e`. `()` is a type
 but not an expression. `[]` is an error; an empty array is `[0; 0]`.
 
 Specifications use the same expression syntax, plus, looser than `||`: `==>` (right associative) and the
-quantifiers `forall k in lo..hi: P` and `exists k in lo..hi: P`, whose body extends as far as possible. Two more
-primaries are `old(NAME)`, `final(NAME)` and `permutation(a, b)`.
+quantifiers `forall k in lo..hi: P` and `exists k in lo..hi: P`, whose body extends as far as possible. `lo` and `hi` can't contain
+`==>` or a quantifier without parentheses around it. Two more
+primaries are `old(NAME)`, `final(NAME)` and `permutation(a, b)`. Lists of expressions may end with a comma too, also the one of `permutation`.
 
 ## Types and values
 
@@ -107,8 +117,11 @@ primaries are `old(NAME)`, `final(NAME)` and `permutation(a, b)`.
   integer type.
 - A value of an enum is one of its variants, with values for the fields of that variant. An enum has at least one variant.
 - Fields of structs and variants may have any type except `()`. A struct or enum can't contain itself.
-- Structs, enums, functions and `spec fn`s share one namespace, and a name is defined once. Their order doesn't matter.
+- Structs, enums, functions, `spec fn`s and constants share one namespace, and a name is defined once. Their order doesn't matter.
+  The names of the built-in types are taken there.
   A variant is always written with the name of its enum.
+- A constant is an integer or a boolean, and its value is a literal, or `-` and a literal. Its name means that value, of its type, in
+  code and in specifications. No variable can have the name of a constant.
 - The parameters of `main` come from the command line, so they are integers, booleans or arrays, and not `&mut`.
 
 ## Mutable parameters
@@ -154,7 +167,7 @@ has its new value. In the function, `balance` is a variable like any other, with
 - `match e { .. }` evaluates `e` once, and then only the arm for its variant, whose variables are copies of the fields.
   Every variant needs an arm, and only one. `_` stands for all variants that have none, so it comes last, and it is an
   error if there are none left. Patterns can't be nested, and there are no literals, guards or alternatives.
-- The arms of a `match` have one type, like the blocks of an `if`. As a statement without `;` it has no value.
+- The arms of a `match` have one type, like the blocks of an `if`. As a statement without `;` it has no value. An `if` without `else` has the type `()`.
 - A function without a result type returns `()`. Otherwise every path must return a value, or it is a
   compile-time error. Every loop counts as one that can end, even `while true`.
 - Running out of memory or stack is outside the semantics, and no theorem speaks about it.
@@ -227,7 +240,9 @@ Compute such a condition in the body.
 
 The compiler rejects a program, with an error, if
 
-- its syntax tree is more than 200 levels high. Every operator of a chain such as `a + b + c` is a level;
+- its syntax tree is more than 200 levels high. These are each a level in what is around them: a type, an expression, a block, an `if`, a
+  `match`, and the operand of `-`, `!` or `&mut`. Every operator of a chain such as `a + b + c` is a level on top of its operands, and so are
+  `as`, an index and a field;
 - a type has more than 256 parts, counting every struct, enum, variant, tuple, array and scalar inside it;
 - an array literal has more than 200 elements, or a `fn` or `spec fn` more than 200 parameters;
 - a call has more than 32 elements of arrays as `&mut` arguments, since every two of one array are compared;
@@ -245,6 +260,15 @@ depend on them.
 
 `troth build` makes a program that has none of these limits, but stops with exit code 3 when it is out of memory or stack.
 Its `main` can't have `requires` (`native-requires`).
+
+## Programs that read and write
+
+A program with `fn start() -> S` and `fn step(s: S, input: [u8]) -> (S, [u8])`, for any type `S`, can run in a loop. `start` makes the first state. `step`
+gets the state and what was read, and returns the next state and what to write. An empty `input` is the end of the input. It comes exactly once, and then the
+program ends. How the input is cut into chunks isn't defined. Other types are the error `step-shape`.
+
+`troth serve` evaluates `requires` of `step` before each call and stops if it is false. It refuses a `step` or `start` that may never return (`step-partial`), unless there is
+`--partial`. `troth build` makes a native program of `main`, or of `start` and `step` if there is no `main`. It needs a proof that every call satisfies `requires` (`step-requires`).
 
 ## Not in 0.1
 

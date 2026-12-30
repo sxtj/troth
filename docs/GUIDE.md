@@ -100,7 +100,8 @@ zeros  proved       total    14/14 obligations  300/300 samples satisfy `require
 | `troth mutate FILE` | Changes the program in small ways and reports which changes the contracts allow |
 | `troth tree FILE` | Prints the typed source tree, which is what the proof is about |
 | `troth core FILE` | Prints the core program that `trothck` makes of it |
-| `troth build FILE PROGRAM` | Verifies the file, then makes a native program that runs `main`. Needs `rustc` 1.88 or newer, and is tested with 1.90. An experiment: that the program does the same as the source is tested, not proved |
+| `troth serve FILE [--partial]` | Verifies the file, then runs its functions `start` and `step` on standard input and output, see [below](#programs-that-read-and-write) |
+| `troth build FILE PROGRAM` | Verifies the file, then makes a native program that runs `main`, or `start` and `step`. Needs `rustc` 1.88 or newer, and is tested with 1.90. An experiment: that the program does the same as the source is tested, not proved |
 
 Exit codes: 0 for success, 1 for a program that was rejected, wasn't proved or faulted, and 2 if the command itself went
 wrong, for example because `trothck` is missing. A native program has the same ones, 3 if it is out of memory or stack, and 101
@@ -114,6 +115,25 @@ If `troth build` refuses a file, an earlier PROGRAM stays as it was.
 $ troth check type.troth --json
 {"status":"rejected","diagnostics":[{"code":"type-mismatch","message":"expected i64, found u8","line":1,"col":22,"end_line":1,"end_col":27}]}
 ```
+
+## Programs that read and write
+
+[upper.troth](../examples/loops/upper.troth) makes small letters large, and proves it for every byte:
+
+```
+$ echo hello | troth serve examples/loops/upper.troth
+HELLO
+$ troth build examples/loops/upper.troth upper
+$ ./upper < README.md
+```
+
+It has a function `start`, which makes the first state, and `step(s, input)`, which returns the next state and what to write. An empty `input` is the end, so a program that
+writes something at the end does it there, as [count.troth](../examples/loops/count.troth) does. What `step` may assume about the state goes into its `requires`, and what `start` and
+`step` return has to say the same in `ensures`. Don't rely on how the input is cut into pieces: `troth serve` passes on at most 1,024 bytes at a time and a native
+program 64 kB, and from a terminal it is a line.
+
+`troth serve` runs the Lean semantics, which is slow: about 240 kB per second for `upper`. It ends with exit code 0 at the end of the input, 1 if the program isn't proved or a `requires` is
+false, and 2 if something else went wrong. The report of a failed proof goes to standard error.
 
 ## When a proof fails
 

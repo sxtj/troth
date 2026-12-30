@@ -269,6 +269,7 @@ enum Item {
     Enum(usize),
     Fn(usize),
     Spec(usize),
+    Const(usize),
 }
 
 struct Sig {
@@ -286,6 +287,8 @@ struct Env {
     parts: Vec<usize>,
     fns: Vec<Sig>,
     specs: Vec<Sig>,
+    /// Types and values.
+    consts: Vec<(Ty, Kind)>,
 }
 
 pub fn check(file: &ast::File) -> Result<Program, Vec<Diag>> {
@@ -384,7 +387,8 @@ impl Env {
         let enums = file.enums.iter().enumerate().map(|(i, e)| (&e.name, Item::Enum(i)));
         let fns = file.fns.iter().enumerate().map(|(i, f)| (&f.name, Item::Fn(i)));
         let specs = file.specs.iter().enumerate().map(|(i, f)| (&f.name, Item::Spec(i)));
-        for (name, item) in structs.chain(enums).chain(fns).chain(specs) {
+        let consts = file.consts.iter().enumerate().map(|(i, c)| (&c.name, Item::Const(i)));
+        for (name, item) in structs.chain(enums).chain(fns).chain(specs).chain(consts) {
             let builtin = name.name == "bool" || INTS.iter().any(|(n, _)| *n == name.name);
             if builtin || env.items.insert(name.name.clone(), item).is_some() {
                 let message = format!("`{}` is already defined", name.name);
@@ -439,6 +443,15 @@ impl Env {
             };
             self.sized(&ty, names[i].span)?;
         }
+        for c in &file.consts {
+            let ty = self.ty(&c.ty)?;
+            if !matches!(ty, Ty::Int(..) | Ty::Bool) {
+                return err("const-type", c.ty.span, "a constant must be an integer or a boolean");
+            }
+            let sig = Sig { params: vec![], ret: ty.clone() };
+            let value = checker(self, &[], &sig, Mode::Code)?.check(&c.value, &ty)?.kind;
+            self.consts.push((ty, value));
+        }
         for f in &file.fns {
             few(f.params.len(), f.name.span)?;
             let params = self.params(&f.params)?;
@@ -458,6 +471,19 @@ impl Env {
             few(f.params.len(), f.name.span)?;
             let params = self.params(&f.params)?;
             self.specs.push(Sig { params, ret: self.ty(&f.ret)? });
+        }
+        Ok(())
+    }
+
+    /// The type and the value.
+    fn constant(&self, name: &str) -> Option<&(Ty, Kind)> {
+        if let Some(Item::Const(i)) = self.items.get(name) { self.consts.get(*i) } else { None }
+    }
+
+    /// A variable with the name of a constant would give it another meaning.
+    fn not_const(&self, name: &Ident) -> Res<()> {
+        if self.constant(&name.name).is_some() {
+            return err("shadowed-const", name.span, format!("`{}` is the name of a constant", name.name));
         }
         Ok(())
     }
@@ -585,6 +611,7 @@ struct Checker<'a> {
 
 fn checker<'a>(env: &'a Env, params: &[ast::Param], sig: &Sig, mode: Mode) -> Res<Checker<'a>> {
     unique(params.iter().map(|p| &p.name))?;
+    params.iter().try_for_each(|p| env.not_const(&p.name))?;
     let (refs, vals): (Vec<_>, Vec<_>) = params.iter().zip(&sig.params).partition(|(p, _)| p.by_ref);
     let vars = vals.iter().chain(&refs).map(|(p, (by_ref, ty))| Var {
         name: p.name.name.clone(),
@@ -686,7 +713,7 @@ impl Checker<'_> {
             let message = format!("`{}` would shadow a parameter, in a function with `ensures`", name.name);
             return err("shadowed-param", name.span, message);
         }
-        Ok(())
+        self.env.not_const(name)
     }
 
     /// Whether a new variable of a specification can have this name. `code` is the error if not.
@@ -958,6 +985,10 @@ impl Checker<'_> {
                 (Kind::Int(*n), ty)
             }
             A::Bool(b) => (Kind::Bool(*b), Ty::Bool),
+            A::Name(name) if self.env.constant(name).is_some() => {
+                let (ty, value) = self.env.constant(name).expect("just found");
+                (value.clone(), math(ty))
+            }
             A::Name(name) => {
                 let v = self.variable(name, e.span)?;
                 if self.mode == Mode::Ensures && self.is_ref(v) {

@@ -1,0 +1,4 @@
+fn same(a: [i64], b: [i64]) { }
+fn look(mut a: [i64]) -> u64 { let was = a; if a.len() > 0 { a[0] = 2; } same(was, a); let c = [3; was.len()]; c.len() }
+fn walk(n: u64, d: u64) -> u64 decreases d { if d == 0 { return 0; } let a = [1; n]; let k = look(a); let r = walk(n, d - 1); if k < r { k } else { r } }
+fn main(n: u64) -> u64 { if n > 1000000 { return 0; } walk(n, 1000) }

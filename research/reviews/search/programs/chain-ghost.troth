@@ -1,0 +1,15 @@
+fn next(a: [i64]) -> [i64] { let mut b = [1; a.len()]; if a.len() > 0 { b[0] = a[0] / 2; } b }
+fn same(a: [i64], b: [i64]) requires { a.len() == b.len() } { }
+fn g11(mut s: [i64]) -> u64 { let b = next(s); let was = s; if s.len() > 0 { s[0] = 7; } same(was, s); b.len() }
+fn g10(mut s: [i64]) -> u64 { let b = next(s); let was = s; if s.len() > 0 { s[0] = 7; } same(was, s); g11(b) }
+fn g9(mut s: [i64]) -> u64 { let b = next(s); let was = s; if s.len() > 0 { s[0] = 7; } same(was, s); g10(b) }
+fn g8(mut s: [i64]) -> u64 { let b = next(s); let was = s; if s.len() > 0 { s[0] = 7; } same(was, s); g9(b) }
+fn g7(mut s: [i64]) -> u64 { let b = next(s); let was = s; if s.len() > 0 { s[0] = 7; } same(was, s); g8(b) }
+fn g6(mut s: [i64]) -> u64 { let b = next(s); let was = s; if s.len() > 0 { s[0] = 7; } same(was, s); g7(b) }
+fn g5(mut s: [i64]) -> u64 { let b = next(s); let was = s; if s.len() > 0 { s[0] = 7; } same(was, s); g6(b) }
+fn g4(mut s: [i64]) -> u64 { let b = next(s); let was = s; if s.len() > 0 { s[0] = 7; } same(was, s); g5(b) }
+fn g3(mut s: [i64]) -> u64 { let b = next(s); let was = s; if s.len() > 0 { s[0] = 7; } same(was, s); g4(b) }
+fn g2(mut s: [i64]) -> u64 { let b = next(s); let was = s; if s.len() > 0 { s[0] = 7; } same(was, s); g3(b) }
+fn g1(mut s: [i64]) -> u64 { let b = next(s); let was = s; if s.len() > 0 { s[0] = 7; } same(was, s); g2(b) }
+fn g0(mut s: [i64]) -> u64 { let b = next(s); let was = s; if s.len() > 0 { s[0] = 7; } same(was, s); g1(b) }
+fn main(n: u64) -> u64 { if n > 1000000 { return 0; } g0([1; n]) }

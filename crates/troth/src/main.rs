@@ -2,7 +2,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use troth::Compiled;
 use troth::checker::Checker;
-use troth::diag::{json, line_col, render};
+use troth::diag::{Diag, Span, json, line_col, render};
 use troth::interp::{MAX_ARRAY, Outcome, parse_args, run};
 use troth::lexer::misleads;
 use troth::limits::{self, Limits};
@@ -10,6 +10,7 @@ use troth::mutate::{self, Fate};
 use troth::native;
 use troth::report::{self, Proof};
 use troth::sample::sample;
+use troth::step;
 use troth::verify;
 
 const USAGE: &str = "usage: troth check FILE [--json]
@@ -18,6 +19,7 @@ const USAGE: &str = "usage: troth check FILE [--json]
        troth run FILE [FUNCTION] [ARGUMENT..]
        troth prove FILE [--json] [--evidence DIRECTORY]
        troth mutate FILE
+       troth serve FILE [--partial]
        troth build FILE PROGRAM
 environment: TROTH_MEMORY_MB and TROTH_SECONDS limit troth and trothck, TROTHCK is the path of trothck";
 
@@ -47,6 +49,8 @@ fn main() -> ExitCode {
         ["prove", file, "--evidence", dir] => prove(file, false, Some(dir)),
         ["prove", file, "--json", "--evidence", dir] => prove(file, true, Some(dir)),
         ["mutate", file] => mutate(file),
+        ["serve", file] => serve(file, false),
+        ["serve", file, "--partial"] | ["serve", "--partial", file] => serve(file, true),
         ["build", file, out] => build(file, out),
         _ => Err(usage(USAGE)),
     };
@@ -112,16 +116,21 @@ fn prove(file: &str, as_json: bool, evidence: Option<&str>) -> Result<(), ExitCo
         }
     }
     let (src, compiled) = load(file)?;
-    judge(file, &src, &compiled, as_json, evidence)
+    let proof = judge(file, &src, &compiled)?;
+    if let Some(dir) = evidence.filter(|_| proof.report.accepted) {
+        let checker = Checker::find().map_err(|e| usage(&e))?;
+        proof.write_evidence(Path::new(dir), &checker).map_err(|e| usage(&e))?;
+    }
+    if as_json {
+        println!("{}", proof.json())
+    } else {
+        print!("{}", proof.text())
+    }
+    if proof.report.accepted { Ok(()) } else { Err(ExitCode::from(1)) }
 }
 
-fn judge(
-    file: &str,
-    src: &str,
-    compiled: &Compiled,
-    as_json: bool,
-    evidence: Option<&str>,
-) -> Result<(), ExitCode> {
+/// Tries to prove a program. The caller has to look at `report.accepted`.
+fn judge<'a>(file: &'a str, src: &'a str, compiled: &'a Compiled) -> Result<Proof<'a>, ExitCode> {
     // Without an answer from the checker, nothing counts as proved.
     let unchecked = |e: String| usage(&format!("{file}: not verified: {e}"));
     let checker = Checker::find().map_err(unchecked)?;
@@ -133,18 +142,38 @@ fn judge(
     if let Some(f) = proof.contradiction() {
         return Err(unchecked(format!("`{f}` was accepted but fails on a sample. This is a bug in troth")));
     }
-    if let Some(dir) = evidence.filter(|_| proof.report.accepted) {
-        proof.write_evidence(Path::new(dir), &checker).map_err(|e| usage(&e))?;
-    }
-    if as_json {
-        println!("{}", proof.json())
-    } else {
-        print!("{}", proof.text())
-    }
-    if proof.report.accepted { Ok(()) } else { Err(ExitCode::from(1)) }
+    Ok(proof)
 }
 
-/// Makes a native program that runs `main`, if `trothck` accepts all of the source.
+/// Runs `start` and `step` on the input of this process, if `trothck` accepts all of the source.
+fn serve(file: &str, partial: bool) -> Result<(), ExitCode> {
+    let (src, compiled) = load(file)?;
+    let rejected = |d: &Diag| {
+        eprint!("{}", render(file, &src, d));
+        ExitCode::from(1)
+    };
+    let Some((start, step)) = step::find(&compiled.program).map_err(|d| rejected(&d))? else {
+        return Err(usage(&format!("{file} has no functions `start` and `step`")));
+    };
+    if let Some(f) = [start, step].into_iter().find(|f| !partial && !compiled.is_total(*f)) {
+        let message = "this may never return. Prove it with `decreases`, or allow it with `--partial`";
+        let span = compiled.program.fns[f].span;
+        return Err(rejected(&Diag { code: "step-partial", message: message.into(), span }));
+    }
+    let proof = judge(file, &src, &compiled)?;
+    if !proof.report.accepted {
+        // The output belongs to the program.
+        eprint!("{}", proof.text());
+        return Err(ExitCode::from(1));
+    }
+    let served = Checker::find().and_then(|checker| checker.serve(&compiled.tree, &proof.report.certs));
+    served.map_err(|e| usage(&format!("{file}: {e}")))?.map_err(|e| {
+        eprintln!("{file}: stopped: {e}");
+        ExitCode::from(1)
+    })
+}
+
+/// Makes a native program that runs `main`, or `start` and `step`, if `trothck` accepts all of the source.
 fn build(file: &str, out: &str) -> Result<(), ExitCode> {
     if out.contains(misleads) {
         return Err(usage(&format!("the file name {out:?} has control characters")));
@@ -157,17 +186,37 @@ fn build(file: &str, out: &str) -> Result<(), ExitCode> {
     if same(file, out) || is_source {
         return Err(usage(&format!("{out} is a source file, and would be lost")));
     }
-    let main = match native::entry(&compiled.program) {
-        Ok(Some(main)) => main,
-        Ok(None) => return Err(usage(&format!("{file} has no function `main`"))),
+    let entry = match native::entry(&compiled.program) {
+        Ok(Some(entry)) => entry,
+        Ok(None) => return Err(usage(&format!("{file} has no function `main`, or `start` and `step`"))),
         Err(d) => {
             eprint!("{}", render(file, &src, &d));
             return Err(ExitCode::from(1));
         }
     };
-    judge(file, &src, &compiled, false, None)?;
-    let built = Checker::find().and_then(|checker| native::build(&compiled, main, &checker, Path::new(out)));
-    let version = built.map_err(|e| usage(&format!("{file}: not built: {e}")))?;
+    let proof = judge(file, &src, &compiled)?;
+    print!("{}", proof.text());
+    if !proof.report.accepted {
+        return Err(ExitCode::from(1));
+    }
+    let failed = |e: String| usage(&format!("{file}: not built: {e}"));
+    let checker = Checker::find().map_err(failed)?;
+    if let native::Entry::Loop(start, step) = entry
+        && let [start_requires, step_requires] = [start, step].map(|f| {
+            let clauses = &compiled.program.fns[f].requires;
+            Some(Span { start: clauses.first()?.span.start, end: clauses.last()?.span.end })
+        })
+        && let Some(span) = step_requires.or(start_requires)
+    {
+        // Nothing in a native program looks at `requires`.
+        let linked = step::linked(&compiled.tree, start, step);
+        if !verify::prove(&linked, &checker, &Default::default()).map_err(failed)?.accepted {
+            let message = "couldn't prove this for every call. What `start` and `step` ensure has to imply it, for any input";
+            eprint!("{}", render(file, &src, &Diag { code: "step-requires", message: message.into(), span }));
+            return Err(ExitCode::from(1));
+        }
+    }
+    let version = native::build(&compiled, entry, &checker, Path::new(out)).map_err(failed)?;
     println!("{out}: built with {version}. That it does the same as the source is tested, not proved");
     Ok(())
 }

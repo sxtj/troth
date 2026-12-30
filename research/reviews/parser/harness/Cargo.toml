@@ -1,0 +1,14 @@
+[package]
+name = "review2"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "front"
+path = "front.rs"
+
+[dependencies]
+troth = { path = "../../crates/troth" }
+
+[workspace]

@@ -7,14 +7,23 @@
 - `swap(&mut a[i], &mut a[j])` needs a proof that `i != j`, also if a swap of an element with itself would do no harm. Put
   `if i != j { .. }` around it, or pass the whole array.
 - No borrowing beyond that, moves, recursive types, generics, modules, closures, effects, error handling, strings,
-  floating point or concurrency. Arrays hold only integers and booleans, and assigning one copies it, in native code
-  when one of the copies changes.
+  floating point or concurrency. Arrays hold only integers and booleans, and assigning one copies it. Native code
+  does that only when one of two copies changes, and usually not if nobody reads the other one later. It misses that for an array that only proofs read if it goes through
+  two variables in a loop, as in `p = q; q = a;`, and copies all elements in each round.
+- A loop that only calls lemmas runs in a native program too, and what it reads is kept for it.
 - Patterns can't be nested, and enums can't be compared with `==` in code. Use `match`.
-- Native code is an experiment, **tested and not proved**. `troth build` needs `rustc`, and refuses a `main` with `requires`. The program does
-  nothing but print the result of `main` for the arguments of the command line. Both interpreters are for reference, not speed.
+- Native code is an experiment, **tested and not proved**. `troth build` needs `rustc`, and refuses a `main` with `requires`. The program
+  prints the result of `main` for the arguments of the command line, or runs `start` and `step`. Both interpreters are for reference, not speed.
 - A native program counts only the memory of its arrays and of its result. If the system has less than `TROTH_MEMORY_MB` allows, the program may be killed
   or abort instead of ending with exit code 3.
-- `troth build` is slow if one function has many variables with arrays, or `main` returns many: 9 s for 100 arrays, 34 s for 150.
+- In a native program, functions that each make an array for the next one, as in `fn f(a: [u8]) -> u64 { let b = g(a); h(b) }`, keep all of these arrays until the last one returns.
+  A function that no longer has to change an array, because only proofs need that, borrows it, and then its caller keeps the array too. Deep recursion can run out of memory because of that.
+- `troth build` is slow if one function has many variables with arrays, or `main` returns many: 11 s for 100 arrays, 40 s for 150.
+- Input and output are bytes on standard input and output, for `start` and `step`. A program can't end before its input does. If standard input or output is closed before the program starts, it runs as if
+  there were no input, or as if somebody read the output, and ends with exit code 0.
+- `troth serve` handles some hundred kB per second, or less if the state is large. A loop with some ten million rounds in one call ends it with "Stack overflow detected" and exit code 2.
+  It evaluates `requires` before each call, which can cost far more than the call: a `forall` over a state of 30,000 elements takes half a second, and one over 100,000 takes 6 s.
+- `troth serve` uses about 7 % of a processor while it waits, because it looks at its memory five times a second.
 - No wrapping or saturating operators, shifts or bitwise operators.
 
 ## Verification
@@ -38,11 +47,11 @@
   Specifications can divide only by a literal above zero.
 - Specifications have no sequences, sets, multisets or recursive definitions. `permutation(a, b)` is built in,
   and proved for swaps. A sort that shifts elements, or a rotation, isn't proved to be one.
-- A goal that can't be proved may take several seconds before the search gives up.
+- A goal that can't be proved may take several seconds before the search gives up. In a program with many arrays and quantified facts, a few of them together take a minute.
 - Obligations grow with the program and not with its paths, but the search for one proof can still need a case for
   every path. It finds bounds for integers and array lengths across `if`s in a row by itself, but not across long
-  `else if` chains in a row, and not for array elements: a claim about all elements after nine `if`s that each
-  change one isn't found. A `prove` after each `if` that says what holds so far makes both easy again
+  `else if` chains in a row, and not for array elements: a claim about all elements after twelve `if`s that each
+  change one isn't found, after nine it is. A `prove` after each `if` that says what holds so far makes both easy again
   ([BENCHMARKS.md](BENCHMARKS.md)). `if`s nested 64 deep with code after each take 8 seconds.
 - Each `if` or `match` inside a term of a specification multiplies the formula around it by the number of its cases, also through
   calls of `spec fn`s, and memory grows with the square of that. Ten nested calls of a `spec fn` with one `if` give 1,024 obligations

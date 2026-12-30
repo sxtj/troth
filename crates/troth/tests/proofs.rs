@@ -80,6 +80,24 @@ fn sort() {
     example("sort", &[strictly, sorts_downwards, swaps_too_little, stops_early, loses_an_element]);
 }
 
+/// `frontend.rs` compares it with the one in Rust, so two wrong ones are enough here. Each takes seconds.
+#[test]
+fn lexer() {
+    let wrong_contract = (
+        "if result.error == 0 { result.upto == src.len() } else { is_wrong(src, result.error, result.at) }",
+        "result.upto == src.len()",
+    );
+    let loses_a_token = ("        t.count = t.count + 1;\n", "");
+    example("../frontend/lexer", &[wrong_contract, loses_a_token]);
+}
+
+/// Half a minute, so what else is wrong is tried in `research/reviews/frontend/planted.py`.
+#[test]
+fn parser() {
+    let skips_a_check = ("    if kind[m] != ELSE { return false; }\n", "");
+    example("../frontend/parser", &[skips_a_check]);
+}
+
 #[test]
 fn products() {
     let squares = "fn squares(n: u16) -> [i64]
@@ -881,6 +899,31 @@ fn totality_of_matches() {
             assert!(verify(&src).0.accepted, "{src}");
         }
     }
+}
+
+/// A constant is its value, also for the obligations.
+#[test]
+fn constants() {
+    let program = |value: &str, n: &str, space: &str| {
+        format!(
+            "const N: u64 = {value}; const SPACE: u8 = b' ';
+            fn f(a: [u8]) -> u64 requires {{ a.len() <= {n} * 2 }} ensures {{ result <= {n} }} {{
+                let mut i: u64 = 0;
+                while i < a.len() && i < {n} && a[i] == {space} invariant {{ i <= {n} }} decreases a.len() - i {{ i = i + 1; }}
+                i / {n} * {n}
+            }}"
+        )
+    };
+    let tree = |src: &str| troth::compile(src).unwrap_or_else(|d| panic!("{d:?}\n{src}")).tree;
+    let named = program("5", "N", "SPACE");
+    assert!(verify(&named).0.accepted);
+    assert_eq!(format!("{:?}", tree(&named)), format!("{:?}", tree(&program("5", "5", "32"))));
+    assert!(
+        !verify(&program("5", "N", "SPACE").replace("ensures { result <= N }", "ensures { result < N }"))
+            .0
+            .accepted
+    );
+    assert!(!verify(&program("0", "N", "SPACE")).0.accepted);
 }
 
 /// The bounds of a factor can follow from several facts together, and its value can depend on branches further back.

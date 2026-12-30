@@ -24,17 +24,19 @@ One rule shapes everything: **anything may propose, only a small proved checker 
 |---|---|---|
 | `formal/Troth/Source.lean` | Source trees and what they mean | It is the definition |
 | `formal/Troth/Lower.lean` | Source tree to core. `LowerSpec`, `LowerExp`, `LowerRun`, `LowerCall` and `LowerSound` prove that it keeps the meaning | Proved |
+| `formal/Troth/Serve.lean`, `Link.lean` | A step function in a loop over a list of inputs, what its outputs satisfy, and when it never has to check `requires` | Proved |
 | `formal/Troth/Syntax.lean`, `Semantics.lean` | Core language and its executable small-step semantics | Proved to agree with `Source.lean` |
 | `formal/Troth/Typing.lean` | Core type checker, and type safety | Proved |
 | `formal/Troth/Hoare.lean`, `Total.lean` | Weakest preconditions; safe runs; termination by rank and measure | Proved |
 | `formal/Troth/VCGen.lean`, `SymExec.lean` | Symbolic execution that produces first-order obligations | Proved |
 | `formal/Troth/Check.lean` | Certificate checker and the theorems about core | Proved |
 | `formal/Troth/Erasure.lean` | Removing ghost code doesn't change a run | Proved |
-| `formal/Main.lean` | `trothck`: reads source trees and certificates, prints verdicts | Trusted (parsing, exit code) |
+| `formal/Main.lean` | `trothck`: reads source trees and certificates, prints verdicts, and runs `start` and `step` on real input | Trusted (parsing, exit code, the loop) |
 | `crates/core` | Source trees, formulas and certificates in Rust, and their text format | Trusted (printing trees) |
 | `crates/troth` | Compiler front end, reference interpreter, command line | The step to the tree and reporting are trusted |
 | `crates/troth/src/native.rs`, `native_runtime.rs` | Core to Rust text, for `troth build` | Trusted for the native program, not for a verdict |
 | `crates/prover` | Certificate search | Untrusted |
+| `frontend/` | A lexer and a parser of Troth, in Troth. A test of the language, compared with the Rust | Not used by the compiler |
 
 ## Choices that matter
 
