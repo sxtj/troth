@@ -19,6 +19,8 @@ mod runtime;
 
 const FUEL: u64 = 20_000;
 const LIMITS: Limits = Limits { memory: 2 << 30, time: Duration::from_secs(300) };
+/// For a native program, which ends in a second unless something is wrong.
+const SHORT: Limits = Limits { memory: 1 << 30, time: Duration::from_secs(40) };
 
 /// Reads `PROGRAM FUNCTION VALUE..` and prints results or faults as `trothck run` does.
 const MAIN: &str = r#"
@@ -109,7 +111,7 @@ impl Batch {
         let main = format!("const CALLS: &[fn(usize, &[Val]) -> Run<Vec<Val>>] = &[{calls}];\n{MAIN}");
         let exe = Exe::new();
         native::compile(&native::program(&self.parts, &main), options, LIMITS, &exe.0).unwrap();
-        let out = limits::run(&mut Command::new(&exe.0), "native", &self.input, LIMITS).unwrap();
+        let out = limits::run(&mut Command::new(&exe.0), "native", &self.input, SHORT).unwrap();
         let text = String::from_utf8(out.stdout).unwrap();
         let mut lines = text.lines();
         for (expected, about) in &self.expected {
@@ -239,6 +241,30 @@ fn large_runs() {
     batch.check(&[]);
 }
 
+/// What `Semantics.lean` allows and the lowering never prints.
+#[test]
+fn core_by_hand() {
+    let core = "(program
+        (fn narrow (params (0 (int 0 18446744073709551615))) (locals) (rets (1 (int 0 9))) (req true) (ens true) (dec 0 0)
+            (ret 0 ((add 0 9 (var 0) 2))))
+        (fn fill (params (0 (int 0 9))) (locals (2 (arr 0 9))) (rets (1 (arr 0 9))) (req true) (ens true) (dec 0 0)
+            (seq (fill 0 2 (div 0 9 1 (var 0)) (sub 0 9 (var 0) 1)) (ret 0 ((var 2)))))
+        (fn falls (params (0 (int 0 9))) (locals) (rets (1 (int 0 9))) (req true) (ens true) (dec 0 0) (skip)))";
+    let runs = [
+        ("0 0 7", "done 9"),
+        ("0 0 18446744073709551615", "overflow"),
+        ("0 1 0", "div-zero"),
+        ("0 1 3", "done (arr 0 0)"),
+        ("0 2 0", "no-return"),
+    ];
+    let mut batch = Batch { parts: vec![native::functions(core, &every(3)).unwrap()], ..Batch::default() };
+    for (line, expected) in runs {
+        batch.input += &format!("{line}\n");
+        batch.expected.push((expected.into(), line.into()));
+    }
+    batch.check(&[]);
+}
+
 fn troth(args: &[&str]) -> (Option<i32>, String) {
     output(Command::new(env!("CARGO_BIN_EXE_troth")).args(args))
 }
@@ -302,10 +328,11 @@ fn build() {
         assert_eq!(output(Command::new(exe).args(args)), interpreted, "{args:?}");
         assert_eq!(interpreted.0, Some(0), "{interpreted:?}");
     }
-    let wrong: [(&[&str], &str); 7] = [
+    let wrong: [(&[&str], &str); 8] = [
         (&[], "takes 4 arguments, not 0"),
         (&["[1]", "0", "true", "0"], "\"[1]\" isn't an array"),
         (&["[true", "0", "true", "0"], "isn't an array"),
+        (&["[true,", "0", "true", "0"], "isn't an array"),
         (&["[true,]", "0", "true", "0"], "isn't an array"),
         (&["[]", "128", "true", "0"], "\"128\" isn't a number from -128 to 127"),
         (&["[]", "0", "1", "0"], "isn't `true` or `false`"),
@@ -329,6 +356,7 @@ fn arithmetic() {
     // The quotient is 128, and in the last one 3.
     assert_eq!([rem(-128i64, -1, -128, 127), rem(7i64, 2, 4, 9)], [Err(Overflow); 2]);
     assert_eq!([rem(-7i64, 2, -128, 127), div(-7i64, 2, -128, 127)], [Ok(-1), Ok(-3)]);
+    assert_eq!(rem(7i64, 2, 3, 9), Err(Overflow));
     // Zero counts before the range.
     assert_eq!([div(1i64, 0, 5, 5), rem(1i64, 0, 5, 5)], [Err(DivZero); 2]);
     assert_eq!(mul(all, all, 0, all), Err(Overflow));

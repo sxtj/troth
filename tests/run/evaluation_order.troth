@@ -5,6 +5,9 @@
 // run: greater 0 => div-zero
 // run: store_index_first [1] => div-zero
 // run: store_value_before_bounds [1] => overflow
+// run: store_without_calls [1] 0 0 => overflow
+// run: store_without_calls [1] 1 0 => div-zero
+// run: store_only [3,4] => ([0, 0], 2)
 // run: arguments => overflow
 // run: fields_as_written => overflow
 // run: fields_as_declared => div-zero
@@ -36,6 +39,19 @@ fn greater(d: i64) -> bool { 1 / d > max() + 1 }
 fn store_index_first(mut a: [i64]) -> [i64] { a[1 / (a[0] - 1)] = max() + 1; a }
 
 fn store_value_before_bounds(mut a: [i64]) -> [i64] { a[9] = max() + 1; a }
+
+fn store_without_calls(mut a: [i64], i: u64, d: i64) -> [i64] { a[i - 1] = 1 / d; a }
+
+/// Nothing reads `a` after the first line, but the loop changes it.
+fn store_only(mut a: [i64]) -> ([i64], u64) {
+    let b = a;
+    let mut i: u64 = 0;
+    while i < b.len() { a[i] = 0; i = i + 1; }
+    let mut c = b;
+    i = 0;
+    while i < 2 { c[i] = 0; i = i + 1; }
+    (c, i)
+}
 
 fn sum(a: i64, b: i64) -> i64 { a + b }
 

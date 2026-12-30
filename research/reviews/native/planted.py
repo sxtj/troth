@@ -22,7 +22,6 @@ planted.BUGS = {
     "op-result": ("the type for an operation has room for the operands only", (EMIT, "word(&[a.range, b.range, range])?", "word(&[a.range, b.range])?")),
     "cast-type": ("a cast truncates before it looks at the range", (EMIT, "word(&[a.range, range])?", "word(&[range])?")),
     "cmp-type": ("a comparison truncates its right side", (EMIT, "let ty = word(&[a.range, b.range])?;", "let ty = word(&[a.range])?;")),
-    "item-type": ("elements are stored without a sign", (EMIT, "&ints!(u8 i8 u16 i16 u32 i32 u64 i64 i128)", "&ints!(u8 u16 u32 u64 i128)")),
     "item-small": ("elements are stored in a type that is too small", (EMIT, "ranges.iter().all(|(lo, hi)| t.1 <= *lo && *hi <= t.2)", "ranges.iter().all(|(_, hi)| *hi <= t.2)")),
     "less": ("`<` is `<=`", (EMIT, '["<=", "<", "=="]', '["<=", "<=", "=="]')),
     "strict-and": ("`&&` evaluates both sides", (EMIT, '"({} && {})"', '"({} & {})"')),
