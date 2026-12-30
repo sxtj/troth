@@ -14,6 +14,7 @@ fn rare(mut a: [i64], c: bool) -> u64 { if c && a.len() > 0 { a[0] = 1; } a.len(
 fn first(a: [i64], c: bool) -> i64 { let mut b = a; if c { b = [0; 3]; } if b.len() > 0 { b[0] } else { 0 } }
 fn put(mut a: [i64], i: u64) -> ([i64], u64) { if i < a.len() { a[i] = 1; } (a, a.len()) }
 fn set(mut a: [i64], i: u64) -> [i64] { if i < a.len() { a[i] = 1; } a }
+fn step(was: [i64], a: &mut [i64], i: u64) { let x = get(was, i); if i < a.len() { a[i] = x; } }
 enum E { None, Some([i64]) }
 struct S { items: [i64], k: u64 }
 """
@@ -37,9 +38,11 @@ SHAPES = {
     "rare": ("", "k = rare(a, false);"),
     "first": ("", "x = first(a, false);"),
     "set": ("", "a = set(a, a.len() / 2);"),
+    "both": ("", "let was = a; step(was, &mut a, i);"),
+    "release": ("let c = [0; 1];", "let mut b = a; if i < b.len() { x = b[i]; } b = c; if i < a.len() { a[i] = 1; }"),
     "length": ("", "let (b, m) = put(a, i); a = b; k = m;"),
 }
-# Recursion: each level keeps an array that it reads afterwards, or a copy of what it got.
+# Recursion: each level keeps an array that it reads afterwards, a copy of what it got, or the array that it passes on.
 DEEP = {
     "depth": """fn f(mut a: [i64], d: u64) -> u64 decreases d {
     if d == 0 { if a.len() > 0 { a[0] = 1; } return a.len(); }
@@ -55,6 +58,14 @@ fn main(n: u64) -> u64 { if n > 1000000 { return 0; } f([0; n], 1000) }
     if r < before.len() { r } else { 0 }
 }
 fn main(n: u64) -> u64 { if n > 1000000 { return 0; } let mut a = [0; n]; f(&mut a, 1000) }
+""",
+    "stages": """fn next(a: [i64]) -> [i64] { let mut b = [1; a.len()]; if a.len() > 0 { b[0] = a[0] / 2; } b }
+fn run(state: [i64], steps: u64) -> u64 decreases steps {
+    if steps == 0 { return state.len(); }
+    let s = next(state);
+    run(s, steps - 1)
+}
+fn main(n: u64) -> u64 { if n > 1000000 { return 0; } run([1; n], 1000) }
 """,
 }
 

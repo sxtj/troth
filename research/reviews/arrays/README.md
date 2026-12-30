@@ -1,5 +1,7 @@
 # Review of arrays with one owner in native code
 
+A fix for findings 1 to 4 has been reviewed too, see [the end](#the-fix-shared-arrays).
+
 Commit reviewed: `dc81c42` (`native-arrays`), against `7555525` (`native`). Done by an AI agent (Claude) that wrote none of it. "Observed" means that a
 command showed it. "Inferred" means that it follows from reading or from a calculation. "Before" is `7555525`.
 
@@ -10,7 +12,7 @@ quadratic, and a verified parser that needed 25 MB now ends with "out of memory"
 | File | What it does |
 |---|---|
 | `shapes.py` | Verified programs that copy an array that nobody changes, with time and memory, to compare two versions (findings 1 to 3) |
-| `hand.troth` | One program with moves and references that the random ones seldom have |
+| `hand.troth`, `shared.troth` | Programs with moves, references and shared arrays that the random ones seldom have |
 | `refs.py` | Random core programs in which most parameters are references, with the evaluator of [`../native/core.py`](../native/core.py) |
 
 ```sh
@@ -174,3 +176,67 @@ Frames and the times of `rustc` alone were measured with core programs that nobo
 - Whether finding 1 would go away if arrays that nobody reads any more were dropped at once.
 - The parts of `native.rs` that this change doesn't touch: files, names, printing results. They were in the [review before](../native/README.md).
 - `reserve` on several threads. A program has one.
+
+## The fix: shared arrays
+
+Commit reviewed: `c961e17`, by the same agent, which didn't write the fix. "Before" is still `7555525`.
+
+**Result: findings 1 to 4 are fixed, and there is no wrong result, no wrong fault and no refusal by `rustc`. But three kinds of programs are still slower or hungrier than before by more
+than a constant.** Two of them have the same cause: an argument that is borrowed stays until the call ends. Before, the function got it, and let go of it after the last use.
+
+### 6. Recursion that makes a new array at each level keeps all of them (observed)
+
+```troth
+fn next(a: [i64]) -> [i64] { let mut b = [1; a.len()]; if a.len() > 0 { b[0] = a[0] / 2; } b }
+fn run(state: [i64], steps: u64) -> u64 decreases steps {
+    if steps == 0 { return state.len(); }
+    let s = next(state);
+    run(s, steps - 1)
+}
+fn main(n: u64) -> u64 { if n > 1000000 { return 0; } run([1; n], 1000) }
+```
+
+`stages` in `shapes.py`. With n = 200,000 it took 5 MB, and takes 1,617 MB. With n = 1,000,000 (and zeros instead of ones) it returned, and **ends with exit code 3**. `run` only reads `state`, so the caller lends `s`, and
+`drop` comes after the call. A simulation or a search with a state looks like this. `dc81c42` has it too, and the review above missed it. `done` in `copies_that_cost_nothing` is close,
+but passes no array to itself.
+
+### 7. A function that reads one owner and changes the other copies the array each time (observed)
+
+```troth
+fn step(was: [i64], a: &mut [i64], i: u64) { let x = get(was, i); if i < a.len() { a[i] = x; } }
+..  while i < n decreases n - i { let was = a; step(was, &mut a, i); i = i + 1; }
+```
+
+`both` in `shapes.py`: 1.0 s for n = 100,000 and 4.2 s for 200,000, before 0.01 s. `step(a, &mut a, i)` and `a = step(a, a, i)` are the same. It was fast before only because the last use of `was` in `step` is a call. If
+`step` reads `was[i]` itself, it took 5.0 s before, and 4.2 s now. Likely where a function gets the old state and the new one.
+
+### 8. An assignment that is left out no longer lets go of an array (observed)
+
+`let mut b = a; if i < b.len() { x = b[i]; } b = c; if i < a.len() { a[i] = 1; }` in a loop: 4.2 s for n = 200,000, before 0.01 s (`release` in `shapes.py`). Nobody reads `b` after `b = c`, so
+that isn't printed, `b` still owns the array, and the store copies it. Seldom in real programs.
+
+### How much slower is `Shared`?
+
+As slow as before, and one copy anywhere is enough for it. The programs of `benchmarks/native/`, and the same with `let first = a;` before the loop that takes the time, and `first.len()` read at the end, median of 5 runs:
+
+| Program | Before | Now, `Arr` | Now, with the copy, `Shared` |
+|---|---|---|---|
+| `sort`, 20,000 | 0.68 s | 0.07 s | 0.69 s |
+| `primes`, 50,000,000 | 0.57 s | 0.32 s | 0.60 s |
+| `search`, 20,000,000 | 0.36 s | 0.34 s | 0.36 s |
+
+So a line that copies 160 kB once makes `sort` ten times as slow. (observed) BENCHMARKS.md and decision 15 don't say so yet, and at `c961e17` decision 15 still describes copies that are made at once.
+
+### What was tried without finding anything
+
+- **New random programs** (observed): 2,400 from `refs.py`, seeds from 20,000 and 30,000 on, 369 from `arrays.py`, from 510,000 on, and 700 from `core.py`, from 610,000 on. No difference in results, faults, under nine tiny limits, or in what is
+  counted at the end. The first 1,200 have 4,472 shared variables, 882 `drop`s and 1,589 integers that are evaluated first.
+- **Bytes** (observed): a copy of the harness that adds up all bytes that are ever counted, and the most at once, for old and new. In 10,676 calls the new version never counted more in all. In 95 it had a higher
+  peak, by up to 144 bytes in those I looked at. That is finding 6 in small. The random programs didn't find 7 and 8.
+- **`shared.troth` and `hand.troth`** (observed): 72 runs each, the same as `troth run`.
+- **The findings above** (observed): every line of `shapes.py` takes 0.01 s, `depth` and `snapshot` 5 MB. The parser with 10,000 parentheses returns with 14 MB. The chain of 8,000 functions takes 0.09 s in the printer,
+  and the 9,000 integers 0.01 s.
+- **`rustc`** (observed) takes as long as at `dc81c42`, within half a second, for results with 100 arrays, 200 arrays in one function, 200 moves, 500 names and 100 copies. 100 calls of the kind in finding 2
+  in one function take 3.0 s, at `dc81c42` 0.4 s, and before 4.0 s.
+
+Not looked at: planted bugs, which the author ran at the same time, `measure.py` for the examples, and whether a borrowed array could be let go earlier without copies elsewhere.
