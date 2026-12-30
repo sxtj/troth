@@ -1,10 +1,12 @@
 //! Talks to `trothck`, the checker that is proved sound in Lean.
 
 use crate::limits::{self, Limits};
-use std::io::ErrorKind;
+use crate::step::CHUNK;
+use std::io::{self, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{ChildStdin, ChildStdout, Command, Output};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
 use troth_core::sexpr::{self, Sexpr};
 use troth_core::source::{self, Prog};
 use troth_core::{Cert, Ob};
@@ -178,6 +180,29 @@ impl Checker {
         Ok((verdicts, accepted))
     }
 
+    /// Runs `start`, and then `step` on the input of this process until it ends. `trothck` checks the program again before it
+    /// starts. An error in the first `Result` means that something went wrong, and in the second that `requires` was false.
+    pub fn serve(&self, tree: &Prog, certs: &[Option<Cert>]) -> Result<Result<(), String>, String> {
+        let dir = Scratch::new()?;
+        let tree = dir.file("tree", &source::program(tree))?;
+        let certs = dir.file("certs", &certs_text(certs))?;
+        // A server has no limit on time.
+        let limits = Limits { time: Duration::MAX, ..self.limits };
+        let mut command = Command::new(&self.path);
+        let out = limits::connect(
+            command.arg("serve").args([tree, certs]),
+            "trothck serve",
+            send,
+            receive,
+            limits,
+        )?;
+        match out.status.code() {
+            Some(0) => Ok(Ok(())),
+            Some(1) => Ok(Err(String::from_utf8_lossy(&out.stderr).trim().into())),
+            _ => Err(no_answer("serve", &out)),
+        }
+    }
+
     /// Runs functions in the Lean semantics, once per argument list.
     pub fn run(&self, tree: &Prog, calls: &[(usize, String)], fuel: u64) -> Result<Vec<Option<Run>>, String> {
         let dir = Scratch::new()?;
@@ -187,6 +212,37 @@ impl Checker {
             return Err(format!("trothck run: {} results for {} calls", lines.len(), calls.len()));
         }
         lines.iter().map(read_run).collect()
+    }
+}
+
+/// Passes on what there is to read as soon as it is there: the number of bytes on a line, and then the bytes. If reading
+/// fails, `trothck` misses the empty chunk at the end.
+fn send(mut trothck: ChildStdin) {
+    let mut chunk = [0; CHUNK];
+    loop {
+        let n = match io::stdin().read(&mut chunk) {
+            Ok(n) => n,
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(e) => return eprintln!("can't read the input: {e}"),
+        };
+        let frame = [format!("{n}\n").as_bytes(), &chunk[..n]].concat();
+        if trothck.write_all(&frame).is_err() || n == 0 {
+            return;
+        }
+    }
+}
+
+/// Writes what `step` returns as soon as it is there.
+fn receive(mut trothck: ChildStdout) -> io::Result<Vec<u8>> {
+    let (mut chunk, mut out) = ([0; 1 << 16], io::stdout().lock());
+    loop {
+        match trothck.read(&mut chunk)? {
+            0 => return Ok(vec![]),
+            n => out
+                .write_all(&chunk[..n])
+                .and_then(|()| out.flush())
+                .map_err(|e| io::Error::new(e.kind(), format!("can't write the output: {e}")))?,
+        }
     }
 }
 

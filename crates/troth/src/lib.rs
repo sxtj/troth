@@ -13,6 +13,7 @@ pub mod parser;
 pub mod report;
 pub mod sample;
 pub mod sha256;
+pub mod step;
 pub mod tree;
 pub mod types;
 pub mod verify;

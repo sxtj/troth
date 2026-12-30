@@ -5,6 +5,7 @@ use crate::Compiled;
 use crate::checker::{Checker, Scratch};
 use crate::diag::{Res, err};
 use crate::limits;
+use crate::step;
 use crate::tree::halves;
 use crate::types::{self, Program};
 use std::collections::{HashMap, HashSet};
@@ -446,6 +447,11 @@ fn declared(s: &Sexpr) -> Read<Vec<(Var, Ty)>> {
 /// The functions of a core program in Rust, `f0` and so on, and `call(i, arguments)`, which calls function `entries[i]`.
 /// It takes for granted that `core` type checks, as `trothck core` makes sure.
 pub fn functions(core: &str, entries: &[usize]) -> Read<String> {
+    print(core, |funs| calls(funs, entries))
+}
+
+/// The functions, and what `rest` makes of them.
+fn print(core: &str, rest: impl FnOnce(&[Fun]) -> Read<String> + Send) -> Read<String> {
     crate::on_big_stack(|| {
         let program = sexpr::parse(core)?;
         let [program] = &program[..] else { return Err("expected one program".into()) };
@@ -477,26 +483,55 @@ pub fn functions(core: &str, entries: &[usize]) -> Read<String> {
             }
             writeln!(out, "{body}Err(Stop::NoReturn)\n}}").unwrap();
         }
-        out += "pub fn call(f: usize, a: &[Val]) -> Run<Vec<Val>> {\nmatch f {\n";
-        for (i, &f) in entries.iter().enumerate() {
-            let sig = funs.get(f).ok_or("no such function")?;
-            let arg = |(i, (x, ty)): (usize, &(Var, Ty))| match *ty {
-                Ty::Int(..) => Ok(format!("a[{i}].int() as {}", rust_type(*ty)?)),
-                Ty::Arr(lo, hi) => {
-                    let and = if sig.refs.contains(x) { "&" } else { "" };
-                    Ok(format!("{and}a[{i}].arr::<{}>()?", item(lo, hi)?))
-                }
-            };
-            let args = tuple(sig.params.iter().enumerate().map(arg).collect::<Read<Vec<_>>>()?.into_iter());
-            let result = |(i, ty): (usize, &Ty)| match ty {
-                Ty::Int(..) => format!("Val::Int(r.{i} as i128), "),
-                Ty::Arr(..) => format!("Val::of(&r.{i})?, "),
-            };
-            let results: String = sig.rets.iter().enumerate().map(result).collect();
-            writeln!(out, "{i} => {{ let r = f{f}{args}?; Ok(vec![{results}]) }}").unwrap();
-        }
-        Ok(out + "_ => panic!(\"no such function\"),\n}\n}\n")
+        Ok(out + &rest(&funs)?)
     })
+}
+
+fn calls(funs: &[Fun], entries: &[usize]) -> Read<String> {
+    let mut out = String::from("pub fn call(f: usize, a: &[Val]) -> Run<Vec<Val>> {\nmatch f {\n");
+    for (i, &f) in entries.iter().enumerate() {
+        let sig = funs.get(f).ok_or("no such function")?;
+        let arg = |(i, (x, ty)): (usize, &(Var, Ty))| match *ty {
+            Ty::Int(..) => Ok(format!("a[{i}].int() as {}", rust_type(*ty)?)),
+            Ty::Arr(lo, hi) => {
+                let and = if sig.refs.contains(x) { "&" } else { "" };
+                Ok(format!("{and}a[{i}].arr::<{}>()?", item(lo, hi)?))
+            }
+        };
+        let args = tuple(sig.params.iter().enumerate().map(arg).collect::<Read<Vec<_>>>()?.into_iter());
+        let result = |(i, ty): (usize, &Ty)| match ty {
+            Ty::Int(..) => format!("Val::Int(r.{i} as i128), "),
+            Ty::Arr(..) => format!("Val::of(&r.{i})?, "),
+        };
+        let results: String = sig.rets.iter().enumerate().map(result).collect();
+        writeln!(out, "{i} => {{ let r = f{f}{args}?; Ok(vec![{results}]) }}").unwrap();
+    }
+    Ok(out + "_ => panic!(\"no such function\"),\n}\n}\n")
+}
+
+/// `serve`, which passes the state from `start` to `step` and from one `step` to the next, until the input ends.
+fn serve(funs: &[Fun], start: usize, step: usize) -> Read<String> {
+    let (first, next) = (&funs[start], &funs[step]);
+    let types: Vec<Ty> = next.params.iter().map(|p| p.1).collect();
+    let bytes = Ty::Arr(0, 255);
+    let state = first.rets.len();
+    if types != next.rets || types != [&first.rets[..], &[bytes]].concat() {
+        return Err("`start` and `step` don't fit together".into());
+    }
+    let names = |name: &str| tuple((0..=state).map(|i| format!("{name}{i}")));
+    let args = tuple(next.params.iter().enumerate().map(|(i, (x, _))| {
+        let and = if next.refs.contains(x) { "&" } else { "" };
+        format!("{and}s{i}")
+    }));
+    let start = format!("let {} = f{start}()?;\n", tuple((0..state).map(|i| format!("mut s{i}"))));
+    let keep: String = (0..state).map(|i| format!("s{i} = r{i};\n")).collect();
+    Ok(format!(
+        "pub fn serve() -> Run<std::io::Result<()>> {{\n{start}loop {{\n\
+         let s{state} = match read()? {{ Ok(chunk) => chunk, Err(e) => return Ok(Err(e)) }};\n\
+         let end = s{state}.is_empty();\nlet {} = f{step}{args}?;\n{keep}\
+         if let Err(e) = write(&r{state}) {{ return Ok(Err(e)); }}\nif end {{ return Ok(Ok(())); }}\n}}\n}}\n",
+        names("r")
+    ))
 }
 
 /// A whole Rust program: the runtime, `parts` as modules, and what comes after them.
@@ -509,15 +544,26 @@ pub fn program(parts: &[String], rest: &str) -> String {
     out + "use runtime::*;\n" + rest
 }
 
-/// The position of `main`, or why a native program can't start with it. `None` if there is none.
-pub fn entry(p: &Program) -> Res<Option<usize>> {
-    let Some(i) = p.fns.iter().position(|f| f.name == "main") else { return Ok(None) };
+/// What a native program does.
+#[derive(Clone, Copy)]
+pub enum Entry {
+    /// Calls this function with the arguments of the command line.
+    Main(usize),
+    /// `start` and `step`, see [`crate::step`].
+    Loop(usize, usize),
+}
+
+/// `main`, or `start` and `step`, or why a native program can't start with them. `None` if there is neither.
+pub fn entry(p: &Program) -> Res<Option<Entry>> {
+    let Some(i) = p.fns.iter().position(|f| f.name == "main") else {
+        return Ok(step::find(p)?.map(|(start, step)| Entry::Loop(start, step)));
+    };
     let f = &p.fns[i];
     if let Some(clause) = f.requires.first() {
         let message = "a native program can't check what `main` requires. Leave this out, and use an `if`";
         return err("native-requires", clause.span, message);
     }
-    Ok(Some(i))
+    Ok(Some(Entry::Main(i)))
 }
 
 /// Adds Rust that writes a value to `out`, from its parts in core, `r[next]` and so on. Names only get into strings.
@@ -567,8 +613,16 @@ fn show_variant(p: &Program, e: usize, variants: Range<usize>, next: &mut usize,
     rust.push_str("}\n");
 }
 
-/// The Rust text of a program that runs function `main` with the arguments of the command line.
-fn text(p: &Program, main: usize, core: &str) -> Read<String> {
+/// The Rust text of a whole program.
+fn text(p: &Program, entry: Entry, core: &str) -> Read<String> {
+    let main = match entry {
+        Entry::Main(main) => main,
+        Entry::Loop(start, step) => {
+            let part = print(core, |funs| serve(funs, start, step))?;
+            let start = "fn main() -> std::process::ExitCode {\nstart(&[], |_| p0::serve())\n}\n";
+            return Ok(program(&[part], start));
+        }
+    };
     let f = &p.fns[main];
     let param = |v: &types::Var| {
         let (one, is_array) = if let types::Ty::Arr(t) = &v.ty { (&**t, true) } else { (&v.ty, false) };
@@ -581,7 +635,7 @@ fn text(p: &Program, main: usize, core: &str) -> Read<String> {
     show(p, &f.ret, &mut 0, &mut lines);
     let start = format!(
         "fn show(r: &[Val], out: &mut dyn std::io::Write) -> std::io::Result<()> {{\n{lines}Ok(())\n}}\n\
-         fn main() -> std::process::ExitCode {{\nstart(&[{params}], p0::call, show)\n}}\n"
+         fn main() -> std::process::ExitCode {{\nstart(&[{params}], |a| Ok(print(&p0::call(0, a)?, show)))\n}}\n"
     );
     Ok(program(&[functions(core, &[main])?], &start))
 }
@@ -637,7 +691,7 @@ pub fn compile(text: &str, options: &[&str], limits: limits::Limits, out: &Path)
 }
 
 /// Compiles a program that `trothck` has accepted. Returns the version of `rustc`.
-pub fn build(compiled: &Compiled, main: usize, checker: &Checker, out: &Path) -> Read<String> {
+pub fn build(compiled: &Compiled, entry: Entry, checker: &Checker, out: &Path) -> Read<String> {
     let core = checker.core(&compiled.tree)?;
-    compile(&text(&compiled.program, main, &core)?, &["-O"], checker.limits, out)
+    compile(&text(&compiled.program, entry, &core)?, &["-O"], checker.limits, out)
 }

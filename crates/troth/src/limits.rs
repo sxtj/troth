@@ -3,7 +3,7 @@
 
 use std::io::{self, Read, Write};
 use std::path::Path;
-use std::process::{Child, ChildStdin, Command, Output, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Output, Stdio};
 use std::sync::{Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
@@ -144,22 +144,41 @@ fn read_all(mut pipe: impl Read) -> io::Result<Vec<u8>> {
 
 /// Runs a command to its end, or stops it when it exceeds `limits`. `name` is for messages.
 pub fn run(command: &mut Command, name: &str, input: &str, limits: Limits) -> Result<Output, String> {
+    let input = input.to_string();
+    let send = move |mut stdin: ChildStdin| _ = stdin.write_all(input.as_bytes());
+    connect(command, name, send, read_all, limits)
+}
+
+/// The same, where `send` writes the input and `receive` reads the output, each in a thread of its own. Nobody waits for
+/// `send`, because it may wait for more input after the command has ended.
+pub fn connect(
+    command: &mut Command,
+    name: &str,
+    send: impl FnOnce(ChildStdin) + Send + 'static,
+    receive: impl FnOnce(ChildStdout) -> io::Result<Vec<u8>> + Send,
+    limits: Limits,
+) -> Result<Output, String> {
     let program = Path::new(command.get_program()).display().to_string();
     let fail = |e: io::Error| format!("can't run {program}: {e}");
     command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let (mut child, watched) = Watched::spawn(command).map_err(fail)?;
     let start = Instant::now();
-    let mut stdin = child.stdin.take().unwrap();
+    let stdin = child.stdin.take().unwrap();
+    std::thread::spawn(move || send(stdin));
     let (stdout, stderr) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
-    let (send, done) = mpsc::channel();
+    let (tell, done) = mpsc::channel();
     // One thread for each pipe, so that neither side blocks on a full one.
     std::thread::scope(|s| {
-        s.spawn(move || stdin.write_all(input.as_bytes()));
-        s.spawn(move || send.send(read_all(stdout)));
+        s.spawn(move || tell.send(receive(stdout)));
         let stderr = s.spawn(move || read_all(stderr));
         let stdout = loop {
             match done.recv_timeout(INTERVAL) {
-                Ok(stdout) => break stdout.map_err(fail)?,
+                Ok(Ok(stdout)) => break stdout,
+                Ok(Err(e)) => {
+                    // It may wait for input that never comes.
+                    child.kill().and_then(|()| child.wait()).map_err(fail)?;
+                    return Err(format!("{name}: {e}"));
+                }
                 Err(_) => {
                     let Limits { memory: most, time } = limits;
                     let why = if memory(child.id()) > most {

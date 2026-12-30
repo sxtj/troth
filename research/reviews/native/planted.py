@@ -58,7 +58,7 @@ planted.BUGS = {
     "never-freed": ("memory isn't given back", (RUN, "        USED.store(USED.load(Relaxed) - size_of_val(&**self), Relaxed);\n", "")),
     "copy-free": ("the memory for a copy isn't counted", (RUN, "        reserve(Some(size_of_val(self)))?;\n", "")),
     # The program around it.
-    "unverified": ("programs are built without a proof", (MAIN, "    judge(file, &src, &compiled, false, None)?;\n    let built", "    let built")),
+    "unverified": ("programs are built without a proof", (MAIN, "    if !proof.report.accepted {\n        return Err(ExitCode::from(1));\n    }\n    let built", "    let built")),
     "ignored-requires": ("`requires` of `main` is ignored", (EMIT, "if let Some(clause) = f.requires.first()", "if let Some(clause) = f.requires.first().filter(|_| false)")),
     "in-place": ("`rustc` gets the name of the program", (EMIT, 'let made = folder.join("program");', "let made = out.to_path_buf();"), (EMIT, "    place(&made, out)?;\n", "")),
     "keeps-symbols": ("a program has the symbols of the linker, with folders", (EMIT, 'rustc.arg("-Cstrip=symbols").arg(', "rustc.arg(")),

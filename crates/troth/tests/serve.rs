@@ -1,0 +1,271 @@
+//! `start` and `step` in a loop, on real input and output: `troth serve`, which runs them in the Lean semantics, and native
+//! programs.
+
+use std::io::{Read, Write};
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use troth::checker::Checker;
+
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new() -> Folder {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("troth-serve-{}-{n}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        Folder(dir)
+    }
+
+    fn file(&self, name: &str, text: &str) -> PathBuf {
+        let path = self.0.join(name);
+        std::fs::write(&path, text).unwrap();
+        path
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+fn spawn(command: &mut Command) -> Child {
+    command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap()
+}
+
+/// The exit code, the output and the messages.
+fn run(command: &mut Command, input: &[u8]) -> (Option<i32>, Vec<u8>, String) {
+    let mut child = spawn(command);
+    let mut stdin = child.stdin.take().unwrap();
+    let input = input.to_vec();
+    // A program that stops early doesn't read all.
+    let writer = std::thread::spawn(move || _ = stdin.write_all(&input));
+    let out = child.wait_with_output().unwrap();
+    writer.join().unwrap();
+    (out.status.code(), out.stdout, String::from_utf8(out.stderr).unwrap())
+}
+
+fn troth(args: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_troth"));
+    command.args(args);
+    command
+}
+
+/// Bytes of every value, with no pattern that fits the size of a chunk.
+fn bytes(n: usize) -> Vec<u8> {
+    let mut x = 1u32;
+    let mut next = || {
+        x = x.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        (x >> 16) as u8
+    };
+    (0..n).map(|_| next()).collect()
+}
+
+/// Returns the chunk before, and the number of calls at the end. The input is only read, and the state is an array.
+const LATE: &str = "struct S { last: [u8], calls: u8 }
+    fn start() -> S { S { last: [33], calls: 0 } }
+    fn step(s: S, input: [u8]) -> (S, [u8]) {
+        let calls = if s.calls < 255 { s.calls + 1 } else { 255 };
+        if input.len() == 0 { return (s, [calls]); }
+        (S { last: input, calls: calls }, s.last)
+    }";
+
+#[test]
+fn filters() {
+    let dir = Folder::new();
+    let examples = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/loops");
+    let upper = |input: &[u8]| input.to_ascii_uppercase();
+    let count = |input: &[u8]| {
+        let lines = input.iter().filter(|b| **b == 10).count();
+        format!("{lines:20} {:20}\n", input.len()).into_bytes()
+    };
+    let late = |chunk: usize| {
+        move |input: &[u8]| {
+            let kept = input.len().div_ceil(chunk).saturating_sub(1) * chunk;
+            let start: &[u8] = if input.is_empty() { &[] } else { &[33] };
+            [start, &input[..kept], &[input.len().div_ceil(chunk) as u8 + 1]].concat()
+        }
+    };
+    type Expected<'a> = &'a dyn Fn(&[u8]) -> Vec<u8>;
+    let programs: [(PathBuf, Expected, Expected); 3] = [
+        (format!("{examples}/upper.troth").into(), &upper, &upper),
+        (format!("{examples}/count.troth").into(), &count, &count),
+        (dir.file("late.troth", LATE), &late(1024), &late(1 << 16)),
+    ];
+    for (file, served, built) in programs {
+        let file = file.to_str().unwrap();
+        let exe = dir.0.join("program");
+        let (code, _, messages) = run(&mut troth(&["build", file, exe.to_str().unwrap()]), b"");
+        assert_eq!(code, Some(0), "{messages}");
+        for n in [0, 1, 1023, 1024, 1025, 5000] {
+            let input = bytes(n);
+            // From a file, where each `read` gives as much as it is asked for.
+            let from = |command: &mut Command| {
+                let path = dir.0.join("input");
+                std::fs::write(&path, &input).unwrap();
+                let out = command.stdin(std::fs::File::open(path).unwrap()).output().unwrap();
+                (out.status.code(), out.stdout, String::from_utf8(out.stderr).unwrap())
+            };
+            assert_eq!(
+                from(&mut troth(&["serve", file])),
+                (Some(0), served(&input), "".into()),
+                "{file} {n}"
+            );
+            assert_eq!(from(&mut Command::new(&exe)), (Some(0), built(&input), "".into()), "{file} {n}");
+        }
+        let input = bytes(200_000);
+        if file.ends_with("late.troth") {
+            continue;
+        }
+        assert_eq!(run(&mut Command::new(&exe), &input), (Some(0), built(&input), "".into()), "{file}");
+    }
+}
+
+/// An answer comes before the next question is asked.
+#[test]
+fn dialogue() {
+    let dir = Folder::new();
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/loops/upper.troth");
+    let exe = dir.0.join("program");
+    assert_eq!(run(&mut troth(&["build", file, exe.to_str().unwrap()]), b"").0, Some(0));
+    for mut command in [troth(&["serve", file]), Command::new(&exe)] {
+        let mut child = spawn(&mut command);
+        let (mut stdin, mut stdout) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
+        for question in ["one\n", "two\n"] {
+            stdin.write_all(question.as_bytes()).unwrap();
+            let mut answer = [0; 4];
+            stdout.read_exact(&mut answer).unwrap();
+            assert_eq!(answer, question.to_uppercase().as_bytes());
+        }
+        // Nobody reads any more.
+        drop(stdout);
+        stdin.write_all(b"three\n").unwrap();
+        assert_eq!(child.wait_with_output().unwrap().status.code(), Some(2));
+    }
+}
+
+/// The state counts the calls, and only three are allowed.
+const THREE: &str = "fn start() -> u64 ensures { result == 0 } { 0 }
+    fn step(s: u64, input: [u8]) -> (u64, [u8]) requires { s < 3 } ensures { result.0 == s + 1 } { (s + 1, input) }";
+
+#[test]
+fn requires_is_checked_before_each_call() {
+    let dir = Folder::new();
+    let file = dir.file("three.troth", THREE);
+    let file = file.to_str().unwrap();
+    let input = bytes(5000);
+    let (code, out, messages) = run(&mut troth(&["serve", file]), &input);
+    assert_eq!((code, out), (Some(1), input[..3 * 1024].to_vec()), "{messages}");
+    assert!(messages.contains("`requires` of `step` is false for call 4"), "{messages}");
+    // A native program can't check it, so it has to be proved.
+    let exe = dir.0.join("program");
+    let build = |src: &str| {
+        let file = dir.file("other.troth", src);
+        run(&mut troth(&["build", file.to_str().unwrap(), exe.to_str().unwrap()]), b"")
+    };
+    let first = "fn start() -> u64 { 9 } fn step(s: u64, input: [u8]) -> (u64, [u8]) requires { s < 3 } ensures { result.0 == 0 }
+        { (0, input) }";
+    let input = "fn start() -> u64 { 0 } fn step(s: u64, input: [u8]) -> (u64, [u8]) requires { input.len() < 9 } { (0, input) }";
+    for src in [THREE, first, input] {
+        let (code, _, messages) = build(src);
+        assert!(code == Some(1) && messages.contains("error[step-requires]"), "{messages}");
+        assert!(!exe.exists());
+    }
+    let holds = first.replace("-> u64 { 9 }", "-> u64 ensures { result == 2 } { 2 }");
+    let (code, _, messages) = build(&holds);
+    assert_eq!(code, Some(0), "{messages}");
+}
+
+#[test]
+fn refused_before_anything_is_read() {
+    let step = "fn step(s: u64, input: [u8]) -> (u64, [u8])";
+    let cases = [
+        ("fn main() { }".into(), 2, "no functions `start` and `step`"),
+        (
+            format!("fn start() -> u64 {{ 0 }} {step} ensures {{ result.0 == 1 }} {{ (s, input) }}"),
+            1,
+            "error",
+        ),
+        (format!("fn start(n: u64) -> u64 {{ n }} {step} {{ (s, input) }}"), 1, ":1:4: error[step-shape]"),
+        (format!("fn start() -> i64 {{ 0 }} {step} {{ (s, input) }}"), 1, "error[step-shape]"),
+        (
+            "fn start() -> u64 { 0 } fn step(s: u64, input: [i8]) -> (u64, [i8]) { (s, input) }".into(),
+            1,
+            "error[step-shape]",
+        ),
+        (
+            "fn start() -> u64 { 0 } fn step(s: u64, input: [u8]) -> [u8] { input }".into(),
+            1,
+            "error[step-shape]",
+        ),
+        (
+            "fn start() -> u64 { 0 } fn step(s: &mut u64, input: [u8]) -> (u64, [u8]) { (0, input) }".into(),
+            1,
+            "error[step-shape]",
+        ),
+        (
+            format!("fn start() -> u64 {{ 0 }} {step} {{ while true {{ }} (s, input) }}"),
+            1,
+            ":1:28: error[step-partial]",
+        ),
+    ];
+    let dir = Folder::new();
+    for (src, code, message) in cases {
+        let file = dir.file("a.troth", &src);
+        let file = file.to_str().unwrap();
+        for command in [&["serve", file][..], &["serve", file, "--partial"]] {
+            if command.len() == 3 && message.contains("partial") {
+                continue;
+            }
+            let (exit, out, messages) = run(&mut troth(command), b"x");
+            assert_eq!((exit, out.as_slice()), (Some(code), &b""[..]), "{src}\n{messages}");
+            assert!(messages.contains(message), "{src}\n{messages}");
+        }
+    }
+    let partial = format!(
+        "fn start() -> u64 {{ 0 }} {step} {{ let mut i = 9; while i > 0 {{ i = i - 1; }} (s, input) }}"
+    );
+    let file = dir.file("a.troth", &partial);
+    let out = run(&mut troth(&["serve", file.to_str().unwrap(), "--partial"]), b"x");
+    assert_eq!(out, (Some(0), b"x".to_vec(), "".into()));
+}
+
+/// `trothck serve` believes nobody.
+#[test]
+fn the_checker_checks_again() {
+    let checker = Checker::find().unwrap();
+    let dir = Folder::new();
+    let run = |src: &str, certs: Option<&str>, input: &str| {
+        let c = troth::compile(src).unwrap_or_else(|d| panic!("{d:?}"));
+        let report = troth::verify::prove(&c.tree, &checker, &Default::default()).unwrap();
+        let tree = dir.file("tree", &troth_core::source::program(&c.tree));
+        let proved = troth::checker::certs_text(&report.certs);
+        let certs = dir.file("certs", certs.unwrap_or(&proved));
+        run(Command::new(&checker.path).arg("serve").args([tree, certs]), input.as_bytes())
+    };
+    let good = "fn start() -> u64 { 0 } fn step(s: u64, input: [u8]) -> (u64, [u8]) ensures { result.0 == s } { (s, input) }";
+    assert_eq!(run(good, None, "2\nhi1\n!0\n"), (Some(0), b"hi!".to_vec(), "".into()));
+    // Nothing after the end counts.
+    assert_eq!(run(good, None, "0\n2\nhi").1, b"");
+    for (input, before) in [("", ""), ("2\nhi", "hi"), ("2\nh", ""), ("x\n", ""), ("-1\nx", "")] {
+        let (code, out, messages) = run(good, None, input);
+        assert_eq!((code, out.as_slice()), (Some(2), before.as_bytes()), "{messages}");
+        assert!(messages.contains("the input was cut off"), "{messages}");
+    }
+    let isnt_proved = |src: &str, certs: Option<&str>| {
+        let (code, out, messages) = run(src, certs, "2\nhi0\n");
+        assert_eq!((code, out.as_slice()), (Some(2), &b""[..]), "{src}");
+        assert!(messages.contains("the program isn't proved"), "{messages}");
+    };
+    isnt_proved(good, Some("(certs)"));
+    isnt_proved(&good.replace("result.0 == s", "result.0 == 7"), None);
+    let shape = "fn start() -> u64 { 0 } fn step(s: u64, input: [i8]) -> (u64, [i8]) { (s, input) }";
+    let (code, out, messages) = run(shape, None, "2\nhi0\n");
+    assert!(code == Some(2) && out.is_empty() && messages.contains("`step` has to be"), "{messages}");
+    // `requires` of `start`.
+    let never = "fn start() -> u64 requires { 1 > 2 } { 0 } fn step(s: u64, input: [u8]) -> (u64, [u8]) { (s, input) }";
+    let (code, out, messages) = run(never, None, "2\nhi0\n");
+    assert!(code == Some(1) && out.is_empty() && messages.contains("`requires` of `start`"), "{messages}");
+}

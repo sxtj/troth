@@ -205,6 +205,37 @@ example : let f := sums (.cmp .le (.bin .add (.var 0) (.var 1)) (.lit 200))
       loop f 9 [2, -1, 3] = ([.int 3], .refused) ∧ loop f 0 [2] = ([], .timeout) ∧
       loop (sums (.lit 1)) 9 [2, 253, 3] = ([.int 3], .failed (.fault .overflow)) := by decide +kernel
 
+/-- The same, and the contract says it: the new state and the output are both `s + x`. -/
+private def summed : Src.Fn :=
+  let sum : Spec := .bin .add (.var 0) (.var 1)
+  { sums (.lit 1) with ens := .and (.cmp .eq (.fst .result) sum) (.cmp .eq (.fst (.snd .result)) sum) }
+
+private theorem summed_iff {s x : Int} {y : Src.Val} {xs ys : List Src.Val} :
+    Allowed summed (.int s) (.int x :: xs) (y :: ys) ↔
+      inRange 0 255 s = true ∧ inRange 0 255 x = true ∧ inRange 0 255 (s + x) = true ∧ y = .int (s + x) ∧ Allowed summed (.int (s + x)) xs ys := by
+  constructor
+  · rintro ⟨⟩
+    rename_i t h1 h2 h3 h4 h5
+    cases t <;> cases y <;>
+      simp_all [summed, sums, fn, byte, Src.Val.hasTy, Src.argsFit, Src.Fn.pre, Src.Fn.post, Spec.holds, Spec.eval, Src.Val.truth, Src.Val.toInt, Src.Val.fst, Src.Val.snd,
+        Op.eval, Cmp.eval, ofBool, Env.get]
+  · rintro ⟨h1, h2, h3, rfl, h⟩
+    refine .step (t := .int (s + x)) ?_ ?_ ?_ ?_ h <;>
+      simp_all [summed, sums, fn, byte, Src.Val.hasTy, Src.argsFit, Src.Fn.pre, Src.Fn.post, Spec.holds, Spec.eval, Src.Val.truth, Src.Val.toInt, Src.Val.fst, Src.Val.snd,
+        Op.eval, Cmp.eval, ofBool, Env.get]
+
+/-- What `Allowed` allows. Each state goes into the next call: from 1, the inputs 2 and 3 give 3 and 6. Another output isn't
+allowed, in the first call or later, and neither is one for which there is no input. There may be fewer outputs than inputs. -/
+example : let ok := fun (xs ys : List Int) => Allowed summed (.int 1) (xs.map .int) (ys.map .int)
+    ok [2, 3] [3, 6] ∧ ok [2, 3] [3] ∧ ¬ ok [2, 3] [4] ∧ ¬ ok [2, 3] [3, 4] ∧ ¬ ok [2] [3, 6] := by
+  simp only [List.map, summed_iff]
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  · exact ⟨by decide, by decide, by decide, rfl, by decide, by decide, by decide, rfl, .nil⟩
+  · exact ⟨by decide, by decide, by decide, rfl, .nil⟩
+  · rintro ⟨_, _, _, h, _⟩; cases h
+  · rintro ⟨_, _, _, _, _, _, _, h, _⟩; cases h
+  · rintro ⟨_, _, _, _, h⟩; cases h
+
 /-- Which functions can be a step. Not one with an `&mut` parameter, with one or three parameters, with a result that isn't
 a tuple of two, or with another type for the new state. The last two are what a loop does with a result that isn't a state and an output. -/
 example : let f := sums (.lit 1)

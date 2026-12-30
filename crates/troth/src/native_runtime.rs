@@ -2,7 +2,7 @@
 //! module of the compiler. Nothing here is proved. The meaning that it has to have is in `formal/Troth/Semantics.lean`.
 
 use std::fmt::{self, Display};
-use std::io::Write;
+use std::io::{self, ErrorKind, Read, Write};
 use std::ops::Deref;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
@@ -284,12 +284,34 @@ pub fn on_stack<T: Send>(limit: usize, f: impl FnOnce() -> T + Send) -> std::thr
     })
 }
 
-/// The program itself. `call(0, ..)` is `main`.
-pub fn start(
-    params: &[Param],
-    call: fn(usize, &[Val]) -> Run<Vec<Val>>,
-    show: fn(&[Val], &mut dyn Write) -> std::io::Result<()>,
-) -> std::process::ExitCode {
+/// Prints the result of `main`.
+pub fn print(results: &[Val], show: fn(&[Val], &mut dyn Write) -> io::Result<()>) -> io::Result<()> {
+    let mut out = io::BufWriter::new(io::stdout().lock());
+    show(results, &mut out)?;
+    writeln!(out)?;
+    out.flush()
+}
+
+/// What there is to read now, at most 64 kB. Empty at the end of the input.
+pub fn read() -> Run<io::Result<Arr<u8>>> {
+    let mut chunk = [0; 1 << 16];
+    loop {
+        match io::stdin().read(&mut chunk) {
+            Ok(n) => return Ok(Ok(chunk[..n].copy()?)),
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(e) => return Ok(Err(e)),
+        }
+    }
+}
+
+pub fn write(bytes: &[u8]) -> io::Result<()> {
+    let mut out = io::stdout().lock();
+    out.write_all(bytes)?;
+    out.flush()
+}
+
+/// The program itself. `run` gets the arguments and prints what comes out.
+pub fn start(params: &[Param], run: fn(&[Val]) -> Run<io::Result<()>>) -> std::process::ExitCode {
     let fail = |code: u8, message: String| {
         eprintln!("{message}");
         std::process::ExitCode::from(code)
@@ -323,15 +345,9 @@ pub fn start(
         };
         values.push(v);
     }
-    let print = |results: Vec<Val>| {
-        let mut out = std::io::BufWriter::new(std::io::stdout().lock());
-        show(&results, &mut out)?;
-        writeln!(out)?;
-        out.flush()
-    };
-    match on_stack(limit, || call(0, &values).map(print)) {
+    match on_stack(limit, || run(&values)) {
         Ok(Ok(Ok(()))) => std::process::ExitCode::SUCCESS,
-        Ok(Ok(Err(e))) => fail(2, format!("can't write the result: {e}")),
+        Ok(Ok(Err(e))) => fail(2, format!("can't read the input or write the output: {e}")),
         Ok(Err(Stop::Resource)) => fail(3, "out of memory or stack".into()),
         Ok(Err(fault)) => fail(1, format!("fault: {fault}")),
         // Rust has printed why.
