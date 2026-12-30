@@ -117,7 +117,7 @@ people who come from outside.
 
 ## Work packages
 
-A to E are in the order of the roadmap. **A is done. If the owner hasn't said otherwise, go on with B.**
+A to E are in the order of the roadmap. **A and B are done. If the owner hasn't said otherwise, go on with C.**
 F needs nobody and is a good way to get to know the code. Two packages that both change `formal/` shouldn't run at the same time.
 
 ### A. `&mut` to elements of arrays: done
