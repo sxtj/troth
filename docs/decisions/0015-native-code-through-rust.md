@@ -16,10 +16,11 @@ collector, and needs no new dependency. [NATIVE_CODE.md](../design/NATIVE_CODE.m
   has the smallest type that fits for its elements.
 - The printer goes backwards through a function to see which arrays are read later. Those that aren't are moved, so `a = f(a)`, which is what a
   `&mut` argument is in core, copies nothing, also in a loop. An array that is only looked at is dropped right after the last statement that does, so it
-  takes no more memory, and no other owner has to copy it for a change.
+  takes no more memory, and no other owner has to copy it for a change. Where nothing after it takes memory or changes an array, it stays until the function returns, because `rustc` takes
+  minutes for functions with thousands of such `drop`s.
 - A parameter that a function never changes, returns, gives to a variable that it changes, or passes to a function that does is a reference. The caller keeps the array until the call
   returns. So there are two exceptions, for a caller that doesn't need the array any more: a function that can call the caller again gets the array, because
-  otherwise recursion would keep one for each level, and so does one that changes another array in the same call that may be the same.
+  otherwise recursion would keep one for each level, and so does one that changes another array in the same call that may be the same. Other callers that still need the array then have to share it.
 - An array that is never copied anywhere has one owner and is a plain `Vec` (`Arr` in the runtime). If a program has to copy one, as for `let b = a` when both are read later, then all variables, parameters and
   results that can hold this array are `Shared`: a copy only counts one more owner, and the elements are copied when one of several owners changes them. The printer
   decides this for the whole program, before it runs, so an array that is never copied costs nothing extra.

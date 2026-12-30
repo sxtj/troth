@@ -38,7 +38,7 @@ The step from the text of a program to its tree isn't proved. The next section i
 | Source interpreter against the Lean semantics of the source tree, 60,000 random programs with enums and `&mut` parameters: 541,000 runs, 700,000 values of contracts, 29,819 calls with `&mut` arguments inside of runs that returned | no difference |
 | The same since contracts demand that no index is out of bounds, 12,000 random programs: 104,615 runs that ended, 139,968 values of contracts | no difference |
 | The same since elements can be `&mut` arguments, 20,000 random programs: 174,589 runs that ended, 233,355 values of contracts. In runs that returned, 8,735 calls with `&mut` arguments, 1,553 of them with an element. 396 runs faulted because an element was there twice | no difference |
-| Native programs against the Lean semantics, 2,500 random programs: 7,363 runs that returned and 14,490 that faulted | no difference |
+| Native programs against the Lean semantics, 2,500 random programs: 7,297 runs that returned and 14,637 that faulted | no difference |
 | The lexer in Troth, built natively, against the one in Rust: 785 texts, 132 of them with an error | no difference |
 | Search against brute force on small values | proved nothing invalid |
 | Rust certificate check against the one in Lean, about 105,000 certificates | they agree, except for one harmless case below |
@@ -225,9 +225,18 @@ an evaluator written from `Semantics.lean`, each also under nine small memory li
 After the fixes, the scripts of the review found no difference in 1,051 new programs with 5,903 calls. The fixes themselves have been reviewed by nobody but their author.
 The author planted 42 bugs in all, and the tests notice each of them. They missed eight at first.
 
-**How native code stores arrays** changed twice after that review ([second review](research/reviews/arrays/README.md) at `dc81c42`). First each array got one owner. No result was wrong in 4,638 random programs
-with 30,300 calls, but usual ways to write a call copied whole arrays, and a verified parser ran out of memory. Now arrays that are copied somewhere are shared until one of the owners changes
-them, and the others still have one owner. TODO
+**How native code stores arrays** changed three times after that review ([second review](research/reviews/arrays/README.md) at `dc81c42`, `c961e17` and `9cabe4f`). No result was ever wrong, in 9,752 random programs of the
+reviewer. What was wrong is time and memory:
+
+- First each array got one owner. Usual ways to write a call then copied whole arrays, and a verified parser ran out of memory. Now arrays that are copied somewhere are shared until one of
+  the owners changes them, and the others still have one owner.
+- Arrays that a function only looks at stayed until it returned, so recursion could keep one for each level, 1.6 GB in one program instead of 5 MB. Now each array is dropped right after its last use.
+- With the first version of that, `rustc` took 132 s for a function with 100 arrays and 200 returns. It takes 2 s now, as before.
+- Open: one copy anywhere makes an array up to ten times slower than without, as slow as it was before all this ([decision 15](docs/decisions/0015-native-code-through-rust.md)), and some arrays still stay for
+  too long ([limitations](KNOWN_LIMITATIONS.md)).
+
+The author compared the final version with both older ones on 1,746 new random programs with 8,949 calls: the same results, never more bytes in all, and in 6 calls up to 9 bytes more at once. The author also planted 65
+bugs in all, which the tests notice. Only the author has looked at the last fix.
 
 **Programs that run in a loop** ([decision 16](docs/decisions/0016-programs-that-run-in-a-loop.md), [review](research/reviews/serve/README.md) at `9b029d2`). No `step` ran without
 a proof or with a false `requires`, and `troth serve` and native programs never differed, in 662 random programs with 13,734 calls. What was wrong, and is fixed with tests:
