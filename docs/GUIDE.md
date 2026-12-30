@@ -105,6 +105,7 @@ zeros  proved       total    14/14 obligations  300/300 samples satisfy `require
 Exit codes: 0 for success, 1 for a program that was rejected, wasn't proved or faulted, and 2 if the command itself went
 wrong, for example because `trothck` is missing. A native program has the same ones, 3 if it is out of memory or stack, and 101
 if something happens that shouldn't. Its arrays may take 4 GB together, or as many megabytes as `TROTH_MEMORY_MB` says.
+If `troth build` refuses a file, an earlier PROGRAM stays as it was.
 
 `troth check` and `troth prove` take `--json`, for editors and other tools. Errors have stable codes such as
 `type-mismatch`:

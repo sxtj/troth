@@ -36,7 +36,7 @@ The step from the text of a program to its tree isn't proved. The next section i
 | Source interpreter against the Lean semantics of the source tree, 60,000 random programs with enums and `&mut` parameters: 541,000 runs, 700,000 values of contracts, 29,819 calls with `&mut` arguments inside of runs that returned | no difference |
 | The same since contracts demand that no index is out of bounds, 12,000 random programs: 104,615 runs that ended, 139,968 values of contracts | no difference |
 | The same since elements can be `&mut` arguments, 20,000 random programs: 174,589 runs that ended, 233,355 values of contracts. In runs that returned, 8,735 calls with `&mut` arguments, 1,553 of them with an element. 396 runs faulted because an element was there twice | no difference |
-| Native programs against the Lean semantics, 2,500 random programs: 7,459 runs that returned and 14,435 that faulted | no difference |
+| Native programs against the Lean semantics, 2,500 random programs: 7,319 runs that returned and 14,530 that faulted | no difference |
 | Search against brute force on small values | proved nothing invalid |
 | Rust certificate check against the one in Lean, about 105,000 certificates | they agree, except for one harmless case below |
 | Broken, missing, lying or too hungry `trothck`, 11 kinds | never reported as verified |
@@ -206,7 +206,8 @@ as for `&mut` parameters before: with `&mut a[i]` taking an outer `a` of the sam
 - Open: several calls with 32 elements in one function take memory with the square of their number, and calls with an element and many arguments by value make
   sample runs slow ([limitations](KNOWN_LIMITATIONS.md)).
 
-The fixes have been tested, but only their author has looked at them.
+The fixes have been tested, also with the scripts of the review on 2,500 new programs, but only their author has looked at them. Still so: in `--json`, the `id` of
+a `mut-overlap` starts with `assert-`.
 
 **Native code** ([decision 15](docs/decisions/0015-native-code-through-rust.md), [review](research/reviews/native/README.md) at `700f777`). No
 wrong result, no wrong fault, and nothing was built without an accepted proof: 5,004 random programs with 29,215 calls agreed with `trothck run` or with
