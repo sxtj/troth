@@ -5,6 +5,7 @@
 
 mod checker;
 mod goal;
+mod same;
 mod search;
 mod simplex;
 
@@ -67,15 +68,24 @@ pub fn prove(ob: &Ob, limits: &Limits) -> Outcome {
     // Many instances of quantified facts make many linear forms. Without those of closed branches the search gets further, but
     // it finds other models, and misses some proofs about products.
     let quantified = context.iter().any(goal::is_quantified);
-    // Most goals follow quickly from all that is known, and the search has often seen everything after a few steps.
+    // Many goals follow from what the search sees in its first steps. With many facts, a million steps take seconds.
+    if quantified && let Ok(cert) = search::refute(context.clone(), fresh, limits.steps / 1000, false).0 {
+        return judge(cert);
+    }
+    if quantified
+        && let Some(cert) = same::refute(context.clone(), fresh, limits.steps / 10)
+        && let proved @ Outcome::Proved(_) = judge(cert)
+    {
+        return proved;
+    }
+    // Most others follow from all that is known, or the search has soon seen everything.
     let many = match search::refute(context.clone(), fresh, limits.steps / 100, !quantified).0 {
         Ok(cert) => return judge(cert),
         Err((reason @ Reason::Saturated, model)) if !quantified => return Outcome::Failed { model, reason },
         Err((reason, _)) => quantified && reason != Reason::Saturated,
     };
     if many
-        && let Some(cert) =
-            Goals::new(limits.steps, &context).refute(&mut context.clone(), HashSet::new(), fresh)
+        && let Some(cert) = Goals::new(limits.steps).refute(&mut context.clone(), HashSet::new(), fresh)
         && let proved @ Outcome::Proved(_) = judge(cert)
     {
         return proved;

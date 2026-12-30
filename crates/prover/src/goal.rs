@@ -4,9 +4,9 @@
 //! index, so it can give up on a goal that follows from two of a hundred hypotheses.
 
 use crate::checker::{disjuncts, parts, skolemize, subterms, terms};
+use crate::same::is_link;
 use crate::search;
-use std::collections::HashSet;
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::collections::{HashMap, HashSet};
 use troth_core::*;
 
 /// A goal isn't taken into more parts than this.
@@ -17,25 +17,11 @@ pub struct Goals {
     each: u64,
     all: u64,
     parts: u32,
-    /// Where the negated goal is in the context. Everything from there on was made from it.
-    goal: usize,
-    /// What a goal about all elements says about each of them.
-    shape: Option<u64>,
-    /// How much a search with facts of that shape may work, until one gives up.
-    same: u64,
 }
 
 impl Goals {
-    /// For a context whose last formula is the negated goal.
-    pub fn new(steps: u64, context: &[Form]) -> Goals {
-        Goals {
-            each: steps / 10,
-            all: steps,
-            parts: 0,
-            goal: context.len() - 1,
-            shape: None,
-            same: steps / 20,
-        }
+    pub fn new(steps: u64) -> Goals {
+        Goals { each: steps / 10, all: steps, parts: 0 }
     }
 
     /// A refutation of the context, whose last formula is the negated goal. Variables from `fresh` on are free. The arrays in
@@ -58,9 +44,6 @@ impl Goals {
                 new[..new.len() - 1].iter().filter(|p| !is_quantified(p)).for_each(|p| arrays(p, &mut about));
                 context.extend(new);
             } else if let Some(new) = Var::try_from(fresh).ok().and_then(|y| skolemize(goal, &Term::Var(y))) {
-                if self.shape.is_none() {
-                    self.shape = new.last().map(|p| shape(p, &mut |_| {}));
-                }
                 path.push(Box::new(move |c| Cert::Skolem(i, c)));
                 fresh += 1;
                 context.extend(new);
@@ -81,8 +64,7 @@ impl Goals {
         Some(path.into_iter().rev().fold(cert, |c, step| step(Box::new(c))))
     }
 
-    /// Tries it with the facts that say the same about other things: a loop that appends an element keeps what holds for all of them. Then
-    /// without quantified facts about arrays that the goal isn't about, and then with more and more of them.
+    /// Tries it without quantified facts about arrays that the goal isn't about, and then with more and more of them.
     fn refute_part(&mut self, context: &[Form], mut about: HashSet<Var>, fresh: u64) -> Option<Cert> {
         arrays(context.last()?, &mut about);
         let facts: Vec<_> = context
@@ -93,16 +75,14 @@ impl Goals {
                 (p, found)
             })
             .collect();
-        loop {
-            let before = about.len();
-            for (_, found) in facts.iter().filter(|(p, _)| is_link(p)) {
-                if !found.is_disjoint(&about) {
-                    about.extend(found);
-                }
-            }
-            if about.len() == before {
-                break;
-            }
+        let mut linked: HashMap<Var, Vec<&HashSet<Var>>> = HashMap::new();
+        for (_, found) in facts.iter().filter(|(p, _)| is_link(p)) {
+            found.iter().for_each(|x| linked.entry(*x).or_default().push(found));
+        }
+        let mut new: Vec<Var> = about.iter().copied().collect();
+        while let Some(x) = new.pop() {
+            let found = linked.remove(&x).into_iter().flatten().flatten();
+            new.extend(found.filter(|y| about.insert(**y)));
         }
         let others = |(p, found): &(&Form, HashSet<Var>)| match () {
             () if !is_quantified(p) => 0,
@@ -110,26 +90,8 @@ impl Goals {
             () => found.difference(&about).count(),
         };
         let others: Vec<_> = facts.iter().map(others).collect();
-        if let Some(wanted) = self.shape.filter(|_| self.same > 0) {
-            let same = |p: &Form| {
-                let mut found = false;
-                shape(p, &mut |s| found |= s == wanted);
-                found
-            };
-            let fact = |(i, p): (usize, &Form)| {
-                if i >= self.goal || is_atom(p) || is_link(p) || same(p) {
-                    p.clone()
-                } else {
-                    Form::Lit(true)
-                }
-            };
-            let facts = context.iter().enumerate().map(fact).collect();
-            if let (Ok(cert), _) = search::refute(facts, fresh, self.same, false) {
-                return Some(cert);
-            }
-            // The other parts would hardly do better.
-            self.same = 0;
-        }
+        // This and the copies below are work too.
+        self.all = self.all.saturating_sub(context.len() as u64);
         let mut left_out = None;
         for most in [0, 1, 2, 4] {
             let count = others.iter().filter(|n| **n > most).count();
@@ -149,44 +111,6 @@ impl Goals {
     }
 }
 
-/// Equal for formulas that differ only in their terms, except for numbers that something is compared with. `each` gets it for every part,
-/// where a negation counts as what it negates.
-fn shape(p: &Form, each: &mut impl FnMut(u64)) -> u64 {
-    let mut h = DefaultHasher::new();
-    std::mem::discriminant(p).hash(&mut h);
-    match p {
-        Form::Lit(b) => b.hash(&mut h),
-        Form::Not(p) => return shape(p, each),
-        Form::Cmp(cmp, a, b) => {
-            std::mem::discriminant(cmp).hash(&mut h);
-            for t in [a, b] {
-                if let Term::Lit(n) = t { Some(n) } else { None }.hash(&mut h);
-            }
-        }
-        Form::And(p, q) | Form::Or(p, q) | Form::Imp(p, q) => {
-            shape(p, each).hash(&mut h);
-            shape(q, each).hash(&mut h);
-        }
-        Form::All(_, _, p) => shape(p, each).hash(&mut h),
-        Form::AEq(..) | Form::Perm(..) | Form::HasTy(..) => {}
-    }
-    let found = h.finish();
-    each(found);
-    found
-}
-
-/// Whether there are no cases in it.
-fn is_atom(p: &Form) -> bool {
-    match p {
-        Form::Not(p) => {
-            !matches!(**p, Form::And(..) | Form::Or(..) | Form::Imp(..) | Form::All(..)) && is_atom(p)
-        }
-        Form::And(p, q) => is_atom(p) && is_atom(q),
-        Form::Or(..) | Form::Imp(..) | Form::All(..) => false,
-        _ => true,
-    }
-}
-
 pub fn is_quantified(p: &Form) -> bool {
     match p {
         Form::All(..) => true,
@@ -194,12 +118,6 @@ pub fn is_quantified(p: &Form) -> bool {
         Form::And(p, q) | Form::Or(p, q) | Form::Imp(p, q) => is_quantified(p) || is_quantified(q),
         _ => false,
     }
-}
-
-/// Whether this says that arrays have equal elements: `forall k in a..b: x[k] == y[k]`.
-fn is_link(p: &Form) -> bool {
-    let is_equal = |p: &Form| matches!(p, Form::Cmp(Cmp::Eq, Term::Sel(_, i), Term::Sel(_, j)) if i == j);
-    matches!(p, Form::All(_, _, p) if is_equal(p))
 }
 
 /// Whether this only says that something is inside of arrays. For every index in a contract there is a fact like this.

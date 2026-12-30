@@ -578,6 +578,24 @@ fn proves_real_obligations() {
     }
 }
 
+/// Many calls that each leave an array as it is, with elements read in between. Only the last call matters.
+#[test]
+fn unchanged_by_many_calls() {
+    let mut hyps = "(hasty (var 0) (arr -100 100)) (le 1000 (len (var 0)))".to_string();
+    for call in 1..=40 {
+        let before = call - 1;
+        hyps += &format!("(hasty (var {call}) (arr -100 100)) (eq (len (var {call})) (len (var {before})))");
+        hyps += &format!(
+            "(all 0 (len (var {before})) (eq (sel (var {call}) (bvar 0)) (sel (var {before}) (bvar 0))))"
+        );
+        for i in 0..5 {
+            hyps += &format!("(not (lt (sel (var {call}) {}) 0))", 5 * call + i);
+        }
+    }
+    let ob = ob(&hyps, "(eq (sel (var 40) 300) (sel (var 39) 300))");
+    assert!(matches!(prove(&ob, &Limits::default()), Outcome::Proved(_)));
+}
+
 /// `cargo test --release -p troth-prover -- --ignored --nocapture`
 #[test]
 #[ignore = "prints times"]

@@ -149,10 +149,13 @@ pub struct Search {
     /// A fact was ignored because its numbers are too large.
     overflow: bool,
     model: Option<Model>,
+    /// See `refute`.
+    keep: bool,
 }
 
 /// Finds a certificate for a context, or says why not, with a candidate model if a branch is open. Variables from `fresh` on are free.
-/// Linear forms of closed branches stay if `keep`. Also says how many steps it took, at most twice the limit.
+/// Linear forms of closed branches stay if `keep`, and only equal arrays are taken for the same. Otherwise also those that have equal elements,
+/// which finds more proofs, but tries far more where many calls leave an array as it is. Also says how many steps it took, at most twice the limit.
 pub fn refute(
     context: Vec<Form>,
     fresh: u64,
@@ -201,6 +204,7 @@ fn attempt(context: Vec<Form>, fresh: u64, limit: u64, keep: bool, factors: bool
         derived: vec![],
         overflow: false,
         model: None,
+        keep,
     };
     let n = context.len() as u32;
     let proof = context.into_iter().try_for_each(|p| search.push(p, 0)).and_then(|()| search.solve(1, 0));
@@ -1249,7 +1253,7 @@ impl Search {
     fn instantiate(&mut self, level: u32) -> Res<bool> {
         let facts: Vec<_> =
             self.facts.iter().map(|f| (Rc::clone(&f.form), f.generation, f.duplicate)).collect();
-        let classes = Classes::new(facts.iter().map(|f| &*f.0));
+        let classes = Classes::new(facts.iter().map(|f| &*f.0), !self.keep);
         let indices: Vec<(Term, Term, u32)> = self
             .ground
             .iter()
@@ -1469,13 +1473,14 @@ fn root(mut a: &Term) -> &Term {
 }
 
 impl<'a> Classes<'a> {
-    fn new(facts: impl Iterator<Item = &'a Form>) -> Self {
+    /// With `links`, arrays that a fact about all elements says to be equal are joined too.
+    fn new(facts: impl Iterator<Item = &'a Form>, links: bool) -> Self {
         let mut classes: Vec<Vec<&Term>> = vec![];
         for fact in facts {
             let same = match fact {
                 Form::AEq(a, b) => Some((a, b)),
                 // `forall k in x..y: a[k] == b[k]`
-                Form::All(_, _, p) => match &**p {
+                Form::All(_, _, p) if links => match &**p {
                     Form::Cmp(Cmp::Eq, Term::Sel(a, i), Term::Sel(b, j)) if i == j => Some((&**a, &**b)),
                     _ => None,
                 },
