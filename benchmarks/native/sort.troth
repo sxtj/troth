@@ -1,0 +1,43 @@
+// Insertion sort with a call for each swap, to see what `&mut` arguments cost.
+
+fn swap(x: &mut i64, y: &mut i64)
+    ensures { final(x) == old(y), final(y) == old(x) }
+{ let t = x; x = y; y = t; }
+
+fn sort(a: &mut [i64])
+    ensures { final(a).len() == old(a).len() }
+{
+    let mut i: u64 = 1;
+    while i < a.len()
+        invariant { a.len() == old(a).len() }
+        decreases a.len() - i
+    {
+        let mut j = i;
+        while j > 0 && a[j - 1] > a[j]
+            invariant { j <= i, i < a.len(), a.len() == old(a).len() }
+            decreases j
+        { swap(&mut a[j - 1], &mut a[j]); j = j - 1; }
+        i = i + 1;
+    }
+}
+
+/// The largest first, so that every pair is swapped once.
+fn main(n: u64) -> u64
+    ensures { result <= n }
+{
+    if n > 1000000 { return 0; }
+    let mut a = [0; n];
+    let mut i: u64 = 0;
+    while i < n
+        invariant { a.len() == n, n <= 1000000 }
+        decreases n - i
+    { a[i] = (n - i) as i64; i = i + 1; }
+    sort(&mut a);
+    i = 1;
+    let mut count: u64 = 0;
+    while i < n
+        invariant { a.len() == n, count <= i, 1 <= i, i <= n || count == 0 }
+        decreases n - i
+    { if a[i - 1] <= a[i] { count = count + 1; } i = i + 1; }
+    if count <= n { count } else { 0 }
+}

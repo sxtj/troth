@@ -220,6 +220,23 @@ the paths, B is often slower, and its certificates often larger: `compact`, `els
 Why wasn't measured: the search changed too. `limit-each-8` verifies on A and not on B, so its smaller check time and
 certificates on B are those of a failure.
 
+## Native code
+
+First times of `troth build`, on 2026-12-29 on the same computer, with `rustc` 1.90. Repeat them with `benchmarks/native/measure.py`, which has the
+median of 5 runs, and of 3 for the examples. The Rust programs do the same by hand, compiled with `-O` and overflow checks.
+
+| Program | Input | Native | Rust | Input | `troth run` | Native |
+|---|---|---|---|---|---|---|
+| [primes](benchmarks/native/primes.troth), a sieve | 50,000,000 | 0.55 s | 0.31 s | 9,000 | 8 ms | 2.2 ms |
+| [sort](benchmarks/native/sort.troth), a call for each of 200 million swaps | 20,000 | 0.68 s | 0.07 s | 300 | 34 ms | 2.4 ms |
+| [calls](benchmarks/native/calls.troth), recursion | 40 | 0.57 s | 0.38 s | 20 | 10 ms | 2.2 ms |
+
+With `sort`, each swap checks both indices and that they differ, copies the elements out and in, asks whether the array is shared, and looks at the
+stack. What each of these costs wasn't measured. The small inputs mostly measure how long a program takes to start.
+
+`troth build` takes 0.29 to 0.47 s for seven examples, and `troth prove` 0.03 to 0.20 s of that. A program has 0.5 MB. `bounded` and `ledger` are
+refused, because their `main` has `requires`.
+
 ## Growth
 
 Each family grows until a step takes over 5 s or 1 GB, the compiler rejects it, or two sizes in a row don't verify. "Time"
@@ -292,7 +309,7 @@ programs, not measured again: with a `prove` after each `if` that says what hold
 
 ## What isn't measured
 
-- Compiled code: there is no native backend.
+- Native code for larger programs, its memory, and what each check in it costs.
 - Other verifiers. Nothing here says that Troth is faster or slower than any of them.
 - A computer with nothing else running, and another computer or operating system.
 - The memory of `troth prove` alone, apart from the six programs above.
