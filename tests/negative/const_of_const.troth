@@ -1,0 +1,4 @@
+// error: const-value
+const A: u8 = 1;
+const B: u8 = A;
+fn f() { }

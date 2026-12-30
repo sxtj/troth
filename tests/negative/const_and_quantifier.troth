@@ -1,0 +1,3 @@
+// error: quantifier-shadows
+const n: u8 = 1;
+fn f() { prove forall n in 0..1: true; }

@@ -1,0 +1,3 @@
+// error: bad-byte
+fn f() -> u8 { b'
+' }

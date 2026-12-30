@@ -1,0 +1,4 @@
+// error: shadowed-const
+const n: u8 = 1;
+enum E { A(u8) }
+fn f(e: E) { match e { E::A(n) => { } } }

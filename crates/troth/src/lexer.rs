@@ -11,7 +11,8 @@ pub enum Tok {
     Eof,
 }
 
-const KEYWORDS: [&str; 28] = [
+const KEYWORDS: [&str; 29] = [
+    "const",
     "fn",
     "spec",
     "struct",
@@ -48,6 +49,10 @@ const PUNCTUATION: [&str; 31] = [
     ":", ";", ".", "=", "<", ">", "+", "-", "*", "/", "%", "!", "&",
 ];
 
+/// After a backslash in a byte literal.
+const ESCAPES: [(u8, u8); 6] =
+    [(b'n', b'\n'), (b't', b'\t'), (b'r', b'\r'), (b'0', 0), (b'\\', b'\\'), (b'\'', b'\'')];
+
 /// Whether an editor or a terminal may show the text around `c` differently from how the compiler reads it:
 /// control characters, other line ends, and marks that change the direction of the text.
 pub fn misleads(c: char) -> bool {
@@ -79,6 +84,10 @@ pub fn lex(src: &str) -> Res<Vec<(Tok, Span)>> {
         } else if rest.starts_with("//") {
             pos += rest.find('\n').unwrap_or(rest.len());
             continue;
+        } else if let Some(literal) = rest.strip_prefix("b'") {
+            let (byte, len) = byte(literal, pos)?;
+            span.end = pos + 2 + len;
+            Tok::Int(byte.into())
         } else if c.is_ascii_digit() {
             Tok::Int(number(&rest[..word_len], span)?)
         } else if word_len > 0 {
@@ -99,6 +108,22 @@ pub fn lex(src: &str) -> Res<Vec<(Tok, Span)>> {
     }
     toks.push((Tok::Eof, Span { start: pos, end: pos }));
     Ok(toks)
+}
+
+/// The value of a byte literal and the length of what comes after its `b'`, which starts at `pos`.
+fn byte(rest: &str, pos: usize) -> Res<(u8, usize)> {
+    let (value, len) = match rest.as_bytes() {
+        [b'\\', c, ..] => (ESCAPES.iter().find(|e| e.0 == *c).map(|e| e.1), 2),
+        [c @ b' '..=b'~', ..] if *c != b'\'' => (Some(*c), 1),
+        _ => (None, 0),
+    };
+    if let Some(value) = value
+        && rest[len..].starts_with('\'')
+    {
+        return Ok((value, len + 1));
+    }
+    let message = r"expected one ASCII character and `'`, as in `b'a'`, or one of `\n`, `\t`, `\r`, `\0`, `\\` and `\'`";
+    err("bad-byte", Span { start: pos, end: pos + 2 }, message)
 }
 
 fn number(word: &str, span: Span) -> Res<i128> {

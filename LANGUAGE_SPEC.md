@@ -40,21 +40,23 @@ fn find(a: [i64], target: i64) -> u64
 ## Lexical structure
 
 Identifiers are `[A-Za-z_][A-Za-z0-9_]*`. Integers are decimal, or hexadecimal with `0x`, and at most 2^127 - 1. After
-the first digit or `0x`, a `_` may stand anywhere and means nothing. `//` starts a comment that ends with the line. White space is
+the first digit or `0x`, a `_` may stand anywhere and means nothing. A byte literal, such as `b'a'`, is another way to write an integer,
+here 97. Between the quotes stands one character from a space to `~`, except `'` and `\`, or one of `\n`, `\t`, `\r`, `\0`, `\\` and `\'`. `//` starts a comment that ends with the line. White space is
 spaces, tabs and ends of lines. Others, such as a no-break space, are errors outside of comments.
 
 A line ends with a line feed, or with a carriage return and a line feed. Tabs are allowed. Other control characters,
 other line and paragraph separators, and marks that change the direction of text are errors, even in comments,
 because an editor could show such a program differently from what the compiler reads.
 
-Keywords: `fn spec struct enum let mut if else match while return assert prove true false as requires ensures
+Keywords: `const fn spec struct enum let mut if else match while return assert prove true false as requires ensures
 invariant decreases forall exists in result old final permutation _`. They can't be identifiers.
 
 ## Grammar
 
 ```
 file      ::= item*
-item      ::= fn | specfn | struct | enum
+item      ::= fn | specfn | struct | enum | const
+const     ::= "const" NAME ":" type "=" ("-"? INTEGER | "true" | "false") ";"
 struct    ::= "struct" NAME "{" (NAME ":" type),* "}"
 enum      ::= "enum" NAME "{" (NAME ("(" type,* ")")?),* "}"
 fn        ::= "fn" NAME "(" param,* ")" ("->" type)? ("requires" clauses)? ("ensures" clauses)?
@@ -108,8 +110,10 @@ primaries are `old(NAME)`, `final(NAME)` and `permutation(a, b)`.
   integer type.
 - A value of an enum is one of its variants, with values for the fields of that variant. An enum has at least one variant.
 - Fields of structs and variants may have any type except `()`. A struct or enum can't contain itself.
-- Structs, enums, functions and `spec fn`s share one namespace, and a name is defined once. Their order doesn't matter.
+- Structs, enums, functions, `spec fn`s and constants share one namespace, and a name is defined once. Their order doesn't matter.
   A variant is always written with the name of its enum.
+- A constant is an integer or a boolean, and its value is a literal, or `-` and a literal. Its name means that value, of its type, in
+  code and in specifications. No variable can have the name of a constant.
 - The parameters of `main` come from the command line, so they are integers, booleans or arrays, and not `&mut`.
 
 ## Mutable parameters

@@ -10,8 +10,11 @@ use troth::native;
 /// Kind, start and end of each token but white space and comments, or the position of the first character that starts none.
 type Tokens = Result<Vec<(u64, u64, u64)>, u64>;
 
-/// `None` if the text has an error that the lexer in Troth doesn't look for.
+/// `None` if the text has an error or a byte literal, which the lexer in Troth doesn't know.
 fn rust(src: &str) -> Option<Tokens> {
+    if src.contains("b'") {
+        return None;
+    }
     let toks = match lex(src) {
         Ok(toks) => toks,
         Err(d) if d.code == "unexpected-character" => return Some(Err(d.span.start as u64)),

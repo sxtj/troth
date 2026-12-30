@@ -176,8 +176,17 @@ pub struct Enum {
     pub variants: Vec<(Ident, Vec<Type>)>,
 }
 
+/// `const NAME: TYPE = VALUE;`, where the value is a literal.
+#[derive(Clone, Debug)]
+pub struct Const {
+    pub name: Ident,
+    pub ty: Type,
+    pub value: Expr,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct File {
+    pub consts: Vec<Const>,
     pub structs: Vec<Struct>,
     pub enums: Vec<Enum>,
     pub fns: Vec<Fn>,

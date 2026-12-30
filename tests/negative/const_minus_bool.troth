@@ -1,0 +1,3 @@
+// error: const-value
+const A: bool = -true;
+fn f() { }
