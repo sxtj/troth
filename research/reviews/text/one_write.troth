@@ -1,0 +1,56 @@
+// `wrong.py` puts this behind examples/loops/matching.troth and research/models/sums/one_text.troth. It holds what held in this review.
+
+/// `write` twice from the same start, seen only through its contract, for all that `done` can be.
+fn twice(o: Out, t: Trades, done: Done) -> (Out, Out)
+    requires { is_out(o), o.len <= MOST / 2, has_room(t), writable(t, done) }
+    ensures { is_out(result.0), is_out(result.1), result.0.len <= o.len + (PLACES + 2) * LINE, result.0.len == result.1.len, forall k in 0..result.0.len: result.0.bytes[k] == result.1.bytes[k] }
+{
+    let mut a = o;
+    let mut b = o;
+    let mut marks: [Marks] = [Marks { from: 0, id: 0, price: 0 }; PLACES + 1];
+    let mut others: [Marks] = [Marks { from: 0, id: 0, price: 0 }; PLACES + 1];
+    write(&mut a, &mut marks, t, done);
+    write(&mut b, &mut others, t, done);
+    match done {
+        Done::Nothing => { return (a, b); }
+        Done::New(id, rest) => { one_order(a, b, o.len, t, id, rest, marks, others); return (a, b); }
+        Done::Cancelled(gone) => {
+            match gone {
+                Gone::Nowhere => { return (a, b); }
+                Gone::Buy(p, qty) => { one_line(a, b, o.len, a.len, b.len, b'C', qty); return (a, b); }
+                Gone::Sell(p, qty) => { one_line(a, b, o.len, a.len, b.len, b'C', qty); return (a, b); }
+            }
+        }
+    }
+}
+
+/// So `requires` of the lemmas in one_text.troth can be met: two trades, 5 at 100 with order 3 and 1 at 99 with order 12, for an order to buy 10 or 6.
+fn some_trades(last: i64) -> Trades
+    requires { last == 0 || last == 4 }
+    ensures { has_room(result), result.count == 2, writable(result, Done::New(13, Rest::Nothing)), result.left[2] == last }
+{
+    let mut t = Trades { list: [Trade { id: 0, key: 0, qty: 0 }; PLACES], left: [0; PLACES + 1], count: 2 };
+    t.list[0] = Trade { id: 3, key: -100, qty: 5 };
+    t.list[1] = Trade { id: 12, key: -99, qty: 1 };
+    t.left[0] = last + 6;
+    t.left[1] = last + 1;
+    t.left[2] = last;
+    t
+}
+fn texts(which: u64) -> ([u8], [u8])
+    requires { which < 3 }
+{
+    let o = Out { bytes: [0; 1], at: [0; 2], len: 0 };
+    let last = if which == 0 { 0 } else { 4 };
+    let (a, b) = twice(o, some_trades(last), Done::New(13, if which == 0 { Rest::Nothing } else if which == 1 { Rest::Waits(3) } else { Rest::Refused }));
+    (resized(a, a.len), resized(b, b.len))
+}
+
+/// From the contract of `apply` alone: a line that isn't an order, and doesn't cancel one from 1 on, changes nothing, and `write` answers `E`.
+fn not_an_order(b: &mut Book, t: &mut Trades, l: Line) -> Done
+    requires { is_book(b), has_room(t), is_line(l), !is_order(l), l.kind == b'C' ==> l.a == 0 }
+    ensures {
+        final(b) == old(b),
+        match result { Done::Nothing => true, Done::New(id, rest) => false, Done::Cancelled(gone) => match gone { Gone::Nowhere => true, Gone::Buy(p, q) => false, Gone::Sell(p, q) => false } },
+    }
+{ apply(&mut b, &mut t, l) }

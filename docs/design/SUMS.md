@@ -29,7 +29,7 @@ fn digits(n: i64) -> ([u8], [i64])
     }
 ```
 
-**Does that say as much as a recursive definition?** Yes, because `text` allows only one `at`. That can be proved in Troth, with a loop as the induction, which does nothing when it runs:
+**Does that say as much as a recursive definition?** Yes, if every value in between fits into an `i64`, because `text` allows only one `at`. [If one doesn't fit](#what-it-costs), there is no `at`. That can be proved in Troth, with a loop as the induction, which does nothing when it runs:
 
 ```troth
 fn only_one(text: [u8], a: [i64], b: [i64])
@@ -46,8 +46,8 @@ fn only_one(text: [u8], a: [i64], b: [i64])
 
 | Program | What is proved | Obligations |
 |---|---|---|
-| [digits.troth](../../research/models/sums/digits.troth) | Writing a number in decimal digits, without zeros in front. Reading one of up to 18 digits. That a text says one number only. That reading what was written gives the number back | 309 |
-| [total.troth](../../research/models/sums/total.troth) | If one element falls by `n`, so does the sum of all | 48 |
+| [digits.troth](../../research/models/sums/digits.troth) | Writing a number in decimal digits, without zeros in front. Reading one of up to 18 digits. That a text says one number only. That reading what was written gives the number back, up to 18 digits | 309 |
+| [total.troth](../../research/models/sums/total.troth) | If one element falls by `n`, so does the sum of all, as long as no element and no sum gets negative | 48 |
 
 `troth prove` found all of it without a `prove` in the programs. In `digits`, that 19 digits are enough takes 19 clauses, `len == 3 ==> rest[len] <= 9223372036854775`, because a contract has no powers either.
 
@@ -75,9 +75,9 @@ spec fn number(o: Out, from: u64, to: u64, n: i64) -> bool {
 | Native, 300,000 lines of input | 0.05 s, 2.2 MB | 0.09 s, 4.8 MB |
 | Mutants that still meet the contract | 203 of 655 | 27 of 749, and they do the same as the original |
 
-- **Two texts that meet the contract for the same trades are the same bytes.** [one_text.troth](../../research/models/sums/one_text.troth) proves that, in 473 obligations, and the test `matching_writes_one_text` checks it.
+- **Two texts that meet the contract for the same trades are the same bytes.** [one_text.troth](../../research/models/sums/one_text.troth) proves that from the contract alone, in 684 obligations, and the test `matching_writes_one_text` checks it.
 - **Reading is easier.** An automaton has a state of a fixed size, so the contract of `read` says what one byte does to it, in a `spec fn next`. [what_a_line_says.troth](../../research/models/sums/what_a_line_says.troth) proves with an array of the
-  values in between that a line is taken for an order exactly if it has the form of one, in 207 obligations. Here only the proof has the array, and the engine doesn't.
+  values in between that a line of up to 10^9 bytes is taken for an order exactly if it has the form of one, in 254 obligations. Here only the proof has the array, and the engine doesn't.
 - **The native engine is slower**, by 0.04 s for 3 MB of input, because it fills `at` for every byte that it writes. It writes the same bytes as before.
 - **`exists` was too much for the search.** The first version said that there are two places between the numbers of a trade. Now the function returns them, in an array `marks`.
 - **Lemmas were needed**, for the first time in this program: that a line which was written stays when more is written. They are empty functions with a contract, or a loop.
@@ -86,6 +86,8 @@ spec fn number(o: Out, from: u64, to: u64, n: i64) -> bool {
 
 ## What it costs
 
+- **Every value in between has to fit.** For 20 digits there is no `at`. In an `ensures`, that does no harm: the function has to return one. **In a `requires`, it makes the claim empty**, and nothing warns about it. The first version of `what_a_line_says.troth` said nothing about a line with a number above 2^63 - 1, and
+  a [reviewer](../../research/reviews/text/README.md) wrote an engine that takes such a line for an order and met all of it. Now the values stop at the first number that is too large, and a function shows that every line has them. A recursive definition, or `iter`, has no such trap.
 - **Memory and time when the program runs.** `at` takes eight bytes for each byte of text. `troth build` leaves out an array that only proofs read, but not one that a function returns.
 - **A result that callers see.** The signature of `digits` has an array that is no use to anybody but a proof.
 - **A change in the middle.** After `a[i] = a[i] - n`, all sums from `i` on change, so `total.troth` needs a loop. With a built-in sum, it would be one rule.

@@ -1,5 +1,5 @@
-// The test `matching_writes_one_text` puts this behind examples/loops/matching.troth. It takes two texts that both meet the contract of `write` for the same
-// trades and answer, and proves that they are the same bytes.
+// The test `matching_writes_one_text` puts this behind examples/loops/matching.troth. `twice` calls `write` two times and knows only its contract,
+// and proves that both write the same bytes.
 
 /// Only the number 0 starts with a 0.
 fn is_positive(o: Out, from: u64, to: u64, n: i64)
@@ -100,5 +100,29 @@ fn one_order(a: Out, b: Out, start: u64, t: Trades, id: i64, rest: Rest, marks: 
         Rest::Nothing => { return; }
         Rest::Waits(p) => { one_line(a, b, marks[t.count].from, a.len, b.len, b'R', t.left[t.count]); return; }
         Rest::Refused => { one_line(a, b, marks[t.count].from, a.len, b.len, b'F', t.left[t.count]); return; }
+    }
+}
+
+/// `write` twice from the same start, seen only through its contract, for all that `done` can be.
+fn twice(o: Out, t: Trades, done: Done) -> (Out, Out)
+    requires { is_out(o), o.len <= MOST / 2, has_room(t), writable(t, done) }
+    ensures { is_out(result.0), is_out(result.1), result.0.len <= o.len + (PLACES + 2) * LINE, result.0.len == result.1.len, forall k in 0..result.0.len: result.0.bytes[k] == result.1.bytes[k] }
+{
+    let mut a = o;
+    let mut b = o;
+    let mut marks: [Marks] = [Marks { from: 0, id: 0, price: 0 }; PLACES + 1];
+    let mut others: [Marks] = [Marks { from: 0, id: 0, price: 0 }; PLACES + 1];
+    write(&mut a, &mut marks, t, done);
+    write(&mut b, &mut others, t, done);
+    match done {
+        Done::Nothing => { return (a, b); }
+        Done::New(id, rest) => { one_order(a, b, o.len, t, id, rest, marks, others); return (a, b); }
+        Done::Cancelled(gone) => {
+            match gone {
+                Gone::Nowhere => { return (a, b); }
+                Gone::Buy(p, qty) => { one_line(a, b, o.len, a.len, b.len, b'C', qty); return (a, b); }
+                Gone::Sell(p, qty) => { one_line(a, b, o.len, a.len, b.len, b'C', qty); return (a, b); }
+            }
+        }
     }
 }
