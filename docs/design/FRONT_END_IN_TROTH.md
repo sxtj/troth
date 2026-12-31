@@ -192,6 +192,8 @@ const NAME: u8 = 4;
 
 ### Several files: with the parser, if at all
 
+Built since, for proofs that belong to a program ([decision 21](../decisions/0021-several-files-are-one-program.md)). This is what the plan said:
+
 - **Syntax:** `troth prove a.troth b.troth`. All files share one namespace, and their order doesn't matter.
 - **Meaning, lowering and `formal/`:** nothing. The tree stays one list of functions. A position gets the number of its file.
 - **Size (estimate):** Rust +200 in `diag.rs`, `main.rs`, `report.rs` and `parser.rs`, tests +60.

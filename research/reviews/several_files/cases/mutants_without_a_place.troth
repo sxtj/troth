@@ -1,0 +1,7 @@
+struct S { x: u64 }
+fn lit() -> u64 ensures { result == 7 } { 7 }
+fn id(x: u64) -> u64 ensures { result >= 0 } { x }
+fn nothing(x: &mut u64) ensures { final(x) == old(x) } { }
+fn unit() ensures { 1 == 1 } { }
+fn tup(x: u64) -> (u64, bool) ensures { result.1 } { (x, true) }
+fn boolean() -> bool ensures { result } { true }

@@ -279,10 +279,10 @@ program ends. How the input is cut into chunks isn't defined. Other types are th
 
 ## Programs in several files
 
-A program can be in several files. Each has the grammar of `file` on its own, and the program has the items of all of them. The order of the files doesn't matter. All items share one set of names, as in one file, so a name that two files define is the error `duplicate-name`, and
+A program can be in several files. Each has the grammar of `file` on its own, and the program has the items of all of them. The order of the files changes neither the meaning nor what verifies, but it can change on which values `troth prove` tries a function. All items share one set of names, as in one file, so a name that two files define is the error `duplicate-name`, and
 nothing is hidden from another file. A file can be empty.
 
-On the command line, the first argument is a file, and so is every one after it up to the first that doesn't end in `.troth`.
+On the command line, the first argument is a file, and so is every one after it up to the first that doesn't end in `.troth`. Large and small letters are the same there, and something has to stand before the dot. If the first one starts with `--`, no others follow.
 
 ## Files with approved contracts
 

@@ -6,7 +6,7 @@
   references, no shared ones, and no slices.
 - `swap(&mut a[i], &mut a[j])` needs a proof that `i != j`, also if a swap of an element with itself would do no harm. Put
   `if i != j { .. }` around it, or pass the whole array.
-- A program can be in several files, but all of them share one set of names, and nothing is private to a file. Every file has to be named on the command line. A file that is left out is noticed only if another one uses it. Of several files with syntax errors, only the first one is reported.
+- A program can be in several files, but all of them share one set of names, and nothing is private to a file. Every file has to be named on the command line. A file that is left out is noticed only if another one uses it. Of several files with syntax errors, only the first one is reported. Limits for sizes that count over the whole program can name a function in another file than the one that is too large.
 - No borrowing beyond that, moves, recursive types, generics, modules, closures, effects, error handling, strings,
   floating point or concurrency. Assigning an array copies it. Native code
   does that only when one of two copies changes, and usually not if nobody reads the other one later. `troth build` notes where it does. It misses that for an array that only proofs read if it goes through

@@ -124,7 +124,7 @@ The `status` is `ok` or `verified` after success, `unproved` or `rejected` if no
 
 ## A program in several files
 
-Every command takes several files in place of FILE: the first argument, and all that follow it and end in `.troth`. Together they are one program. The order doesn't matter, and each file can use every name of the others. That is also a way to keep a proof about a program apart from it:
+Every command takes several files in place of FILE: the first argument, and all that follow it and end in `.troth`. Together they are one program. The order doesn't matter for the proof, and each file can use every name of the others. That is also a way to keep a proof about a program apart from it:
 
 ```
 $ troth prove examples/loops/matching.troth research/models/sums/one_text.troth
@@ -135,7 +135,7 @@ file research/models/sums/one_text.troth
 2 files: verified, trothck accepted 2892 of 2892 obligations
 ```
 
-**Look at the list of files.** If you forget one that the others need, you get an error such as `undefined-function`. If nothing needs it, what it says isn't checked, and only the list shows that. A name that two files define is the error `duplicate-name`, so no file can replace what another one means.
+**Look at the list of files.** If you forget one that the others need, you get an error such as `undefined-function`. If nothing needs it, what it says isn't checked, and only the list shows that. A name that two files define is the error `duplicate-name`, so no file can replace what another one means. But a file with a function `main` changes what `troth build` makes of a program with `start` and `step`: `main` goes first.
 
 With several files, JSON has `files` in place of `file`, and each diagnostic and each obligation has a `file` of its own:
 

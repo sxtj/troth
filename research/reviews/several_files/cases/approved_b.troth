@@ -1,0 +1,5 @@
+// é
+fn clip(p: P) -> P
+    ensures { small(result), result.y == p.y }
+{ if p.x > TOP { P { x: TOP, y: p.y } } else { p } }
+fn other(x: &mut u64) ensures { final(x) >= old(x) } { }
