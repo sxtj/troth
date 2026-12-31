@@ -7,6 +7,7 @@ What could make `troth prove` say "verified" about a program that breaks its con
 - **A wrong or malicious proof producer.** People, search code or language models may write programs,
   invariants, hints and certificates. None of them can make `trothck` accept a false obligation, as long as the
   trusted parts below are right.
+- **Somebody who weakens a contract** that they can't prove. `--approved` finds that, if they can't change the approved file.
 - **A mistaken author**, whose contract is weaker than intended. We can only help: see "Specifications".
 
 We don't defend against someone who can replace the `trothck` binary, the Lean toolchain or the compiler.
@@ -24,6 +25,7 @@ We don't defend against someone who can replace the `trothck` binary, the Lean t
 | The tool misreports the checker's answer | Exit codes other than 0 and 1 are errors; verdicts must match the exit code | Tested only |
 | `trothck` is missing or crashes | `prove` fails with an error and never falls back | |
 | The source looks different in an editor or terminal from what the compiler reads | Control characters and text direction marks are errors; messages filter them | Look-alike letters can't occur outside comments |
+| A contract was made weaker, so "verified" is about less than somebody approved | `troth prove --approved`: `trothck` proves that the approved contract still follows. The front end looks for functions that are gone or may not return, and for changed types | That check and the functions that it adds are **tested, not proved**. Whoever can change the approved file, `trothck` or what runs the check gets past it. So does a wrong program that no longer calls the approved function |
 | Evidence of another program is taken for this one's | Earlier evidence is deleted first; the manifest has hashes | It isn't signed |
 | An old proof is used for a new program | There is no proof cache. Every run checks again | Slower |
 | The processor, OS or compiler is wrong | None | Assumed |
@@ -31,7 +33,7 @@ We don't defend against someone who can replace the `trothck` binary, the Lean t
 ## Paths to a native program that does something else
 
 `troth build` makes a program only from a source that was accepted, but nothing is proved about the way from core to that program. A bug in
-`native.rs`, its runtime, `rustc`, LLVM or the linker can make it break a proved contract. What stands in the way are tests against the
+`native.rs`, what it uses (`unread.rs`, `sink.rs`), its runtime, `rustc`, LLVM or the linker can make it break a proved contract. What stands in the way are tests against the
 Lean semantics, and the checks that stay in the program.
 
 ## Specifications

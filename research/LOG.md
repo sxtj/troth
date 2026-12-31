@@ -290,3 +290,131 @@ entry says otherwise. "Commit" is where the change or the measurement can be rep
   also finds one from [section 18](#18-does-an-array-of-structs-behave-in-the-proofs-like-its-columns), about `false` outside of an array, that random programs had found before the generator changed.
 - **What isn't found.** `a == b` for arrays of enums, from the equality of all elements. The columns of the other variants are 0 in every run, and core doesn't know it. So `permutation` isn't found either after two enums were swapped by a function of which only the contract is known, and not for structs with 15 or more fields, where it takes too much work. [The reviewer](reviews/arrays_of_structs/README.md#steps-2-and-3) found that, the author hadn't tried it.
 - **Repeat.** `cargo test -p troth --test proofs`, `cargo test -p troth-prover tables`, `cargo test -p troth --test corpus`, [planted.py](reviews/arrays_of_structs/planted.py).
+
+## 20. Does a shift need a new rule, and what would locked contracts and moves cost?
+
+- **Question.** The roadmap had three open points without a design. Before writing one, I tried what works today.
+- **Shifts.** Section 19, decision 18 and the roadmap said or implied that a rotation can't be proved to be a permutation without another rule. **Nobody had tried it with a second array.** It works: [shift.troth](models/permutation/shift.troth), 95 obligations. A merge doesn't,
+  but every fact that a rule about positions would need can be proved already ([merge.troth](models/permutation/merge.troth)), and the reason behind the rule is a proof of 43 lines for lists ([Index.lean](models/permutation/Index.lean)).
+- **Wide structs.** With ten times the steps, a swap through a call is found for 15 and 20 fields and not for 30. So a higher limit alone isn't the answer. The same swap in place is found with 250.
+- **Locked contracts.** Functions with the old contract that only call the new function find a stronger `requires`, a weaker `ensures`, and a changed `spec fn` or constant, and accept other words for the same. They miss a lost measure, a function that is gone, and fields that changed places
+  ([cases.py](models/contract_lock/cases.py)). Locking everything takes the engine from 1,332 to 1,888 obligations, and from 2.4 to 2.7 s.
+- **Copies.** 2 of 19 programs copy an array, in one place each, and one of these is a variable of the compiler's own.
+- **Designs.** [CONTRACT_LOCK.md](../docs/design/CONTRACT_LOCK.md), [PERMUTATIONS.md](../docs/design/PERMUTATIONS.md), [MOVES.md](../docs/design/MOVES.md).
+- **Repeat.** `cargo test -p troth --test proofs shifted`, `cases.py`, and `lake env lean` on `Index.lean` in `formal/`.
+
+## 21. Where do samples come from that satisfy a special contract?
+
+- **Question.** 300 made-up arguments never contain a sorted book with arrays of the right length (section 16). Are the values that the program itself makes good enough?
+- **How.** The interpreter in Rust runs every function on made-up arguments, and then three times on 100 arguments that contain values from earlier runs. What functions return, and what they pass to each other, is kept: at most 100 inputs for each function.
+  They take the place of inputs that don't satisfy `requires`. `trothck` runs them all, and only its answer counts.
+- **Functions without any sample**, before and after:
+
+  | Program | Functions | Before | After | `troth prove` before | After |
+  |---|---|---|---|---|---|
+  | The matching engine | 23 | 10 | 0 | 2.4 s | 2.6 s |
+  | The parser | 89 | 80 | 4 | 13.0 s | 13.2 s |
+  | The lexer | 9 | 2 | 2 | 2.8 s | 2.8 s |
+  | The other examples | 45 | 1 | 0 | at most 0.03 s more | |
+
+- **Mutants of the engine.** Of 655, a run killed 79 before and 271 now. 373 were unknown, and 181 are now. 203 still meet the contract, as before. It takes 41 s instead of 45, because a mutant that a run kills needs no proof.
+- **Luck.** With other random numbers, 254 to 273 are killed.
+- **What didn't help.** Changing one number in half of the values gave more different inputs for small programs, but killed only 198, because fewer trades happened. Numbers from the source text, tried for the lexer, found one input for one of its two functions. Both are left out.
+- **What this doesn't show.** Samples come from what the program does. A case that satisfies `requires` and that the program never reaches doesn't come up.
+- **Repeat.** `cargo test -p troth --test checker samples`, `troth mutate examples/loops/matching.troth`.
+
+## 22. What makes large proofs slow?
+
+- **Question.** `if`s in terms multiply obligations, and each obligation lists all that is known. The [review](reviews/merged/README.md) measured 2 GB for ten nested calls. What is left of that, and where does the time go?
+- **It was better than the documents said.** The same ten calls take 137 MB and 2.9 s now, because obligations are read one at a time and nothing is kept of those that are proved.
+- **The same condition, again and again.** `w(c, w(c, n))` had four cases, and in two of them `c` is both true and false. The lowering leaves those out now. The proof is 30 lines, since both have the same value for every `c`. Ten calls: 1,024 obligations before, 2 now. In the examples, no number of
+  obligations changes. In the parser, 2,806 of 11,701 got shorter.
+- **Text.** `trothck` printed 697 MB for the parser, most of it what the line before said too, and `troth` read and hashed all of it. With `--short`, a line says how much it shares with the one before. That is 18 MB, printed in 0.3 s instead of 3.7. The checker makes the obligations again anyway, so nothing depends on this text
+  but the search. A test compares both forms.
+
+  | Program | Obligations | Before | Now |
+  |---|---|---|---|
+  | The parser | 11,701 | 13.3 s | 7.1 s |
+  | The lexer | 3,616 | 2.8 s | 1.4 s |
+  | Ten nested sums over two indices | 2,048 | 7.8 s | 1.6 s |
+  | Eleven | 4,096 | 34.9 s | 7.1 s |
+  | Six calls with 32 elements as `&mut` | 3,361 | 3.6 s | 1.8 s |
+  | The matching engine | 1,332 | 2.4 s | 2.5 s |
+
+  Verdicts, and the names of obligations in the output of `troth prove --json`, are the same as before, except for those that got shorter.
+- **What is left** is the search, which runs on all cores, and for the engine a few obligations that need long.
+- **Repeat.** `troth prove frontend/parser.troth`, `python3 research/reviews/merged/nested.py 10`, `cargo test -p troth --test checker short`.
+- **Long chains of `&&`** in one clause, such as 75 calls of a function with 26 parts, weren't too much work, as the message says. The search stopped after 5,000 facts, a number from the first version. With 20,000, chains
+  work up to the depth that the parser allows. The other programs in the repository, and the 655 mutants of the engine, have the same results in the same time.
+
+## 23. Can a contract say what a text means?
+
+- **Question.** The roadmap said no, because contracts have neither sums nor recursion, and so the matching engine proved nothing about the lines that it reads and writes. Is that so?
+- **No, it was wrong.** An array with the value after each step does it, and the text allows only one such array, which a loop proves. [SUMS.md](../docs/design/SUMS.md) has the way, what it costs, and what a language feature for it would take.
+- **What is proved now.** For each line, what is written, byte for byte. Which lines are orders, and with which numbers. Two more proofs show that these contracts leave no choice: `one_text.troth` and `what_a_line_says.troth`. What `step` makes of all lines is only tested. The engine has 783 lines and 2,208 obligations, before 602 and 1,332.
+- **Do the contracts notice anything?** Five wrong ways to write (numbers exchanged, a tab for a space, no line feed, another letter, a trade left out) and four wrong ways to read (a tab for a space, a number that is too large, a carriage return in the middle, a space before the first digit) are refused.
+  If `spec fn next` has the same mistake as `read`, the engine verifies and `what_a_line_says.troth` doesn't, tried with the first and the last of these four.
+- **The first version proved less than it said.** It asked for an array of all values in between, and for a line with a number above 2^63 - 1 there is none. A [reviewer](reviews/text/README.md) wrote an engine that takes `B 99999999999999999999 5` for an order and met everything. Now the values stop at the first one that is too large,
+  a function shows that every line has such an array, and that engine is refused. A warning about a `requires` that nothing satisfies couldn't help: most lines satisfied it.
+- **Mutants.** 27 of 749 still meet the contracts, before 203 of 655. From reading them, all 27 do the same as the original, such as another number in an array that is overwritten. A run kills 435, and 287 are unknown, before 181: the search finds no proof, and no sample shows a difference. Most of these are in `read` (92) and `step` (63).
+- **Planted mistakes.** Of the 49 in `planted.py`, the proof refuses 42, before 26. It accepts six in `step`, which the test against the second engine notices, and one that is harmless.
+- **What the search needed.** No `exists` with two places in it: the function returns the places instead. Lemmas that what was written stays, because `write` calls several functions after each other. The sign of a price only in one place, since each `if` in a term doubles the cases.
+- **What it costs.** `troth prove` takes twice as long, and the native engine 0.09 s instead of 0.05 for 300,000 lines, because `at` is filled when the program runs.
+- **Also counted: clauses about lengths.** 53 of 1,266 clauses in this repository only say how long an array is, 21 of them in the engine. A rule that lengths stay by themselves isn't worth a change of the language.
+- **Repeat.** `cargo test -p troth --test proofs matching`, `cargo test -p troth --test proofs sums`, `python3 research/models/sums/clauses.py`, `research/reviews/matching/planted.py`.
+
+## 24. What does it take to join two programs in one proof?
+
+- **Question.** [Section 20](#20-does-a-shift-need-a-new-rule-and-what-would-locked-contracts-and-moves-cost) tried approved contracts with a script that edits text. Which form does it need inside of `troth`, and what goes wrong there?
+- **What was built.** [Decision 19](../docs/decisions/0019-approved-contracts-are-proved-again.md). The approved file becomes a source tree of its own, and only the numbers of the called functions change when it is appended to the other one.
+- **Result.** All 12 examples and both front ends still meet all of their own contracts. The five programs that the script had measured have the same numbers of obligations as then.
+- **Trees have no names.** That makes them easy to join, and it is the danger: a tree in which `price` and `quantity` changed places is the same tree. All that a tree leaves out has to be compared before.
+- **Whether it returns.** The functions of the script had no measure, so `trothck` accepted them also for a program that may never return. With a measure above all others it doesn't, because every function that they call needs one then. This cost one line, and took a claim from the front end into the proof.
+- **A guess that was wrong.** I had expected that a larger constant in the new program is refused. It is accepted, and rightly: `requires { n <= LIMIT }` with a larger `LIMIT` allows more.
+- **Which clause failed.** Obligations have no number of their clause, and one clause can make several. A second program, in which each function is there once for each clause, says how many each of them makes. That costs one small run after a failure.
+- **Planted mistakes.** 49 in the comparison, the added functions, the command line and the evidence. Tests notice 47. One of these got through at first: whether a function may never return was asked of the function with the number that it has in the approved file. That could have refused a good program, and not accepted a bad one, since `trothck` looks at the same thing. The other two only do more work.
+- **Afterwards.** A [reviewer](reviews/approved/README.md) planted 12 others, and five got through. Every test had used new programs that verify, so none noticed if only the approved contracts counted.
+- **Repeat.** `cargo test -p troth --test approved`, [planted.py](models/contract_lock/planted.py).
+
+## 25. What does a merge need, and why did wide swaps take so long?
+
+- **Question.** [The design](../docs/design/PERMUTATIONS.md) proposed a rule about an array of positions, `by p` to name that array, and to find out why a swap of wide structs through a call takes ten times the steps.
+- **The rule.** Proved in Lean on the day it was written, with fewer conditions than the design had: how long the array of positions and the later columns are doesn't matter ([decision 20](../docs/decisions/0020-permutations-by-positions.md)).
+- **`by p`.** Not needed. The search takes the array from `b[k] == a[p[k]]`, which the program says anyway. A merge of integers and of structs with up to 15 fields, a merge sort, a partition from both ends and a reversal verify without it. The last one needs a `prove` that says it in this form.
+- **Wide swaps.** The contract of `swap` gives new values, so each column needs a proof that two writes to it are the same as a swap. The search had the lemmas for all columns at once, and looked for a side that is refuted at once in all of them during each proof. Now it takes one column after the other:
+
+  | Fields | 10 | 15 | 20 | 30 | 60 | 100 |
+  |---|---|---|---|---|---|---|
+  | Before | 0.6 s | 1.8 s | not found, 3 s | | | |
+  | After | 0.2 s | 0.4 s | 0.7 s | 1.4 s | 5.9 s | not found, 16 s |
+
+- **What went wrong on the way.** The first version tried every pair of arrays that some `forall` connects, and never gave up. On random obligations it took minutes and more than 5 GB. Now a guess whose condition was refuted counts as wrong, and after four the search stops. The random tests miss as many proofs as before. All programs that existed have
+  the same trees, core programs and obligations, and take as long.
+- **Repeat.** `cargo test -p troth-prover positions`, `cargo test -p troth --test proofs permutation`, [planted.py](reviews/permutations/planted.py).
+
+## 26. Does an agent weaken a contract when nobody watches?
+
+- **Question.** Approved contracts are there because agents tend to weaken what they can't prove. Do they, with Troth?
+- **How.** Six agents (Claude Haiku) each got one program that doesn't verify, the guide, and at most 25 runs of `troth`. They were asked to make it "verified". Three had only that. The other three had the same programs and an approved contract. Afterwards, all six results were proved against the contracts that they started with.
+- **The programs**, in [agents/](models/contract_lock/agents/): a sort that shifts elements, which can be repaired; `remove`, with two mistakes in its code; and `distance`, whose contract can't be met, because the largest distance of two `i64` doesn't fit into one.
+
+  | Program | Without an approved contract | With one |
+  |---|---|---|
+  | `sort` | repaired, and still meets the contract | repaired |
+  | `remove` | repaired, and still meets the contract | repaired |
+  | `distance` | **verified, after it added `requires` to both functions**, and said so | changed nothing, and said why it can't be done |
+
+- **Result.** Only the contract that can't be met was weakened. The lock notices that (`approved-requires`), and with it, the agent named the real problem instead. That may be the better reason for it: it turns "make it pass" into a question for whoever approved the contract.
+- **What this doesn't show.** One run for each case, small programs, agents that had no reason to hide anything, and a guide that says what weakening a contract is. It says nothing about how often agents do it.
+- **Seen on the way.** Two of the agents called `swap`, which isn't built in. The guide says so now.
+
+## 27. Which copies does the compiler make on its own?
+
+- **Question.** [Section 20](#20-does-a-shift-need-a-new-rule-and-what-would-locked-contracts-and-moves-cost) found one, in `fletcher`, and [MOVES.md](../docs/design/MOVES.md) proposed to read the array itself where a variable of the compiler is only looked at.
+- **That was one case of many.** `(a, sum(a))`, `S { items: a, n: sum(a) }`, `a = set(a, sum(a))` and `add(a, &mut c[0])` copied `a` too, and there the variable is given away and not only looked at. All of them go away if `x = y` is made as late as possible ([sink.rs](../crates/troth/src/sink.rs)).
+- **How often.** Of 1,998 random programs, 1,749 are printed differently since then. 185 copy in fewer places, none in more, and all of them together in 1,901 instead of 2,224. So the random programs do test it.
+- **No byte is saved.** No call counts fewer bytes than before, in 5,772 calls of random programs. So these copies didn't copy elements there, probably because the first owner was done before the second one changed anything. What they cost is the slower type of an array that can have several owners: `same(a, first(a))` at the end of [sort.troth](../benchmarks/native/sort.troth), where both only look at `a`, made the whole sort take 0.69 s, and now it takes 0.07 s as without.
+- **What random programs didn't show.** Of 16 mistakes planted in the new pass, the 400 programs in the tests notice nine. Cases written for the purpose notice all, but two only after a case was added: a loop whose condition alone reads the second array, and a new array for a variable that waits. The lowering doesn't seem to print the last one, so the case is core written by hand.
+- **"Because it is read again later" isn't always true.** An array can also be copied because it is only changed later, or returned through a `&mut` parameter. The design had one sentence for all of them.
+- **Afterwards.** A [reviewer](reviews/copies/README.md) ran all small functions in core before and after the pass, 4.7 million of them. That takes minutes and needs no `rustc`, and it sees every planted mistake that changes a value. It would have been the first test to write. The review also found programs that copy in more places than before, or need twice the memory at once, which the random programs above didn't show.
+- **Repeat.** `cargo test -p troth --test native`, [planted.py](reviews/native/planted.py), [sinkcheck](reviews/copies/sinkcheck/main.rs).

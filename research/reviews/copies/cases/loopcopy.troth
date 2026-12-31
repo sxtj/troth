@@ -1,0 +1,7 @@
+struct S { f: [u8], n: u8 }
+fn start() -> S { S { f: [65; 3], n: 0 } }
+fn step(mut s: S, input: [u8]) -> (S, [u8]) {
+    s.f = input;
+    if s.f.len() > 1 { s.f[1] = 66; }
+    (s, input)
+}

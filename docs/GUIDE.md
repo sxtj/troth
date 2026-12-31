@@ -7,6 +7,7 @@ from real runs. [LANGUAGE_SPEC.md](../LANGUAGE_SPEC.md) has the whole language.
 - [Commands](#commands)
 - [When a proof fails](#when-a-proof-fails)
 - [Is the contract strong enough?](#is-the-contract-strong-enough)
+- [Contracts that stay as they were approved](#contracts-that-stay-as-they-were-approved)
 - [Evidence](#evidence)
 - [When a tool fails](#when-a-tool-fails)
 
@@ -96,12 +97,14 @@ zeros  proved       total    14/14 obligations  300/300 samples satisfy `require
 |---|---|
 | `troth check FILE` | Parses the file and checks its types. Doesn't look at contracts |
 | `troth run FILE [FUNCTION] [ARG..]` | Runs `main` or another function. Arguments are integers, `true`, `false`, or arrays like `'[1,2,3]'`, in quotes because of the shell. Prints the result, then the final values of `&mut` parameters |
-| `troth prove FILE` | Verifies all contracts of the file, and runs each function on 300 sample inputs, or once without parameters |
+| `troth prove FILE` | Verifies all contracts of the file, and runs each function on 300 sample inputs, or once without parameters. Where `requires` rules most of them out, some come from calls and results in runs of the program |
+| `troth contracts FILE FUNCTION..` | Prints the contracts of these functions, and the types, constants and `spec fn`s that they use |
+| `troth prove FILE --approved APPROVED` | Also proves that the program still meets the contracts in APPROVED, see [below](#contracts-that-stay-as-they-were-approved) |
 | `troth mutate FILE` | Changes the program in small ways and reports which changes the contracts allow |
 | `troth tree FILE` | Prints the typed source tree, which is what the proof is about |
 | `troth core FILE` | Prints the core program that `trothck` makes of it |
 | `troth serve FILE [--partial]` | Verifies the file, then runs its functions `start` and `step` on standard input and output, see [below](#programs-that-read-and-write) |
-| `troth build FILE PROGRAM` | Verifies the file, then makes a native program that runs `main`, or `start` and `step`. Needs `rustc` 1.88 or newer, and is tested with 1.90. An experiment: that the program does the same as the source is tested, not proved |
+| `troth build FILE PROGRAM [--no-copies]` | Verifies the file, then makes a native program that runs `main`, or `start` and `step`. Needs `rustc` 1.88 or newer, and is tested with 1.90. An experiment: that the program does the same as the source is tested, not proved. Says where the program [copies an array](#where-a-program-copies-an-array) |
 
 Exit codes: 0 for success, 1 for a program that was rejected, wasn't proved or faulted, and 2 if the command itself went
 wrong, for example because `trothck` is missing. A native program has the same ones, 3 if it is out of memory or stack, and 101
@@ -115,6 +118,21 @@ If `troth build` refuses a file, an earlier PROGRAM stays as it was.
 $ troth check type.troth --json
 {"status":"rejected","diagnostics":[{"code":"type-mismatch","message":"expected i64, found u8","line":1,"col":22,"end_line":1,"end_col":27}]}
 ```
+
+The `status` is `ok` or `verified` after success, `unproved` or `rejected` if not, and `failed`, with a `message`, if the command itself went wrong.
+
+## Where a program copies an array
+
+Arrays are values, so `let b = a;` gives `b` its own elements. A native program doesn't copy them if nobody needs `a` any more. Where it does, `troth build` says so:
+
+```
+$ troth build examples/array_ops.troth array_ops
+...
+examples/array_ops.troth:125:16: note: this copies an array, because it is read again later
+```
+
+`reverse(a)` changes its parameter, and `a` is read again after it. One such place makes the array up to ten times slower wherever it goes ([times](../BENCHMARKS.md#native-code)), so it can be worth it to read what you need before the call. Passing `&mut a` copies nothing. With `--no-copies`, each such
+place is the error `array-copied`, and there is no program. [MOVES.md](design/MOVES.md#step-1-notes) has the other two reasons, and what isn't noted.
 
 ## Programs that read and write
 
@@ -181,9 +199,14 @@ holds also helps the search, as an intermediate step.
   `final(s).id == old(s).id`. Passing only the field or the element that changes, as in `f(&mut s.count)` or `f(&mut a[i])`,
   avoids that.
 - For an array of structs, say what stays with whole elements, as in `final(a)[k] == old(a)[k]`. A claim about each field can miss one. After `a[i].x = 1;`, the search knows that the other fields and elements are as before.
+- `swap` isn't built in: `fn swap(a: &mut i64, b: &mut i64) ensures { final(a) == old(b), final(b) == old(a) } { let t = a; a = b; b = t; }`.
 - `swap(&mut a[i], &mut a[j])` needs `i != j`, or the error is `mut-overlap`. If they can be equal, write
   `if i != j { swap(&mut a[i], &mut a[j]); }`. `swap(&mut a[i].x, &mut a[j].y)` doesn't need it: different fields are apart.
-- To swap two structs, move whole elements, as in `let t = a[i]; a[i] = a[j]; a[j] = t;`. Then `permutation(a, old(a))` is found. After `swap(&mut a[i], &mut a[j])`, it isn't for elements with most enums or with many fields ([limitations](../KNOWN_LIMITATIONS.md#language)).
+- To swap two structs, move whole elements, as in `let t = a[i]; a[i] = a[j]; a[j] = t;`. Then `permutation(a, old(a))` is found. After `swap(&mut a[i], &mut a[j])`, it isn't for elements with most enums ([limitations](../KNOWN_LIMITATIONS.md#language)).
+- If a loop shifts elements, one of them is missing from the array until the end. Keep a second array in which that element moves along by swaps, and say how the two differ
+  ([example](design/PERMUTATIONS.md#what-works-today)). Native code leaves that array out.
+- If elements go to another array, as in a merge, keep an array `p` of the places where they come from. Say `b[k] == a[p[k]]`, and that no place is there twice, as in `forall k in 0..n: forall l in 0..k: p[l] != p[k]`. Then `permutation(b, a)` is found
+  ([merge_sort.troth](../examples/merge_sort.troth)). If the last element is written after the loop, end with a `prove` that says it for all of them.
 - Integers in contracts have no limit, so `a + b` can't overflow there. In code, it can.
 - An index in a contract must not be out of bounds either. If nothing else rules it out, the contract has to:
   `result < a.len(), a[result] == 0`, or `result < a.len() ==> a[result] == 0`. An error whose goal looks like
@@ -199,7 +222,7 @@ search stopped, not that the claim is false. It is linear once products are mult
 A proof is only as good as its contract. Two things help to find weak ones.
 
 `troth prove` warns if it can show that nothing satisfies `requires`, because then everything is true, and if none of its
-samples does. It also warns if a function isn't proved to return and no sample run finished:
+samples does. Samples are made up, or come from runs of the program itself. So if a list has to be sorted, give the file a function that makes one, such as a `main`. It also warns if a function isn't proved to return and no sample run finished:
 
 ```
 f  proved       total    1/1 obligations  0/300 samples satisfy `requires`
@@ -217,6 +240,66 @@ max: 3 mutants, 2 killed by a run, 1 still meet the contract, 0 unknown
 Look at each survivor. Here the change is harmless: for equal numbers it doesn't matter which one `max` returns. If a
 survivor does something that you don't want, the contract is missing a clause.
 
+### Sums, and numbers in a text
+
+A contract has no sums and no recursion, but it can say that each step of a computation is right, if an array holds the values in between:
+
+```troth
+/// `sums[k]` is the sum of the first `k` elements of `a`.
+spec fn are_sums(sums: [i64], a: [i64]) -> bool {
+    sums.len() == a.len() + 1 && sums[0] == 0 && (forall k in 0..a.len(): sums[k + 1] == sums[k] + a[k])
+}
+```
+
+Such an array is part of the result, or a local variable. It exists only if every value in between fits into its type. So with `are_sums` in a `requires`, nothing is proved about an `a` whose sums don't fit, and nothing warns about that. [digits.troth](../research/models/sums/digits.troth) proves in this way that a text is a number in decimal digits, and that it is only one number.
+[SUMS.md](design/SUMS.md) says what that costs, and what the alternatives are.
+
+## Contracts that stay as they were approved
+
+Whoever can't prove a contract can make it weaker, and `troth prove` says "verified" again, about another claim. To notice that, keep a copy of the contracts that matter:
+
+```
+$ troth contracts account.troth deposit > account.contracts
+$ cat account.contracts
+struct Account { balance: u64, limit: u64 }
+const MAX: u64 = 1_000_000;
+spec fn ok(a: Account) -> bool { a.balance <= a.limit && a.limit <= MAX }
+fn deposit(a: &mut Account, n: u64) -> bool
+    requires { ok(a) }
+    ensures {
+        ok(final(a)),
+        final(a).balance == old(a).balance + (if result { n } else { 0 }),
+    };
+```
+
+Read it, and put it where whoever changes the program can't change it. **Otherwise it protects nothing.** In a repository, that can be a file with an owner in CODEOWNERS and a rule that asks for their approval.
+From then on:
+
+```
+$ troth prove account.troth --approved account.contracts
+deposit  proved       total    10/10 obligations  144/300 samples satisfy `requires`
+the contracts in account.contracts, SHA-256 7563fc01f7a6edb4b628919e070b44f8c1bdc0722c9c7c9143928105bb2278a3:
+deposit  proved       total    6/6 obligations
+account.troth: verified, trothck accepted 16 of 16 obligations
+```
+
+`conditional` in place of `proved` means that the function itself meets the approved contract, but that a function that it calls isn't proved. Then nothing is verified either.
+
+The program may word its contract in another way, make it stronger, or change its `spec fn`s, as long as the approved contract follows. `spec fn`s and constants of the approved file mean what they say there.
+Functions that the file doesn't name are listed as `not in account.contracts`, and nothing says that their contracts stayed the same. So name what the outside uses, such as `main`, `start` and `step`: an approved function that nobody calls any more passes too.
+
+| Error | What it means |
+|---|---|
+| `approved-requires` | The function may demand more than it did. Nobody found a proof that `requires` in the file is enough for the call |
+| `approved-ensures` | It may promise less. Nobody found a proof that this clause follows from the new contract |
+| `approved-type` | A `struct`, an `enum`, a parameter or the type of the result isn't the same any more, also if only the order of two fields changed |
+| `approved-partial` | The function may never return. If that is fine, the file has to say `partial fn` |
+| `approved-missing` | The program has no function with this name |
+| `approved-empty` | The file has no function in it |
+
+As with every failed proof, the first two don't say that the new contract is weaker. Often a clause of the approved contract, added to the new one, is enough. The others are found before any proof, by code that is tested and not proved.
+`troth` can't know who wrote the file. Compare the SHA-256 if that matters. `troth build` and `troth serve` don't take `--approved`, so run `troth prove` before.
+
 ## Evidence
 
 `troth prove FILE --evidence DIR` writes the source tree, the certificates, and a manifest that says what was proved,
@@ -229,6 +312,9 @@ $ trothck check ev/program.tree ev/program.certs && echo accepted
 
 `trothck` is in `formal/.lake/build/bin`. It says nothing about the text of the program. For that, compare
 the tree with what `troth tree` prints. The manifest isn't signed.
+
+With `--approved`, the tree has more functions after those of the program: `deposit'` has the contract of `deposit` from the approved file, and only calls `deposit`. The manifest has the name and the SHA-256 of that file, and says what the certificates don't
+show: that no function is gone and no type has changed.
 
 ## When a tool fails
 

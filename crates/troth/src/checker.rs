@@ -1,17 +1,19 @@
 //! Talks to `trothck`, the checker that is proved sound in Lean.
 
 use crate::limits::{self, Limits};
+use crate::sha256::Sha256;
 use crate::step::CHUNK;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
 use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
 use std::process::{ChildStdin, ChildStdout, Command, Output};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 use troth_core::sexpr::{self, Sexpr};
 use troth_core::source::{self, Prog};
-use troth_core::{Cert, Ob};
+use troth_core::{Cert, Form, Ob};
 
 pub struct Checker {
     pub path: PathBuf,
@@ -49,26 +51,78 @@ impl Drop for Scratch {
     }
 }
 
-/// What `trothck vcgen` printed, with one obligation on each line. It stays in a file, because every obligation has all that is known
-/// at its place, so together they can be larger than everything else.
+/// What `trothck vcgen --short` printed, with one obligation on each line. All that is known at each place would be larger than
+/// everything else, so a line only has what the one before it doesn't have.
 pub struct Obligations {
     path: PathBuf,
+    /// How many the program has.
+    functions: usize,
     _dir: Scratch,
 }
 
 impl Obligations {
-    pub fn lines(&self) -> Result<impl Iterator<Item = Result<String, String>>, String> {
+    pub fn iter(&self) -> Result<impl Iterator<Item = Result<Shared, String>>, String> {
         let fail = |e: io::Error| format!("can't read {}: {e}", self.path.display());
         let file = File::open(&self.path).map_err(fail)?;
-        Ok(BufReader::new(file).lines().map(move |line| line.map_err(fail)))
+        let (mut lines, mut known, mut failed) = (BufReader::new(file).lines(), vec![], false);
+        Ok(std::iter::from_fn(move || {
+            // The lines after one that can't be read count on what it has, so they would only hide the error.
+            if failed {
+                return None;
+            }
+            let ob = lines.next()?.map_err(fail).and_then(|line| match read_ob(&line, &mut known)? {
+                ob if ob.ob.func as usize >= self.functions => {
+                    Err(format!("no function {}: {line}", ob.ob.func))
+                }
+                ob => Ok(ob),
+            });
+            failed = ob.is_err();
+            Some(ob)
+        }))
     }
 }
 
-pub fn read_ob(line: &str) -> Result<Ob, String> {
-    match &sexpr::parse(line)?[..] {
-        [ob] => Ob::read(ob),
-        _ => Err(format!("bad obligation {line}")),
+/// An obligation that shares what is known with others.
+pub struct Shared {
+    /// Without `hyps`.
+    ob: Ob,
+    hyps: Vec<Arc<Form>>,
+    /// Depends only on the formulas, so edits elsewhere don't change it.
+    pub id: String,
+}
+
+impl Shared {
+    pub fn ob(self) -> Ob {
+        Ob { hyps: self.hyps.iter().map(|p| (**p).clone()).collect(), ..self.ob }
     }
+}
+
+/// `known` is what the line before knew, and its goal, each with the hash of the text up to there.
+fn read_ob(line: &str, known: &mut Vec<(Arc<Form>, Sha256)>) -> Result<Shared, String> {
+    let bad = || format!("bad obligation {line}");
+    let mut parsed = sexpr::parse(line)?;
+    let [Sexpr::List(parts)] = &mut parsed[..] else { return Err(bad()) };
+    let Some(Sexpr::List(hyps)) = parts.get_mut(4) else { return Err(bad()) };
+    if hyps.len() < 2 || hyps[0].atom() != Ok("same") {
+        return Err(bad());
+    }
+    let same: usize = hyps[1].num()?;
+    hyps.drain(..2);
+    let mut ob = Ob::read(&parsed[0])?;
+    if same > known.len() {
+        return Err(bad());
+    }
+    known.truncate(same);
+    let mut add = |p: Form| {
+        let mut hash = known.last().map_or(Sha256::default(), |k| k.1.clone());
+        hash.add(format!("{p}\n").as_bytes());
+        known.push((Arc::new(p), hash));
+    };
+    std::mem::take(&mut ob.hyps).into_iter().for_each(&mut add);
+    add(ob.goal.clone());
+    let (hash, hyps) = (&known[known.len() - 1].1, &known[..known.len() - 1]);
+    let id = format!("{}-{}", ob.kind, &hash.clone().hex()[..12]);
+    Ok(Shared { hyps: hyps.iter().map(|k| k.0.clone()).collect(), id, ob })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -174,6 +228,7 @@ impl Checker {
 
     pub fn vcgen(&self, tree: &Prog) -> Result<Obligations, String> {
         let dir = Scratch::new()?;
+        let functions = tree.len();
         let tree = dir.file("tree", &source::program(tree))?;
         let path = dir.file("obligations", "")?;
         let mut file = File::create(&path).map_err(|e| format!("can't write {}: {e}", path.display()))?;
@@ -183,20 +238,31 @@ impl Checker {
             _ => Ok(vec![]),
         };
         let mut command = Command::new(&self.path);
-        let out = limits::connect(command.arg("vcgen").arg(tree), "trothck vcgen", drop, save, self.limits)?;
+        let out = limits::connect(
+            command.args(["vcgen", "--short"]).arg(tree),
+            "trothck vcgen",
+            drop,
+            save,
+            self.limits,
+        )?;
         if !out.status.success() {
             return Err(no_answer("vcgen", &out));
         }
-        Ok(Obligations { path, _dir: dir })
+        Ok(Obligations { path, functions, _dir: dir })
     }
 
     /// All of them at once.
     pub fn obligations(&self, tree: &Prog) -> Result<Vec<Ob>, String> {
-        self.vcgen(tree)?.lines()?.map(|line| read_ob(&line?)).collect()
+        self.vcgen(tree)?.iter()?.map(|ob| Ok(ob?.ob())).collect()
     }
 
-    /// A verdict per obligation, and whether the checker accepts the program as a whole.
-    pub fn check(&self, tree: &Prog, certs: &[Option<Cert>]) -> Result<(Vec<Verdict>, bool), String> {
+    /// A verdict per obligation, with the function, the label and the kind that it is about, and whether the checker accepts the program as
+    /// a whole.
+    pub fn check(
+        &self,
+        tree: &Prog,
+        certs: &[Option<Cert>],
+    ) -> Result<(Vec<(String, Verdict)>, bool), String> {
         let dir = Scratch::new()?;
         let tree = dir.file("tree", &source::program(tree))?;
         let certs = dir.file("certs", &certs_text(certs))?;
@@ -204,12 +270,15 @@ impl Checker {
         let verdicts = lines
             .iter()
             .map(|line| match line.node()? {
-                ("verdict", [.., v]) => match v.atom()? {
-                    "ok" => Ok(Verdict::Ok),
-                    "missing" => Ok(Verdict::Missing),
-                    "rejected" => Ok(Verdict::Rejected),
-                    _ => Err(format!("bad verdict {line}")),
-                },
+                ("verdict", [func, label, kind, v]) => {
+                    let verdict = match v.atom()? {
+                        "ok" => Verdict::Ok,
+                        "missing" => Verdict::Missing,
+                        "rejected" => Verdict::Rejected,
+                        _ => return Err(format!("bad verdict {line}")),
+                    };
+                    Ok((format!("{func} {label} {kind}"), verdict))
+                }
                 _ => Err(format!("bad verdict {line}")),
             })
             .collect::<Result<Vec<_>, String>>()?;
@@ -240,9 +309,15 @@ impl Checker {
     }
 
     /// Runs functions in the Lean semantics, once per argument list.
-    pub fn run(&self, tree: &Prog, calls: &[(usize, String)], fuel: u64) -> Result<Vec<Option<Run>>, String> {
+    pub fn run(
+        &self,
+        tree: &Prog,
+        calls: &[(usize, impl AsRef<str>)],
+        fuel: u64,
+    ) -> Result<Vec<Option<Run>>, String> {
         let dir = Scratch::new()?;
-        let input: String = calls.iter().map(|(f, args)| format!("(run {f} {fuel} ({args}))\n")).collect();
+        let input: String =
+            calls.iter().map(|(f, args)| format!("(run {f} {fuel} ({}))\n", args.as_ref())).collect();
         let (lines, _) = self.lines("run", &[&dir.file("tree", &source::program(tree))?], &input)?;
         if lines.len() != calls.len() {
             return Err(format!("trothck run: {} results for {} calls", lines.len(), calls.len()));

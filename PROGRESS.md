@@ -1,21 +1,21 @@
 # Progress
 
-State with first native code, programs that read and write, named constants, a parser of Troth in Troth, a matching engine, and arrays of structs, enums and tuples, 2026-12-30. What is next: [ROADMAP.md](ROADMAP.md). Times: [BENCHMARKS.md](BENCHMARKS.md).
+State with first native code, programs that read and write, named constants, a parser of Troth in Troth, a matching engine, arrays of structs, enums and tuples, and approved contracts, 2026-12-31. What is next: [ROADMAP.md](ROADMAP.md). Times: [BENCHMARKS.md](BENCHMARKS.md).
 
 ## What runs
 
 `troth` parses and type checks a program, runs it, prints its typed source tree, searches for proofs of its
 contracts, and has `trothck` check them. `trothck` lowers the tree to core and checks it there. It is compiled from the
-Lean code that the soundness theorems are about. All nine programs in [examples/](examples) verify, with termination: 557 obligations.
-So do the lexer and the parser of Troth, in Troth ([frontend/](frontend/README.md)), with 3,616 and 11,701. The compiler doesn't use them. The largest example is a [matching engine](docs/design/MATCHING_ENGINE.md), with 1,332: what a line does to the book is proved
-completely, so that only one result is allowed. How bytes become a line, and what is written, is only tested.
+Lean code that the soundness theorems are about. All ten programs in [examples/](examples) verify, with termination: 668 obligations.
+So do the lexer and the parser of Troth, in Troth ([frontend/](frontend/README.md)), with 3,616 and 11,701. The compiler doesn't use them. The largest example is a [matching engine](docs/design/MATCHING_ENGINE.md), with 2,208: what a line does to the book is proved
+completely, so that only one result is allowed, and so is what is written for it, and which lines are orders. That `step` does this for every line, and nothing else, is only tested.
 
 - **Language**: integers of 8 to 64 bits, `bool`, named constants, byte literals, structs, enums and `match`, tuples, arrays of integers, of booleans, and of structs, enums and tuples of these, with creation and update, also of one field as in `a[i].x = 1`,
   functions with `&mut` parameters, also for elements and their fields as in `swap(&mut a[i].x, &mut a[j].x)`, loops, recursion, early return, `assert`.
 - **Contracts**: `requires`, `ensures`, `invariant`, `decreases`, `prove`, `spec fn`, `old`, `final`, bounded `forall`
   and `exists`, `permutation`, also of structs.
-- **Commands**: `check`, `tree`, `core`, `run`, `prove` (with JSON and exported evidence), `mutate`, `serve`, which runs a
-  function `step` on standard input and output, and as an experiment `build`, which makes a native program through `rustc`. That is tested, not proved.
+- **Commands**: `check`, `tree`, `core`, `run`, `prove` (with JSON and exported evidence), `contracts` and `prove --approved`, which notice a contract that was made weaker ([decision 19](docs/decisions/0019-approved-contracts-are-proved-again.md)), `mutate`, `serve`, which runs a
+  function `step` on standard input and output, and as an experiment `build`, which makes a native program through `rustc`. That is tested, not proved. It notes where the program copies an array, and with `--no-copies` refuses such a program.
 
 ## What is proved
 
@@ -32,10 +32,10 @@ The step from the text of a program to its tree isn't proved. The next section i
 
 | Test | Result |
 |---|---|
-| `cargo test` | 129 tests pass, 1 is skipped because it only prints times |
+| `cargo test` | 161 tests pass, 1 is skipped because it only prints times |
 | Programs that must be rejected, with their error codes | 315 of 315 |
-| Runs with a known result (`// run:` lines) | 387 of 387 |
-| Examples with a wrong contract or a broken implementation | 43 of 43 rejected |
+| Runs with a known result (`// run:` lines) | 390 of 390 |
+| Examples with a wrong contract or a broken implementation | 48 of 48 rejected |
 | Source interpreter against the Lean semantics of the source tree, 60,000 random programs with enums and `&mut` parameters: 541,000 runs, 700,000 values of contracts, 29,819 calls with `&mut` arguments inside of runs that returned | no difference |
 | The same since contracts demand that no index is out of bounds, 12,000 random programs: 104,615 runs that ended, 139,968 values of contracts | no difference |
 | The same since elements can be `&mut` arguments, 20,000 random programs: 174,589 runs that ended, 233,355 values of contracts. In runs that returned, 8,735 calls with `&mut` arguments, 1,553 of them with an element. 396 runs faulted because an element was there twice | no difference |
@@ -45,9 +45,11 @@ The step from the text of a program to its tree isn't proved. The next section i
 | Lexer and parser in Troth, built natively, against the ones in Rust: 47,114 texts, 9,119 of them without an error, the others with 12 kinds of errors | no difference |
 | 28 bugs planted in the lexer and the parser in Troth ([table](research/reviews/frontend/README.md)) | 21 noticed by that comparison, the other 7 by the proof |
 | Matching engine, built natively, against a second one that an agent wrote from the description alone: 200 inputs of 1,000 lines, one of 20,000, one in single bytes, and one with `troth serve` | no difference |
+| Programs whose contracts, types or functions changed, against approved contracts, about 60 | refused with the right error, or accepted if the approved contract still follows |
+| All 12 examples, the lexer and the parser in Troth, each against all of its own contracts | accepted. 3,134 obligations instead of 2,208 for the matching engine (measured again since it has contracts about text), 13,606 instead of 11,701 for the parser |
 | Search against brute force on small values | proved nothing invalid |
 | Rust certificate check against the one in Lean, about 105,000 certificates | they agree, except for one harmless case below |
-| Broken, missing, lying or too hungry `trothck`, 11 kinds | never reported as verified |
+| Broken, missing, lying or too hungry `trothck`, 20 kinds | never reported as verified |
 
 The random programs run with 1,500 seeds in `cargo test`. The larger numbers are from single longer runs.
 
@@ -57,8 +59,8 @@ The random programs run with 1,500 seeds in `cargo test`. The larger numbers are
 |---|---|---|---|
 | 318 | 247 | 33 | 38 |
 
-That is without the programs in `examples/loops`. The matching engine has 673: 83 killed by a run, 203 that still meet the contract, and 387 unknown, because random arguments are never a book, and the search gets fewer steps there. Of the 203, all but two
-are in the part that reads and writes text. The test against the second engine notices 167 of them, and the other 36 do the same as the original ([log](research/LOG.md#16-what-does-a-program-with-a-state-that-has-to-stay-valid-cost)).
+That is without the programs in `examples/loops`. The matching engine has 749: 435 killed by a run, 27 that still meet the contract, and 287 unknown. From reading them, the 27 do the same as the original. Before its contracts said something about text, 203 of 655 still met them, and the test against the second engine noticed 167 of these
+([log](research/LOG.md#23-can-a-contract-say-what-a-text-means)). Before samples also came from [runs of the program](research/LOG.md#21-where-do-samples-come-from-that-satisfy-a-special-contract), a run killed only 79 of the 655.
 
 The first milestone had 306, without `orders` and `buffer`. Mutants are now made from the source tree, so statements that the lowering adds, such as
 one store for each element of an array literal, are no longer changed. Of the 33, 10 change the test data in the `main`
@@ -246,6 +248,17 @@ reviewer. What was wrong is time and memory:
 The author compared the final version with both older ones on 1,746 new random programs with 8,949 calls: the same results, never more bytes in all, and in 6 calls up to 9 bytes more at once. The author also planted 65
 bugs in all, which the tests notice. Only the author has looked at the last fix.
 
+**Notes about copies** ([design](docs/design/MOVES.md#step-1-notes), [review](research/reviews/copies/README.md), on 2026-12-31). `troth build` says where a program copies an array, and why. The compiler also makes fewer copies of its own: it assigns an array to another variable as late as possible ([sink.rs](crates/troth/src/sink.rs)).
+A mistake there would give wrong results without a word from `rustc`, so this is what was tested:
+
+- A reviewer who wrote none of it ran 6.7 million small functions in core before and after that pass, by an evaluator written from `Semantics.lean`, and 2,013 random programs natively and in Lean: no wrong result. But the reason in a note was wrong in 1 of 100 cases, there were notes about variables that only branches read, and the tests missed two mistakes in the pass that would
+  change results. All three are fixed, the second one by a change of the pass that the reviewer proposed. The author ran the check of all small functions on it again, and 611 other random programs natively and in Lean, without a difference. Of 2,588 reasons, 5 are still false. Nobody else has read the final version. The other numbers here are from before that change.
+- 1,749 of 1,998 random programs are printed differently since then, and none of these copies in more places. The reviewer found others that do, 11 of 2,313, although no run copies more. 1,500 other random programs give the same as the Lean semantics, in 8,322 runs that returned and 8,760 that faulted. 600 random core programs give the same as the evaluator in Python from the first review, in 4,272 runs.
+- Compared with the version before, the results are the same in these 4,272 runs, and in 1,500 runs of 500 other small programs. No call counts more bytes in all. One counts one byte more at once, because a parameter that nothing assigns to any more is borrowed, and its caller keeps the array. The reviewer built a program where that is a whole array, so it can need twice the memory.
+- Of the 20 programs in this repository that can be built, two have a note, and both are right. In the random programs, the number of copies in the Rust text is the number of recorded ones.
+- The author planted 29 mistakes in it. The tests missed two at first, and there was no test for a third. They notice all of them now, and still the older ones about moved and shared arrays. After the change that the reviewer proposed, two of those got through until there were new cases for them.
+- The programs in `benchmarks/native` and the engine are as fast as before. A sort that looks at its array in `same(a, first(a))` at the end takes 0.07 s instead of 0.69 s.
+
 **Programs that run in a loop** ([decision 16](docs/decisions/0016-programs-that-run-in-a-loop.md), [review](research/reviews/serve/README.md) at `9b029d2`). No `step` ran without
 a proof or with a false `requires`, and `troth serve` and native programs never differed, in 662 random programs with 13,734 calls. What was wrong, and is fixed:
 
@@ -303,15 +316,48 @@ again: no difference in 6,320 other calls, and none of 1,299 false claims verifi
 **Enums in arrays, elements as `&mut` arguments, and `permutation` of structs** ([review](research/reviews/arrays_of_structs/README.md#steps-2-and-3), on 2026-12-30). This changed core and four rules of the checker, with their proof ([decision 18](docs/decisions/0018-core-compares-tables.md)). Another reviewer than for the first part
 found no false contract that verifies, among 1,908 random false claims and about 500 other programs, and no difference in about 44,600 calls of 3,541 random programs. What was wrong:
 
-- Open: after `swap(&mut a[i], &mut a[j])`, `permutation(a, old(a))` isn't found for elements with most enums, or with 15 or more fields. In place it is ([limitations](KNOWN_LIMITATIONS.md)).
+- Open: after `swap(&mut a[i], &mut a[j])`, `permutation(a, old(a))` isn't found for elements with most enums. In place it is ([limitations](KNOWN_LIMITATIONS.md)). With 15 or more fields it wasn't either, and now it is with up to 60.
 - Open: the limits for arguments and literals count elements and not their fields, so a short program can need too much memory. `trothck` is stopped then.
 - Messages about arrays of enums had goals that nobody could have written, and once another code than the documents say. Fixed. LANGUAGE_SPEC.md and SOURCE.md had wrong sentences, one of them about the type of a literal such as `[(1, 2), (3, x)]`. Corrected.
 
 Nobody but the author has read these fixes. Of 60 mistakes that the author planted, half of them for this part, 26 broke the proof, three the examples in `Statements.lean`, and tests notice the others. Some got through until a test was added: three in the first part, five in this one.
 
+**Permutations by an array of positions** ([review](research/reviews/permutations/README.md), on 2026-12-31). One more rule in the checker, with its proof ([decision 20](docs/decisions/0020-permutations-by-positions.md)), so that a merge can be proved to lose nothing. A reviewer who wrote none of it found no certificate that proves something false: among 2,568 changed ones,
+and in 183,052 runs of 1,512 random programs that verify. The statement of the rule in `trothck`, its copy in Rust and CORE.md are the same for 4,000 random tables. All programs that existed have the same trees, core programs and obligations, and take as long. What was wrong:
+
+- The last step of a shift wasn't found for elements with several fields, although the guide said so. Fixed, for up to 12 fields.
+- Open: two steps by positions need a `prove` in between, and a wrong claim about arrays with many writes can take 20 seconds.
+- Three sentences in documents promised too much or too little. Corrected.
+
+A second reader has looked at the fixes since (below). Of 26 mistakes that the author planted, nine broke the proof, and tests notice the others, one of them only after a test was changed. The reviewer planted 15 more. What gets through there can only lose proofs or time, or is in a test.
+
 The prototype of the first part had a soundness bug: `(a[i], b[i]).0` lost the bounds check of `b[i]`. It was in a branch and never in a version of Troth. `tests/run/arrays_of_structs.troth` has the program (`dropped`).
 
-Each reviewer also fixed some of what they found, except for the last three reviews. Only the author of the rest has read those fixes. All have tests, except that
+**The fixes to the check of indices** ([review](research/reviews/index_fixes/README.md), on 2026-12-31). The two commits that answered the review above had been read by nobody but their author. No contract is accepted that can need an index outside of an array, in 1.2 million runs of 1,840 random programs
+and in 3,360 random functions, and no right one is refused because of them. Six smaller problems, four of them about messages, and those are fixed: a note about indices was missing or came too often, `troth mutate` pointed into another function, and `troth run` blamed the body when
+`requires` used up the budget. Still open: a contract that uses two indices in turns can fill the memory, and expressions without an index can count twice against the limit for sizes. The [limitations](KNOWN_LIMITATIONS.md) said otherwise about the first, and are corrected. A second reader has looked at the fixes since (below).
+
+**Cases that are left out, and shorter obligations** ([review](research/reviews/cases/README.md), on 2026-12-31). This changed the lowering and its proof, and how `troth` reads what `trothck` prints. No wrong contract is accepted, nothing that verified before is lost, and no obligation is gone whose case can happen: 511 random programs
+with 102,200 calls, 435 random functions, and 17,910 obligations compared as text. What was wrong is small: sentences in the documents that promised more than is true, a broken checker in a test that broke for another reason than its name says, no test for the names of obligations, and messages that show the wrong line of
+nonsense from `trothck`, or a panic. All of that is fixed. A second reader has looked at the fixes since (below). Still so: a `trothck` that prints a million nested `not`s crashes `troth`.
+
+**Approved contracts** ([decision 19](docs/decisions/0019-approved-contracts-are-proved-again.md), [review](research/reviews/approved/README.md), on 2026-12-31). A reviewer who wrote none of it found no wrong contract that is accepted, among 95,100 random pairs of an old and a new program. An evaluator of their own judged them, except for about 4,000 where no sample said anything or the new program wasn't proved. An agent without the source tried 232 times to pass three contracts that can't be met, and didn't.
+The reviewer planted 12 mistakes, and the tests missed five. With two of these, `troth` would have ended with 0 when it must not. The tests notice all of them now, and four sentences are corrected. Nobody but the author has read these fixes. `trothck` proves that the approved contracts still hold. That no function is gone, that no type changed, and which functions have to
+return is checked by the front end, which is tested and not proved. Of 49 mistakes that the author planted, tests notice 47, one of them only after a case was added. The other two only do more work and change no result.
+
+**The text of the matching engine** ([review](research/reviews/text/README.md), on 2026-12-31). The contract of `write` allows one text only. No wrong behaviour in 14,809 lines against a second version of the rules. But the proof about reading said nothing about lines with a number above 2^63 - 1, although the documents said "exactly", and the reviewer wrote an
+engine that takes such a line for an order and passed it. That wasn't a soundness bug: the proof asked for an array that doesn't exist for such a line. It is closed for all lines of up to 10^9 bytes, and that engine is refused. The proof about writing covers all answers now, and not only those to new orders. A second reader has looked at the fixes since (below).
+
+**The fixes after these reviews** (a second reader, on 2026-12-31, who wrote none of them): the ones about indices, cases, the engine's text, permutations, and how the parser counts levels. No wrong verdict, and nothing counted too low, in 4,000 random outputs of a broken `trothck`, 2,100 random expressions and 2,400 random obligations. What was wrong, and is fixed:
+
+- `troth` crashed on a label that doesn't exist, and could blame the wrong function or line, if `vcgen` lies. Now it compares what `vcgen` and `check` say that each obligation is about.
+- `TROTH_SECONDS` didn't hold for a `trothck` that closes its output and goes on.
+- The search lost a proof about a struct: four facts about single fields kept it from the one about all fields.
+- Nothing proved that an empty line gives no answer in the engine. The parser still added up the levels of the two bounds of a quantifier.
+
+Still so: 20,000 nested `not`s from a broken `trothck` crash `troth`, and a million short lines can keep it busy for very long. Nobody but the author has read these last fixes.
+
+Each reviewer also fixed some of what they found, except for the last nine reviews. Only the author of the rest has read those fixes. All have tests, except that
 obligations are read one at a time. What the author changed after the review of all of it together, a message, comments and documents, nobody else has read.
 
 ## Known bugs and gaps

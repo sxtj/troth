@@ -1,5 +1,6 @@
 //! The Troth front end: source text to the tree that `trothck` checks, and a reference interpreter.
 
+pub mod approved;
 pub mod ast;
 pub mod checker;
 pub mod diag;
@@ -13,6 +14,7 @@ pub mod parser;
 pub mod report;
 pub mod sample;
 pub mod sha256;
+mod sink;
 pub mod step;
 pub mod tree;
 pub mod types;
@@ -41,12 +43,13 @@ impl Compiled {
 }
 
 pub fn compile(src: &str) -> Result<Compiled, Vec<Diag>> {
-    on_big_stack(|| {
-        let file = parser::parse(src).map_err(|d| vec![d])?;
-        let program = types::check(&file)?;
-        let tree::Tree { prog, spans, names, indexed } = tree::tree(&program, src).map_err(|d| vec![d])?;
-        Ok(Compiled { program, tree: prog, spans, names, indexed })
-    })
+    on_big_stack(|| compile_file(&parser::parse(src).map_err(|d| vec![d])?, src))
+}
+
+fn compile_file(file: &ast::File, src: &str) -> Result<Compiled, Vec<Diag>> {
+    let program = types::check(file)?;
+    let tree::Tree { prog, spans, names, indexed } = tree::tree(&program, src).map_err(|d| vec![d])?;
+    Ok(Compiled { program, tree: prog, spans, names, indexed })
 }
 
 /// The stack of the calling thread may be too small for the recursion that the limits allow.

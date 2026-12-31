@@ -1,5 +1,6 @@
 //! What `prove` accepts, and what it must not.
 
+use troth::approved::{Approved, contracts};
 use troth::checker::Checker;
 use troth::verify::{Report, prove};
 
@@ -9,13 +10,18 @@ fn verify(src: &str) -> (Report, bool) {
     (report, (0..c.tree.len()).all(|i| c.is_total(i)))
 }
 
-/// Accepts the example, and rejects it after each replacement.
+/// Accepts the example, also with its own contracts as approved ones, and rejects it after each replacement.
 fn example(name: &str, wrong: &[(&str, &str)]) {
     let path = format!("{}/../../examples/{name}.troth", env!("CARGO_MANIFEST_DIR"));
     let src = std::fs::read_to_string(path).unwrap();
-    let (report, total) = verify(&src);
-    assert!(report.accepted, "{name}");
-    assert!(total, "{name}");
+    let c = troth::compile(&src).unwrap_or_else(|d| panic!("{name}: {d:?}"));
+    assert!((0..c.tree.len()).all(|i| c.is_total(i)), "{name}");
+    let functions: Vec<&str> = c.program.fns.iter().map(|f| f.name.as_str()).collect();
+    let file = contracts(&src, &c, &functions);
+    let tree = Approved::new("", &file, &c).unwrap_or_else(|d| panic!("{name}: {d:?}")).tree;
+    // All functions of the program, and one more for each of them.
+    assert_eq!((&tree[..c.tree.len()], tree.len()), (&c.tree[..], 2 * c.tree.len()));
+    assert!(prove(&tree, &Checker::find().unwrap(), &Default::default()).unwrap().accepted, "{name}");
     for (from, to) in wrong {
         assert_eq!(src.matches(from).count(), 1, "{name}: {from}");
         let changed = src.replace(from, to);
@@ -72,6 +78,32 @@ fn matching_has_one_result() {
     }
 }
 
+/// The matching engine takes a line for an order exactly if it has the form of one.
+#[test]
+fn matching_reads_what_a_line_says() {
+    let engine = include_str!("../../../examples/loops/matching.troth");
+    let proof = include_str!("../../../research/models/sums/what_a_line_says.troth");
+    let (report, total) = verify(&format!("{engine}\n{proof}"));
+    assert!(report.accepted && total);
+}
+
+/// The contract of `write` in the matching engine allows only one text.
+#[test]
+fn matching_writes_one_text() {
+    let engine = include_str!("../../../examples/loops/matching.troth");
+    let one_text = include_str!("../../../research/models/sums/one_text.troth");
+    let (report, total) = verify(&format!("{engine}\n{one_text}"));
+    assert!(report.accepted && total);
+    // Without the clause against zeros in front, a number has many texts.
+    let part = |text: &str, from: &str, to: &str| {
+        text.split_once(from).and_then(|t| t.1.split_once(to)).expect("has both").0.to_string()
+    };
+    let numbers = part(engine, "// Text to write\n", "/// From `from` to `to` is the line `E`.")
+        + one_text.split("fn one_line(").next().unwrap();
+    let zeros = "\n        && (from + 2 < to ==> o.bytes[from + 1] != b'0')";
+    holds_and_fails("", &[(&numbers.replace(zeros, "HERE"), zeros, "")]);
+}
+
 #[test]
 fn bounded() {
     let rounds_up = ("result == (a + b) / 2", "result == (a + b + 1) / 2");
@@ -117,6 +149,18 @@ fn sort() {
     // The result is still sorted.
     let loses_an_element = ("        a[m] = t;\n", "");
     example("sort", &[strictly, sorts_downwards, swaps_too_little, stops_early, loses_an_element]);
+}
+
+#[test]
+fn merge_sort() {
+    let takes_the_larger = ("b[i] <= b[j]) {", "b[i] >= b[j]) {");
+    let halves_overlap = ("sort_part(&mut a, mid, hi);", "sort_part(&mut a, lo, hi);");
+    // The result is still sorted.
+    let takes_one_twice = ("            i = i + 1;\n", "");
+    let forgets_where_from = ("            from[k] = j;\n", "");
+    let twice_is_allowed = ("            forall x in lo..k: forall y in lo..x: from[y] != from[x],\n", "");
+    let wrong = [takes_the_larger, halves_overlap, takes_one_twice, forgets_where_from, twice_is_allowed];
+    example("merge_sort", &wrong);
 }
 
 /// `frontend.rs` compares it with the one in Rust, so two wrong ones are enough here. Each takes seconds.
@@ -586,6 +630,45 @@ fn parts_of_elements() {
     );
 }
 
+/// Elements that move by one, with a second array for the proof. That it is equal to the first one doesn't have to be said.
+#[test]
+fn shifted_elements_are_a_permutation() {
+    let file = include_str!("../../../research/models/permutation/shift.troth");
+    assert_eq!(file.matches("  prove a == g;\n").count(), 2);
+    let file = file.replace("  prove a == g;\n", "");
+    let (insert, rotate) = file.split_once("fn rotate").expect("has both");
+    let hole = |src: &str, line: &str| {
+        assert_eq!(src.matches(line).count(), 1, "{line}");
+        src.replace(line, "HERE")
+    };
+    let insert = hole(insert, "  a[j] = x;");
+    let rotate = hole(&format!("fn rotate{rotate}"), "    a[j] = a[j + 1];");
+    let cases = [
+        (&*insert, "a[j] = x;", "a[j] = 0;"),
+        (&*insert, "a[j] = x;", ""),
+        (&*rotate, "a[j] = a[j + 1];", "a[j] = a[j];"),
+    ];
+    holds_and_fails("", &cases);
+}
+
+/// A contract can speak of a sum, or of the number that a text says, with an array of the values in between. SUMS.md says so.
+#[test]
+fn sums_with_an_array_of_the_values_in_between() {
+    let digits = include_str!("../../../research/models/sums/digits.troth");
+    let total = include_str!("../../../research/models/sums/total.troth");
+    for (src, right, wrong) in [
+        (digits, "(rest[len] % 10)", "(rest[len] % 9)"),
+        (digits, "text[i] = back[len - 1 - i];", "text[i] = back[i];"),
+        (digits, "n * 10 + (text[i] as i64 - 48)", "n * 10 + (text[i] as i64 - 47)"),
+        (digits, "    only_one(text, at, again);", ""),
+        (digits, "requires { says(text, a), says(text, b) }", "requires { says(text, a) }"),
+        (total, "sums[j] = sums[j] - n;", ""),
+    ] {
+        assert_eq!(src.matches(right).count(), 1, "{right}");
+        holds_and_fails("", &[(&src.replace(right, "HERE"), right, wrong)]);
+    }
+}
+
 #[test]
 fn permutations_of_structs() {
     let functions = "struct P { x: i64, y: i64 } struct Q { p: P, b: bool } enum E { A, B(i64), C(bool, P) }
@@ -656,6 +739,139 @@ fn permutations_of_structs() {
     .map(|(src, holds, fails)| (src.replace("SWAP", swap), holds, fails));
     let cases: Vec<_> = cases.iter().map(|(src, holds, fails)| (src.as_str(), *holds, *fails)).collect();
     holds_and_fails(functions, &cases);
+}
+
+/// An array `p` says where in `a` each element of `b` is. Every condition is needed.
+#[test]
+fn permutations_by_positions() {
+    let types = "struct P { x: i64, y: i64 } enum E { A, B(i64) }";
+    let claim = |ty: &str, index: &str, conditions: &str| {
+        format!(
+            "fn f(a: [{ty}], b: [{ty}], p: [{index}]) requires {{ {conditions} }} {{ prove permutation(b, a); }}"
+        )
+    };
+    let same = "p.len() == b.len()";
+    let twice = "forall i in 0..b.len(): forall j in 0..i: p[j] != p[i]";
+    let element = "forall i in 0..b.len(): p[i] < a.len() && b[i] == a[p[i]]";
+    let cases = [
+        (claim("i64", "u64", &format!("{same}, HERE, {element}, {twice}")), "b.len() == a.len()", "b.len() < a.len()"),
+        (claim("i64", "u64", &format!("{same}, b.len() == a.len(), {element}, HERE")), twice, "a.len() < 3"),
+        (
+            claim("i64", "u64", &format!("{same}, b.len() == a.len(), HERE, {twice}")),
+            element,
+            "forall i in 0..b.len(): p[i] < a.len() ==> b[i] == a[p[i]]",
+        ),
+        (
+            claim("i64", "i64", &format!("{same}, b.len() == a.len(), HERE, {twice}")),
+            "forall i in 0..b.len(): 0 <= p[i] && p[i] < a.len() && b[i] == a[p[i]]",
+            "forall i in 0..b.len(): p[i] < a.len() && (0 <= p[i] ==> b[i] == a[p[i]])",
+        ),
+        // Every field of an element.
+        (
+            claim("P", "u64", &format!("{same}, b.len() == a.len(), HERE, {twice}")),
+            element,
+            "forall i in 0..b.len(): p[i] < a.len() && b[i].x == a[p[i]].x",
+        ),
+        // Both the other way around, and with a swap in between.
+        (
+            "fn f(a: [i64], mut b: [i64], p: [u64]) requires { b.len() == a.len(), a.len() > 1, p.len() == b.len(), ELEMENT, TWICE }
+                { let t = b[0]; b[0] = b[1]; b[1] = HERE; prove permutation(a, b); }"
+                .replace("ELEMENT", "forall i in 0..b.len(): p[i] < a.len() && a[p[i]] == b[i]")
+                .replace("TWICE", twice),
+            "t",
+            "b[0]",
+        ),
+        // Elements that go to another array from both ends.
+        (
+            "fn f(a: [i64], x: i64) -> [i64] ensures { permutation(result, a) }
+            {
+                let mut b = a;
+                let mut p: [u64] = [0; a.len()];
+                let mut lo: u64 = 0;
+                let mut hi = a.len();
+                let mut i: u64 = 0;
+                while i < a.len()
+                    invariant {
+                        lo <= hi, hi <= a.len(), lo + (a.len() - hi) == i, b.len() == a.len(), p.len() == a.len(),
+                        forall k in 0..a.len(): k < lo || hi <= k ==> p[k] < i && b[k] == a[p[k]],
+                        forall k in 0..a.len(): forall l in 0..k: (k < lo || hi <= k) && (l < lo || hi <= l) ==> p[l] != p[k],
+                    }
+                    decreases a.len() - i
+                {
+                    if a[i] < x { b[lo] = a[i]; p[lo] = i; lo = lo + 1; } else { hi = hi - 1; HERE p[hi] = i; }
+                    i = i + 1;
+                }
+                b
+            }"
+            .into(),
+            "b[hi] = a[i];",
+            "b[hi] = x;",
+        ),
+    ];
+    let cases: Vec<_> = cases.iter().map(|(src, holds, fails)| (src.as_str(), *holds, *fails)).collect();
+    holds_and_fails(types, &cases);
+    // `==` of enums says nothing about the values of the other variants, and core compares those too.
+    let enums = claim("E", "u64", &format!("{same}, b.len() == a.len(), {element}, {twice}"));
+    assert!(!verify(&format!("{types} {enums}")).0.accepted);
+}
+
+/// What stands in the way of a right guess: several columns, whose writes can be left out one by one, a first one without an equation, because
+/// it is an enum, facts that say of a few elements that they are equal, and facts about a single field.
+#[test]
+fn wrong_guesses_hide_no_permutation() {
+    let types = "enum E { A, B } struct P { x: i64, y: i64, z: i64, w: i64 }";
+    let shift = |ty: &str| {
+        format!(
+            "fn f(a: [{ty}], g: [{ty}], c: [{ty}], j: u64, e: {ty}) -> [{ty}]
+                requires {{ j < a.len(), g.len() == a.len(), permutation(g, c), HERE, forall k in 0..a.len(): k != j ==> g[k] == a[k] }}
+                ensures {{ permutation(result, c) }}
+            {{ let mut b = a; b[j] = e; b }}"
+        )
+    };
+    let few =
+        (0..5).map(|n| format!("forall k in 0..b.len(): k < x{n} ==> b[k] == a[k]")).collect::<Vec<_>>();
+    let few = format!(
+        "fn f(a: [i64], b: [i64], p: [u64], x0: u64, x1: u64, x2: u64, x3: u64, x4: u64)
+            requires {{ a.len() == b.len(), p.len() == b.len(), {}, forall k in 0..b.len(): p[k] < a.len() && b[k] == a[p[k]],
+                forall k in 0..b.len(): forall l in 0..k: HERE }}
+        {{ prove permutation(b, a); }}",
+        few.join(", ")
+    );
+    let first =
+        "fn f(a: [(E, i64)], b: [(E, i64)]) requires { a.len() == b.len(), forall k in 0..b.len(): HERE }
+        { prove permutation(b, a); }";
+    // Where each field comes from, in an order of its own.
+    let own: String = ["x", "y", "z", "w"]
+        .map(|x| format!("forall k in 0..b.len(): {x}[k] < b.len() && b[k].{x} == a[{x}[k]].{x},"))
+        .concat();
+    let own = format!(
+        "fn f(a: [P], b: [P], x: [u64], y: [u64], z: [u64], w: [u64], p: [u64])
+            requires {{ a.len() == b.len(), p.len() == b.len(), x.len() == b.len(), y.len() == b.len(), z.len() == b.len(), w.len() == b.len(),
+                {own} forall k in 0..b.len(): p[k] < b.len() && HERE, forall k in 0..b.len(): forall l in 0..k: p[l] != p[k] }}
+        {{ prove permutation(b, a); }}"
+    );
+    let cases = [
+        (&*own, "b[k] == a[p[k]]", "b[k].x == a[p[k]].x"),
+        (&*shift("i64"), "g[j] == e", "g[j] == c[j]"),
+        (&shift("(i64, i64)"), "g[j] == e", "g[j].0 == e.0"),
+        (&shift("P"), "g[j] == e", "g[j].w == e.w"),
+        (&few, "p[l] != p[k]", "p[l] != p[k] || x0 > 4"),
+        (first, "b[k] == a[k]", "b[k].1 == a[k].1"),
+    ];
+    holds_and_fails(types, &cases);
+}
+
+/// A contract such as `final(a) == old(b)` gives new values for each field, which are equal to the elements before.
+#[test]
+fn wide_structs_are_swapped_by_a_call() {
+    let fields = (0..20).map(|i| format!("f{i}: i64")).collect::<Vec<_>>().join(", ");
+    let src = format!(
+        "struct P {{ {fields} }}
+        fn swap(a: &mut P, b: &mut P) ensures {{ final(a) == old(b), HERE }} {{ let t = a; a = b; b = t; }}
+        fn f(a: &mut [P], i: u64, j: u64) requires {{ i < j, j < a.len() }} ensures {{ permutation(final(a), old(a)) }}
+            {{ swap(&mut a[i], &mut a[j]); }}"
+    );
+    holds_and_fails("", &[(&src, "final(b) == old(a)", "final(b).f0 == old(a).f0")]);
 }
 
 /// The lowering claims equal lengths only for variables that exist outside of the branch or the loop. Of one that is declared
@@ -1154,6 +1370,42 @@ fn obligations_of_stores_in_a_row_stay_small() {
         obs.iter().map(text).sum::<usize>()
     };
     assert!(size(100) < 5 * size(50));
+}
+
+/// That all indices in a clause are inside of arrays is one claim, which has thousands of parts here.
+#[test]
+fn long_chains_of_conditions() {
+    let parts: Vec<String> = (0..25).map(|k| format!("i + {k} != 1000")).collect();
+    let small = format!(
+        "spec fn small(a: [u8], i: u64) -> bool {{ {} && (HERE ==> a[i] >= 0) }}",
+        parts.join(" && ")
+    );
+    let calls: Vec<String> = (0..80).map(|i| format!("small(a, {i})")).collect();
+    let src = format!("{small} fn f(a: [u8]) requires {{ {} }} {{ }}", calls.join(" && "));
+    holds_and_fails("", &[(&src, "i < a.len()", "i <= a.len()")]);
+}
+
+/// Values that depend on the same condition have two cases together, not one for each combination.
+#[test]
+fn the_same_condition_is_decided_once() {
+    let calls = |f: &str, n: usize| (0..n).fold("n".to_string(), |x, _| format!("{f}(c, {x})"));
+    let functions = "enum E { A, B(i64), C }
+        spec fn w(c: bool, n: i64) -> i64 { if c { n } else { n + 1 } }
+        spec fn v(c: E, n: i64) -> i64 { match c { E::A => n, E::B(k) => if k < 0 { n } else { n + k }, E::C => n + 2 } }";
+    let programs = [("bool", calls("w", 10), 2), ("E", calls("v", 5), 4)].map(|(ty, sum, cases)| {
+        let src = format!("fn f(c: {ty}, n: i64) ensures {{ n HERE {sum} }} {{ }}");
+        let compiled = troth::compile(&format!("{functions} {}", src.replace("HERE", "<="))).unwrap();
+        let obs = Checker::find().unwrap().obligations(&compiled.tree).unwrap();
+        assert_eq!(obs.len(), cases, "{ty}");
+        src
+    });
+    holds_and_fails(functions, &programs.each_ref().map(|src| (&src[..], "<=", "<")));
+    // Also a condition around the formula with the value.
+    let src = format!(
+        "{functions} fn f(c: bool, n: i64) ensures {{ if c {{ n <= w(c, n) }} else {{ n < w(c, n) }} }} {{ }}"
+    );
+    let (report, _) = verify(&src);
+    assert!(report.accepted && report.obs.len() == 2);
 }
 
 /// Programs that verified before branches were joined, and then didn't for a while.

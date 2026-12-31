@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use troth::Compiled;
 use troth::checker::{Checker, Outcome};
+use troth::diag::line_col;
 use troth::interp::{core_text, parse_args};
 use troth::limits::{self, Limits};
 use troth::native;
@@ -109,8 +110,11 @@ impl Batch {
             }
         }
         for verified in [false, true] {
-            let part = native::functions(&core, &every(c.tree.len()), verified);
-            self.parts.push(part.unwrap_or_else(|e| panic!("{source}: {e}")));
+            let made = native::functions_and_copies(&core, &every(c.tree.len()), verified);
+            let (part, copies) = made.unwrap_or_else(|e| panic!("{source}: {e}"));
+            assert_eq!(part.matches(".clone()").count(), copies.len(), "{source}");
+            assert!(copies.iter().all(|copy| copy.0 < c.spans.len()), "{source}");
+            self.parts.push(part);
         }
     }
 
@@ -348,6 +352,9 @@ fn copies_that_cost_nothing() {
         ("", "let was = a; a[i] = was[i];"),
         ("", "let was = a; a = ends(&mut a, i, was[i]);"),
         ("", "let b = ends(&mut a, i, 1); a[i] = 2;"),
+        // A second owner that only a loop reads, and one that has to be gone before the next round.
+        ("", "let b = ends(&mut a, i, 1); let mut j = 0; while j < 2 { x = b[j]; j = j + 1; } a[i] = 2;"),
+        ("", "let b = ends(&mut a, i, 1); x = b[i];"),
         ("", "a[i] = 1; let b = a; k = b.len();"),
         ("let c = [0; 1];", "let mut b = a; x = b[i]; b = c; a[i] = 1;"),
         ("", "let b = a; if b[i] == 7 { x = b[0]; } else { a[i] = 1; }"),
@@ -477,6 +484,257 @@ fn what_only_proofs_need() {
     assert_eq!(batch.check(&[]), (2 * cases.len(), 0));
 }
 
+/// Where a program copies an array, and why. In each of these, `@` is where a note has to be.
+#[test]
+fn where_arrays_are_copied() {
+    const READ: &str = "it is read again later";
+    const KEPT: &str = "it is changed or returned later";
+    const TWICE: &str = "it is needed twice here";
+    let help = "struct S { items: [i64], n: i64 }
+        struct P { x: i64, y: bool }
+        enum E { None, Some([i64], i64) }
+        fn set(mut a: [i64], x: i64) -> [i64] { a[0] = x; a }
+        fn sum(a: [i64], x: i64) -> i64 { a[0] + x }
+        fn bump(a: &mut [i64]) -> i64 { a[0] = a[0] + 1; a[0] }
+        fn add(a: [i64], x: &mut i64) { x = x + a[0]; }
+        fn two(x: i64) -> ([i64], [i64]) { ([x; 2], [x; 2]) }";
+    // Another function, the rest of `main`, and the reasons.
+    let cases: &[(&str, &str, &[&str])] = &[
+        ("", "let mut b = @a; b[0] = 2; a[0] * 10 + b[0]", &[READ]),
+        ("", "let b = @a; a[0] = 2; a[0] * 10 + b[0]", &[READ]),
+        ("", "let mut s = @S { items: a, n: 1 }; s.items[0] = 2; s.items[0] * 10 + a[0]", &[READ]),
+        (
+            "",
+            "let mut s = S { items: [0; 1], n: 1 }; s.items = @a; s.items[0] = 2; s.items[0] * 10 + a[0]",
+            &[READ],
+        ),
+        (
+            "",
+            "let s = S { items: a, n: 1 }; let mut b = @s.items; b[0] = 2; b[0] * 10 + s.items[0]",
+            &[READ],
+        ),
+        ("", "let r = two(1); let mut b = @r.0; b[0] = 2; b[0] * 10 + r.0[0]", &[READ]),
+        ("", "let b = @set(a, 2); a[0] * 10 + b[0]", &[READ]),
+        (
+            "fn both(a: [i64]) -> ([i64], [i64]) { @(a, a) }",
+            "let r = both(a); r.0[0] * 10 + r.1[0]",
+            &[TWICE],
+        ),
+        (
+            "fn take(a: &mut [i64]) -> [i64] { a[0] = 2; @a }",
+            "let b = take(&mut a); a[0] * 10 + b[0]",
+            &[TWICE],
+        ),
+        (
+            "fn step(was: [i64], a: &mut [i64]) -> i64 { a[0] = 2; was[0] * 10 + a[0] }",
+            "@step(a, &mut a)",
+            &[TWICE],
+        ),
+        (
+            "",
+            "let mut i = 0; let mut x = 0; while i < 3 { let mut b = @a; b[0] = i; x = x * 10 + b[0]; i = i + 1; } x",
+            &[READ],
+        ),
+        (
+            "",
+            "let e = E::Some(a, 1); let mut x = 0;
+            match e { E::None => { } E::Some(b, n) => { let mut c = @b; c[0] = 2; x = c[0] * 10 + b[0] + n; } } x",
+            &[READ],
+        ),
+        // Two arrays in one place.
+        (
+            "",
+            "let p = [P { x: 1, y: true }; 2]; let mut q = @p; q[0] = P { x: 2, y: false };
+            if p[0].y && !q[0].y { q[0].x * 10 + p[0].x } else { 0 }",
+            &[READ],
+        ),
+        // A `&mut` parameter goes back to the caller.
+        (
+            "fn own(a: &mut [i64]) -> i64 { let mut b = @a; b[0] = 2; b[0] }",
+            "let x = own(&mut a); x * 10 + a[0]",
+            &[KEPT],
+        ),
+        (
+            "fn until(a: &mut [i64], n: i64) -> i64 {
+                let mut b = @a; let mut i = 0;
+                while i < 9 { if i > n { return b[0]; } b[0] = i; i = i + 1; } b[0] }",
+            "let x = until(&mut a, 3); x * 10 + a[0]",
+            &[KEPT],
+        ),
+        ("fn same(a: [i64]) -> ([i64], i64) { let mut b = @a; b[0] = 2; (a, b[0]) }", "let r = same(a); r.0[0] * 10 + r.1", &[KEPT]),
+        ("", "let x = a[0]; let b = @a; a[0] = 2; x * 10 + b[0]", &[KEPT]),
+        ("", "let x = a[0]; let b = @a; if x > 0 { a[0] = 2; } x * 10 + b[0]", &[KEPT]),
+        ("", "let x = a[0]; let b = @a; if x > 5 { a[0] = 2; } else { bump(&mut a); } x * 10 + b[0]", &[READ]),
+        // This only looks at its array, but each level makes one for the next, which gets it for good.
+        (
+            "fn down(a: [i64], n: i64) -> i64 { if n == 0 { a[0] } else { let b = [a[0] + 1; 2]; down(b, n - 1) } }",
+            "@down(a, 2) * 10 + a[0]",
+            &[READ],
+        ),
+        // A later argument changes the array.
+        ("", "@sum(a, bump(&mut a)) * 10 + a[0]", &[READ]),
+        ("", "@sum(a, if a[0] > 0 { a[0] = 5; 1 } else { 2 }) * 10 + a[0]", &[READ]),
+        ("", "let b = a; a = @set(a, 3); a[0] * 10 + b[0]", &[READ]),
+        ("", "let b = @a; let c = b; a[0] = 2; c[0] * 10 + a[0]", &[READ]),
+        ("", "let mut b = @a; let c = @b; b[0] = 2; c[0] * 100 + b[0] * 10 + a[0]", &[READ, READ]),
+        (
+            "",
+            "let mut b = [7; 1]; let mut i = 0; let mut x = 0;
+            while i < 3 { x = x * 10 + b[0]; b = @a; a[0] = a[0] + 1; i = i + 1; } x",
+            &[READ],
+        ),
+        (
+            "",
+            "let mut b = [7; 1]; let mut i = 0; let mut x = 0;
+            while i < 3 { x = x * 10 + b[0]; a[0] = a[0] + 1; b = @a; i = i + 1; } x",
+            &[READ],
+        ),
+        (
+            "",
+            "let mut b = [5; 1]; if a[0] > 0 { b = @a; if a[0] > 1 { return 1; } } a[0] = 3; b[0] * 10 + a[0]",
+            &[READ],
+        ),
+        // It counts as read if the next round reads it, and not if a loop only changes it and a proof looks at it.
+        (
+            "fn rounds(mut a: [i64]) -> [i64] { let mut i = 0; while i < 3 { let b = @set(a, i); i = i + b[0] + 1; } a[0] = 5; a }",
+            "let r = rounds(a); r[0]",
+            &[READ],
+        ),
+        (
+            "fn stale(mut a: [i64]) -> [i64] {
+                let mut i = 0; while i < 3 { let b = @set(a, i); i = i + b[0] + 1; } a = [9; 3]; a[0] = i; a }",
+            "let r = stale(a); r[0] * 10 + r[1]",
+            &[READ],
+        ),
+        (
+            "",
+            "let x = a[0]; let b = @a; let mut i = 0; while i < 3 { prove a.len() == a.len(); a[0] = i; i = i + 1; } x * 10 + b[0]",
+            &[KEPT],
+        ),
+        // `set(a, 2)` reads it, so the first copy isn't only for what is changed later.
+        (
+            "",
+            "let x = a[0]; let mut b = @a; b[0] = 7; let c = @set(a, 2); a[0] = 4; x * 100 + b[0] * 10 + c[0]",
+            &[READ, KEPT],
+        ),
+        // A loop that always returns, if it runs, and an `assert` in a branch.
+        (
+            "",
+            "let mut b = [5; 1]; let x = a[0]; if x > 0 { b = @a; while x > 5 { return 1; } } a[0] = 2; b[0] * 10 + a[0]",
+            &[READ],
+        ),
+        (
+            "",
+            "let mut b = [5; 1]; let x = a[0]; b = @a; if x > 0 { assert b[0] == 1; } a[0] = 2; b[0] * 10 + a[0]",
+            &[READ],
+        ),
+        // No copies: a last use, one for a proof, and arrays that are only looked at.
+        ("", "let mut b = a; b[0] = 2; b[0]", &[]),
+        ("", "let mut b = a; b[0] = b[0] + 1; b[0]", &[]),
+        ("", "let b = set(a, 2); b[0]", &[]),
+        ("", "let b = a; a[0] = 2; prove a.len() == b.len(); a[0]", &[]),
+        ("", "let b = a; sum(b, 1) * 10 + sum(a, 2)", &[]),
+        (
+            "fn all(a: [i64], i: u64) -> i64 { if i < a.len() { a[i] + all(a, i + 1) } else { 0 } }",
+            "all(a, 0) * 10 + a[0]",
+            &[],
+        ),
+        ("", "let mut c = [2; 3]; let t = a; a = c; c = t; a[0] * 10 + c[0]", &[]),
+        (
+            "",
+            "let mut b = [5; 1]; if a[0] > 1 { b = a; if a[0] > 2 { return 1; } else { return 2; } }
+            b[0] * 10 + a[0]",
+            &[],
+        ),
+        // Only branches or a loop read the second one.
+        (
+            "",
+            "let b = a; let mut i: u64 = 0; while i < b.len() { i = i + 1; } a[0] * 10 + i as i64",
+            &[],
+        ),
+        ("", "let b = a; let mut x = 0; if a[1] > 0 { x = b[0]; } x * 10 + a[0]", &[]),
+        (
+            "",
+            "let e = E::Some(a, 1);
+            let x = match e { E::None => 0, E::Some(b, _) => b[0] };
+            let y = match e { E::None => 0, E::Some(b, _) => b[1] };
+            x * 10 + y",
+            &[],
+        ),
+        // The lowering puts these in variables because of what comes after them.
+        ("", "sum(a, sum(a, 1)) * 10 + a[0]", &[]),
+        ("", "sum(a, sum(a, sum(a, 1))) * 10 + a[0]", &[]),
+        ("", "a = set(a, sum(a, 1)); a[0]", &[]),
+        ("", "sum(a, if a[0] > 0 { sum(a, 3) } else { 2 }) * 10 + a[0]", &[]),
+        ("", "let r = (a, sum(a, 1)); r.0[0] * 10 + r.1", &[]),
+        ("", "let s = S { items: a, n: sum(a, 1) }; s.items[0] * 10 + s.n", &[]),
+        ("", "let mut c = [1; 2]; add(a, &mut c[0]); c[0] * 10 + a[0]", &[]),
+        ("fn with(a: [i64]) -> ([i64], i64) { (a, sum(a, 1)) }", "let r = with(a); r.0[0] * 10 + r.1", &[]),
+        // Nobody calls these, or only for a proof.
+        ("fn unused(a: [i64]) -> ([i64], [i64]) { (a, a) }", "a[0]", &[]),
+        ("fn lemma(a: [i64]) { let mut b = a; b[0] = 2; prove a.len() == b.len(); }", "lemma(a); a[0]", &[]),
+    ];
+    let lean = Checker::find().unwrap();
+    let mut batch = Batch::default();
+    for (function, rest, reasons) in cases {
+        let marked = format!("{help}\n{function}\nfn main() -> i64 {{ let mut a = [1; 3];\n{rest} }}");
+        let places = marked.match_indices('@').enumerate().map(|(n, (i, _))| i - n);
+        let expected: Vec<_> = places
+            .zip(*reasons)
+            .map(|(i, why)| (i, format!("this copies an array, because {why}")))
+            .collect();
+        let src = marked.replace('@', "");
+        let c = troth::compile(&src).unwrap_or_else(|d| panic!("{src}: {d:?}"));
+        let entry = native::entry(&c.program).unwrap().unwrap();
+        let found = native::rust(&c, entry, &lean).unwrap().1;
+        let found: Vec<_> = found.into_iter().map(|d| (d.span.start, d.message)).collect();
+        assert_eq!(found, expected, "{marked}");
+        batch.add(&lean, &c, &[(c.tree.len() - 1, String::new())], &src);
+    }
+    assert_eq!(batch.check(&[]), (2 * cases.len(), 0));
+}
+
+/// The programs of this repository that can be built.
+#[test]
+fn copies_in_the_repository() {
+    let lean = Checker::find().unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let (mut built, mut found) = (0, vec![]);
+    for dir in ["examples", "examples/loops", "frontend", "benchmarks/programs", "benchmarks/native"] {
+        for path in std::fs::read_dir(root.join(dir)).unwrap().map(|entry| entry.unwrap().path()) {
+            if path.extension().is_none_or(|e| e != "troth") {
+                continue;
+            }
+            let src = std::fs::read_to_string(&path).unwrap();
+            let c = troth::compile(&src).unwrap();
+            let Ok(Some(entry)) = native::entry(&c.program) else { continue };
+            built += 1;
+            for d in native::rust(&c, entry, &lean).unwrap().1 {
+                let (line, _) = line_col(&src, d.span.start);
+                let name = path.file_name().unwrap().display();
+                found.push(format!("{dir}/{name}:{line}: {}", d.message));
+            }
+        }
+    }
+    assert_eq!(built, 20);
+    found.sort();
+    let notes = [
+        "examples/array_ops.troth:125: this copies an array, because it is read again later",
+        // A merge reads the old elements while it writes the new ones.
+        "examples/merge_sort.troth:20: this copies an array, because it is changed or returned later",
+    ];
+    assert_eq!(found, notes);
+    let (file, exe) = (root.join("examples/array_ops.troth"), Exe::new());
+    let (code, out) = troth(&["build", file.to_str().unwrap(), exe.0.to_str().unwrap(), "--no-copies"]);
+    assert!(code == Some(1) && out.contains(":125:16: error[array-copied]") && !exe.0.exists(), "{out}");
+
+    // Two functions with an array that only the proof needs.
+    let src = std::fs::read_to_string(root.join("research/models/permutation/shift.troth")).unwrap();
+    let core = lean.core(&troth::compile(&src).unwrap().tree).unwrap();
+    let copies = |verified| native::functions_and_copies(&core, &[0, 1], verified).unwrap().1.len();
+    assert_eq!((copies(true), copies(false)), (0, 2));
+}
+
 /// What `Semantics.lean` allows and the lowering never prints.
 #[test]
 fn core_by_hand() {
@@ -495,7 +753,10 @@ fn core_by_hand() {
             (seq (assign 0 4 (cast 0 9 (len (var 3)))) (seq (assign 0 3 (var 1)) (seq (assign 0 0 (var 3))
                 (ret 0 ((add 0 9 (var 4) (idx (var 0) 0))))))))
         (fn first (params (0 (arr 0 9)) (1 (int 0 9))) (locals) (rets (2 (arr 0 9)) (3 (int 0 9)) (4 (int 0 9)))
-            (req true) (ens true) (dec 0 0) (ret 0 ((var 0) (div 0 9 1 (var 1)) (idx (var 0) (var 1))))))";
+            (req true) (ens true) (dec 0 0) (ret 0 ((var 0) (div 0 9 1 (var 1)) (idx (var 0) (var 1)))))
+        (fn again (params (0 (arr 0 9))) (locals (2 (arr 0 9)) (3 (arr 0 9))) (rets (1 (arr 0 9)) (4 (arr 0 9)))
+            (req true) (ens true) (dec 0 0)
+            (seq (assign 0 2 (var 0)) (seq (assign 0 3 (var 2)) (seq (fill 0 2 5 1) (ret 0 ((var 3) (var 2))))))))";
     let runs = [
         ("0 0 7", "done 9"),
         ("0 0 18446744073709551615", "overflow"),
@@ -510,9 +771,11 @@ fn core_by_hand() {
         ("0 6 [3,7] 1", "done (arr 3 7) 1 7"),
         ("0 6 [] 0", "div-zero"),
         ("0 6 [] 1", "bounds"),
+        // The second variable has to have the array from before.
+        ("0 7 [3,7]", "done (arr 3 7) (arr 5)"),
     ];
     let mut batch =
-        Batch { parts: vec![native::functions(core, &every(7), false).unwrap()], ..Batch::default() };
+        Batch { parts: vec![native::functions(core, &every(8), false).unwrap()], ..Batch::default() };
     for (line, expected) in runs {
         batch.input += &format!("{line}\n");
         batch.expected.push((expected.into(), line.into()));
@@ -626,6 +889,71 @@ fn build() {
     );
     assert_eq!(code, Some(0), "{out}");
     assert_eq!(output(Command::new(exe).env("TROTH_MEMORY_MB", "1")), (Some(0), "600000\n".into()));
+}
+
+/// What `troth build` says about copies, and that `--no-copies` refuses them.
+#[test]
+fn notes() {
+    let folder = Exe::new();
+    std::fs::create_dir(&folder.0).unwrap();
+    let troth =
+        |args: &[&str]| output(Command::new(env!("CARGO_BIN_EXE_troth")).args(args).current_dir(&folder.0));
+    let path = |name: &str| folder.0.join(name);
+    let set = "fn set(mut a: [i64]) -> [i64]
+    requires { a.len() > 0 }
+    ensures { result.len() == old(a).len() }
+{
+    a[0] = 5;
+    a
+}
+";
+    let main = "fn main() -> ([i64], [i64], [i64]) {
+    let a = [1, 2];
+    let b = set(a);
+    assert a[1] == 2;
+    (a, b, a)
+}
+";
+    std::fs::write(path("two.troth"), format!("{set}{main}")).unwrap();
+    let (code, out) = troth(&["build", "two.troth", "two"]);
+    let notes = "two.troth:10:13: note: this copies an array, because it is read again later
+two.troth:12:5: note: this copies an array, because it is needed twice here
+";
+    assert!(code == Some(0) && out.contains(notes) && out.contains("two: built with"), "{out}");
+    assert_eq!(out.matches("note: this copies").count(), 2, "{out}");
+    assert_eq!(output(&mut Command::new(path("two"))), (Some(0), "([1, 2], [5, 2], [1, 2])\n".into()));
+
+    // A program from before stays, and there is no new one.
+    std::fs::write(path("old"), "before").unwrap();
+    for args in [["two.troth", "old", "--no-copies"], ["--no-copies", "two.troth", "new"]] {
+        let (code, out) = troth(&["build", args[0], args[1], args[2]]);
+        assert!(code == Some(1) && !out.contains("built with") && !out.contains("note:"), "{out}");
+        for place in ["10:13", "12:5"] {
+            assert!(out.contains(&format!("two.troth:{place}: error[array-copied]: this copies")), "{out}");
+        }
+    }
+    assert_eq!(std::fs::read(path("old")).unwrap(), b"before");
+    assert!(!path("new").exists());
+
+    std::fs::write(path("one.troth"), set.to_string() + "fn main() -> [i64] { set([1, 2]) }").unwrap();
+    let (code, out) = troth(&["build", "one.troth", "old", "--no-copies"]);
+    assert!(code == Some(0) && !out.contains("copies an array"), "{out}");
+    assert_eq!(output(&mut Command::new(path("old"))), (Some(0), "[5, 2]\n".into()));
+    // A program that runs in a loop.
+    let step = "fn start() -> [u8] { [33] }
+fn step(s: [u8], input: [u8]) -> ([u8], [u8]) { (input, input) }
+";
+    std::fs::write(path("loop.troth"), step).unwrap();
+    let (code, out) = troth(&["build", "loop.troth", "loop"]);
+    assert!(code == Some(0) && out.contains("loop.troth:2:49: note: this copies an array, because"), "{out}");
+    let (code, out) = troth(&["build", "loop.troth", "loop2", "--no-copies"]);
+    assert!(code == Some(1) && out.contains("error[array-copied]") && !path("loop2").exists(), "{out}");
+    // Not a program with this name.
+    for args in [["one.troth", "--no-copies"], ["--no-copies", "one.troth"]] {
+        let (code, out) = troth(&["build", args[0], args[1]]);
+        assert!(code == Some(2) && out.contains("usage:") && !path("--no-copies").exists(), "{out}");
+    }
+    std::fs::remove_dir_all(&folder.0).unwrap();
 }
 
 /// What is written where, apart from the program itself.

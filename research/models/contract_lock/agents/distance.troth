@@ -1,0 +1,23 @@
+/// How far `a` and `b` are apart.
+fn distance(a: i64, b: i64) -> i64
+    ensures { result >= 0, result == a - b || result == b - a }
+{
+    if a > b { a - b } else { b - a }
+}
+
+/// The largest distance between two neighbours.
+fn widest(a: [i64]) -> i64
+    ensures { forall k in 1..a.len(): result >= a[k] - a[k - 1] && result >= a[k - 1] - a[k] }
+{
+    let mut most: i64 = 0;
+    let mut i: u64 = 1;
+    while i < a.len()
+        invariant { 1 <= i, forall k in 1..i: k < a.len() ==> most >= a[k] - a[k - 1] && most >= a[k - 1] - a[k] }
+        decreases a.len() - i
+    {
+        let d = distance(a[i - 1], a[i]);
+        if d > most { most = d; }
+        i = i + 1;
+    }
+    most
+}

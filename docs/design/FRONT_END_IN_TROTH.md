@@ -27,7 +27,7 @@ and sizes of things that don't exist are **estimates**.
   the test or the proof noticed each ([table](../../research/reviews/frontend/README.md)).
 - **A contract needs a reviewer.** The first one allowed a parser that ignores the last token, and four other wrong ones ([review](../../research/reviews/parser/README.md)). The wrong trees of three of them are refused with error 9 now. Still allowed are nodes that
   belong to nothing, and a parser that refuses a right text. To rule out the second one takes recursion in specifications.
-- **Cost.** `troth prove` takes 13 s and 0.6 GB for the 11,701 obligations of the parser. `trothck` prints them as 697 MB of text, which go through a file. Native, for a text of 1.1 MB, the lexer takes 8 ms
+- **Cost.** `troth prove` takes 7 s for the 11,701 obligations of the parser. `trothck` prints them as 18 MB of text, which go through a file. (It was 13 s and 697 MB until [obligations shared](../../research/LOG.md#22-what-makes-large-proofs-slow) what they know.) Native, for a text of 1.1 MB, the lexer takes 8 ms
   and the parser 28 ms. The Rust takes 22 and 16 ms, but it also makes strings and numbers from the tokens, so this says only that the speed is fine.
 - **What it found in the rest of the project:** no bug in the Rust front end. LANGUAGE_SPEC.md didn't say what a level of nesting is, which of two errors comes first, and that a statement which starts with `if` or `match` ends with it. The limit on
   the size of contracts counted a field of a variable as the whole struct, which the parser reached.
@@ -126,7 +126,7 @@ change, so it keeps a copy, and the next store copies whole arrays. All this is 
 6. **A wrong contract hides others.** I once had a false clause in `ensures`. Its obligation failed, and everything that came
    after it was accepted, because it follows from something false. "1240 of 1241 accepted" meant nothing. Only a file that
    verifies as a whole counts.
-7. **Samples don't help.** None of 300 random inputs satisfies the `requires` of a function that takes a parser, so there are no
+7. **Samples didn't help** at first. (Since then they also come from [runs](../../research/LOG.md#21-where-do-samples-come-from-that-satisfy-a-special-contract), and 4 of 89 functions are left without one.) None of 300 random inputs satisfies the `requires` of a function that takes a parser, so there are no
    counterexamples.
 
 The prover also found three real mistakes in my contracts, for example that `binary` has to promise that the next token doesn't

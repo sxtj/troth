@@ -8,13 +8,17 @@
   `if i != j { .. }` around it, or pass the whole array.
 - No borrowing beyond that, moves, recursive types, generics, modules, closures, effects, error handling, strings,
   floating point or concurrency. Assigning an array copies it. Native code
-  does that only when one of two copies changes, and usually not if nobody reads the other one later. It misses that for an array that only proofs read if it goes through
+  does that only when one of two copies changes, and usually not if nobody reads the other one later. `troth build` notes where it does. It misses that for an array that only proofs read if it goes through
   two variables in a loop, as in `p = q; q = a;`, and copies all elements in each round.
+- `troth build` also notes a copy, and `--no-copies` refuses it, where a function that calls itself with a new array each time only looks at the first one, and the caller reads that again later. It also does where two owners of an array only read it, as in `(a, a)`. No element is copied there, but the array is as slow as one that is. In a loop, a note can say `read again later` of an array that only goes to a variable that nobody reads.
+- A native program can keep an array longer than it has to, and so need up to twice the memory in the worst case that we know: a function that is done with its array makes another one as large, and its caller still has the first ([example](research/reviews/copies/cases/peak.troth)).
 - Arrays hold integers, booleans, and structs, tuples and enums of these. An element can't have an array in it, and `main` can't have an array of structs as a parameter.
 - An enum in an element is one array for each field of each variant, and one or more that say which variant it is. What belongs to the other variants is 0 in every run, but the search doesn't know that. So for elements with an enum in them
-  that has more than two variants, or variants with fields, these aren't found: `a == b` from `forall k in 0..a.len(): a[k] == b[k]`; `a == old(a)` after `a[i] = x;` with an `x` that is equal to `a[i]`; and
+  that has more than two variants, or variants with fields, these aren't found: `a == b`, or `permutation(a, b)`, from `forall k in 0..a.len(): a[k] == b[k]`; `a == old(a)` after `a[i] = x;` with an `x` that is equal to `a[i]`; and
   `permutation(a, old(a))` after `swap(&mut a[i], &mut a[j]);`, where only the contract of `swap` says what it does. Swap in place, as in `let t = a[i]; a[i] = a[j]; a[j] = t;`, and claim `forall` instead of `==`.
-- For structs with 15 or more fields, `permutation(a, old(a))` isn't found after `swap(&mut a[i], &mut a[j]);` either, because it takes too much work. Swapped in place, it is found with 250.
+- For elements that are an enum with two variants without fields, and nothing else, `permutation(a, b)` isn't found from `forall k in 0..a.len(): a[k] == b[k]` or `a[k] == b[p[k]]` either.
+- For structs with 100 or more fields, `permutation(a, old(a))` isn't found after `swap(&mut a[i], &mut a[j]);`, because it takes too much work. With 60 it takes 6 seconds. Swapped in place, it is found with 250. The last step of a [shift](docs/design/PERMUTATIONS.md#what-works-today)
+  isn't found with 20 fields, but with `prove a == g;`. With 12 it takes 4 seconds.
 - A loop that only calls lemmas runs in a native program too, and what it reads is kept for it.
 - Patterns can't be nested, and enums can't be compared with `==` in code. Use `match`.
 - Native code is an experiment, **tested and not proved**. `troth build` needs `rustc`, and refuses a `main` with `requires`. The program
@@ -43,16 +47,16 @@
 - An index out of bounds is an error in every contract except `decreases`, where it is 0. A function with such a measure
   still returns if it is verified.
 - Every use of an index in a contract is something to prove, and each of these lists the ones before it. The same use again counts
-  once, but `s(a, i) + s(a, i + 1)`, nested in 10 spec functions, makes 1024 of them, which take 9 s. With 11, `trothck` needs more than 1.5 GB
-  and there is no answer. Without the check that indices are inside, both took under 0.3 s.
-- That every index is inside is one claim for each clause. For a long chain of `&&` it can be too much for the search: 60 calls of a
-  spec function with 26 parts work, 120 don't. As separate clauses they do. `troth run` doesn't say that an index in
-  `requires` is out of bounds; `troth prove` does.
+  once if no other is between them. `a[i] + a[j] + a[i] + a[j]` counts as four, and `s(a, i) + s(a, i + 1)`, nested in 10 spec functions, makes 1,024 of them for each place that has to prove them. With 10, 2,048 obligations take 1.6 s, and
+  each further one makes that four times as long.
+- That every index is inside is one claim for each clause. For a long chain of `&&` it takes much memory: 120 calls of a
+  spec function with 26 parts take 0.5 GB, and 190 take 1.3 GB. More than about 200 are `nesting-too-deep`. As separate clauses, 120 take 0.1 GB.
 - Arithmetic proofs are linear after products are multiplied out. Something like `2*a*b <= a*a + b*b` isn't found.
   Specifications can divide only by a literal above zero.
 - Specifications have no sequences, sets, multisets or recursive definitions. `permutation(a, b)` is built in,
-  and proved for swaps. A sort that shifts elements, or a rotation, isn't proved to be one.
-- A goal that can't be proved may take several seconds before the search gives up. In a program with many arrays and quantified facts, a few of them together take a minute.
+  and proved for swaps. A sort that shifts elements, a rotation or a merge needs [a second array](docs/design/PERMUTATIONS.md#what-works-today) for the proof. Nothing can be proved from how often each value is there,
+  as in a sort that counts them and then writes each one that often.
+- A goal that can't be proved may take several seconds before the search gives up, and longer if there are many writes to arrays that a `permutation` is about: 20 seconds for 12 writes to each of two arrays, and three minutes for 40. In a program with many arrays and quantified facts, a few of them together take a minute.
 - Obligations grow with the program and not with its paths, but the search for one proof can still need a case for
   every path. It finds bounds for integers and array lengths across `if`s in a row by itself, but not across long
   `else if` chains in a row, and not for array elements: a claim about all elements after twelve `if`s that each
@@ -64,10 +68,11 @@
   An element as `&mut` argument is as many values as it has fields, and so are a copy of one and an element of a literal. The limits for arguments and literals don't look at that. Ten calls with two elements of 56 fields each leave 442 of 2,306 obligations unproved, and one call with
   eight elements of 250 fields needs more than 2.5 GB.
 - Each `if` or `match` inside a term of a specification multiplies the formula around it by the number of its cases, also through
-  calls of `spec fn`s, and memory grows with the square of that. Ten nested calls of a `spec fn` with one `if` give 1,024 obligations
-  and take 2 GB, and one more is too much. `if`s that aren't inside a term, as in `if c { x < y } else { x == y }`, don't multiply.
+  calls of `spec fn`s, and the time to search grows with the square of that. Cases with the same condition twice, once true and once false, are left out: ten nested calls of a `spec fn` with one `if` have two cases if all get
+  the same argument for it, and 1,024 if each gets its own, which take 1.2 s. The same means written the same, so `c` and `!c` are two conditions. The limit of the front end (`spec-too-large`) counts
+  them all, so 14 such calls are refused. `if`s that aren't inside a term, as in `if c { x < y } else { x == y }`, don't multiply.
 - Calls with many elements of arrays as `&mut` arguments are expensive together. The limit of 32 is for one call, but each obligation lists the earlier
-  ones of the whole function: four calls with 32 elements of one array take 0.6 GB, and six 1.3 GB. 200 calls with two elements take 3 s.
+  ones of the whole function: four calls with 32 elements of one array take 0.9 s, and six 1.8 s.
 - One such element in a call makes sample runs slow if there are many arguments by value, because each is copied to a variable first:
   20 calls with 100 values take 16 s instead of 1 s. `trothck check` itself takes 0.1 s for them.
 - Obligations of `n` stores in a row, such as those of an array literal, grow with the square of `n`. A claim about
@@ -75,12 +80,16 @@
 - A function whose variables have thousands of parts takes minutes to verify. Nested `match`es with `_` on an enum with
   many variants get there quickly.
 - Loop invariants and measures must be written by hand.
+- `--approved` can refuse a contract that means the same or more, because the search doesn't find every proof. It refuses every change of a type or a parameter, also a wider one, and only sees functions that the approved file names.
+  It knows a function by its contract alone, so what only the body shows doesn't count. There is no warning about an approved contract whose `requires` nothing satisfies, and every program meets such a one, nor about one that no function can meet. The added functions don't run on samples, so a failed proof comes without a counterexample.
 - Nothing is cached. Every `prove` starts again.
 
 ## Tools
 
+- `--approved` is only for `troth prove`. `troth build`, `serve` and `mutate` refuse it.
+- `troth contracts` prints an item too many if a field, a parameter or a variant has the name of a `spec fn`, a constant or a type. If it is a type, `--approved` then also refuses changes of that one, unless you delete it from the file. It leaves out comments between the items.
 - Sample runs and mutation tests use a few hundred small inputs per function. Finding nothing means little.
-  A value whose parts have to fit together, such as arrays of a given length or a sorted one, hardly ever comes up, and then the warning that nothing may satisfy `requires` says nothing either.
+  Values whose parts have to fit together, such as sorted arrays, come only from runs of the program. If no function makes one, or a function wants certain bytes in a text, there may be no sample. Then the warning that nothing may satisfy `requires` says little.
 - Both interpreters give up on a single array with more than 10,000 elements. Many smaller arrays can still use a
   lot of memory.
 - A mutant that loops forever is "unknown", because a run can't show that it never ends.
@@ -88,7 +97,6 @@
 - Messages show a value that no variable holds any more, such as one from before an assignment, as `?7`.
 - The evidence manifest isn't signed.
 - If `prove --evidence` is interrupted while it writes, the next run asks to move the files away.
-- With exit code 2, `--json` prints nothing on standard output, only a message on standard error.
 - `troth` stops `trothck`, and itself, above 4 GB each, and stops one run of `trothck` after 10 minutes.
   `TROTH_MEMORY_MB` and `TROTH_SECONDS` change that. Memory is measured five times a second, so a process can go over
   the limit for a moment. Several `troth`s at once aren't limited together: use `tools/limit.py`.

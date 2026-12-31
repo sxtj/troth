@@ -525,8 +525,11 @@ fn quantifier(kind: [u8], p: &mut Parser, depth: u64, bare: bool) -> u64
     if p.error != 0 { return 0; }
     expect(kind, &mut p, UPTO);
     if p.error != 0 { return 0; }
+    let height = p.height;
+    p.height = 0;
     let high = binary(kind, &mut p, depth, bare, 1);
     if p.error != 0 { return 0; }
+    if p.height < height { p.height = height; }
     expect(kind, &mut p, b':');
     if p.error != 0 { return 0; }
     let body = expr(kind, &mut p, depth, bare);
@@ -577,8 +580,11 @@ fn binary(kind: [u8], p: &mut Parser, depth: u64, bare: bool, least: u8) -> u64
         decreases kind.len() - p.pos
     {
         p.pos = p.pos + 1;
+        let height = p.height;
+        p.height = 0;
         let right = binary(kind, &mut p, depth, bare, bind + 1);
         if p.error != 0 { return 0; }
+        if p.height < height { p.height = height; }
         grow(kind, &mut p);
         if p.error != 0 { return 0; }
         // From `AN_OR` to `A_PRODUCT`.

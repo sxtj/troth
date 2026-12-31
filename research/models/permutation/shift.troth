@@ -1,0 +1,47 @@
+// Insertion that shifts, with a second array for the proof.
+fn insert(a: &mut [i64], i: u64)
+  requires { i < a.len(), forall p in 0..i: forall q in p..i: a[p] <= a[q] }
+  ensures { permutation(final(a), old(a)), final(a).len() == old(a).len(),
+            forall p in 0..i + 1: forall q in p..i + 1: final(a)[p] <= final(a)[q],
+            forall k in i + 1..old(a).len(): final(a)[k] == old(a)[k] }
+{
+  let x = a[i];
+  let mut j = i;
+  let mut g = a;
+  while j > 0 && a[j - 1] > x
+    invariant { j <= i, i < a.len(), a.len() == old(a).len(), g.len() == a.len(), permutation(g, old(a)), g[j] == x,
+      forall k in 0..a.len(): k != j ==> g[k] == a[k],
+      forall p in 0..j: forall q in p..j: a[p] <= a[q],
+      forall p in j + 1..i + 1: forall q in p..i + 1: a[p] <= a[q],
+      forall p in 0..j: forall q in j + 1..i + 1: a[p] <= a[q],
+      forall q in j + 1..i + 1: x < a[q],
+      forall k in i + 1..a.len(): a[k] == old(a)[k] }
+    decreases j
+  {
+    a[j] = a[j - 1];
+    g[j] = g[j - 1];
+    g[j - 1] = x;
+    j = j - 1;
+  }
+  a[j] = x;
+  prove a == g;
+}
+fn rotate(a: &mut [i64])
+  requires { a.len() > 0 }
+  ensures { permutation(final(a), old(a)) }
+{
+  let x = a[0];
+  let mut j: u64 = 0;
+  let mut g = a;
+  while j + 1 < a.len()
+    invariant { j < a.len(), g.len() == a.len(), permutation(g, old(a)), g[j] == x, forall k in 0..a.len(): k != j ==> g[k] == a[k] }
+    decreases a.len() - j
+  {
+    a[j] = a[j + 1];
+    g[j] = g[j + 1];
+    g[j + 1] = x;
+    j = j + 1;
+  }
+  a[j] = x;
+  prove a == g;
+}

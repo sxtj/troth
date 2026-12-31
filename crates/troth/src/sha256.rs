@@ -11,15 +11,45 @@ const K: [u32; 64] = [
     0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ];
 
-pub fn hex(data: &[u8]) -> String {
-    let mut h: [u32; 8] =
-        [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
-    let mut message = data.to_vec();
-    message.push(0x80);
-    // Zeros up to eight bytes before the end of a block, then the length in bits.
-    message.resize((data.len() + 9).next_multiple_of(64) - 8, 0);
-    message.extend((data.len() as u64 * 8).to_be_bytes());
-    for block in message.chunks_exact(64) {
+/// The hash of what was added so far, of which there can be copies.
+#[derive(Clone)]
+pub struct Sha256 {
+    h: [u32; 8],
+    /// Less than a block.
+    rest: Vec<u8>,
+    len: u64,
+}
+
+impl Default for Sha256 {
+    fn default() -> Self {
+        let h =
+            [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+        Sha256 { h, rest: vec![], len: 0 }
+    }
+}
+
+impl Sha256 {
+    pub fn add(&mut self, data: &[u8]) {
+        self.len += data.len() as u64;
+        self.rest.extend(data);
+        let message = std::mem::take(&mut self.rest);
+        let blocks = message.chunks_exact(64);
+        self.rest = blocks.remainder().to_vec();
+        blocks.for_each(|block| self.block(block));
+    }
+
+    pub fn hex(mut self) -> String {
+        let bits = (self.len * 8).to_be_bytes();
+        // Zeros up to eight bytes before the end of a block, then the length in bits.
+        let mut end = vec![0x80];
+        end.resize(1 + (119 - self.len as usize % 64) % 64, 0);
+        end.extend(bits);
+        self.add(&end);
+        self.h.iter().map(|x| format!("{x:08x}")).collect()
+    }
+
+    fn block(&mut self, block: &[u8]) {
+        let h = &mut self.h;
         let mut w = [0u32; 64];
         for (i, bytes) in block.chunks_exact(4).enumerate() {
             w[i] = u32::from_be_bytes(bytes.try_into().unwrap());
@@ -29,7 +59,7 @@ pub fn hex(data: &[u8]) -> String {
             let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
             w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
         }
-        let mut v = h;
+        let mut v = *h;
         for i in 0..64 {
             let s1 = v[4].rotate_right(6) ^ v[4].rotate_right(11) ^ v[4].rotate_right(25);
             let ch = (v[4] & v[5]) ^ (!v[4] & v[6]);
@@ -51,7 +81,12 @@ pub fn hex(data: &[u8]) -> String {
             *a = a.wrapping_add(b);
         }
     }
-    h.iter().map(|x| format!("{x:08x}")).collect()
+}
+
+pub fn hex(data: &[u8]) -> String {
+    let mut hash = Sha256::default();
+    hash.add(data);
+    hash.hex()
 }
 
 #[cfg(test)]
@@ -66,6 +101,16 @@ mod tests {
             hex(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
             "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
         );
+        let mut parts = super::Sha256::default();
+        [&b"ab"[..], b"", b"c"].iter().for_each(|part| parts.add(part));
+        assert_eq!(parts.hex(), hex(b"abc"));
+        // Parts that end before, at and after the end of a block.
+        let text: Vec<u8> = (0..200).collect();
+        for n in 0..200 {
+            let mut parts = super::Sha256::default();
+            [&text[..n], &text[n..]].iter().for_each(|part| parts.add(part));
+            assert_eq!(parts.hex(), hex(&text), "{n}");
+        }
         // Lengths around the block boundary, compared with `shasum -a 256`.
         assert_eq!(hex(&[b'a'; 55]), "9f4390f8d30c2dd92ec9f095b65e2b9ae9b0a925a5258e241c9f1e910f734318");
         assert_eq!(hex(&[b'a'; 56]), "b35439a4ac6f0948b6d6f9e3c6af0f5f590ce20f1bde7090ef7970686ec6738a");

@@ -120,7 +120,7 @@ are true whenever the arguments have their types is part of the proof of the low
 
 An expression that core has too is lowered as it is. Any other becomes statements that put its value in temporaries.
 A loop's condition can't need statements. An `if` or `case` inside a term of a specification is moved out of the formula
-around it, which is repeated for each case. Two sums are equal if their tags are, and what is inside the side that is
+around it, which is repeated for each case, without those that take the same condition as true and as false. Two sums are equal if their tags are, and what is inside the side that is
 there.
 
 `trothck` also type checks the core program, and that is the only check of ranges. A tree that the compiler printed

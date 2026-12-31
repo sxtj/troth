@@ -99,19 +99,47 @@ theorem LVal.eval_shift {ys zs : List Int} : ∀ v : LVal, (v.shift ys.length).e
     simp only [LVal.shift, LVal.eval, LVal.Good, List.map_map, Function.comp_def, term, and_self]
   | _ => simp_all [LVal.shift, LVal.eval, LVal.Good]
 
-theorem Cases.bind_eval {k : LVal → Option Cases} : ∀ {c d : Cases}, c.bind k = some d →
+theorem mem_of_lookup {p : Form} {b : Bool} {gs : List (Form × Bool)} (h : gs.lookup p = some b) : (p, b) ∈ gs := by
+  obtain ⟨_, _, rfl, _⟩ := List.lookup_eq_some_iff.mp h
+  simp
+
+theorem Cases.prune_pick : ∀ {c : Cases} {gs : List (Form × Bool)}, (∀ g ∈ gs, g.1.eval α ρ = g.2) →
+    (c.prune gs).pick α ρ = c.pick α ρ := by
+  intro c
+  induction c with
+  | one v => intro _ _; rfl
+  | ite p a b iha ihb =>
+    intro gs h
+    simp only [Cases.prune, Cases.pick]
+    split
+    case h_1 e => simp only [h _ (mem_of_lookup e), ite_true, iha h]
+    case h_2 e => simp only [h _ (mem_of_lookup e), Bool.false_eq_true, ite_false, ihb h]
+    case h_3 =>
+      simp only [Cases.pick]
+      split
+      case isTrue hp => exact iha (by simpa [hp] using h)
+      case isFalse hp => exact ihb (by simpa [hp] using h)
+
+theorem Cases.each_eval {k : LVal → Option Cases} : ∀ {c d : Cases}, c.each k = some d →
     ∃ e, k (c.pick α ρ) = some e ∧ d.pick α ρ = e.pick α ρ := by
   intro c
   induction c with
   | one v => intro d h; exact ⟨d, h, rfl⟩
   | ite p a b iha ihb =>
     intro d h
-    simp only [Cases.bind, Bind.bind, Pure.pure, Option.bind_eq_some_iff, Option.some.injEq] at h
+    simp only [Cases.each, Bind.bind, Pure.pure, Option.bind_eq_some_iff, Option.some.injEq] at h
     obtain ⟨a', ha, b', hb, rfl⟩ := h
     simp only [Cases.pick]
     split
     · exact iha ha
     · exact ihb hb
+
+theorem Cases.bind_eval {k : LVal → Option Cases} {c d : Cases} (h : c.bind k = some d) :
+    ∃ e, k (c.pick α ρ) = some e ∧ d.pick α ρ = e.pick α ρ := by
+  simp only [Cases.bind, Option.map_eq_some_iff] at h
+  obtain ⟨c', hc, rfl⟩ := h
+  obtain ⟨e, he, h'⟩ := Cases.each_eval (α := α) (ρ := ρ) hc
+  exact ⟨e, he, (Cases.prune_pick (by simp)).trans h'⟩
 
 theorem both_eval {a b : Option Cases} {k : LVal → LVal → Option Cases} {d : Cases} (h : both a b k = some d) :
     ∃ c c' e, a = some c ∧ b = some c' ∧ k (c.pick α ρ) (c'.pick α ρ) = some e ∧ d.pick α ρ = e.pick α ρ := by
@@ -164,7 +192,8 @@ theorem Cases.under_eval : ∀ {c : Cases} {gs : List Form} {p : Form}, c.under 
     cases q.eval α ρ <;> simp
 
 theorem Cases.form_eval {c : Cases} {p : Form} (h : c.form = some p) : p.eval α ρ = (c.eval α ρ).truth := by
-  simpa using Cases.under_eval h
+  rw [Cases.under_eval h, Cases.eval, Cases.prune_pick (by simp), ← Cases.eval]
+  simp
 
 theorem sameColumns_eval : ∀ {cs ds : List Term} {p : Form}, sameColumns cs ds = some p →
     p.eval α ρ = decide (cs.map (fun c => (c.eval α ρ).toArr) = ds.map fun d => (d.eval α ρ).toArr)

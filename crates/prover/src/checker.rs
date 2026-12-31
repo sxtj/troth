@@ -308,7 +308,18 @@ pub fn statement(l: &Lemma) -> Option<Form> {
             let swapped = a.iter().map(|a| swap(a, i, j)).collect();
             imp(also.fold(and(inside(i), inside(j)), and), Form::Perm(swapped, a.clone()))
         }
-        Lemma::PermEq(..) => return None,
+        // Row `k` of `a` is row `p[k]` of `b`, and no row is taken twice.
+        Lemma::PermIndex(a, b, p) if a.len() == b.len() && !lemma_args(l).into_iter().any(has_bvar) => {
+            let (n, k) = (len(a.first()?), Term::BVar(0));
+            let i = sel(p, &k);
+            let row = a.iter().zip(b).map(|(a, b)| eq(&sel(a, &k), &sel(b, &i)));
+            let row = row.fold(and(le(&zero, &i), lt(&i, &len(b.first()?))), and);
+            let twice = Form::All(zero.clone(), k, Box::new(not(eq(&i, &sel(p, &Term::BVar(1))))));
+            let all = |p| Form::All(zero.clone(), n.clone(), Box::new(p));
+            let rows = and(all(row), all(twice));
+            imp(and(eq(&n, &len(b.first()?)), rows), Form::Perm(a.clone(), b.clone()))
+        }
+        Lemma::PermEq(..) | Lemma::PermIndex(..) => return None,
     })
 }
 
@@ -638,6 +649,7 @@ pub fn lemma_args(l: &Lemma) -> Vec<&Term> {
         Lemma::PermEq(a, b) | Lemma::PermLen(a, b) => a.iter().chain(b).collect(),
         Lemma::PermTrans(a, b, c) => a.iter().chain(b).chain(c).collect(),
         Lemma::PermSwap(a, i, j) => a.iter().chain([i, j]).collect(),
+        Lemma::PermIndex(a, b, p) => a.iter().chain(b).chain([p]).collect(),
     }
 }
 
@@ -677,6 +689,10 @@ mod tests {
     }
     fn form(text: &str) -> Form {
         Form::read(&parse(text).unwrap()[0]).unwrap()
+    }
+
+    fn upd(a: &Term, i: &Term) -> Term {
+        Term::Upd(Box::new(a.clone()), Box::new(i.clone()), Box::new(Term::Lit(0)))
     }
 
     /// The statements as CORE.md writes them.
@@ -744,6 +760,24 @@ mod tests {
                     (upd (upd (var 1) (var 2) (sel (var 1) (var 3))) (var 3) (sel (var 1) (var 2))))
                     (cols (var 0) (var 1))))",
             ),
+            // Only the first columns say how many rows there are.
+            (
+                Lemma::PermIndex(vec![a.clone()], vec![b.clone()], i.clone()),
+                "(imp (and (eq (len (var 0)) (len (var 1))) (and (all 0 (len (var 0))
+                    (and (and (le 0 (sel (var 2) (bvar 0))) (lt (sel (var 2) (bvar 0)) (len (var 1))))
+                    (eq (sel (var 0) (bvar 0)) (sel (var 1) (sel (var 2) (bvar 0))))))
+                    (all 0 (len (var 0)) (all 0 (bvar 0) (not (eq (sel (var 2) (bvar 0)) (sel (var 2) (bvar 1))))))))
+                    (perm (var 0) (var 1)))",
+            ),
+            (
+                Lemma::PermIndex(vec![a.clone(), j.clone()], vec![b.clone(), a.clone()], i.clone()),
+                "(imp (and (eq (len (var 0)) (len (var 1))) (and (all 0 (len (var 0))
+                    (and (and (and (le 0 (sel (var 2) (bvar 0))) (lt (sel (var 2) (bvar 0)) (len (var 1))))
+                    (eq (sel (var 0) (bvar 0)) (sel (var 1) (sel (var 2) (bvar 0)))))
+                    (eq (sel (var 3) (bvar 0)) (sel (var 0) (sel (var 2) (bvar 0))))))
+                    (all 0 (len (var 0)) (all 0 (bvar 0) (not (eq (sel (var 2) (bvar 0)) (sel (var 2) (bvar 1))))))))
+                    (perm (cols (var 0) (var 3)) (cols (var 1) (var 0))))",
+            ),
         ] {
             assert_eq!(statement(&lemma), Some(form(text)));
         }
@@ -752,8 +786,22 @@ mod tests {
         assert_eq!(statement(&Lemma::PermEq(vec![], vec![])), None);
         assert_eq!(statement(&Lemma::PermEq(vec![a.clone(), b.clone()], vec![a.clone()])), None);
         assert_eq!(statement(&Lemma::PermEq(vec![a.clone()], vec![a.clone(), b.clone()])), None);
-        assert_eq!(statement(&Lemma::PermLen(vec![a], vec![])), None);
-        assert_eq!(statement(&Lemma::PermSwap(vec![], i, j)), None);
+        assert_eq!(statement(&Lemma::PermLen(vec![a.clone()], vec![])), None);
+        assert_eq!(statement(&Lemma::PermSwap(vec![], i.clone(), j.clone())), None);
+        let index = |a: &[&Term], b: &[&Term], p: &Term| {
+            let table = |a: &[&Term]| a.iter().map(|&a| a.clone()).collect();
+            statement(&Lemma::PermIndex(table(a), table(b), p.clone()))
+        };
+        assert!(index(&[&a, &b], &[&b, &a], &i).is_some());
+        for (a, b) in [(&[][..], &[][..]), (&[&a, &b], &[&b]), (&[&a], &[&b, &a]), (&[&a], &[]), (&[], &[&a])]
+        {
+            assert_eq!(index(a, b, &i), None);
+        }
+        // They end up below a quantifier, where a free index would become a bound one.
+        let open = upd(&a, &Term::BVar(0));
+        assert_eq!(index(&[&a], &[&b], &open), None);
+        assert_eq!(index(&[&a, &open], &[&b, &a], &i), None);
+        assert_eq!(index(&[&a, &b], &[&b, &open], &i), None);
     }
 
     #[test]

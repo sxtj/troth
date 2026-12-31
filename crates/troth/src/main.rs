@@ -1,8 +1,9 @@
 use std::path::Path;
 use std::process::ExitCode;
 use troth::Compiled;
+use troth::approved::{self, Approved};
 use troth::checker::Checker;
-use troth::diag::{Diag, Span, json, line_col, render};
+use troth::diag::{Diag, Span, json, line_col, no_answer_json, render};
 use troth::interp::{MAX_ARRAY, Outcome, parse_args, run};
 use troth::lexer::misleads;
 use troth::limits::{self, Limits};
@@ -17,10 +18,11 @@ const USAGE: &str = "usage: troth check FILE [--json]
        troth tree FILE
        troth core FILE
        troth run FILE [FUNCTION] [ARGUMENT..]
-       troth prove FILE [--json] [--evidence DIRECTORY]
+       troth prove FILE [--json] [--evidence DIRECTORY] [--approved CONTRACTS]
+       troth contracts FILE FUNCTION..
        troth mutate FILE
        troth serve FILE [--partial]
-       troth build FILE PROGRAM
+       troth build FILE PROGRAM [--no-copies]
 environment: TROTH_MEMORY_MB and TROTH_SECONDS limit troth and trothck, TROTHCK is the path of trothck";
 
 /// Steps before `troth run` gives up.
@@ -35,8 +37,11 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match Limits::from_env() {
-        Ok(limits) => limits::watch_self(limits),
+        Ok(limits) => limits::watch_self(limits, |message| _ = usage(message)),
         Err(e) => return usage(&e),
+    }
+    if args.contains(&"--approved") && args[0] != "prove" {
+        return usage("only `troth prove` compares a program with `--approved`");
     }
     let result = match args[..] {
         ["check", file] => load(file).map(|_| println!("{file}: ok")),
@@ -44,14 +49,16 @@ fn main() -> ExitCode {
         ["tree", file] => load(file).map(|(_, c)| print!("{}", troth_core::source::program(&c.tree))),
         ["core", file] => core(file),
         ["run", file, ref rest @ ..] => run_function(file, rest),
-        ["prove", file] => prove(file, false, None),
-        ["prove", file, "--json"] => prove(file, true, None),
-        ["prove", file, "--evidence", dir] => prove(file, false, Some(dir)),
-        ["prove", file, "--json", "--evidence", dir] => prove(file, true, Some(dir)),
+        ["prove", file, ref options @ ..] => match Options::read(options) {
+            Some(options) => prove(file, options),
+            None => Err(usage(USAGE)),
+        },
+        ["contracts", file, ref functions @ ..] if !functions.is_empty() => contracts(file, functions),
         ["mutate", file] => mutate(file),
         ["serve", file] => serve(file, false),
         ["serve", file, "--partial"] | ["serve", "--partial", file] => serve(file, true),
-        ["build", file, out] => build(file, out),
+        ["build", file, out, "--no-copies"] | ["build", "--no-copies", file, out] => build(file, out, true),
+        ["build", file, out] if ![file, out].contains(&"--no-copies") => build(file, out, false),
         _ => Err(usage(USAGE)),
     };
     result.map_or_else(|code| code, |()| ExitCode::SUCCESS)
@@ -59,6 +66,10 @@ fn main() -> ExitCode {
 
 fn usage(message: &str) -> ExitCode {
     eprintln!("{message}");
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if matches!(args.first().map(|a| &a[..]), Some("check" | "prove")) && args.iter().any(|a| a == "--json") {
+        println!("{}", no_answer_json(message));
+    }
     ExitCode::from(2)
 }
 
@@ -86,7 +97,7 @@ fn check_json(file: &str) -> Result<(), ExitCode> {
     let src = read(file)?;
     let diags = troth::compile(&src).err().unwrap_or_default();
     let ok = diags.is_empty();
-    println!("{}", json(if ok { "ok" } else { "rejected" }, &src, &diags));
+    println!("{}", json(if ok { "ok" } else { "rejected" }, None, &src, &diags));
     if ok { Ok(()) } else { Err(ExitCode::from(1)) }
 }
 
@@ -97,8 +108,48 @@ fn core(file: &str) -> Result<(), ExitCode> {
     core.map(|text| print!("{text}")).map_err(|e| usage(&format!("{file}: {e}")))
 }
 
-/// Succeeds only if `trothck` accepts the whole program.
-fn prove(file: &str, as_json: bool, evidence: Option<&str>) -> Result<(), ExitCode> {
+/// Of `troth prove`.
+#[derive(Default)]
+struct Options<'a> {
+    as_json: bool,
+    evidence: Option<&'a str>,
+    approved: Option<&'a str>,
+}
+
+impl<'a> Options<'a> {
+    /// In any order, each at most once. A value can't look like an option, or a forgotten one would hide the next option.
+    fn read(args: &[&'a str]) -> Option<Options<'a>> {
+        let mut options = Options::default();
+        let mut args = args.iter().copied();
+        while let Some(option) = args.next() {
+            let mut value = || args.next().filter(|v| !v.starts_with("--"));
+            let twice = match option {
+                "--json" => std::mem::replace(&mut options.as_json, true),
+                "--evidence" => options.evidence.replace(value()?).is_some(),
+                "--approved" => options.approved.replace(value()?).is_some(),
+                _ => return None,
+            };
+            if twice {
+                return None;
+            }
+        }
+        Some(options)
+    }
+}
+
+/// Prints an approved file with these functions.
+fn contracts(file: &str, functions: &[&str]) -> Result<(), ExitCode> {
+    let (src, compiled) = load(file)?;
+    if let Some(name) = functions.iter().find(|name| compiled.program.fns.iter().all(|f| f.name != **name)) {
+        return Err(usage(&format!("{file} has no function `{name}`")));
+    }
+    print!("{}", approved::contracts(&src, &compiled, functions));
+    Ok(())
+}
+
+/// Succeeds only if `trothck` accepts the whole program, together with the functions for the approved file.
+fn prove(file: &str, Options { as_json, evidence, approved }: Options) -> Result<(), ExitCode> {
+    let contracts = approved.map(read).transpose()?;
     if let Some(dir) = evidence {
         if dir.contains(misleads) {
             return Err(usage(&format!("the folder name {dir:?} has control characters")));
@@ -111,12 +162,22 @@ fn prove(file: &str, as_json: bool, evidence: Option<&str>) -> Result<(), ExitCo
         // Prints compile errors as JSON too.
         let src = read(file)?;
         if let Err(diags) = troth::compile(&src) {
-            println!("{}", json("rejected", &src, &diags));
+            println!("{}", json("rejected", None, &src, &diags));
             return Err(ExitCode::from(1));
         }
     }
     let (src, compiled) = load(file)?;
-    let proof = judge(file, &src, &compiled)?;
+    let approved = approved.zip(contracts.as_deref()).map(|(file, contracts)| {
+        Approved::new(file, contracts, &compiled).map_err(|diags| {
+            if as_json {
+                println!("{}", json("rejected", Some(file), contracts, &diags));
+            } else {
+                diags.iter().for_each(|d| eprint!("{}", render(file, contracts, d)));
+            }
+            ExitCode::from(1)
+        })
+    });
+    let proof = judge(file, &src, &compiled, approved.transpose()?)?;
     if let Some(dir) = evidence.filter(|_| proof.report.accepted) {
         let checker = Checker::find().map_err(|e| usage(&e))?;
         proof.write_evidence(Path::new(dir), &checker).map_err(|e| usage(&e))?;
@@ -130,15 +191,24 @@ fn prove(file: &str, as_json: bool, evidence: Option<&str>) -> Result<(), ExitCo
 }
 
 /// Tries to prove a program. The caller has to look at `report.accepted`.
-fn judge<'a>(file: &'a str, src: &'a str, compiled: &'a Compiled) -> Result<Proof<'a>, ExitCode> {
+fn judge<'a>(
+    file: &'a str,
+    src: &'a str,
+    compiled: &'a Compiled,
+    mut approved: Option<Approved<'a>>,
+) -> Result<Proof<'a>, ExitCode> {
     // Without an answer from the checker, nothing counts as proved.
     let unchecked = |e: String| usage(&format!("{file}: not verified: {e}"));
     let checker = Checker::find().map_err(unchecked)?;
     let limits = Default::default();
-    let report = verify::prove(&compiled.tree, &checker, &limits).map_err(unchecked)?;
-    let samples = sample(&compiled.tree, &checker, SAMPLES, SAMPLE_FUEL).map_err(unchecked)?;
+    let tree = approved.as_ref().map_or(&compiled.tree, |a| &a.tree);
+    let mut report = verify::prove(tree, &checker, &limits).map_err(unchecked)?;
+    if let Some(approved) = &mut approved {
+        approved.locate(&mut report, &checker);
+    }
+    let samples = sample(compiled, &checker, SAMPLES, SAMPLE_FUEL).map_err(unchecked)?;
     let vacuous = verify::vacuous(&compiled.tree, &checker, &limits).map_err(unchecked)?;
-    let proof = Proof { file, src, compiled, report, samples, vacuous };
+    let proof = Proof { file, src, compiled, approved, report, samples, vacuous };
     if let Some(f) = proof.contradiction() {
         return Err(unchecked(format!("`{f}` was accepted but fails on a sample. This is a bug in troth")));
     }
@@ -160,7 +230,7 @@ fn serve(file: &str, partial: bool) -> Result<(), ExitCode> {
         let span = compiled.program.fns[f].span;
         return Err(rejected(&Diag { code: "step-partial", message: message.into(), span }));
     }
-    let proof = judge(file, &src, &compiled)?;
+    let proof = judge(file, &src, &compiled, None)?;
     if !proof.report.accepted {
         // The output belongs to the program.
         eprint!("{}", proof.text());
@@ -173,8 +243,9 @@ fn serve(file: &str, partial: bool) -> Result<(), ExitCode> {
     })
 }
 
-/// Makes a native program that runs `main`, or `start` and `step`, if `trothck` accepts all of the source.
-fn build(file: &str, out: &str) -> Result<(), ExitCode> {
+/// Makes a native program that runs `main`, or `start` and `step`, if `trothck` accepts all of the source. With `no_copies` also only if
+/// it copies no array.
+fn build(file: &str, out: &str, no_copies: bool) -> Result<(), ExitCode> {
     if out.contains(misleads) {
         return Err(usage(&format!("the file name {out:?} has control characters")));
     }
@@ -194,7 +265,7 @@ fn build(file: &str, out: &str) -> Result<(), ExitCode> {
             return Err(ExitCode::from(1));
         }
     };
-    let proof = judge(file, &src, &compiled)?;
+    let proof = judge(file, &src, &compiled, None)?;
     print!("{}", proof.text());
     if !proof.report.accepted {
         return Err(ExitCode::from(1));
@@ -216,7 +287,19 @@ fn build(file: &str, out: &str) -> Result<(), ExitCode> {
             return Err(ExitCode::from(1));
         }
     }
-    let version = native::build(&compiled, entry, &checker, Path::new(out)).map_err(failed)?;
+    let (text, copies) = native::rust(&compiled, entry, &checker).map_err(failed)?;
+    for d in &copies {
+        if no_copies {
+            eprint!("{}", render(file, &src, d));
+        } else {
+            let (line, col) = line_col(&src, d.span.start);
+            eprintln!("{file}:{line}:{col}: note: {}", d.message);
+        }
+    }
+    if no_copies && !copies.is_empty() {
+        return Err(ExitCode::from(1));
+    }
+    let version = native::compile(&text, &["-O"], checker.limits, Path::new(out)).map_err(failed)?;
     println!("{out}: built with {version}. That it does the same as the source is tested, not proved");
     Ok(())
 }
@@ -269,8 +352,15 @@ fn run_function(file: &str, args: &[&str]) -> Result<(), ExitCode> {
     let function = &program.fns[f];
     let values = parse_args(function, args).map_err(|e| usage(&e))?;
     let result = run(program, f, values, FUEL, false);
+    if result.requires_outside {
+        eprintln!(
+            "note: `requires` has an index out of bounds for these arguments, which `troth prove` doesn't accept"
+        );
+    }
     if result.requires == Ok(false) {
         eprintln!("note: these arguments don't satisfy `requires`");
+    } else if result.requires.is_err() {
+        eprintln!("note: couldn't check `requires` within the limits of the interpreter");
     } else if result.ensures == Some(Ok(false)) {
         eprintln!("note: `ensures` doesn't hold for this result, or has an index out of bounds");
     } else if matches!(result.ensures, Some(Err(_))) {

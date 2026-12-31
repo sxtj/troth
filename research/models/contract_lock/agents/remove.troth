@@ -1,0 +1,22 @@
+struct Order { id: i64, qty: i64 }
+
+/// Takes order `i` out of the first `n` ones and closes the gap. Says how much it was for.
+fn remove(a: &mut [Order], n: u64, i: u64) -> i64
+    requires { n <= a.len(), i < n }
+    ensures {
+        final(a).len() == old(a).len(), result == old(a)[i].qty,
+        forall k in 0..i: final(a)[k] == old(a)[k],
+        forall k in i..n - 1: final(a)[k] == old(a)[k + 1],
+        forall k in n..old(a).len(): final(a)[k] == old(a)[k],
+    }
+{
+    let mut k = i;
+    while k < n
+        invariant { i <= k, k <= n }
+        decreases n - k
+    {
+        a[k] = a[k + 1];
+        k = k + 1;
+    }
+    a[i].qty
+}

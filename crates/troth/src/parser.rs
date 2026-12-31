@@ -20,12 +20,33 @@ struct Parser<'a> {
     height: usize,
     /// In a condition or a measure, where the `{` after a name starts the next block.
     no_struct: bool,
+    /// Functions have no bodies.
+    approved: bool,
 }
 
 pub fn parse(src: &str) -> Res<File> {
-    let mut p = Parser { src, toks: lex(src)?, pos: 0, depth: 0, height: 0, no_struct: false };
+    file(src, false)
+}
+
+/// Reads an approved file: functions end with `;` after `ensures`, and can have `partial` in front. No program with a function can be written like this.
+pub fn approved(src: &str) -> Res<File> {
+    file(src, true)
+}
+
+fn file(src: &str, approved: bool) -> Res<File> {
+    let mut p = Parser { src, toks: lex(src)?, pos: 0, depth: 0, height: 0, no_struct: false, approved };
     let mut file = File::default();
     while *p.peek() != Tok::Eof {
+        let start = p.span();
+        let mut head = None;
+        // No keyword, because a program can use this name.
+        let partial = approved && matches!(p.peek(), Tok::Name(word) if word == "partial");
+        if partial {
+            p.advance();
+            if !p.is("fn") {
+                return p.expected("`fn`");
+            }
+        }
         if p.eat("const") {
             let (name, ty) = (p.ident()?, p.annotation()?);
             p.expect("=")?;
@@ -56,12 +77,27 @@ pub fn parse(src: &str) -> Res<File> {
             p.expect("}")?;
             file.specs.push(SpecFn { name, params, ret, body });
         } else if p.eat("fn") {
-            file.fns.push(p.function()?);
+            let (f, span) = p.function(start, partial)?;
+            file.fns.push(f);
+            head = Some(span);
         } else {
             return p.expected("`fn`, `spec fn`, `struct`, `enum` or `const`");
         }
+        file.items.push(head.unwrap_or(p.since(start)));
     }
     Ok(file)
+}
+
+/// `{ f(a, &mut b) }` for the function `f(a: .., b: &mut ..)`.
+fn itself(name: &Ident, params: &[Param]) -> Block {
+    let span = name.span;
+    let expr = |kind| Expr { kind, span };
+    let arg = |p: &Param| {
+        let x = expr(E::Name(p.name.name.clone()));
+        if p.by_ref { expr(E::Borrow(x.into())) } else { x }
+    };
+    let call = expr(E::Call(name.clone(), params.iter().map(arg).collect()));
+    Block { stmts: vec![], tail: Some(call.into()), span }
 }
 
 impl Parser<'_> {
@@ -158,6 +194,14 @@ impl Parser<'_> {
         self.check_nesting(self.height)
     }
 
+    /// Reads a tree next to those that are finished, and not on top of them.
+    fn beside<T>(&mut self, parse: impl FnOnce(&mut Self) -> Res<T>) -> Res<T> {
+        let siblings = std::mem::take(&mut self.height);
+        let tree = parse(self)?;
+        self.height = self.height.max(siblings);
+        Ok(tree)
+    }
+
     fn nested<T>(&mut self, parse: impl FnOnce(&mut Self) -> Res<T>) -> Res<T> {
         let siblings = std::mem::take(&mut self.height);
         self.depth += 1;
@@ -228,16 +272,22 @@ impl Parser<'_> {
         })
     }
 
-    fn function(&mut self) -> Res<Fn> {
+    /// Also returns the part before the measure and the body.
+    fn function(&mut self, start: Span, partial: bool) -> Res<(Fn, Span)> {
         let name = self.ident()?;
         self.expect("(")?;
         let params = self.list(")", Self::param)?;
         let ret = if self.eat("->") { Some(self.ty()?) } else { None };
         let requires = self.clauses("requires")?;
         let ensures = self.clauses("ensures")?;
-        let decreases = self.measure()?;
-        let body = self.block()?;
-        Ok(Fn { name, params, ret, requires, ensures, decreases, body })
+        let head = self.since(start);
+        let (decreases, body) = if self.approved {
+            self.expect(";")?;
+            (None, itself(&name, &params))
+        } else {
+            (self.measure()?, self.block()?)
+        };
+        Ok((Fn { partial, name, params, ret, requires, ensures, decreases, body }, head))
     }
 
     fn constant(&mut self) -> Res<Expr> {
@@ -353,7 +403,7 @@ impl Parser<'_> {
                 p.expect("in")?;
                 let lo = Box::new(p.binary(0)?);
                 p.expect("..")?;
-                let hi = Box::new(p.binary(0)?);
+                let hi = Box::new(p.beside(|p| p.binary(0))?);
                 p.expect(":")?;
                 let body = Box::new(p.expr()?);
                 let kind = E::Quant { forall, var, lo, hi, body };
@@ -403,7 +453,7 @@ impl Parser<'_> {
             && prec >= min
         {
             self.advance();
-            let rhs = self.binary(prec + 1)?;
+            let rhs = self.beside(|p| p.binary(prec + 1))?;
             self.grow()?;
             lhs = Expr { kind: E::Bin(op, lhs.into(), rhs.into()), span: self.since(start) };
             if prec == 2 && matches!(self.binop(), Some((_, 2))) {

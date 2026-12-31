@@ -29,4 +29,4 @@ The lowering could claim the zeros, as it does for lengths. That would be a `for
 
 **Not covered.** Slices, arrays in elements, and one as a parameter of `main`.
 
-**Revisit** if a program needs to prove that a rotation or a sort by insertion is a permutation. That isn't found for integers either, and would need another rule.
+**Since then,** a merge can be proved to be a permutation, with [another rule](0020-permutations-by-positions.md). This page used to say the same of rotations and sorts by insertion. They can be proved with the rules above and a second array.

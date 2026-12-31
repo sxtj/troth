@@ -233,6 +233,8 @@ private def columns : Var → Troth.Val
   | 0 | 1 => .arr [1, 2]
   | 2 => .arr [2, 1]
   | 3 => .arr [5]
+  | 4 => .arr [1, 1]
+  | 5 => .arr [1, 0]
   | _ => .int 0
 
 /-- (1, 1), (2, 2) are a rearrangement of (2, 2), (1, 1), and not of (1, 2), (2, 1), although each column is one. -/
@@ -243,6 +245,22 @@ example : let perm (as bs : List Nat) := (Form.perm (as.map .var) (bs.map .var))
 example : (match (Lemma.permSwap [.var 0, .var 3] (.lit 0) (.lit 1)).form with
     | some (.imp c p) => (c.eval columns [], p.eval columns [])
     | _ => (true, true)) = (false, false) := by decide +kernel
+
+/-- What the lemma about positions asks for, and whether the one table is a permutation of the other. -/
+private def positions (as bs : List Nat) (p : List Int) : Option (Bool × Bool) :=
+  match (Lemma.permIndex (as.map .var) (bs.map .var) (.var 9)).form with
+  | some (.imp c q) => let α := put columns 9 (.arr p); some (c.eval α [], q.eval α [])
+  | _ => none
+
+/-- Row by row, whatever the length of the second column, and for tables without rows. -/
+example : positions [0, 1] [2, 2] [1, 0] = some (true, true) ∧ positions [3, 0] [3, 1] [0] = some (true, true) ∧
+    positions [6] [7] [] = some (true, true) := by decide +kernel
+
+/-- 1, 1 isn't a permutation of 1, 2, although each element is there. Neither is 1, 0, although there is a 0 where the array ends. Nor are
+tables of different length, or with other rows. Without as many columns in both, there is no lemma. -/
+example : positions [4] [0] [0, 0] = some (false, false) ∧ positions [5] [0] [0, 7] = some (false, false) ∧
+    positions [5] [0] [0, -1] = some (false, false) ∧ positions [3] [0] [0] = some (false, false) ∧
+    positions [0, 1] [0, 2] [0, 1] = some (false, false) ∧ positions [0, 1] [2] [1, 0] = none := by decide +kernel
 
 /-! ## Loops
 

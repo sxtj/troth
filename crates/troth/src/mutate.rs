@@ -5,14 +5,14 @@
 
 use crate::Compiled;
 use crate::checker::{Checker, Outcome};
-use crate::sample::{Value, sample};
+use crate::sample;
 use crate::verify::{self, Status};
 use troth_core::source::{Exp, Fn, Place, Prim, Prog, Ty};
 use troth_core::{Cmp, Label, Op};
 use troth_prover::Limits;
 
 pub enum Fate {
-    Killed(Vec<Value>, Outcome),
+    Killed(String, Outcome),
     Survived,
     Unknown,
 }
@@ -44,7 +44,7 @@ pub fn mutate(compiled: &Compiled, checker: &Checker) -> Result<Vec<Mutant>, Str
         let (nothing, muts) = (f.ret.leaves().is_empty(), f.vals < f.params.len());
         let change = if nothing { "return at once" } else { "return zeros at once" };
         let zeros = zero(&f.ret).filter(|_| muts || !nothing);
-        let zeros = zeros.map(|e| (first_label(&f.body), change.into(), e));
+        let zeros = zeros.map(|e| (first_label(&f.body).unwrap_or(0), change.into(), e));
         for (label, change, body) in changes(&f.body, 0, vars).into_iter().chain(zeros) {
             all.push((i, label, change, Fn { name: format!("{}-{}", f.name, all.len()), body, ..f.clone() }));
         }
@@ -55,7 +55,11 @@ pub fn mutate(compiled: &Compiled, checker: &Checker) -> Result<Vec<Mutant>, Str
         n += 1;
         !bad.contains(&(n - 1))
     });
-    let runs = sample(&with_mutants(tree, &all), checker, SAMPLES, FUEL)?;
+    let inputs = sample::inputs(compiled, SAMPLES);
+    // The mutants have the same `requires`, and the program itself needn't run again.
+    let of_mutants = all.iter().map(|m| &inputs[m.0].all[..inputs[m.0].fit]);
+    let calls: Vec<&[String]> = tree.iter().map(|_| &[][..]).chain(of_mutants).collect();
+    let runs = sample::run(&with_mutants(tree, &all), &calls, checker, FUEL)?;
     let mut fates: Vec<Option<Fate>> = runs
         .into_iter()
         .skip(tree.len())
@@ -184,12 +188,14 @@ fn is_value(c: &Exp) -> bool {
     }
 }
 
-fn first_label(e: &Exp) -> Label {
+fn first_label(e: &Exp) -> Option<Label> {
     match e {
         // Not a `prove`, which `tree.rs` also adds for `requires`.
         Exp::Seq(a, b) if matches!(&**a, Exp::At(_, p) if matches!(**p, Exp::Prove(_))) => first_label(b),
         Exp::Seq(a, _) => first_label(a),
-        Exp::At(l, a) if !matches!(**a, Exp::Seq(..)) => *l,
-        _ => e.parts().first().map_or(0, |a| first_label(a)),
+        Exp::At(l, a) if !matches!(**a, Exp::Seq(..)) => Some(*l),
+        // All of the function, if there is nothing else in it.
+        Exp::At(l, a) => first_label(a).or(Some(*l)),
+        _ => e.parts().first().and_then(|a| first_label(a)),
     }
 }

@@ -171,6 +171,7 @@ impl Display for Lemma {
             Lemma::PermTrans(a, b, c) => write!(f, "(permtrans {} {} {})", Cols(a), Cols(b), Cols(c)),
             Lemma::PermLen(a, b) => write!(f, "(permlen {} {})", Cols(a), Cols(b)),
             Lemma::PermSwap(a, i, j) => write!(f, "(permswap {} {i} {j})", Cols(a)),
+            Lemma::PermIndex(a, b, p) => write!(f, "(permindex {} {} {p})", Cols(a), Cols(b)),
         }
     }
 }

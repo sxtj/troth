@@ -1,0 +1,102 @@
+// run: digits 0 => ([48], [0, 0])
+// run: digits 4096 => ([52, 48, 57, 54], [0, 4, 40, 409, 4096])
+// run: digits 9223372036854775807 => ([57, 50, 50, 51, 51, 55, 50, 48, 51, 54, 56, 53, 52, 55, 55, 53, 56, 48, 55], [0, 9, 92, 922, 9223, 92233, 922337, 9223372, 92233720, 922337203, 9223372036, 92233720368, 922337203685, 9223372036854, 92233720368547, 922337203685477, 9223372036854775, 92233720368547758, 922337203685477580, 9223372036854775807])
+// run: value [52,48,57,54] => (4096, [0, 4, 40, 409, 4096])
+// run: there_and_back 4096 => 4096
+
+/// `at[k]` is the number that the first `k` digits say.
+spec fn says(text: [u8], at: [i64]) -> bool {
+    at.len() == text.len() + 1 && at[0] == 0
+        && (forall k in 0..text.len(): 48 <= text[k] && text[k] <= 57 && at[k + 1] == at[k] * 10 + (text[k] - 48))
+}
+
+/// `n` in decimal digits, without zeros in front.
+fn digits(n: i64) -> ([u8], [i64])
+    requires { 0 <= n }
+    ensures {
+        says(result.0, result.1), result.1[result.0.len()] == n,
+        result.0.len() > 0, result.0.len() > 1 ==> result.0[0] != 48,
+    }
+{
+    // The digits from the last to the first, and what is left before each of them.
+    let mut back: [u8] = [48; 19];
+    let mut rest: [i64] = [0; 20];
+    rest[0] = n;
+    let mut len: u64 = 0;
+    while len == 0 || rest[len] > 0
+        invariant {
+            len <= 19, back.len() == 19, rest.len() == 20, rest[0] == n,
+            forall k in 0..len + 1: rest[k] >= 0,
+            forall k in 0..len: 48 <= back[k] && back[k] <= 57 && rest[k] == rest[k + 1] * 10 + (back[k] - 48),
+            forall k in 1..len: rest[k] > 0,
+            len == 1 ==> rest[len] <= 922337203685477580, len == 2 ==> rest[len] <= 92233720368547758, len == 3 ==> rest[len] <= 9223372036854775, len == 4 ==> rest[len] <= 922337203685477, len == 5 ==> rest[len] <= 92233720368547, len == 6 ==> rest[len] <= 9223372036854, len == 7 ==> rest[len] <= 922337203685, len == 8 ==> rest[len] <= 92233720368, len == 9 ==> rest[len] <= 9223372036, len == 10 ==> rest[len] <= 922337203, len == 11 ==> rest[len] <= 92233720, len == 12 ==> rest[len] <= 9223372, len == 13 ==> rest[len] <= 922337, len == 14 ==> rest[len] <= 92233, len == 15 ==> rest[len] <= 9223, len == 16 ==> rest[len] <= 922, len == 17 ==> rest[len] <= 92, len == 18 ==> rest[len] <= 9, len == 19 ==> rest[len] <= 0,
+        }
+        decreases 19 - len
+    {
+        back[len] = (rest[len] % 10) as u8 + 48;
+        rest[len + 1] = rest[len] / 10;
+        len = len + 1;
+    }
+    let mut text: [u8] = [48; len];
+    let mut at: [i64] = [0; len + 1];
+    let mut i: u64 = 0;
+    while i < len
+        invariant {
+            i <= len, text.len() == len, at.len() == len + 1, at[0] == 0,
+            forall k in 0..i: text[k] == back[len - 1 - k],
+            forall k in 0..i + 1: at[k] == rest[len - k],
+        }
+        decreases len - i
+    {
+        text[i] = back[len - 1 - i];
+        i = i + 1;
+        at[i] = rest[len - i];
+    }
+    (text, at)
+}
+
+/// The number that a text says. `at` is only for the contract.
+fn value(text: [u8]) -> (i64, [i64])
+    requires { text.len() <= 18, forall k in 0..text.len(): 48 <= text[k] && text[k] <= 57 }
+    ensures { says(text, result.1), result.0 == result.1[text.len()] }
+{
+    let mut at: [i64] = [0; text.len() + 1];
+    let mut n = 0;
+    let mut i: u64 = 0;
+    while i < text.len()
+        invariant {
+            i <= text.len(), at.len() == text.len() + 1, at[0] == 0, n == at[i], 0 <= n,
+            forall k in 0..i: at[k + 1] == at[k] * 10 + (text[k] - 48),
+            i == 1 ==> at[i] < 10, i == 2 ==> at[i] < 100, i == 3 ==> at[i] < 1000, i == 4 ==> at[i] < 10000, i == 5 ==> at[i] < 100000, i == 6 ==> at[i] < 1000000, i == 7 ==> at[i] < 10000000, i == 8 ==> at[i] < 100000000, i == 9 ==> at[i] < 1000000000, i == 10 ==> at[i] < 10000000000, i == 11 ==> at[i] < 100000000000, i == 12 ==> at[i] < 1000000000000, i == 13 ==> at[i] < 10000000000000, i == 14 ==> at[i] < 100000000000000, i == 15 ==> at[i] < 1000000000000000, i == 16 ==> at[i] < 10000000000000000, i == 17 ==> at[i] < 100000000000000000, i == 18 ==> at[i] < 1000000000000000000,
+        }
+        decreases text.len() - i
+    {
+        n = n * 10 + (text[i] as i64 - 48);
+        i = i + 1;
+        at[i] = n;
+    }
+    (n, at)
+}
+
+/// A text says only one number. The loop is the induction.
+fn only_one(text: [u8], a: [i64], b: [i64])
+    requires { says(text, a), says(text, b) }
+    ensures { a[text.len()] == b[text.len()] }
+{
+    let mut i: u64 = 0;
+    while i < text.len()
+        invariant { i <= text.len(), a[i] == b[i] }
+        decreases text.len() - i
+    { i = i + 1; }
+}
+
+fn there_and_back(n: i64) -> i64
+    requires { 0 <= n }
+    ensures { result == n }
+{
+    let (text, at) = digits(n);
+    if text.len() > 18 { return n; }
+    let (m, again) = value(text);
+    only_one(text, at, again);
+    m
+}

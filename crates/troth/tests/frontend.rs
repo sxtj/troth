@@ -557,6 +557,8 @@ fn texts(programs: u64) -> Vec<String> {
         texts.extend(paths.iter().map(|p| std::fs::read_to_string(p).unwrap()));
     }
     texts.extend((0..programs).map(|seed| troth::r#gen::generate(seed).0));
+    // The rarest error. The files have it in few places, and a new file changes which of them stay as they are.
+    texts.extend(["", "a", "a, a, a"].map(|args| format!("fn f(a: [u8]) {{ prove permutation({args}); }}")));
     texts
 }
 
@@ -642,6 +644,8 @@ fn deep() -> Vec<String> {
         body("", "x", ".a");
         body("", "x", " as T");
         body("", "x", " + 1");
+        body("a[0] * 2 > 0 || ", "x", "");
+        body("x + y * (", "x", ") + z");
         body("x ==> ", "x", "");
         body("1 + (", "x", ")");
         body("x && !", "x", "");
@@ -654,6 +658,11 @@ fn deep() -> Vec<String> {
         body("forall k in 0..1: ", "x", "");
         body("S { a: ", "x", "}");
         texts.push(format!("fn f(x: {}T{}) {{ }}", "[".repeat(n), "]".repeat(n)));
+        let sum = "1 + ".repeat(n);
+        texts.push(format!(
+            "fn f() requires {{ forall k in {sum}k..{sum}k: k{} > k }} {{ }}",
+            " + 1".repeat(n)
+        ));
         texts.push(format!("fn f() {}{}", "{".repeat(n), "}".repeat(n)));
     }
     texts

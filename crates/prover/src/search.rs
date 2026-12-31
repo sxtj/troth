@@ -37,8 +37,10 @@ const LARGE: u128 = 1 << 62;
 /// proof can also need one more for each time that a range is halved, and `LARGE` can be halved 62 times.
 const MAX_DERIVED: usize = 64;
 const MAX_BRANCH_DEPTH: u32 = 200;
-/// Bounds the recursion when a certificate is built and dropped.
-const MAX_FACTS: usize = 5000;
+/// How many facts may suggest that arrays are equal or rearranged, and be wrong, before the search stops guessing.
+const MAX_WRONG: usize = 4;
+/// Bounds the recursion when a certificate is built and dropped. A clause with 190 calls of a function with 26 parts needs 12,500.
+const MAX_FACTS: usize = 20000;
 
 #[derive(Clone)]
 enum Rule {
@@ -1141,7 +1143,13 @@ impl Search {
         for (id, fact) in facts.iter().enumerate() {
             if let (1, Form::Perm(x, y)) = signed(fact) {
                 for lemma in self.rearrange(x, y, &facts)? {
-                    added |= self.lemma(lemma, self.facts[id].generation)?;
+                    let elements = matches!(lemma, Lemma::AEqExt(..));
+                    let new = self.lemma(lemma, self.facts[id].generation)?;
+                    added |= new;
+                    // One column after the other: each proof would look at the lemmas about all of them.
+                    if new && elements {
+                        break;
+                    }
                 }
             }
         }
@@ -1225,23 +1233,30 @@ impl Search {
                 tables.push(a);
             }
         }
-        // Breadth first from `y`: the tables that were reached, the one before each, and the step.
-        let mut reached = vec![(y, 0, 0)];
-        let mut n = 0;
-        while n < reached.len() && reached[n].0 != x {
-            self.lp.tick(steps.len())?;
-            for (k, (a, b, _)) in steps.iter().enumerate() {
-                for (from, to) in [(a, b), (b, a)] {
-                    if from == reached[n].0 && !reached.iter().any(|r| r.0 == to) {
-                        reached.push((to, n, k));
+        let mut seen = HashSet::new();
+        tables.retain(|t| seen.insert(t.clone()));
+        // Breadth first from `y`: the tables that were reached, the one before each, and the step. Without a way, again with guesses.
+        let mut guesses = [true, false].into_iter();
+        let (reached, mut n) = loop {
+            let mut reached = vec![(y, 0, 0)];
+            let mut n = 0;
+            while n < reached.len() && reached[n].0 != x {
+                self.lp.tick(steps.len())?;
+                for (k, (a, b, _)) in steps.iter().enumerate() {
+                    for (from, to) in [(a, b), (b, a)] {
+                        if from == reached[n].0 && !reached.iter().any(|r| r.0 == to) {
+                            reached.push((to, n, k));
+                        }
                     }
                 }
+                n += 1;
             }
-            n += 1;
-        }
-        if n == reached.len() {
-            return Ok(vec![]);
-        }
+            if n < reached.len() {
+                break (reached, n);
+            }
+            let Some(exact) = guesses.next() else { return Ok(vec![]) };
+            steps.extend(self.guess(&tables, facts, exact)?);
+        };
         let mut way = vec![];
         while n != 0 {
             let (to, before, k) = reached[n];
@@ -1269,6 +1284,66 @@ impl Search {
             }
         }
         Ok(lemmas)
+    }
+
+    /// Steps between two of these tables that need a proof about all elements. A known fact about all elements suggests each one, and
+    /// says that those of one array are in another one, at the same index or at one that a third array has. Unless `exact`, a table can
+    /// also come from such arrays by writes.
+    fn guess(
+        &mut self,
+        tables: &[Table],
+        facts: &[Rc<Form>],
+        exact: bool,
+    ) -> Res<Vec<(Table, Table, Vec<Lemma>)>> {
+        let mut found = vec![];
+        for fact in facts {
+            if let Form::All(_, _, p) = &**fact {
+                sources(p, &mut found);
+            }
+        }
+        let mut seen = HashSet::new();
+        found.retain(|f| seen.insert(*f));
+        // An array that says where all fields of an element come from goes before one that says it of a single field.
+        let mut fields = HashMap::new();
+        found.iter().filter_map(|f| f.2).for_each(|p| *fields.entry(p).or_insert(0) += 1);
+        found.sort_by_key(|f| Reverse(f.2.map_or(1, |p| fields[p])));
+        let (mut steps, mut tried, mut wrong) = (vec![], HashSet::new(), 0);
+        let is = |t: &Term, a: &Term| if exact { t == a } else { root(t) == root(a) };
+        for (a, b, p) in found {
+            let mut fails = false;
+            for (x, y) in tables.iter().flat_map(|x| tables.iter().map(move |y| (x, y))) {
+                self.lp.tick(x.len())?;
+                if x.len() != y.len()
+                    || x == y
+                    || !x.iter().zip(y).any(|(c, d)| is(c, a) && is(d, b))
+                    || !self.may_equal(&len(&x[0]), &len(&y[0]))?
+                    || !tried.insert((x, y, p))
+                {
+                    continue;
+                }
+                let lemmas = match p {
+                    Some(p) => vec![Lemma::PermIndex(x.clone(), y.clone(), p.clone())],
+                    None => same(x, y),
+                };
+                // On this branch, a lemma whose condition doesn't hold is known, and what it is for isn't.
+                let known = |p: &Form| self.known[0].contains_key(p);
+                let failed = |l| match statement(l) {
+                    Some(p @ Form::Imp(..)) if known(&p) => matches!(p, Form::Imp(_, q) if !known(&q)),
+                    _ => false,
+                };
+                if lemmas.iter().any(failed) {
+                    fails = true;
+                } else {
+                    steps.push((x.clone(), y.clone(), lemmas));
+                }
+            }
+            // Not each table, because a struct has one for each part of a write.
+            wrong += fails as usize;
+            if wrong == MAX_WRONG {
+                break;
+            }
+        }
+        Ok(steps)
     }
 
     /// The table, and `i` and `j`, if the last two writes to each of its columns exchanged the rows `i` and `j`, in the model.
@@ -1469,6 +1544,32 @@ fn same(a: &Table, b: &Table) -> Vec<Lemma> {
     columns.chain([Lemma::PermEq(a.clone(), b.clone())]).collect()
 }
 
+/// `(a, b, p)` for `a[i] == b[p[i]]` in the body of a `forall` with the index `i`, and `(a, b, None)` for `a[i] == b[i]`.
+fn sources<'a>(p: &'a Form, out: &mut Vec<(&'a Term, &'a Term, Option<&'a Term>)>) {
+    match p {
+        Form::And(p, q) | Form::Or(p, q) | Form::Imp(p, q) => {
+            sources(p, out);
+            sources(q, out);
+        }
+        Form::Cmp(Cmp::Eq, Term::Sel(a, i), Term::Sel(b, j))
+            if !has_bvar(a) && !has_bvar(b) && root(a) != root(b) =>
+        {
+            let index = Term::BVar(0);
+            match (&**i, &**j) {
+                (i, j) if *i == index && *j == index => out.push((a, b, None)),
+                (i, Term::Sel(p, k)) if *i == index && **k == index && !has_bvar(p) => {
+                    out.push((a, b, Some(p)))
+                }
+                (Term::Sel(p, k), j) if *j == index && **k == index && !has_bvar(p) => {
+                    out.push((b, a, Some(p)))
+                }
+                _ => {}
+            }
+        }
+        _ => {}
+    }
+}
+
 enum Trigger {
     /// Interesting for any index at which the array is read.
     Index(Term, Offset),
@@ -1661,6 +1762,7 @@ impl Emit {
                 Lemma::PermTrans(a, b, c) => Lemma::PermTrans(table(a), table(b), table(c)),
                 Lemma::PermLen(a, b) => Lemma::PermLen(table(a), table(b)),
                 Lemma::PermSwap(a, i, j) => Lemma::PermSwap(table(a), term(&i), term(&j)),
+                Lemma::PermIndex(a, b, p) => Lemma::PermIndex(table(a), table(b), term(&p)),
             }),
         }
     }

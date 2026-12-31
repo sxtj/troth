@@ -56,8 +56,10 @@ round may take 30 s (20 s in `grow`) and 1.5 GB.
 ## Examples and realistic programs, C
 
 The first nine are in `examples/`, the rest in [benchmarks/programs/](benchmarks/programs/). All verify. `frontend/` came later and isn't in these
-tables. `frontend/lexer.troth` has 3,616 obligations and takes 2.8 s (17 s of CPU) and 180 MB, `frontend/parser.troth` 11,701, 13.1 s (79 s of CPU) and 590 MB,
-the same in three runs. The search is newer there than in the tables, which weren't measured again. `examples/loops/matching.troth` isn't in them either: 1,345 obligations, 2.4 s (11 s of CPU) and 147 MB. Since it uses arrays of structs, it has 1,332, and takes 2.4 s (9.6 s of CPU) and 118 MB (medians of 7 runs).
+tables, and neither is `examples/merge_sort.troth`: 111 obligations, 0.28 s. `frontend/lexer.troth` has 3,616 obligations and takes 1.4 s, `frontend/parser.troth` 11,701 and 7.1 s ([2.8 and 13.3 s](research/LOG.md#22-what-makes-large-proofs-slow) until 2026-12-30).
+The search is newer there than in the tables, which weren't measured again. `examples/loops/matching.troth` isn't in them either: 1,345 obligations, 2.4 s (11 s of CPU) and 147 MB. Since it uses arrays of structs, it has 1,332, and took 2.4 s (9.6 s of CPU) and 118 MB (medians of 7 runs). With contracts about its text, since 2026-12-31, it has 2,208 and takes about 5 s (34 s of CPU).
+
+The times in the [README](README.md#performance-so-far) are newer: `troth prove` alone, on 2026-12-31 at commit ca7894c, 15 runs of each example and 3 of the three larger programs, with other programs open and a load average of 9 to 10. `ring_buffer` is faster than in the table below, 0.11 s instead of 0.16. Nobody has measured why.
 
 | Program | Obl. | vcgen | Search | Check | `troth prove` | Obl., kB | Cert., kB | Peak, MB: trothck / search | Rounds |
 |---|---|---|---|---|---|---|---|---|---|
@@ -235,7 +237,7 @@ median of 5 runs, and of 3 for the examples. The Rust programs do the same by ha
 | [search](benchmarks/native/search.troth), calls that read an array of 10,000 | 20,000,000 | 0.33 s | 0.28 s | 300 | 6 ms | 2.2 ms |
 
 All checks are in these programs. Until arrays had one owner, `primes` took 0.57 s and `sort` 0.68 s, and a program that copies its array anywhere still takes that long: one `let first = a;`
-that is read at the end makes it 0.60 s and 0.69 s. Without the look at the stack, `calls` took
+that is read at the end makes it 0.60 s and 0.69 s. `troth build` prints a note for each such place. Without the look at the stack, `calls` took
 0.47 s in a trial. The small inputs mostly measure how long a program takes to start.
 
 The [matching engine](examples/loops/matching.troth) answers 1,000,000 lines, 9 MB, in 0.16 s if 100 orders can wait on each side, in 0.39 s with 1,000 and in 2.7 s with 10,000 (medians of 5 runs on 2026-12-30, input from

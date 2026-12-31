@@ -1,0 +1,22 @@
+/// Sorts by inserting one element after the other.
+fn sort(a: &mut [i64])
+    ensures { permutation(final(a), old(a)), forall i in 0..final(a).len(): forall j in i..final(a).len(): final(a)[i] <= final(a)[j] }
+{
+    let mut i: u64 = 1;
+    while i < a.len()
+        invariant { 1 <= i }
+        decreases a.len() - i
+    {
+        let x = a[i];
+        let mut j = i;
+        while j > 0 && a[j - 1] > x
+            invariant { j <= i, i < a.len() }
+            decreases j
+        {
+            a[j] = a[j - 1];
+            j = j - 1;
+        }
+        a[j] = x;
+        i = i + 1;
+    }
+}

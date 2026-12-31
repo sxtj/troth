@@ -13,7 +13,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location("planted", os.path.join(HERE, "../elements/planted.py"))
 planted = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(planted)
-EMIT, RUN, MAIN, UNREAD = (f"crates/troth/src/{f}.rs" for f in ("native", "native_runtime", "main", "unread"))
+EMIT, RUN, MAIN, UNREAD, SINK = (f"crates/troth/src/{f}.rs" for f in ("native", "native_runtime", "main", "unread", "sink"))
 
 planted.TESTS = [["native"]]
 planted.BUGS = {
@@ -67,16 +67,46 @@ planted.BUGS = {
     "given-circle": ("a recursive function borrows arrays that nobody else needs", (EMIT, "if !is_ref && (circle || changes && shared(x))", "if !is_ref && changes && shared(x)")),
     "given-self": ("only a function that calls itself counts as recursive", (EMIT, "sig.circle == self.this.circle", "std::ptr::eq(sig, self.this)")),
     "given-changes": ("a function borrows an array and changes another owner of it", (EMIT, "if !is_ref && (circle || changes && shared(x))", "if !is_ref && circle")),
-    "given-next": ("only one function gets the array at a time, and not those that it passes it to", (EMIT, "            onward.extend(found.onward);\n", "")),
+    "given-next": ("only one function gets the array at a time, and not those that it passes it to", (EMIT, "            onward.extend(found.onward.drain(..));\n", "")),
     # Arrays that are shared.
     "never-shared": ("no array can have several owners", (EMIT, "            share(&mut funs, &uses, &copied);\n", "")),
     "share-same": ("a variable that gets a shared array isn't shared", (EMIT, "uses.same.iter().chain(&uses.passed).chain", "uses.passed.iter().chain")),
     "share-passed": ("a parameter that gets a shared array isn't shared", (EMIT, "uses.same.iter().chain(&uses.passed).chain", "uses.same.iter().chain")),
     "share-returned": ("a result that is a shared array isn't shared", (EMIT, ".chain(&uses.returned).filter(", ".filter(")),
+    # Arrays that go to another variable as late as possible.
+    "sink-never": ("arrays go there at once", (EMIT, "        program.iter_mut().for_each(sink::sink);\n", "")),
+    "sink-assign": ("an assignment changes nothing", (SINK, '("assign" | "assignb" | "store" | "fill", [_, x, ..])', '("assignb" | "store" | "fill", [_, x, ..])')),
+    "sink-store": ("a store changes nothing", (SINK, '("assign" | "assignb" | "store" | "fill", [_, x, ..])', '("assign" | "assignb" | "fill", [_, x, ..])')),
+    "sink-fill": ("a new array changes nothing", (SINK, '("assign" | "assignb" | "store" | "fill", [_, x, ..])', '("assign" | "assignb" | "store", [_, x, ..])')),
+    "sink-call": ("a call changes nothing", (SINK, "out.extend(xs.list().into_iter().flatten().filter_map(|x| x.num::<Var>().ok()))", "drop(xs)")),
+    "sink-inner": ("what a branch or a loop changes doesn't count", (SINK, '        Ok(("seq" | "ite" | "while", parts)) => parts.iter().for_each(|s| changes(s, out)),\n', "")),
+    "sink-from": ("the first variable may change", (SINK, " || changed.contains(&l.y)", "")),
+    "sink-to": ("the second variable may change", (SINK, "changed.contains(&l.x) || ", "")),
+    "sink-reads": ("an assignment that waits for another one is made before it", (SINK, " || needed.contains(&l.x)", "")),
+    "sink-chain": ("what an assignment reads isn't there yet", (SINK, "needed.insert(l.y);", "needed.insert(l.x);")),
+    "sink-order": ("assignments that wait for each other come in reverse", (SINK, "    now.reverse();\n", "")),
+    "sink-rename": ("a variable that waits for one that waits is read", (SINK, "late.iter().rev().fold(", "late.iter().fold(")),
+    "sink-lost": ("nothing is assigned at the end of a block", (SINK, "    if !ends {", "    if false {")),
+    "sink-ended": ("something is assigned after a `return`", (SINK, "    if !ends {", "    if true {")),
+    "sink-one-way": ("a branch that returns ends both", (SINK, "blocks == [true, true]", "blocks.contains(&true)")),
+    # Notes about copies.
+    "note-forgotten": ("some copies aren't in the list, such as those in a `return`", (EMIT, "self.copied.push(Copied {", "if self.works { self.copied.push(Copied {"), (EMIT, "label: self.label, why });", "label: self.label, why }); }")),
+    "note-label": ("a copy in a `return` has the place of the statement after it", (EMIT, 'if let ("assign" | "call" | "ret", [label, ..])', 'if let ("assign" | "call", [label, ..])')),
+    "note-twice": ("an array that is needed twice is read later", (EMIT, '"it is needed twice here"', '"it is read again later"')),
+    "note-store": ("a store reads the array", (EMIT, "                    self.kept.insert(a);\n", "")),
+    "note-branches": ("only the second branch says whether an array is read", (EMIT, "                self.kept = kept(&starts);\n", "")),
+    "note-loop": ("a loop reads whatever it needs", (EMIT, "self.kept = kept(&[(after, kept_after), (start, std::mem::take(&mut self.kept))]);", "drop((start, kept_after)); self.kept.clear();")),
+    "note-return": ("a `&mut` parameter is read at the end", (EMIT, "                self.kept = es.iter().filter_map(var).collect();\n", "                self.kept = es.iter().filter_map(var).take(0).collect();\n")),
+    "note-unused": ("functions that nobody calls count", (EMIT, ".filter(|(i, _)| !reached.contains(i))", ".filter(|_| false)")),
+    "note-each": ("each array in one place has a note", (EMIT, "    places.dedup_by_key(|d| d.span.start);\n", "")),
+    "note-order": ("notes aren't in the order of the source", (EMIT, "    places.sort_by_key(|d| d.span.start);\n", "")),
+    "copies-loop": ("a program that runs in a loop has no notes", (EMIT, "return Ok((program(&[part], start), copies));", "return Ok((program(&[part], start), copies.into_iter().take(0).collect()));")),
+    "copies-allowed": ("`--no-copies` prints errors and makes the program", (MAIN, "if no_copies && !copies.is_empty() {", "if false {")),
+    "copies-name": ("`--no-copies` can be the name of the program", (MAIN, 'if ![file, out].contains(&"--no-copies") ', "")),
     # What only proofs need.
     "proof-never": ("nothing is left out", (EMIT, "        if verified {\n", "        if false {\n")),
     "proof-always": ("something is left out of programs that aren't verified", (EMIT, "        if verified {\n", "        if true {\n")),
-    "proof-build": ("nothing is left out of a program that is built", (EMIT, "functions(core, &[main], true)?", "functions(core, &[main], false)?")),
+    "proof-build": ("nothing is left out of a program that is built", (EMIT, "functions_and_copies(core, &[main], true)?", "functions_and_copies(core, &[main], false)?")),
     "proof-partial": ("a call that may never return is left out", (UNREAD, "== Some(&true) =>", "!= None =>")),
     "proof-first": ("only the first variable that a call changes counts", (UNREAD, "=> xs.list().ok(),", "=> xs.list().ok().map(|xs| &xs[..xs.len().min(1)]),")),
     "proof-any": ("a call is left out if nobody needs one of the variables that it changes", (UNREAD, "!xs.iter().any(is_needed)", "!xs.iter().all(is_needed)")),

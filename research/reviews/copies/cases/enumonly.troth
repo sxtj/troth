@@ -1,0 +1,7 @@
+enum E { None, One([i64]) }
+fn main(x: i64) -> i64 {
+    let a = [1; 3];
+    let e = if x > 0 { E::One(a) } else { E::None };
+    let r = match e { E::None => 0, E::One(b) => if b.len() > 0 { b[0] } else { 5 } };
+    if r < a[0] { 1 } else { 0 }
+}

@@ -610,16 +610,21 @@ impl Env {
     }
 
     fn show(&self, ty: &Ty) -> String {
-        match ty {
-            Ty::Bool => "bool".into(),
-            Ty::Int(..) => INTS.iter().find(|(_, t)| t == ty).map_or("int", |(n, _)| n).into(),
-            Ty::Math => "integer".into(),
-            Ty::Arr(t) => format!("[{}]", self.show(t)),
-            Ty::Struct(s) => self.structs[*s].name.clone(),
-            Ty::Enum(e) => self.enums[*e].name.clone(),
-            Ty::Tuple(tys) => {
-                format!("({})", tys.iter().map(|t| self.show(t)).collect::<Vec<_>>().join(", "))
-            }
+        show(&self.structs, &self.enums, ty)
+    }
+}
+
+/// A type as in the source. Two types of one program are the same if this is.
+pub(crate) fn show(structs: &[Struct], enums: &[Enum], ty: &Ty) -> String {
+    match ty {
+        Ty::Bool => "bool".into(),
+        Ty::Int(..) => INTS.iter().find(|(_, t)| t == ty).map_or("int", |(n, _)| n).into(),
+        Ty::Math => "integer".into(),
+        Ty::Arr(t) => format!("[{}]", show(structs, enums, t)),
+        Ty::Struct(s) => structs[*s].name.clone(),
+        Ty::Enum(e) => enums[*e].name.clone(),
+        Ty::Tuple(tys) => {
+            format!("({})", tys.iter().map(|t| show(structs, enums, t)).collect::<Vec<_>>().join(", "))
         }
     }
 }

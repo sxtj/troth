@@ -1,0 +1,16 @@
+const MAX: u64 = 100;
+struct Acc { bal: u64, limit: u64 }
+spec fn ok(a: Acc) -> bool { a.bal <= a.limit && a.limit <= MAX }
+fn deposit(a: &mut Acc, n: u64) -> bool
+  requires { ok(a) }
+  ensures { ok(final(a)), result ==> final(a).bal == old(a).bal + n, !result ==> final(a) == old(a) }
+{
+  if n <= a.limit - a.bal { a.bal = a.bal + n; true } else { false }
+}
+fn sum(a: [u8], i: u64) -> u64
+  requires { i <= a.len(), a.len() <= 1000 }
+  ensures { result <= (a.len() - i) * 255 }
+  decreases a.len() - i
+{
+  if i == a.len() { 0 } else { let r = sum(a, i + 1); r + a[i] as u64 }
+}

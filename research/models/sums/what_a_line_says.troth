@@ -1,0 +1,150 @@
+// The test `matching_reads_what_a_line_says` puts this behind examples/loops/matching.troth. It proves that `read` understands exactly the orders that
+// docs/design/MATCHING_ENGINE.md describes, for every line of up to `LONGEST` bytes, and that only an empty line gives no answer.
+
+/// `at[k]` is the number that the digits right before byte `k` say, or `LARGEST + 1` if that is less. With the numbers themselves, as in `is_out`, a line with
+/// a number above 2^63 - 1 would have no such array, and nothing would be proved about it.
+spec fn is_text(o: Out) -> bool {
+    o.len <= o.bytes.len() && o.at.len() == o.bytes.len() + 1 && o.at[0] == 0
+        && (forall k in 0..o.len: o.at[k + 1] == capped(if is_digit(o.bytes[k]) { o.at[k] * 10 + (o.bytes[k] - 48) } else { 0 }))
+}
+spec fn capped(n: i64) -> i64 { if n > LARGEST { LARGEST + 1 } else { n } }
+
+/// Every line has these values.
+fn text(line: [u8]) -> Out
+    requires { line.len() <= LONGEST }
+    ensures { is_text(result), result.bytes == line, result.len == line.len() }
+{
+    let mut at: [i64] = [0; line.len() + 1];
+    let mut n: i64 = 0;
+    let mut i: u64 = 0;
+    while i < line.len()
+        invariant {
+            i <= line.len(), at.len() == line.len() + 1, at[0] == 0, n == at[i], 0 <= n, n <= LARGEST + 1,
+            forall k in 0..i: at[k + 1] == capped(if is_digit(line[k]) { at[k] * 10 + (line[k] - 48) } else { 0 }),
+        }
+        decreases line.len() - i
+    {
+        if b'0' <= line[i] && line[i] <= b'9' { n = n * 10 + (line[i] - b'0') as i64; } else { n = 0; }
+        if n > LARGEST { n = LARGEST + 1; }
+        i = i + 1;
+        at[i] = n;
+    }
+    Out { bytes: line, at: at, len: line.len() }
+}
+
+/// From `from` to `to` are a space and at least one digit, which say `n`. Zeros in front are allowed.
+spec fn typed(o: Out, from: u64, to: u64, n: i64) -> bool {
+    from + 2 <= to && o.bytes[from] == b' ' && (forall k in from + 1..to: is_digit(o.bytes[k])) && o.at[to] == n
+}
+
+/// The first `to` bytes are a line to buy or sell `b` for `a` each.
+spec fn is_new(o: Out, to: u64, kind: u8, a: i64, b: i64, p: u64) -> bool {
+    (kind == b'B' || kind == b'S') && o.bytes[0] == kind && typed(o, 1, p, a) && typed(o, p, to, b)
+        && 1 <= a && a <= LARGEST && 1 <= b && b <= LARGEST
+}
+
+/// They are a line to cancel order `a`.
+spec fn is_cancel(o: Out, to: u64, a: i64) -> bool { o.bytes[0] == b'C' && typed(o, 1, to, a) && 1 <= a && a <= LARGEST }
+
+/// After `to` bytes comes the end of the line, or one carriage return before it.
+spec fn ends(o: Out, to: u64) -> bool { to == o.len || to + 1 == o.len && o.bytes[to] == b'\r' }
+
+/// Reads the bytes of a line up to its line feed, as `step` does. `p` is where the second number starts, and `to` where the line ends without its carriage return.
+fn read_all(o: Out) -> (Line, u64, u64)
+    requires { is_text(o), forall k in 0..o.len: o.bytes[k] != b'\n' }
+    ensures {
+        is_order(result.0) ==> ends(o, result.2) && is_new(o, result.2, result.0.kind, result.0.a, result.0.b, result.1),
+        result.0.kind == b'C' && result.0.a > 0 ==> ends(o, result.2) && is_cancel(o, result.2, result.0.a),
+        result.0.kind == 0 ==> result.2 == 0 && ends(o, 0),
+    }
+{
+    let mut l = no_line();
+    let mut p: u64 = 0;
+    let mut to: u64 = 0;
+    let mut i: u64 = 0;
+    while i < o.len
+        invariant {
+            i <= o.len, is_line(l), to == (if l.ends { i - 1 } else { i }), l.ends ==> i > 0 && o.bytes[i - 1] == b'\r' || l.kind == WRONG,
+            l.kind == 0 ==> to == 0 && l.spaces == 0,
+            l.kind != 0 && l.kind != WRONG ==> to > 0 && o.bytes[0] == l.kind && (l.kind == b'B' || l.kind == b'S' || l.kind == b'C'),
+            l.spaces == 0 ==> l.a == 0 && l.b == 0, l.spaces < 2 ==> l.b == 0,
+            l.kind != 0 && l.kind != WRONG && l.spaces == 0 ==> to == 1,
+            l.kind != 0 && l.kind != WRONG && l.spaces == 1
+                ==> 2 <= to && o.bytes[1] == b' ' && (forall k in 2..to: is_digit(o.bytes[k])) && o.at[to] == l.a,
+            l.kind != 0 && l.kind != WRONG && l.spaces == 2
+                ==> l.kind != b'C' && typed(o, 1, p, l.a) && l.a > 0 && p < to && o.bytes[p] == b' ' && (forall k in p + 1..to: is_digit(o.bytes[k])) && o.at[to] == l.b,
+        }
+        decreases o.len - i
+    {
+        let spaces = l.spaces;
+        l = read(l, o.bytes[i]);
+        if l.spaces == 2 && spaces == 1 { p = i; }
+        i = i + 1;
+        to = if l.ends { i - 1 } else { i };
+    }
+    (l, p, to)
+}
+
+/// The first digits of a number are at most the number.
+fn at_most(o: Out, from: u64, to: u64, n: i64)
+    requires { is_text(o), to <= o.len, typed(o, from, to, n) }
+    ensures { forall k in from + 1..to + 1: 0 <= o.at[k] && o.at[k] <= n }
+{
+    let mut i = from + 1;
+    while i < to
+        invariant { from + 1 <= i, i <= to, forall k in from + 1..i + 1: 0 <= o.at[k] }
+        decreases to - i
+    { i = i + 1; }
+    while i > from + 1
+        invariant { from + 1 <= i, i <= to, forall k in i..to + 1: o.at[k] <= n }
+        decreases i
+    { i = i - 1; }
+}
+
+/// The other way round: what has the form of an order is understood.
+fn understands_new(o: Out, to: u64, kind: u8, a: i64, b: i64, p: u64) -> Line
+    requires { is_text(o), ends(o, to), is_new(o, to, kind, a, b, p) }
+    ensures { is_order(result), result.kind == kind, result.a == a, result.b == b }
+{
+    at_most(o, 1, p, a);
+    at_most(o, p, to, b);
+    let mut l = no_line();
+    let mut i: u64 = 0;
+    while i < o.len
+        invariant {
+            i <= o.len, is_line(l), l.ends == (i > to), i == 0 ==> l.kind == 0, i > 0 ==> l.kind == kind,
+            i <= 1 ==> l.spaces == 0 && l.a == 0 && l.b == 0, 2 <= i && i <= p ==> l.spaces == 1 && l.a == o.at[i] && l.b == 0,
+            p < i && i <= to ==> l.spaces == 2 && l.a == a && l.b == o.at[i], to < i ==> l.spaces == 2 && l.a == a && l.b == b,
+        }
+        decreases o.len - i
+    {
+        l = read(l, o.bytes[i]);
+        i = i + 1;
+    }
+    l
+}
+
+fn understands_cancel(o: Out, to: u64, a: i64) -> Line
+    requires { is_text(o), ends(o, to), is_cancel(o, to, a) }
+    ensures { result.kind == b'C', result.a == a }
+{
+    at_most(o, 1, to, a);
+    let mut l = no_line();
+    let mut i: u64 = 0;
+    while i < o.len
+        invariant {
+            i <= o.len, is_line(l), l.ends == (i > to), i == 0 ==> l.kind == 0, i > 0 ==> l.kind == b'C', l.b == 0,
+            i <= 1 ==> l.spaces == 0 && l.a == 0, 2 <= i && i <= to ==> l.spaces == 1 && l.a == o.at[i], to < i ==> l.spaces == 1 && l.a == a,
+        }
+        decreases o.len - i
+    {
+        l = read(l, o.bytes[i]);
+        i = i + 1;
+    }
+    l
+}
+
+/// The other way round: an empty line gives no answer, with a carriage return or without.
+fn empty_says_nothing() -> (Line, Line)
+    ensures { result.0.kind == 0, result.1.kind == 0 }
+{ (no_line(), read(no_line(), b'\r')) }

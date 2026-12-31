@@ -3,7 +3,8 @@
     python3 tools/limit.py --seconds 590 4 python3 research/reviews/matching/planted.py TEST_BINARY [NAME..]
 
 TEST_BINARY is target/debug/deps/serve-*, from `cargo test -p troth --test serve --no-run`. The contracts of `order`, `cancel`, `apply`, `step` and
-`start`, and all `spec fn`s, stay as they are. Writes to target/work, and changes the example only while the test runs.
+`start`, and all `spec fn`s, stay as they are. `read` and `write` have contracts about the text since 2026-12-31. `long-line`, a field that counts the
+bytes of a line, is gone since then, because these contracts speak of whole lines. Writes to target/work, and changes the example only while the test runs.
 """
 import os, pathlib, subprocess, sys
 
@@ -18,8 +19,6 @@ SPACE = "    if x == b' ' && (l.spaces == 0"
 BYTE = "l.kind = if x == b'B' || x == b'S' || x == b'C' { x } else { WRONG };"
 STEP = "    let mut i: u64 = 0;\n    while i < input.len()\n"
 CANCEL = "return Done::Cancelled(cancel(&mut b, l.a));"
-FIELDS = ("struct Line { kind: u8, ", "struct Line { many: u8, kind: u8, ")
-EMPTY = ("Line { kind: 0, ", "Line { many: 0, kind: 0, ")
 
 PLANTS = {
     # `order` and `cancel` themselves.
@@ -49,9 +48,9 @@ PLANTS = {
     "apply-one-each": [(ORDER, ORDER.replace("l.b", "1"))],
     "apply-swaps": [(ORDER, ORDER.replace("l.a, l.b", "l.b, l.a"))],
     "write-invents-trades": [("put_trade(&mut o, x.id, ", "put_trade(&mut o, 1, ")],
-    "write-hides-trades": [("                put_trade(&mut o, x.id, if x.key < 0 { -x.key } else { x.key }, x.qty);\n", "")],
+    "write-hides-trades": [("        marks[i] = put_trade(&mut o, x.id, if x.key < 0 { -x.key } else { x.key }, x.qty);\n", "")],
     "start-at-5": [("sell: nobody(), next: 1 }", "sell: nobody(), next: 5 }")],
-    "read-refuses-all": [("    l\n}\n\n/// Writes what", "    l.kind = WRONG;\n    l\n}\n\n/// Writes what")],
+    "read-refuses-all": [("    l\n}\n\n/// What was written", "    l.kind = WRONG;\n    l\n}\n\n/// What was written")],
     "step-new-book": [("            s.line = no_line();\n", "            s.line = no_line();\n            s.book = Book { buy: nobody(), sell: nobody(), next: 1 };\n")],
     "step-empties-book": [("            s.line = no_line();\n", "            s.line = no_line();\n            s.book.buy.len = 0;\n            s.book.sell.len = 0;\n")],
     "step-new-book-late": [("    (s, resized(o, o.len))", "    if s.book.next > 1000000 { s = start(); }\n    (s, resized(o, o.len))")],
@@ -64,7 +63,6 @@ PLANTS = {
     "return-lost-at-cut": [(STEP, "    s.line.ends = false;\n" + STEP)],
     "longest-20000": [("const LONGEST: u64 = 1000000000;", "const LONGEST: u64 = 20000;")],
     "largest-quantity": [("    if n > LARGEST {", "    if n > LARGEST || l.spaces == 2 && n == LARGEST {")],
-    "long-line": [FIELDS, EMPTY, (READ, READ + "    if l.many < 60 { l.many = l.many + 1; } else { l.kind = WRONG; }\n")],
     "zeros-in-quantity": [(SPACE, "    if l.spaces == 2 && l.b == 0 && x == b'0' && l.kind != WRONG { l.b = 0; l.a = 0; return l; }\n" + SPACE)],
     "zeros-in-cancel": [(SPACE, "    if l.kind == b'C' && l.spaces == 1 && l.a == 0 && x == b'0' { l.kind = WRONG; return l; }\n" + SPACE)],
     "no-numbers-left": [("    if l.kind != b'B' && l.kind != b'S' || l.a == 0", "    if b.next > LARGEST { return Done::Cancelled(Gone::Nowhere); }\n    if l.kind != b'B' && l.kind != b'S' || l.a == 0")],
@@ -78,10 +76,10 @@ PLANTS = {
     "forgets-the-line": [(STEP, "    s.line = no_line();\n" + STEP)],
     "return-then-cut": [(STEP, "    if s.line.ends && input.len() > 0 { s.line.kind = WRONG; }\n" + STEP)],
     "price-and-quantity": [("if x.key < 0 { -x.key } else { x.key }, x.qty);", "x.qty, if x.key < 0 { -x.key } else { x.key });")],
-    "minus": [("        put(&mut o, b'0' + digits[i]);", "        put(&mut o, b'0' + digits[i] % 9);")],
+    "minus": [("        put(&mut o, b'0' + digits[i], rest[i]);", "        put(&mut o, b'0' + digits[i] % 9, rest[i]);")],
     "f-is-r": [("put_line(&mut o, b'F', ", "put_line(&mut o, b'R', ")],
     "zero-price": [("|| l.a == 0 || l.b == 0 ||", "|| l.b == 0 ||")],
-    "end-is-a-line": [("    (s, resized(o, o.len))", "    if input.len() == 0 && s.line.kind != 0 { let done = apply(&mut s.book, &mut t, s.line); write(&mut o, t, done); }\n    (s, resized(o, o.len))")],
+    "end-is-a-line": [("    (s, resized(o, o.len))", "    if input.len() == 0 && s.line.kind != 0 { let done = apply(&mut s.book, &mut t, s.line); write(&mut o, &mut marks, t, done); }\n    (s, resized(o, o.len))")],
 }
 
 

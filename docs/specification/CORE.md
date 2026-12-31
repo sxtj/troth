@@ -88,7 +88,7 @@ then the range of the quotient, then the range of the result.
 ```
 trothck types  TREE              exit 0 if every function can be lowered and type checks; prints the ones that don't
 trothck core   TREE              prints the core program
-trothck vcgen  TREE              prints obligations, in order
+trothck vcgen  TREE              prints obligations, in order. `vcgen --short TREE` leaves out what the one before has
 trothck check  TREE CERTS        prints a verdict per obligation; exit 0 only if all hold
 trothck run    TREE              reads runs from stdin, prints one result per line
 trothck serve  TREE CERTS        checks the program, then runs `start` and `step` on stdin
@@ -102,6 +102,9 @@ Exit code 2 means that there is no answer, for example because the tree can't be
 functions are in program order, and each one's obligations are in a fixed order. `KIND` is one of
 `overflow`, `div-zero`, `bounds`, `assert`, `prove`, `inv-entry`, `inv-step`, `precondition`,
 `postcondition`, `no-return`, `decreases`, `unknown-function`.
+
+With `--short`, the hypotheses start with `same N`: the first `N` are those of the obligation on the line before, where its goal
+comes after its hypotheses, and only the others follow. Otherwise the text grows with the square of the number of obligations.
 
 `check` reads `(certs ITEM*)`, with one `ITEM` per obligation, in the order of `vcgen`: a certificate
 or the atom `none`. It prints `(verdict FN LABEL KIND ok|missing|rejected)` for each.
@@ -194,8 +197,11 @@ grouping of its factors. Anything else is an atom as written, and atoms are equa
 | `(permtrans A B C)`, any tables | `(imp (and (perm A B) (perm C B)) (perm A C))` |
 | `(permlen A B)`, with first columns `a` and `b` | `(imp (perm A B) (eq (len a) (len b)))` |
 | `(permswap A i j)`, with first column `a` | `(imp E (perm S A))`. `E` is `(and (and (le 0 i) (lt i (len a))) (and (le 0 j) (lt j (len a))))`, and `(and E (and (lt i (len c)) (lt j (len c))))` for each other column `c`. `S` has `(upd (upd c i (sel c j)) j (sel c i))` for every column `c` |
+| `(permindex A B p)`, with first columns `a` and `b`, tables with equally many columns, all terms without `bvar` | `(imp (and (eq (len a) (len b)) (and (all 0 (len a) R) (all 0 (len a) (all 0 (bvar 0) (not (eq (sel p (bvar 0)) (sel p (bvar 1)))))))) (perm A B))`. With `i = (sel p (bvar 0))`, `R` is `(and (le 0 i) (lt i (len b)))`, and `(and R (eq (sel c (bvar 0)) (sel d i)))` for each column `c` of `A` and the same one `d` of `B`, the first ones included |
 
-Lemma arguments may contain any terms. In `permswap`, every column has to have both rows. A shorter one would lose a value: with the columns `1 2` and `5`, a swap
+`permindex` says: if row `k` of `A` is row `p[k]` of `B`, and `p` names no row twice, `A` is a permutation of `B`. How long `p` and the columns after the first ones are doesn't matter, because `sel` and a row are both 0 where an array ends.
+
+Where the table says nothing about them, lemma arguments may contain any terms. In `permswap`, every column has to have both rows. A shorter one would lose a value: with the columns `1 2` and `5`, a swap
 of rows 0 and 1 would turn `(1, 5), (2, 0)` into `(2, 0), (1, 0)`.
 
 ## Obligations for a function

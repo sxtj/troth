@@ -6,8 +6,8 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use troth::checker::{Checker, certs_text};
 use troth::limits::Limits;
-use troth_core::Cert;
 use troth_core::source::{self, Spec};
+use troth_core::{Cert, Ob, sexpr};
 use troth_prover::{Outcome, prove};
 
 const GOOD: &str = "fn inc(x: i32) -> i32 requires { x < 10 } ensures { result == x + 1 } { x + 1 }";
@@ -55,9 +55,77 @@ fn a_broken_checker_proves_nothing() {
         ("too-few-verdicts", on_check(r#""$REAL" "$@" | tail -1; exit 0"#)),
         ("unknown-verdict", on_check(r#""$REAL" "$@" | sed s/ok/fine/; exit 0"#)),
         ("no-obligations", r#"if [ "$1" = vcgen ]; then exit 0; fi; exec "$REAL" "$@""#.into()),
+        ("knows-too-much", r#""$REAL" "$@" | sed 's/same 0/same 9/'"#.into()),
+        ("in-full", r#"if [ "$1" = vcgen ]; then shift 2; set -- vcgen "$@"; fi; exec "$REAL" "$@""#.into()),
+        ("unknown-function", r#""$REAL" "$@" | sed 's/^(ob 0/(ob 99/'"#.into()),
+        ("other-label", r#""$REAL" "$@" | sed 's/^(ob 0 [0-9]*/(ob 0 1/'"#.into()),
+        ("unknown-label", r#""$REAL" "$@" | sed 's/^(ob 0 [0-9]*/(ob 0 99999/'"#.into()),
     ] {
-        assert_ne!(prove_with(name, &script), 0, "{name}");
+        // 101 is a panic.
+        assert!(![0, 101].contains(&prove_with(name, &script)), "{name}");
     }
+}
+
+/// If everything that it prints agrees, nobody notices the lie, but `troth` has to print something.
+#[test]
+fn labels_that_do_not_exist() {
+    let dir = scratch("labels");
+    let (program, fake) = (dir.join("bad.troth"), dir.join("trothck"));
+    std::fs::write(&program, GOOD.replace("x < 10", "true")).unwrap();
+    let both = r#""$REAL" "$@" > "$0.out"; code=$?; sed -E 's/^\((ob|verdict) 0 [0-9]+/(\1 0 99999/' "$0.out"; exit $code"#;
+    write_script(&fake, &format!("#!/bin/sh\n{both}\n"));
+    for json in [None, Some("--json")] {
+        let mut troth = Command::new(env!("CARGO_BIN_EXE_troth"));
+        let troth = troth.arg("prove").arg(&program).args(json).env("TROTHCK", &fake);
+        let out = troth.env("REAL", Checker::find().unwrap().path).output().unwrap();
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert!(out.status.code() == Some(1) && text.contains("overflow"), "{text}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// `vcgen --short` leaves out what the obligation before has. What `troth` makes of it is what `vcgen` prints. Its name comes from that text too.
+#[test]
+fn short_obligations_are_the_same() {
+    let checker = Checker::find().unwrap();
+    let dir = scratch("short");
+    let long = "fn f(a: [i64]) -> i64 requires { a.len() > 3, a[0] < 9 } ensures { result < 10, result < 9 }
+        { if a[1] > a[2] { a[1 / a[2]] } else { a[0] } } fn g() { } fn h(x: u8) -> u8 { x + 1 }";
+    let matching = include_str!("../../../examples/loops/matching.troth");
+    for src in [GOOD, long, matching, include_str!("../../../examples/sort.troth")] {
+        let tree = troth::compile(src).unwrap().tree;
+        std::fs::write(dir.join("tree"), source::program(&tree)).unwrap();
+        let full = Command::new(&checker.path).arg("vcgen").arg(dir.join("tree")).output().unwrap().stdout;
+        let full = String::from_utf8(full).unwrap();
+        let full = full.lines().map(|l| Ob::read(&sexpr::parse(l).unwrap()[0]).unwrap());
+        let short: Vec<_> = checker.vcgen(&tree).unwrap().iter().unwrap().map(Result::unwrap).collect();
+        assert_eq!(short.len(), full.clone().count(), "{src}");
+        for (ob, full) in short.into_iter().zip(full) {
+            let known: String = full.hyps.iter().chain([&full.goal]).map(|p| format!("{p}\n")).collect();
+            assert_eq!(ob.id, format!("{}-{}", full.kind, &troth::sha256::hex(known.as_bytes())[..12]));
+            assert!(ob.ob() == full);
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// One that closes its output and goes on, and one that leaves its output to a process that goes on.
+#[test]
+fn a_checker_that_only_seems_to_end_is_stopped() {
+    let dir = scratch("seems");
+    let path = dir.join("trothck");
+    let tree = troth::compile(GOOD).unwrap().tree;
+    for script in ["exec >&- 2>&-; exec sleep 20", "sleep 20 & exit 0"] {
+        write_script(&path, &format!("#!/bin/sh\n{script}\n"));
+        let limits = Limits { memory: 1 << 40, time: Duration::from_secs(1) };
+        let start = Instant::now();
+        let error = Checker { path: path.clone(), limits }.obligations(&tree).unwrap_err();
+        assert!(
+            error.contains("ran for more than 1 s") && start.elapsed().as_secs() < 15,
+            "{script}: {error}"
+        );
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 /// A checker that writes its process number to the file `pid` and then sleeps.
@@ -541,16 +609,85 @@ fn ill_typed_elements_are_rejected() {
 #[test]
 fn oversized_samples_do_not_count() {
     let src = "fn f(n: u16) -> [i64] ensures { forall k in 0..n: result[k] == 7 } { [7; n] }";
-    let tree = troth::compile(src).unwrap().tree;
-    let samples = troth::sample::sample(&tree, &Checker::find().unwrap(), 300, 20_000).unwrap();
+    let compiled = troth::compile(src).unwrap();
+    let samples = troth::sample::sample(&compiled, &Checker::find().unwrap(), 300, 20_000).unwrap();
     assert!(samples[0].ran > 200 && samples[0].ran < 300, "{samples:?}");
     assert_eq!(samples[0].admitted, samples[0].ran);
     // The ranges of nested quantifiers multiply. This took minutes.
     let nested = "fn f() ensures { forall i in 0..3000: forall j in 0..3000: i + j >= 0 } { }
         fn g() ensures { forall i in 0..90: forall j in 0..90: i + j >= 0 } { }";
-    let tree = troth::compile(nested).unwrap().tree;
-    let samples = troth::sample::sample(&tree, &Checker::find().unwrap(), 300, 20_000).unwrap();
+    let compiled = troth::compile(nested).unwrap();
+    let samples = troth::sample::sample(&compiled, &Checker::find().unwrap(), 300, 20_000).unwrap();
     assert_eq!([samples[0].ran, samples[1].ran], [0, 1]);
+}
+
+/// Nobody makes up a sorted list whose length is right, so it has to come from a run.
+#[test]
+fn samples_come_from_runs() {
+    let list = "struct List { items: [Item], len: u64 }
+        struct Item { key: i64, id: i64 }
+        spec fn sorted(l: List) -> bool {
+            l.items.len() == 9 && l.len <= 9 && (forall i in 1..l.len: l.items[i - 1].key < l.items[i].key)
+        }
+        fn new() -> List ensures { sorted(result) } { List { items: [Item { key: 0, id: 0 }; 9], len: 0 } }
+        /// Puts it at the end.
+        fn add(l: &mut List, key: i64) -> bool
+            requires { sorted(l) }
+            ensures { sorted(final(l)), result ==> final(l).len == old(l).len + 1 }
+        {
+            if l.len < 9 && (l.len == 0 || l.items[l.len - 1].key < key) {
+                l.items[l.len] = Item { key: key, id: 7 };
+                l.len = l.len + 1;
+                last(l, 1) >= 0
+            } else {
+                false
+            }
+        }
+        fn last(l: List, n: u64) -> i64
+            requires { sorted(l), 0 < n, n <= l.len }
+            ensures { result == l.items[l.len - n].id }
+        { l.items[l.len - n].id }
+        fn never(l: List) requires { sorted(l), l.len == 2, l.items[0].key == l.items[1].key } { }";
+    let checker = Checker::find().unwrap();
+    let samples = |src: &str| {
+        let compiled = troth::compile(src).unwrap();
+        let inputs = troth::sample::inputs(&compiled, 300);
+        let samples = troth::sample::sample(&compiled, &checker, 300, 20_000).unwrap();
+        // `interp.rs` finds them, and `trothck` agrees.
+        assert_eq!(
+            inputs.iter().map(|i| i.fit).collect::<Vec<_>>(),
+            samples.iter().map(|s| s.admitted).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            samples,
+            troth::sample::sample(&compiled, &checker, 300, 20_000).unwrap(),
+            "not the same each time"
+        );
+        samples
+    };
+    let good = samples(list);
+    assert!(good[1].admitted > 50 && good[2].admitted > 50 && good[1].ran == 300, "{good:?}");
+    assert!(good.iter().all(|s| s.counterexample.is_none()), "{good:?}");
+    assert_eq!((good[3].ran, good[3].admitted), (300, 0));
+    // Only a list with two items shows it.
+    let bad = samples(
+        &list.replace("result == l.items[l.len - n].id }\n        {", "result >= 0, l.len < 2 }\n        {"),
+    );
+    assert!(bad[2].counterexample.is_some(), "{bad:?}");
+
+    let dir = scratch("runs");
+    std::fs::write(dir.join("a"), list).unwrap();
+    let results = ["prove", "mutate"].map(|command| troth(&dir, &[command, "a"]));
+    std::fs::remove_dir_all(dir).unwrap();
+    let warnings = results[0].1.matches("warning: nothing satisfies `requires`").count();
+    assert!(
+        results[0].0 == 0 && warnings == 1 && results[0].1.matches("warning").count() == 1,
+        "{}",
+        results[0].1
+    );
+    // A mutant of `last` gets the inputs of `last`.
+    let killed = results[1].1.lines().find(|l| l.starts_with("last: ")).unwrap();
+    assert!(killed.contains("mutants, ") && !killed.contains(" 0 killed"), "{killed}");
 }
 
 /// Runs `troth` in `dir` and returns its exit code and everything that it printed.
@@ -842,7 +979,7 @@ fn messages_name_the_values_of_the_source() {
             &[
                 "error[bounds]: an index in this `requires`",
                 "to prove: i < a.len()\n",
-                "note: this can come from an index",
+                "note: if this is about an index",
             ],
             &["?"],
         ),
@@ -873,11 +1010,36 @@ fn run_prints_final_values() {
     // `ensures` is false, but the interpreter doesn't come to an end, because an index might be outside later.
     std::fs::write(dir.join("a"), "fn f(n: u64) ensures { forall i in 0..n: i < 5 } { }").unwrap();
     let endless = troth(&dir, &["run", "a", "f", "9000000000"]);
+    // Outside of an array it is 0, so the second is true, but nothing with such a `requires` verifies.
+    std::fs::write(dir.join("a"), "fn f(a: [i64]) requires { a[1] >= 0 } { }").unwrap();
+    let [inside, outside] = ["[1,2]", "[1]"].map(|a| troth(&dir, &["run", "a", "f", a]));
+    std::fs::write(dir.join("a"), "fn f(n: u64) -> u8 requires { forall i in 0..n: i < 5 } { 1 }").unwrap();
+    let requires = troth(&dir, &["run", "a", "f", "9000000000"]);
     std::fs::remove_dir_all(dir).unwrap();
+    assert!(requires.0 == 0 && requires.1.contains("couldn't check `requires`"), "{requires:?}");
     assert!(endless.0 == 0 && endless.1.contains("couldn't check `ensures`"), "{endless:?}");
+    assert_eq!(inside, (0, "()\n".into()));
+    assert!(outside.0 == 0 && outside.1.contains("`requires` has an index out of bounds"), "{outside:?}");
     assert_eq!(results[0], (0, "20\nfinal(a) = 21\nfinal(c) = 7\n".into()));
     assert!(results[1].0 == 2 && results[1].1.contains("`f` takes 3 arguments, not 2"), "{results:?}");
     assert_eq!(other, (0, "()\n".into()));
+}
+
+/// The note is there if one side of an `if` in the contract has no index.
+#[test]
+fn a_note_says_that_it_can_be_an_index() {
+    let dir = scratch("note");
+    let note = |contract: &str| {
+        let src = format!("fn f(a: [u8], i: u64, c: bool) ensures {{ {contract} }} {{ }}");
+        std::fs::write(dir.join("a"), src).unwrap();
+        let (code, text) = troth(&dir, &["prove", "a"]);
+        assert_eq!(code, 1, "{text}");
+        text.contains("if this is about an index in the contract")
+    };
+    let index = note("i > 5 || (if c { a[i] >= 0 } else { true })");
+    let none = note("i > 5");
+    std::fs::remove_dir_all(dir).unwrap();
+    assert!(index && !none);
 }
 
 /// Mutants of a function that breaks its contract say nothing about the contract.
@@ -892,7 +1054,8 @@ fn only_proved_functions_are_mutated() {
         fn get(a: [u8]) -> u8 requires { a.len() > 0, a[0] > 3 } ensures { result >= 0 } {
         a[0] }
         fn first(a: &mut [i32]) requires { a.len() > 1 } ensures { final(a).len() > 1 } {
-        set(&mut a[1]); }";
+        set(&mut a[1]); }
+        fn only(a: &mut [u8]) ensures { final(a).len() >= 0 } { prove a.len() >= 0; }";
     std::fs::write(dir.join("a"), two).unwrap();
     let (code, text) = troth(&dir, &["mutate", "a"]);
     std::fs::remove_dir_all(dir).unwrap();
@@ -906,6 +1069,8 @@ fn only_proved_functions_are_mutated() {
     assert!(text.contains("remove this call"), "{text}");
     // The tree also assigns the index of `a[1]` to a variable, which nobody wrote. Without that, it would be 0.
     assert!(text.contains("a:9:20: 1 becomes 0") && !text.contains("remove this assignment"), "{text}");
+    // In `only`, although there is nothing but a `prove`, and not in the first function.
+    assert!(text.contains("a:10:12: return at once"), "{text}");
     // Not at the `requires`, for which the tree has a `prove`.
     assert!(text.contains("a:7:9: return zeros at once"), "{text}");
 }

@@ -266,7 +266,7 @@ steps as it has elements. These limits aren't part of the semantics, and what `t
 depend on them.
 
 `troth build` makes a program that has none of these limits, but stops with exit code 3 when it is out of memory or stack.
-Its `main` can't have `requires` (`native-requires`).
+Its `main` can't have `requires` (`native-requires`). With `--no-copies` it also refuses a program in which an array gets a second owner somewhere, and so may be copied (`array-copied`).
 
 ## Programs that read and write
 
@@ -276,6 +276,23 @@ program ends. How the input is cut into chunks isn't defined. Other types are th
 
 `troth serve` evaluates `requires` of `step` before each call and stops if it is false. It refuses a `step` or `start` that may never return (`step-partial`), unless there is
 `--partial`. `troth build` makes a native program of `main`, or of `start` and `step` if there is no `main`. It needs a proof that every call satisfies `requires` (`step-requires`).
+
+## Files with approved contracts
+
+`troth prove FILE --approved APPROVED` reads a second file. It has the same grammar, except for functions:
+
+```
+fn        ::= "partial"? "fn" NAME "(" param,* ")" ("->" type)? ("requires" clauses)? ("ensures" clauses)? ";"
+```
+
+`partial` is a keyword only there, in front of `fn`. The file is checked as a program of its own, so its names mean what it says, whatever FILE has under the same names. It needs at least one function (`approved-empty`).
+
+- Each `struct` and `enum` in it must be in FILE with the same names, fields, variants, types and order (`approved-type`).
+- Each function in it must be in FILE (`approved-missing`), with the same types of parameters and result, and `&mut` at the same ones (`approved-type`). It must be total, unless it has `partial` in the approved file (`approved-partial`).
+- Whenever the approved `requires` holds, that of FILE must hold (`approved-requires`), and then the approved `ensures` must follow from the one of FILE (`approved-ensures`). This is an obligation like any other. Only the contract of the
+  function in FILE is known for it, not its body.
+
+A function without a body is an error in a program.
 
 ## Not in 0.1
 

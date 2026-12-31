@@ -1,16 +1,16 @@
 # Handoff: how to continue Troth
 
-For whoever continues the roadmap, agent or person, starting from a clone and nothing else. Written on 2026-12-29, brought up to date on 2026-12-30.
+For whoever continues the roadmap, agent or person, starting from a clone and nothing else. Written on 2026-12-29, brought up to date on 2026-12-31.
 [ROADMAP.md](../ROADMAP.md) says what comes next, and in which order. This file says how to do it.
 
 If this file and the code disagree, the code is right. Fix the file in the same pull request.
 
 ## Where things stand
 
-- `troth prove` works from the text of a program to a verdict by a checker that is proved sound in Lean. All nine
-  small [examples](../examples) verify, 557 obligations, and so do a [matching engine](design/MATCHING_ENGINE.md), 1,332, and a [lexer and a parser](../frontend/README.md) of Troth, 15,317. [PROGRESS.md](../PROGRESS.md) has the tests, reviews and known gaps.
+- `troth prove` works from the text of a program to a verdict by a checker that is proved sound in Lean. All ten
+  small [examples](../examples) verify, 668 obligations, and so do a [matching engine](design/MATCHING_ENGINE.md), 2,208, and a [lexer and a parser](../frontend/README.md) of Troth, 15,317. [PROGRESS.md](../PROGRESS.md) has the tests, reviews and known gaps.
 - The last things that were added: programs that read and write ([decision 16](decisions/0016-programs-that-run-in-a-loop.md)), named constants and byte literals, a search that needs
-  fewer lemmas ([log](../research/LOG.md#14-can-the-search-do-without-lemmas)), the parser in Troth, the matching engine, and arrays of structs ([decision 17](decisions/0017-arrays-of-structs-are-columns.md)). Then enums in elements, literals of structs, `&mut a[i].x`, and `permutation` of structs, which changed core and four rules of the checker ([decision 18](decisions/0018-core-compares-tables.md)). Run `git fetch`, and `gh pr list` if there is `gh`, to see what is on `main`.
+  fewer lemmas ([log](../research/LOG.md#14-can-the-search-do-without-lemmas)), the parser in Troth, the matching engine, and arrays of structs ([decision 17](decisions/0017-arrays-of-structs-are-columns.md)). Then enums in elements, literals of structs, `&mut a[i].x`, and `permutation` of structs, which changed core and four rules of the checker ([decision 18](decisions/0018-core-compares-tables.md)). Then approved contracts ([decision 19](decisions/0019-approved-contracts-are-proved-again.md)), and a rule with which a merge is a permutation ([decision 20](decisions/0020-permutations-by-positions.md)). Run `git fetch`, and `gh pr list` if there is `gh`, to see what is on `main`.
 - Native code is an experiment that is tested and not proved. There are no modules, generics or strings.
 - Only their author has read the changes that followed the [review of the matching engine](../research/reviews/matching/README.md): the contract of `apply`, `write`, and the tests against the second engine. The same is true of the fixes after the two [reviews of arrays of structs](../research/reviews/arrays_of_structs/README.md).
 - Nobody independent has reviewed Troth. The owner has accepted the [seven rules](../PROGRESS.md#reviews) that say what a verified
@@ -85,12 +85,12 @@ The checker has taken down the owner's computer by filling its memory. So every 
 
 - B: the emitter and `rustc`, as an experiment that says "tested, not proved".
 - C: the small loop, as a command of its own that the documents call trusted (done).
-- E and F, and the design document of D.
+- E and F, and D as [its design](design/CONTRACT_LOCK.md) says.
 - G, if the meaning of programs stays the same. It is under "Later" in the roadmap, so A to E come first.
 
 **Ask first** for anything else of this kind:
 
-- Building D or anything from H. Show the design first.
+- Building anything from H, or more than the [designs](design) recommend. Show the design first.
 - Changing one of the seven rules, or what a program that verifies today means.
 - Trusting anything that isn't trusted today, beyond the emitter and the runner above.
 - Adding a dependency.
@@ -117,11 +117,11 @@ people who come from outside.
 
 ## Work packages
 
-A, B, C and E are done. **If the owner hasn't said otherwise, go on in this order:**
+A to E and G are done, except for what each entry lists as left. **If the owner hasn't said otherwise, go on in this order:**
 
-1. **Samples that satisfy `requires`** (at the end of E). It needs no yes.
-2. **The design document of D.** Build nothing of it.
-3. **F**, in any order.
+1. **What each entry below lists as left.**
+2. **F**, one small thing.
+3. **H**, if the owner says yes to a part of it.
 
 F needs nobody and is a good way to get to know the code. Two packages that both change `formal/` shouldn't run at the same time.
 
@@ -136,7 +136,7 @@ F needs nobody and is a good way to get to know the code. Two packages that both
 - The typed tree kept the values and the places of a call apart, and so lost their order. Now it keeps the arguments as written.
 - `mutate.rs`, `report.rs` and `Expr::leaves` in `types.rs` also look at the arguments of a call.
 
-**After it:** moves, so that arrays aren't copied. That has no design yet. Write one first, and ask the owner before building it.
+**After it:** moves, so that arrays aren't copied. [MOVES.md](design/MOVES.md) is the design. `troth build` shows where an array is copied, and the language stays as it is. An operator `copy` (step 2 there) needs a yes from the owner.
 
 ### B. Native code: built as an experiment
 
@@ -144,7 +144,7 @@ F needs nobody and is a good way to get to know the code. Two packages that both
 [Decision 15](decisions/0015-native-code-through-rust.md) says how it works and what is trusted, [PROGRESS.md](../PROGRESS.md) what was tested,
 and [BENCHMARKS.md](../BENCHMARKS.md#native-code) has first times.
 
-- **Files:** `native.rs` (the printer), `native_runtime.rs` (Rust text that is put in front of each program), `tests/native.rs`. Core is read
+- **Files:** `native.rs` (the printer), `unread.rs` and `sink.rs` (what they do to core before it is printed: leave out what only proofs need, and copy arrays late), `native_runtime.rs` (Rust text that is put in front of each program), `tests/native.rs`. Core is read
   from the text that `trothck core` prints, so a change of that format changes `native.rs` too.
 - **To test more:** `FIRST=5000 PROGRAMS=600 cargo test -p troth --test native random`, with `OPTIMIZE=1` for `rustc -O`. The script
   `research/reviews/native/planted.py` plants bugs.
@@ -164,56 +164,53 @@ semantics. `troth build` makes a native program of them. [Decision 16](decisions
 - **Trap:** `research/models/Native.lean` compiles at commit `8bedcd4` and not today, because `End.done` now also carries the final values of the
   `&mut` parameters. The other models compile.
 
-### D. Approved contracts that can't be weakened unnoticed
+### D. Approved contracts that can't be weakened unnoticed: built
 
-**Goal.** An agent that can't prove a contract must not be able to weaken it without anyone seeing it.
+`troth contracts FILE FUNCTION..` prints contracts, and `troth prove FILE --approved APPROVED` proves that a program still meets them. For each approved function, `trothck` checks one more that has the approved contract and only calls the new function.
+[Decision 19](decisions/0019-approved-contracts-are-proved-again.md) says how, [the design](design/CONTRACT_LOCK.md) why, and [the guide](GUIDE.md#contracts-that-stay-as-they-were-approved) how to use it.
 
-- **Read first:** number 13 in [OPEN_PROBLEMS.md](../research/OPEN_PROBLEMS.md) and the two works that it cites. `Proof::manifest` in
-  `crates/troth/src/report.rs` shows which hashes there are already.
-- **Do:** write `docs/design/CONTRACT_LOCK.md` first and let the owner read it. **There is no design yet.** It has to answer: what belongs
-  to a contract (`requires`, `ensures`, types, every `spec fn` they use, whether the function is total)? Is the text compared or the tree?
-  Where is the approved copy, so that whoever edits the program can't edit it too? What does `prove` say about a stronger contract, a new function, or a deleted one?
-- **Done when:** for each way to weaken a contract there is a test: a stronger `requires`, a weaker `ensures`, a changed `spec fn`,
-  a narrower type, a lost measure, a renamed function.
-- **Traps:** this compares and proves nothing, so say so. It doesn't help against a contract that was wrong when it was approved.
+- **Files:** `approved.rs`; `parser::approved`; `origin`, `obligations` and `manifest` in `report.rs`; `Options` in `main.rs`; `tests/approved.rs`. [planted.py](../research/models/contract_lock/planted.py) plants bugs.
+- **Left:** nothing that has to be done. The [review](../research/reviews/approved/README.md) has ideas for better messages. Its scripts compare random old and new programs. [The log](../research/LOG.md#26-does-an-agent-weaken-a-contract-when-nobody-watches) says what agents did with and without a lock.
+- **Left out:** `--approved` for `troth build` and `troth serve`, and types that may grow.
+- **Trap:** the source tree has no names of types and no order of values and `&mut` parameters. What the tree doesn't show has to be compared in the typed programs, before the trees are joined. Whoever adds a new kind of type has to add it to `definitions`.
+- **Trap:** the added functions come after those of the program. Whatever looks at all functions of a proof has to know that (`origin` in `report.rs`), or it takes the wrong file for a message.
+- **Trap:** it doesn't help against a contract that was wrong when it was approved, or if the agent can edit the approved file.
 
 ### E. The matching engine: done
 
 [examples/loops/matching.troth](../examples/loops/matching.troth), with [its description](design/MATCHING_ENGINE.md) and a [review](../research/reviews/matching/README.md). [ROADMAP.md](../ROADMAP.md#what-the-matching-engine-said) says what was missing in the
 language, and [the log](../research/LOG.md#16-what-does-a-program-with-a-state-that-has-to-stay-valid-cost) what the mutants showed.
 
-- **Left out:** any proof about the text, several instruments, owners, orders that never wait.
+- **Text.** `write` and `read` have contracts about it, with an array of values in between ([SUMS.md](design/SUMS.md)).
+- **Left out:** a proof that `step` does what it should with every line, several instruments, owners, orders that never wait.
 
-**Next: samples that satisfy `requires`**, item 2 of that list. It needs no yes, since nobody has to trust samples.
+**After it: samples that satisfy `requires`, done.** `sample.rs` makes up arguments, runs the program on them in `interp.rs`, and takes what functions return and pass to each other as more arguments. `trothck` still says whether they satisfy `requires`.
 
-- **Goal.** `troth prove` and `troth mutate` run functions on arguments that satisfy `requires`, also if those are as special as a sorted book.
-- **Read first:** `crates/troth/src/sample.rs`, where `sample` makes the arguments up, `mutate.rs`, which uses them, and the numbers in [the log](../research/LOG.md#16-what-does-a-program-with-a-state-that-has-to-stay-valid-cost).
-- **An idea, not tried:** take arguments from calls. What `start` and `order` return is a book, so the results of functions, and the arguments that they pass on, can be samples for others of the same type.
-- **Done when:** the functions about the book no longer get the warning that nothing may satisfy their contract, and fewer than 387 of the engine's 673 mutants are unknown. Give both numbers before and after, and the times of `troth prove` on all examples.
-- **Traps:** a contract that nothing satisfies must still get the warning. The same file must give the same samples each time. Samples must never decide a verdict: that is the exit code of `trothck check`.
+- **What it gave:** [the log](../research/LOG.md#21-where-do-samples-come-from-that-satisfy-a-special-contract) has the numbers.
+- **Tried, and not better:** changing one number in a value that came up, and preferring numbers that the function mentions.
+- **Left out:** text with a certain form. Two functions of the lexer, and four of the parser, still have no sample.
 
 ### F. Small starters
 
-1. **Review the fixes after the review of the index check.** Commits `9a5cdc5` and `32f8d81` have been tested, but nobody except
-   their author has read them. Start from the [report](../research/reviews/indices/README.md).
-2. `troth run` doesn't say that an index in `requires` is out of bounds. `troth prove` does.
-3. `--json` prints nothing on standard output if the exit code is 2.
-4. A long chain of `&&` in one clause can be too much for the search: 60 calls of a `spec fn` with 26 parts work, 120 don't. The search was changed since, which didn't help here.
+All that were here are done. The [review of the index check](../research/reviews/index_fixes/README.md) left one small thing: an expression without an index in a `match`, or in the argument of a `spec fn`, counts twice against the limit of 1,000,000 (`spec_call` and `spec_match` in `tree.rs`),
+so a few right contracts are `spec-too-large`.
 
-### G. Specifications that explode
+### G. Specifications that explode: better
 
-`if`s inside of terms, and uses of different indices, multiply obligations: ten nested calls of a `spec fn` with one `if` take 2 GB. Obligations for the
-conjuncts of one formula should share what they have in common. This changes `obsOf` in `formal/Troth/SymExec.lean` and its proof. The
-[review](../research/reviews/merged/README.md) has the measurements, and KNOWN_LIMITATIONS.md the cases that have to get better.
+`if`s inside of terms, and uses of different indices, multiply obligations. Two things help since 2026-12-30: a value that depends on the same condition several times has no cases where it is both true and false (`Cases.prune` in `Lower.lean`, with its proof), and
+`trothck vcgen --short` doesn't repeat what the obligation before knows. [The log](../research/LOG.md#22-what-makes-large-proofs-slow) has the numbers.
+
+- **Left:** ten different conditions still give 1,024 cases. The front end refuses more than its limit (`spec-too-large`) and counts as if all conditions were different.
+- **If that matters to somebody:** a name for the value inside of a formula would do. That is a new kind of formula in core, so it changes the semantics, the checker and the search.
 
 ### H. A larger language
 
-Modules, generics, strings and effects in signatures. Only the last one has a design. Each starts with one in `docs/design/`, with what
-[Rattle and Blood](../research/FEATURE_MATRIX.md) do and what it costs in `formal/`, and with the owner's yes.
+Modules, generics, strings and effects in signatures. [LARGER_LANGUAGE.md](design/LARGER_LANGUAGE.md) is a proposal for the first three, and [EFFECTS.md](design/EFFECTS.md) for the last. The first says that several files with one namespace are worth it now, and generics not yet.
+Nothing of it is built, and each part needs the owner's yes.
 
 **Arrays of structs: done**, except for what [the design](design/ARRAYS_OF_STRUCTS.md) rules out: arrays in elements, and one as a parameter of `main`. For whoever changes them:
 
-- **Files:** `Ty.rows`, `Elem` and `storeRow` in `Source.lean`; `Ty.evens`, `Ctx.keep`, `Exp.ofRow` and `storeAll` in `Lower.lean`; [Columns.lean](../formal/Troth/Columns.lean); `Place.part` in `types.rs`. For `permutation`, `columnRows` in `Semantics.lean`, `Lemma.form` in `Check.lean`, its copy in `crates/prover/src/checker.rs`, and `rearrange` in `search.rs`. `research/reviews/arrays_of_structs/planted.py` plants mistakes.
+- **Files:** `Ty.rows`, `Elem` and `storeRow` in `Source.lean`; `Ty.evens`, `Ctx.keep`, `Exp.ofRow` and `storeAll` in `Lower.lean`; [Columns.lean](../formal/Troth/Columns.lean); `Place.part` in `types.rs`. For `permutation`, `rearrange` and `guess` in `search.rs`, `columnRows` in `Semantics.lean`, `Lemma.form` in `Check.lean`, and its copy in `crates/prover/src/checker.rs`. `research/reviews/arrays_of_structs/planted.py` plants mistakes.
 - **Trap:** a rule of the lowering that looks at core code can't see which array a column comes from. Look at the source expression instead.
 - **Trap:** the lowering adds claims about lengths to `requires`, and nobody proves them for a function that nobody calls. `evens_hold` in `LowerSound.lean` does. A new kind of value with arrays in it needs a case there.
 - **Trap:** a part of an element can be without any integer, such as an empty struct. Then no column is read or stored, and nothing would check the index.

@@ -8,6 +8,7 @@ All of these verify, and every function in them is proved to return. Times are i
 | [array_ops.troth](array_ops.troth) | Loops, invariants, quantifiers, elements as `&mut` arguments | Fill, search, largest element, swap and reverse do what they say for every index |
 | [binary_search.troth](binary_search.troth) | A `spec fn`, an early `return` | Finds the target if it is there, in a sorted array |
 | [sort.troth](sort.troth) | `permutation` | Selection sort returns a sorted array with the same elements |
+| [merge_sort.troth](merge_sort.troth) | A `permutation` of elements that go to another array | The same for a merge sort. An array that only the proof reads says where each element came from |
 | [prefix_sums.troth](prefix_sums.troth) | Arrays of a computed length, sums that can't overflow | Every entry is the sum of the elements before it |
 | [ledger.troth](ledger.troth) | Structs, calls | A transfer neither makes nor loses money, and leaves the other accounts alone |
 | [orders.troth](orders.troth) | Enums and `match` | No money of an order gets lost, and only what was paid for is sent. Also finds the first smallest element |
@@ -20,7 +21,7 @@ Larger programs are the [lexer and the parser of Troth, in Troth](../frontend/RE
 |---|---|---|
 | [upper.troth](loops/upper.troth) | Makes small letters large | Every byte of the output |
 | [count.troth](loops/count.troth) | Counts lines and bytes | The number of bytes |
-| [matching.troth](loops/matching.troth) | A [matching engine](../docs/design/MATCHING_ENGINE.md): orders to buy and sell come in, and trades go out | What a line does to the book: the best price goes first and then the oldest order, nothing gets lost, nobody trades beyond their limit, and nobody waits who could trade. Not that it reads lines correctly, and not what it writes |
+| [matching.troth](loops/matching.troth) | A [matching engine](../docs/design/MATCHING_ENGINE.md): orders to buy and sell come in, and trades go out | What a line does to the book: the best price goes first and then the oldest order, nothing gets lost, nobody trades beyond their limit, and nobody waits who could trade. Which lines are orders, and what is written for each. Not that this happens for every line |
 
 ```sh
 troth prove examples/sort.troth
