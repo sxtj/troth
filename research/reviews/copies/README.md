@@ -35,6 +35,7 @@ Nobody else has read it.
 - `sinkcheck`, with all bodies of up to 4 statements and 1,000,000 other random ones: no difference. It first called 19,437 of them wrong, and with the reviewer's own proposal it does too: an assignment that is inside of a branch or a loop can read `y` where it read `x`, and `sinkcheck` wanted the text of before. Now it compares only
   the place, the label and the variable that is assigned, and leaves the rest to the values. It still sees every planted mistake that changes a value (`sinkplant.py`). A seed also gives the same bodies each time now.
 - `compare`, with 611 other random programs, against Lean and the version before: no difference.
+- `../native/planted.py`: of the 58 mistakes about moved and shared arrays, the notes and `sink.rs`, two got through at first. Both keep an array in memory for too long, and the tests for them had no second owner any more. They have one again.
 - `reasons.py`: 5 of 2,588 are false, and with the reviewer's proposal 7. They say "read again later" in a loop, where the array only goes to a variable that nobody reads. The compiler counts that as reading, and makes the copy.
 
 ## Not checked

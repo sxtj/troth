@@ -352,6 +352,9 @@ fn copies_that_cost_nothing() {
         ("", "let was = a; a[i] = was[i];"),
         ("", "let was = a; a = ends(&mut a, i, was[i]);"),
         ("", "let b = ends(&mut a, i, 1); a[i] = 2;"),
+        // A second owner that only a loop reads, and one that has to be gone before the next round.
+        ("", "let b = ends(&mut a, i, 1); let mut j = 0; while j < 2 { x = b[j]; j = j + 1; } a[i] = 2;"),
+        ("", "let b = ends(&mut a, i, 1); x = b[i];"),
         ("", "a[i] = 1; let b = a; k = b.len();"),
         ("let c = [0; 1];", "let mut b = a; x = b[i]; b = c; a[i] = 1;"),
         ("", "let b = a; if b[i] == 7 { x = b[0]; } else { a[i] = 1; }"),
