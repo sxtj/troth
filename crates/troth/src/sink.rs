@@ -3,7 +3,7 @@
 //! change `a`, then `n = g(a); r = f(a, n)` is the same, and nobody has to copy `a`. Not proved, only tested, like all of native code:
 //! `rustc` notices a wrong move, but not if `x` and `a` are different.
 
-use crate::native::{declared, reads};
+use crate::native::declared;
 use std::collections::{HashMap, HashSet};
 use troth_core::sexpr::Sexpr;
 use troth_core::{Ty, Var};
@@ -55,9 +55,6 @@ fn stmt(s: &mut Sexpr, types: &HashMap<Var, Ty>, late: &mut Vec<Late>) -> bool {
     };
     let (mut changed, mut needed) = (HashSet::new(), HashSet::new());
     changes(s, &mut changed);
-    if !inner.is_empty() {
-        looks(s, &mut needed);
-    }
     let (mut now, mut rest) = (vec![], vec![]);
     // The last one first, because it can read an earlier one.
     for l in late.drain(..).rev() {
@@ -83,12 +80,14 @@ fn stmt(s: &mut Sexpr, types: &HashMap<Var, Ty>, late: &mut Vec<Late>) -> bool {
     let mut ends = false;
     if let Some((x, y)) = assigned {
         late.push(Late { x, y, assign: std::mem::replace(s, seq(vec![])) });
-    } else if inner.is_empty() {
+    } else {
         rename(s, late);
-        ends = matches!(s.node(), Ok(("ret", _)));
-    } else if let Sexpr::List(parts) = s {
-        let blocks: Vec<bool> = parts[inner].iter_mut().map(|s| block(s, types)).collect();
-        ends = blocks == [true, true];
+        if inner.is_empty() {
+            ends = matches!(s.node(), Ok(("ret", _)));
+        } else if let Sexpr::List(parts) = s {
+            let blocks: Vec<bool> = parts[inner].iter_mut().map(|s| block(s, types)).collect();
+            ends = blocks == [true, true];
+        }
     }
     if !now.is_empty() {
         now.push(std::mem::replace(s, seq(vec![])));
@@ -128,18 +127,5 @@ fn changes(s: &Sexpr, out: &mut HashSet<Var>) {
         }
         Ok(("seq" | "ite" | "while", parts)) => parts.iter().for_each(|s| changes(s, out)),
         _ => {}
-    }
-}
-
-/// Adds the variables that a statement reads. Proofs don't run.
-fn looks(s: &Sexpr, out: &mut HashSet<Var>) {
-    match s.node() {
-        Ok(("prove", _)) => {}
-        Ok(("while", [_, b, _, .., body])) => {
-            reads(b, out);
-            looks(body, out);
-        }
-        Ok(("seq" | "ite", parts)) => parts.iter().for_each(|s| looks(s, out)),
-        _ => reads(s, out),
     }
 }

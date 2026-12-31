@@ -248,11 +248,13 @@ reviewer. What was wrong is time and memory:
 The author compared the final version with both older ones on 1,746 new random programs with 8,949 calls: the same results, never more bytes in all, and in 6 calls up to 9 bytes more at once. The author also planted 65
 bugs in all, which the tests notice. Only the author has looked at the last fix.
 
-**Notes about copies** ([design](docs/design/MOVES.md#step-1-notes)). `troth build` says where a program copies an array, and why. The compiler also makes fewer copies of its own: it assigns an array to another variable as late as possible ([sink.rs](crates/troth/src/sink.rs)).
-**Only its author has read this so far.** A mistake there would give wrong results without a word from `rustc`, so this is what was tested:
+**Notes about copies** ([design](docs/design/MOVES.md#step-1-notes), [review](research/reviews/copies/README.md), on 2026-12-31). `troth build` says where a program copies an array, and why. The compiler also makes fewer copies of its own: it assigns an array to another variable as late as possible ([sink.rs](crates/troth/src/sink.rs)).
+A mistake there would give wrong results without a word from `rustc`, so this is what was tested:
 
-- 1,749 of 1,998 random programs are printed differently since then, and none copies in more places. 1,500 other random programs give the same as the Lean semantics, in 8,322 runs that returned and 8,760 that faulted. 600 random core programs give the same as the evaluator in Python from the first review, in 4,272 runs.
-- Compared with the version before, the results are the same in these 4,272 runs, and in 1,500 runs of 500 other small programs. No call counts more bytes in all. One counts one byte more at once, because a parameter that nothing assigns to any more is borrowed, and its caller keeps the array.
+- A reviewer who wrote none of it ran 6.7 million small functions in core before and after that pass, by an evaluator written from `Semantics.lean`, and 2,013 random programs natively and in Lean: no wrong result. But the reason in a note was wrong in 1 of 100 cases, there were notes about variables that only branches read, and the tests missed two mistakes in the pass that would
+  change results. All three are fixed, the second one by a change of the pass that the reviewer proposed. The author ran the check of all small functions on it again, and 611 other random programs natively and in Lean, without a difference. Of 2,588 reasons, 5 are still false. Nobody else has read the final version. The other numbers here are from before that change.
+- 1,749 of 1,998 random programs are printed differently since then, and none of these copies in more places. The reviewer found others that do, 11 of 2,313, although no run copies more. 1,500 other random programs give the same as the Lean semantics, in 8,322 runs that returned and 8,760 that faulted. 600 random core programs give the same as the evaluator in Python from the first review, in 4,272 runs.
+- Compared with the version before, the results are the same in these 4,272 runs, and in 1,500 runs of 500 other small programs. No call counts more bytes in all. One counts one byte more at once, because a parameter that nothing assigns to any more is borrowed, and its caller keeps the array. The reviewer built a program where that is a whole array, so it can need twice the memory.
 - Of the 19 programs in this repository that can be built, one has a note, and it is right. In the random programs, the number of copies in the Rust text is the number of recorded ones.
 - The author planted 29 mistakes in it. The tests missed two at first, and there was no test for a third. They notice all of them now, and still the 23 older ones about moved and shared arrays.
 - The programs in `benchmarks/native` and the engine are as fast as before. A sort that looks at its array in `same(a, first(a))` at the end takes 0.07 s instead of 0.69 s.
@@ -355,7 +357,7 @@ engine that takes such a line for an order and passed it. That wasn't a soundnes
 
 Still so: 20,000 nested `not`s from a broken `trothck` crash `troth`, and a million short lines can keep it busy for very long. Nobody but the author has read these last fixes.
 
-Each reviewer also fixed some of what they found, except for the last eight reviews. Only the author of the rest has read those fixes. All have tests, except that
+Each reviewer also fixed some of what they found, except for the last nine reviews. Only the author of the rest has read those fixes. All have tests, except that
 obligations are read one at a time. What the author changed after the review of all of it together, a message, comments and documents, nobody else has read.
 
 ## Known bugs and gaps

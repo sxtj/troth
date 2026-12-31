@@ -1,0 +1,9 @@
+fn big(n: u64) -> u64 { if n < 100000000 { let c = [0; n]; c.len() } else { 0 } }
+fn sel(r: u64, x: i64) -> u64 { if x > 3 { 1 } else { r } }
+fn f(a: [i64], n: u64) -> u64 {
+    let mut b = [0; 1];
+    if a.len() > 5 { b = a; let x = b[0]; return sel(big(n), x); }
+    b[0] = 1;
+    if b[0] > 5 { 1 } else { 0 }
+}
+fn main(n: u64) -> u64 { if n < 100000000 { f([0; n], n) } else { 0 } }

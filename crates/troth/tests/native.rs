@@ -591,10 +591,38 @@ fn where_arrays_are_copied() {
             "let mut b = [5; 1]; if a[0] > 0 { b = @a; if a[0] > 1 { return 1; } } a[0] = 3; b[0] * 10 + a[0]",
             &[READ],
         ),
-        // Only the condition of the loop reads the second one.
+        // It counts as read if the next round reads it, and not if a loop only changes it and a proof looks at it.
+        (
+            "fn rounds(mut a: [i64]) -> [i64] { let mut i = 0; while i < 3 { let b = @set(a, i); i = i + b[0] + 1; } a[0] = 5; a }",
+            "let r = rounds(a); r[0]",
+            &[READ],
+        ),
+        (
+            "fn stale(mut a: [i64]) -> [i64] {
+                let mut i = 0; while i < 3 { let b = @set(a, i); i = i + b[0] + 1; } a = [9; 3]; a[0] = i; a }",
+            "let r = stale(a); r[0] * 10 + r[1]",
+            &[READ],
+        ),
         (
             "",
-            "let b = @a; let mut i: u64 = 0; while i < b.len() { i = i + 1; } a[0] * 10 + i as i64",
+            "let x = a[0]; let b = @a; let mut i = 0; while i < 3 { prove a.len() == a.len(); a[0] = i; i = i + 1; } x * 10 + b[0]",
+            &[KEPT],
+        ),
+        // `set(a, 2)` reads it, so the first copy isn't only for what is changed later.
+        (
+            "",
+            "let x = a[0]; let mut b = @a; b[0] = 7; let c = @set(a, 2); a[0] = 4; x * 100 + b[0] * 10 + c[0]",
+            &[READ, KEPT],
+        ),
+        // A loop that always returns, if it runs, and an `assert` in a branch.
+        (
+            "",
+            "let mut b = [5; 1]; let x = a[0]; if x > 0 { b = @a; while x > 5 { return 1; } } a[0] = 2; b[0] * 10 + a[0]",
+            &[READ],
+        ),
+        (
+            "",
+            "let mut b = [5; 1]; let x = a[0]; b = @a; if x > 0 { assert b[0] == 1; } a[0] = 2; b[0] * 10 + a[0]",
             &[READ],
         ),
         // No copies: a last use, one for a proof, and arrays that are only looked at.
@@ -613,6 +641,21 @@ fn where_arrays_are_copied() {
             "",
             "let mut b = [5; 1]; if a[0] > 1 { b = a; if a[0] > 2 { return 1; } else { return 2; } }
             b[0] * 10 + a[0]",
+            &[],
+        ),
+        // Only branches or a loop read the second one.
+        (
+            "",
+            "let b = a; let mut i: u64 = 0; while i < b.len() { i = i + 1; } a[0] * 10 + i as i64",
+            &[],
+        ),
+        ("", "let b = a; let mut x = 0; if a[1] > 0 { x = b[0]; } x * 10 + a[0]", &[]),
+        (
+            "",
+            "let e = E::Some(a, 1);
+            let x = match e { E::None => 0, E::Some(b, _) => b[0] };
+            let y = match e { E::None => 0, E::Some(b, _) => b[1] };
+            x * 10 + y",
             &[],
         ),
         // The lowering puts these in variables because of what comes after them.
