@@ -59,8 +59,8 @@ The random programs run with 1,500 seeds in `cargo test`. The larger numbers are
 |---|---|---|---|
 | 318 | 247 | 33 | 38 |
 
-That is without the programs in `examples/loops`. The matching engine has 655: 271 killed by a run, 203 that still meet the contract, and 181 unknown. Before samples also came from [runs of the program](research/LOG.md#21-where-do-samples-come-from-that-satisfy-a-special-contract), 79 were killed and 373 unknown. Of the 203, all but two
-are in the part that reads and writes text. The test against the second engine notices 167 of them, and the other 36 do the same as the original ([log](research/LOG.md#16-what-does-a-program-with-a-state-that-has-to-stay-valid-cost)).
+That is without the programs in `examples/loops`. The matching engine has 749: 435 killed by a run, 27 that still meet the contract, and 287 unknown. From reading them, the 27 do the same as the original. Before its contracts said something about text, 203 of 655 still met them, and the test against the second engine noticed 167 of these
+([log](research/LOG.md#23-can-a-contract-say-what-a-text-means)). Before samples also came from [runs of the program](research/LOG.md#21-where-do-samples-come-from-that-satisfy-a-special-contract), a run killed only 79 of the 655.
 
 The first milestone had 306, without `orders` and `buffer`. Mutants are now made from the source tree, so statements that the lowering adds, such as
 one store for each element of an array literal, are no longer changed. Of the 33, 10 change the test data in the `main`

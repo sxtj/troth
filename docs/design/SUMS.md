@@ -73,7 +73,7 @@ spec fn number(o: Out, from: u64, to: u64, n: i64) -> bool {
 | Obligations | 1,332 | 2,208 |
 | `troth prove` | 2.5 s | 5.3 s |
 | Native, 300,000 lines of input | 0.05 s, 2.2 MB | 0.09 s, 4.8 MB |
-| Mutants that still meet the contract | 203 of 655 | MUTANTS |
+| Mutants that still meet the contract | 203 of 655 | 27 of 749, and they do the same as the original |
 
 - **Two texts that meet the contract for the same trades are the same bytes.** [one_text.troth](../../research/models/sums/one_text.troth) proves that, in 473 obligations, and the test `matching_writes_one_text` checks it.
 - **Reading is easier.** An automaton has a state of a fixed size, so the contract of `read` says what one byte does to it, in a `spec fn next`. [what_a_line_says.troth](../../research/models/sums/what_a_line_says.troth) proves with an array of the

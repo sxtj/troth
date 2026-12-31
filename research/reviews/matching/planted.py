@@ -79,7 +79,7 @@ PLANTS = {
     "minus": [("        put(&mut o, b'0' + digits[i], rest[i]);", "        put(&mut o, b'0' + digits[i] % 9, rest[i]);")],
     "f-is-r": [("put_line(&mut o, b'F', ", "put_line(&mut o, b'R', ")],
     "zero-price": [("|| l.a == 0 || l.b == 0 ||", "|| l.b == 0 ||")],
-    "end-is-a-line": [("    (s, resized(o, o.len))", "    if input.len() == 0 && s.line.kind != 0 { let done = apply(&mut s.book, &mut t, s.line); write(&mut o, t, done); }\n    (s, resized(o, o.len))")],
+    "end-is-a-line": [("    (s, resized(o, o.len))", "    if input.len() == 0 && s.line.kind != 0 { let done = apply(&mut s.book, &mut t, s.line); write(&mut o, &mut marks, t, done); }\n    (s, resized(o, o.len))")],
 }
 
 
