@@ -4,8 +4,9 @@ use crate::ast::{
     Arm, BinOp, Block, Const, Enum, Expr, ExprKind as E, File, Fn, Ident, Param, Pattern, SpecFn,
 };
 use crate::ast::{Stmt, StmtKind, Struct, Type, TypeKind};
-use crate::diag::{Res, Span, err};
+use crate::diag::{Diag, Res, Sources, Span, err};
 use crate::lexer::{Tok, lex};
+use std::ops::Range;
 
 /// Limit on the height of the syntax tree, so that every later pass can recurse over it.
 pub const MAX_NESTING: usize = 200;
@@ -25,16 +26,35 @@ struct Parser<'a> {
 }
 
 pub fn parse(src: &str) -> Res<File> {
-    file(src, false)
+    file(src, 0..src.len(), false)
+}
+
+/// The items of all files. Each file is read on its own, so that nothing in one goes on in the next.
+pub fn parse_files(sources: &Sources) -> Res<File> {
+    let mut all = File::default();
+    for (_, part) in &sources.files {
+        let File { consts, structs, enums, fns, specs, items } = file(&sources.text, part.clone(), false)?;
+        all.consts.extend(consts);
+        all.structs.extend(structs);
+        all.enums.extend(enums);
+        all.fns.extend(fns);
+        all.specs.extend(specs);
+        all.items.extend(items);
+    }
+    Ok(all)
 }
 
 /// Reads an approved file: functions end with `;` after `ensures`, and can have `partial` in front. No program with a function can be written like this.
 pub fn approved(src: &str) -> Res<File> {
-    file(src, true)
+    file(src, 0..src.len(), true)
 }
 
-fn file(src: &str, approved: bool) -> Res<File> {
-    let mut p = Parser { src, toks: lex(src)?, pos: 0, depth: 0, height: 0, no_struct: false, approved };
+/// Reads one part of `src` as a file. All positions are those in `src`.
+fn file(src: &str, part: Range<usize>, approved: bool) -> Res<File> {
+    let moved = |s: Span| Span { start: part.start + s.start, end: part.start + s.end };
+    let toks = lex(&src[part.clone()]).map_err(|d| Diag { span: moved(d.span), ..d })?;
+    let toks = toks.into_iter().map(|(tok, span)| (tok, moved(span))).collect();
+    let mut p = Parser { src, toks, pos: 0, depth: 0, height: 0, no_struct: false, approved };
     let mut file = File::default();
     while *p.peek() != Tok::Eof {
         let start = p.span();

@@ -3,7 +3,7 @@ use std::process::ExitCode;
 use troth::Compiled;
 use troth::approved::{self, Approved};
 use troth::checker::Checker;
-use troth::diag::{Diag, Span, json, line_col, no_answer_json, render};
+use troth::diag::{Diag, Sources, Span, json, no_answer_json, render};
 use troth::interp::{MAX_ARRAY, Outcome, parse_args, run};
 use troth::lexer::misleads;
 use troth::limits::{self, Limits};
@@ -14,15 +14,16 @@ use troth::sample::sample;
 use troth::step;
 use troth::verify;
 
-const USAGE: &str = "usage: troth check FILE [--json]
-       troth tree FILE
-       troth core FILE
-       troth run FILE [FUNCTION] [ARGUMENT..]
-       troth prove FILE [--json] [--evidence DIRECTORY] [--approved CONTRACTS]
-       troth contracts FILE FUNCTION..
-       troth mutate FILE
-       troth serve FILE [--partial]
-       troth build FILE PROGRAM [--no-copies]
+const USAGE: &str = "usage: troth check FILE.. [--json]
+       troth tree FILE..
+       troth core FILE..
+       troth run FILE.. [FUNCTION] [ARGUMENT..]
+       troth prove FILE.. [--json] [--evidence DIRECTORY] [--approved CONTRACTS]
+       troth contracts FILE.. FUNCTION..
+       troth mutate FILE..
+       troth serve FILE.. [--partial]
+       troth build FILE.. PROGRAM [--no-copies]
+FILE.. is one file, and all that follow it and end in .troth. Together they are one program
 environment: TROTH_MEMORY_MB and TROTH_SECONDS limit troth and trothck, TROTHCK is the path of trothck";
 
 /// Steps before `troth run` gives up.
@@ -35,7 +36,7 @@ const SAMPLE_FUEL: u64 = 10_000;
 /// Exit codes: 0 is success, 1 a program that was rejected or that failed, 2 a usage error.
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut args: Vec<&str> = args.iter().map(String::as_str).collect();
     match Limits::from_env() {
         Ok(limits) => limits::watch_self(limits, |message| _ = usage(message)),
         Err(e) => return usage(&e),
@@ -43,22 +44,43 @@ fn main() -> ExitCode {
     if args.contains(&"--approved") && args[0] != "prove" {
         return usage("only `troth prove` compares a program with `--approved`");
     }
-    let result = match args[..] {
-        ["check", file] => load(file).map(|_| println!("{file}: ok")),
-        ["check", file, "--json"] | ["check", "--json", file] => check_json(file),
-        ["tree", file] => load(file).map(|(_, c)| print!("{}", troth_core::source::program(&c.tree))),
-        ["core", file] => core(file),
-        ["run", file, ref rest @ ..] => run_function(file, rest),
-        ["prove", file, ref options @ ..] => match Options::read(options) {
-            Some(options) => prove(file, options),
+    // An option in front of the files does the same as at the end.
+    if let ["check", "--json", _, ..] | ["serve", "--partial", _, ..] = args[..] {
+        args[1..].rotate_left(1);
+    } else if let ["build", "--no-copies", _, last, ..] = args[..]
+        && last != "--no-copies"
+    {
+        args[1..].rotate_left(1);
+    }
+    // Whatever its name is, the first one is a file. If it looks like an option, that is a mistake, and there are no more files.
+    let several = args.get(1).is_some_and(|first| !first.starts_with("--"));
+    let more = args.iter().skip(2).take_while(|a| several && is_source(a)).count();
+    let Some((files, rest)) = args.get(1..).and_then(|args| args.split_at_checked(1 + more)) else {
+        return usage(USAGE);
+    };
+    let result = match (args[0], rest) {
+        ("check", []) => load(files, false).map(|(sources, _)| println!("{}: ok", sources.names())),
+        ("check", ["--json"]) => {
+            load(files, true).map(|(sources, _)| println!("{}", sources.json("ok", &[])))
+        }
+        ("tree", []) => load(files, false).map(|(_, c)| print!("{}", troth_core::source::program(&c.tree))),
+        ("core", []) => core(files),
+        ("run", _) => run_function(files, rest),
+        ("prove", _) => match Options::read(rest) {
+            Some(options) => prove(files, options),
             None => Err(usage(USAGE)),
         },
-        ["contracts", file, ref functions @ ..] if !functions.is_empty() => contracts(file, functions),
-        ["mutate", file] => mutate(file),
-        ["serve", file] => serve(file, false),
-        ["serve", file, "--partial"] | ["serve", "--partial", file] => serve(file, true),
-        ["build", file, out, "--no-copies"] | ["build", "--no-copies", file, out] => build(file, out, true),
-        ["build", file, out] if ![file, out].contains(&"--no-copies") => build(file, out, false),
+        ("contracts", functions) if !functions.is_empty() => contracts(files, functions),
+        ("mutate", []) => mutate(files),
+        ("serve", []) => serve(files, false),
+        ("serve", ["--partial"]) => serve(files, true),
+        ("build", [out, "--no-copies"]) => build(files, out, true),
+        ("build", [out]) if ![files[0], out].contains(&"--no-copies") => build(files, out, false),
+        // The name of the program is missing, or it is that of a source file.
+        ("build", [] | ["--no-copies"]) if files.len() > 1 => {
+            let last = files[files.len() - 1];
+            Err(usage(&format!("{last} is a source file, and would be lost")))
+        }
         _ => Err(usage(USAGE)),
     };
     result.map_or_else(|code| code, |()| ExitCode::SUCCESS)
@@ -73,6 +95,10 @@ fn usage(message: &str) -> ExitCode {
     ExitCode::from(2)
 }
 
+fn is_source(file: &str) -> bool {
+    Path::new(file).extension().is_some_and(|e| e.eq_ignore_ascii_case("troth"))
+}
+
 fn read(file: &str) -> Result<String, ExitCode> {
     // Messages start with the name, which must not look like a message itself.
     if file.contains(misleads) {
@@ -81,31 +107,32 @@ fn read(file: &str) -> Result<String, ExitCode> {
     std::fs::read_to_string(file).map_err(|e| usage(&format!("can't read {file}: {e}")))
 }
 
-/// Compiles a file, or prints why it can't be.
-fn load(file: &str) -> Result<(String, Compiled), ExitCode> {
-    let src = read(file)?;
-    match troth::compile(&src) {
-        Ok(compiled) => Ok((src, compiled)),
+fn read_all(files: &[&str]) -> Result<Sources, ExitCode> {
+    let all: Result<_, ExitCode> = files.iter().map(|f| Ok((f.to_string(), read(f)?))).collect();
+    all.map(Sources::new)
+}
+
+/// Compiles files as one program, or prints why it can't be.
+fn load(files: &[&str], as_json: bool) -> Result<(Sources, Compiled), ExitCode> {
+    let sources = read_all(files)?;
+    match troth::compile_files(&sources) {
+        Ok(compiled) => Ok((sources, compiled)),
         Err(diags) => {
-            diags.iter().for_each(|d| eprint!("{}", render(file, &src, d)));
+            if as_json {
+                println!("{}", sources.json("rejected", &diags));
+            } else {
+                diags.iter().for_each(|d| eprint!("{}", sources.render(d)));
+            }
             Err(ExitCode::from(1))
         }
     }
 }
 
-fn check_json(file: &str) -> Result<(), ExitCode> {
-    let src = read(file)?;
-    let diags = troth::compile(&src).err().unwrap_or_default();
-    let ok = diags.is_empty();
-    println!("{}", json(if ok { "ok" } else { "rejected" }, None, &src, &diags));
-    if ok { Ok(()) } else { Err(ExitCode::from(1)) }
-}
-
 /// Prints what `trothck` lowers a program to.
-fn core(file: &str) -> Result<(), ExitCode> {
-    let (_, compiled) = load(file)?;
+fn core(files: &[&str]) -> Result<(), ExitCode> {
+    let (sources, compiled) = load(files, false)?;
     let core = Checker::find().and_then(|checker| checker.core(&compiled.tree));
-    core.map(|text| print!("{text}")).map_err(|e| usage(&format!("{file}: {e}")))
+    core.map(|text| print!("{text}")).map_err(|e| usage(&format!("{}: {e}", sources.names())))
 }
 
 /// Of `troth prove`.
@@ -138,35 +165,28 @@ impl<'a> Options<'a> {
 }
 
 /// Prints an approved file with these functions.
-fn contracts(file: &str, functions: &[&str]) -> Result<(), ExitCode> {
-    let (src, compiled) = load(file)?;
+fn contracts(files: &[&str], functions: &[&str]) -> Result<(), ExitCode> {
+    let (sources, compiled) = load(files, false)?;
     if let Some(name) = functions.iter().find(|name| compiled.program.fns.iter().all(|f| f.name != **name)) {
-        return Err(usage(&format!("{file} has no function `{name}`")));
+        return Err(usage(&format!("{} has no function `{name}`", sources.names())));
     }
-    print!("{}", approved::contracts(&src, &compiled, functions));
+    // Each file is a list of whole items, so all of them together are one too.
+    print!("{}", approved::contracts(&sources.text, &compiled, functions));
     Ok(())
 }
 
 /// Succeeds only if `trothck` accepts the whole program, together with the functions for the approved file.
-fn prove(file: &str, Options { as_json, evidence, approved }: Options) -> Result<(), ExitCode> {
+fn prove(files: &[&str], Options { as_json, evidence, approved }: Options) -> Result<(), ExitCode> {
     let contracts = approved.map(read).transpose()?;
     if let Some(dir) = evidence {
         if dir.contains(misleads) {
             return Err(usage(&format!("the folder name {dir:?} has control characters")));
         }
-        read(file)?;
-        Checker::find().map_err(|e| usage(&format!("{file}: not verified: {e}")))?;
+        let sources = read_all(files)?;
+        Checker::find().map_err(|e| usage(&format!("{}: not verified: {e}", sources.names())))?;
         report::clear_evidence(Path::new(dir)).map_err(|e| usage(&e))?;
     }
-    if as_json {
-        // Prints compile errors as JSON too.
-        let src = read(file)?;
-        if let Err(diags) = troth::compile(&src) {
-            println!("{}", json("rejected", None, &src, &diags));
-            return Err(ExitCode::from(1));
-        }
-    }
-    let (src, compiled) = load(file)?;
+    let (sources, compiled) = load(files, as_json)?;
     let approved = approved.zip(contracts.as_deref()).map(|(file, contracts)| {
         Approved::new(file, contracts, &compiled).map_err(|diags| {
             if as_json {
@@ -177,7 +197,7 @@ fn prove(file: &str, Options { as_json, evidence, approved }: Options) -> Result
             ExitCode::from(1)
         })
     });
-    let proof = judge(file, &src, &compiled, approved.transpose()?)?;
+    let proof = judge(&sources, &compiled, approved.transpose()?)?;
     if let Some(dir) = evidence.filter(|_| proof.report.accepted) {
         let checker = Checker::find().map_err(|e| usage(&e))?;
         proof.write_evidence(Path::new(dir), &checker).map_err(|e| usage(&e))?;
@@ -192,13 +212,12 @@ fn prove(file: &str, Options { as_json, evidence, approved }: Options) -> Result
 
 /// Tries to prove a program. The caller has to look at `report.accepted`.
 fn judge<'a>(
-    file: &'a str,
-    src: &'a str,
+    sources: &'a Sources,
     compiled: &'a Compiled,
     mut approved: Option<Approved<'a>>,
 ) -> Result<Proof<'a>, ExitCode> {
     // Without an answer from the checker, nothing counts as proved.
-    let unchecked = |e: String| usage(&format!("{file}: not verified: {e}"));
+    let unchecked = |e: String| usage(&format!("{}: not verified: {e}", sources.names()));
     let checker = Checker::find().map_err(unchecked)?;
     let limits = Default::default();
     let tree = approved.as_ref().map_or(&compiled.tree, |a| &a.tree);
@@ -208,7 +227,7 @@ fn judge<'a>(
     }
     let samples = sample(compiled, &checker, SAMPLES, SAMPLE_FUEL).map_err(unchecked)?;
     let vacuous = verify::vacuous(&compiled.tree, &checker, &limits).map_err(unchecked)?;
-    let proof = Proof { file, src, compiled, approved, report, samples, vacuous };
+    let proof = Proof { sources, compiled, approved, report, samples, vacuous };
     if let Some(f) = proof.contradiction() {
         return Err(unchecked(format!("`{f}` was accepted but fails on a sample. This is a bug in troth")));
     }
@@ -216,10 +235,11 @@ fn judge<'a>(
 }
 
 /// Runs `start` and `step` on the input of this process, if `trothck` accepts all of the source.
-fn serve(file: &str, partial: bool) -> Result<(), ExitCode> {
-    let (src, compiled) = load(file)?;
+fn serve(files: &[&str], partial: bool) -> Result<(), ExitCode> {
+    let (sources, compiled) = load(files, false)?;
+    let file = sources.names();
     let rejected = |d: &Diag| {
-        eprint!("{}", render(file, &src, d));
+        eprint!("{}", sources.render(d));
         ExitCode::from(1)
     };
     let Some((start, step)) = step::find(&compiled.program).map_err(|d| rejected(&d))? else {
@@ -230,7 +250,7 @@ fn serve(file: &str, partial: bool) -> Result<(), ExitCode> {
         let span = compiled.program.fns[f].span;
         return Err(rejected(&Diag { code: "step-partial", message: message.into(), span }));
     }
-    let proof = judge(file, &src, &compiled, None)?;
+    let proof = judge(&sources, &compiled, None)?;
     if !proof.report.accepted {
         // The output belongs to the program.
         eprint!("{}", proof.text());
@@ -245,27 +265,27 @@ fn serve(file: &str, partial: bool) -> Result<(), ExitCode> {
 
 /// Makes a native program that runs `main`, or `start` and `step`, if `trothck` accepts all of the source. With `no_copies` also only if
 /// it copies no array.
-fn build(file: &str, out: &str, no_copies: bool) -> Result<(), ExitCode> {
+fn build(files: &[&str], out: &str, no_copies: bool) -> Result<(), ExitCode> {
     if out.contains(misleads) {
         return Err(usage(&format!("the file name {out:?} has control characters")));
     }
-    let (src, compiled) = load(file)?;
+    let (sources, compiled) = load(files, false)?;
+    let file = sources.names();
     let same = |a: &str, b: &str| {
         std::fs::canonicalize(a).is_ok_and(|a| std::fs::canonicalize(b).is_ok_and(|b| a == b))
     };
-    let is_source = Path::new(out).extension().is_some_and(|e| e.eq_ignore_ascii_case("troth"));
-    if same(file, out) || is_source {
+    if files.iter().any(|file| same(file, out)) || is_source(out) {
         return Err(usage(&format!("{out} is a source file, and would be lost")));
     }
     let entry = match native::entry(&compiled.program) {
         Ok(Some(entry)) => entry,
         Ok(None) => return Err(usage(&format!("{file} has no function `main`, or `start` and `step`"))),
         Err(d) => {
-            eprint!("{}", render(file, &src, &d));
+            eprint!("{}", sources.render(&d));
             return Err(ExitCode::from(1));
         }
     };
-    let proof = judge(file, &src, &compiled, None)?;
+    let proof = judge(&sources, &compiled, None)?;
     print!("{}", proof.text());
     if !proof.report.accepted {
         return Err(ExitCode::from(1));
@@ -283,17 +303,16 @@ fn build(file: &str, out: &str, no_copies: bool) -> Result<(), ExitCode> {
         let linked = step::linked(&compiled.tree, start, step);
         if !verify::prove(&linked, &checker, &Default::default()).map_err(failed)?.accepted {
             let message = "couldn't prove this for every call. What `start` and `step` ensure has to imply it, for any input";
-            eprint!("{}", render(file, &src, &Diag { code: "step-requires", message: message.into(), span }));
+            eprint!("{}", sources.render(&Diag { code: "step-requires", message: message.into(), span }));
             return Err(ExitCode::from(1));
         }
     }
     let (text, copies) = native::rust(&compiled, entry, &checker).map_err(failed)?;
     for d in &copies {
         if no_copies {
-            eprint!("{}", render(file, &src, d));
+            eprint!("{}", sources.render(d));
         } else {
-            let (line, col) = line_col(&src, d.span.start);
-            eprintln!("{file}:{line}:{col}: note: {}", d.message);
+            eprintln!("{}: note: {}", sources.position(d.span), d.message);
         }
     }
     if no_copies && !copies.is_empty() {
@@ -305,9 +324,9 @@ fn build(file: &str, out: &str, no_copies: bool) -> Result<(), ExitCode> {
 }
 
 /// Lists the defects that the contracts of a program don't notice.
-fn mutate(file: &str) -> Result<(), ExitCode> {
-    let (src, compiled) = load(file)?;
-    let fail = |e: String| usage(&format!("{file}: {e}"));
+fn mutate(files: &[&str]) -> Result<(), ExitCode> {
+    let (sources, compiled) = load(files, false)?;
+    let fail = |e: String| usage(&format!("{}: {e}", sources.names()));
     let mutants = mutate::mutate(&compiled, &Checker::find().map_err(fail)?).map_err(fail)?;
     for (i, f) in compiled.tree.iter().enumerate() {
         let own: Vec<_> = mutants.iter().filter(|m| m.func == i).collect();
@@ -330,16 +349,16 @@ fn mutate(file: &str) -> Result<(), ExitCode> {
             count(|f| matches!(f, Fate::Unknown))
         );
         for m in own.iter().filter(|m| !matches!(m.fate, Fate::Killed(..))) {
-            let (line, col) = line_col(&src, compiled.spans[m.label as usize].start);
+            let place = sources.position(compiled.spans[m.label as usize]);
             let fate = if matches!(m.fate, Fate::Survived) { "survives" } else { "unknown" };
-            println!("  {fate}: {file}:{line}:{col}: {}", m.change);
+            println!("  {fate}: {place}: {}", m.change);
         }
     }
     Ok(())
 }
 
-fn run_function(file: &str, args: &[&str]) -> Result<(), ExitCode> {
-    let (src, compiled) = load(file)?;
+fn run_function(files: &[&str], args: &[&str]) -> Result<(), ExitCode> {
+    let (sources, compiled) = load(files, false)?;
     let program = &compiled.program;
     let is_name = |a: &str| a.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_');
     let (name, args) = match args {
@@ -347,7 +366,7 @@ fn run_function(file: &str, args: &[&str]) -> Result<(), ExitCode> {
         args => ("main", args),
     };
     let Some(f) = program.fns.iter().position(|f| f.name == name) else {
-        return Err(usage(&format!("{file} has no function `{name}`")));
+        return Err(usage(&format!("{} has no function `{name}`", sources.names())));
     };
     let function = &program.fns[f];
     let values = parse_args(function, args).map_err(|e| usage(&e))?;
@@ -375,8 +394,7 @@ fn run_function(file: &str, args: &[&str]) -> Result<(), ExitCode> {
             return Ok(());
         }
         Outcome::Fault(fault, span) => {
-            let (line, col) = line_col(&src, span.start);
-            eprintln!("{file}:{line}:{col}: fault: {fault}");
+            eprintln!("{}: fault: {fault}", sources.position(span));
         }
         Outcome::Limit => eprintln!(
             "`{name}` creates an array with more than {MAX_ARRAY} elements, which `troth run` can't do"

@@ -81,19 +81,34 @@ fn matching_has_one_result() {
 /// The matching engine takes a line for an order exactly if it has the form of one.
 #[test]
 fn matching_reads_what_a_line_says() {
-    let engine = include_str!("../../../examples/loops/matching.troth");
-    let proof = include_str!("../../../research/models/sums/what_a_line_says.troth");
-    let (report, total) = verify(&format!("{engine}\n{proof}"));
-    assert!(report.accepted && total);
+    let engine = "examples/loops/matching.troth";
+    proves(&[engine, "research/models/sums/what_a_line_says.troth"]);
+    // It is about the engine, so alone it says nothing.
+    let (code, _) = troth_prove(&["research/models/sums/what_a_line_says.troth"]);
+    assert_eq!(code, Some(1));
+}
+
+/// `troth prove` with these files, from the top folder.
+fn troth_prove(files: &[&str]) -> (Option<i32>, String) {
+    let mut troth = std::process::Command::new(env!("CARGO_BIN_EXE_troth"));
+    troth.arg("prove").args(files).current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
+    let out = troth.output().unwrap();
+    (out.status.code(), String::from_utf8(out.stdout).unwrap())
+}
+
+/// The files verify as one program, and every function returns.
+fn proves(files: &[&str]) {
+    let (code, out) = troth_prove(files);
+    assert!(code == Some(0) && files.iter().all(|f| out.contains(&format!("\nfile {f}\n"))), "{out}");
+    assert!(out.contains("  total  ") && !out.contains("  partial  "), "{out}");
 }
 
 /// The contract of `write` in the matching engine allows only one text.
 #[test]
 fn matching_writes_one_text() {
+    proves(&["examples/loops/matching.troth", "research/models/sums/one_text.troth"]);
     let engine = include_str!("../../../examples/loops/matching.troth");
     let one_text = include_str!("../../../research/models/sums/one_text.troth");
-    let (report, total) = verify(&format!("{engine}\n{one_text}"));
-    assert!(report.accepted && total);
     // Without the clause against zeros in front, a number has many texts.
     let part = |text: &str, from: &str, to: &str| {
         text.split_once(from).and_then(|t| t.1.split_once(to)).expect("has both").0.to_string()

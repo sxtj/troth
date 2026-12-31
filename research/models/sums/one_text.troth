@@ -1,5 +1,5 @@
-// The test `matching_writes_one_text` puts this behind examples/loops/matching.troth. `twice` calls `write` two times and knows only its contract,
-// and proves that both write the same bytes.
+// A proof about examples/loops/matching.troth: `twice` calls `write` two times and knows only its contract, and proves that both write the same bytes.
+//     troth prove examples/loops/matching.troth research/models/sums/one_text.troth
 
 /// Only the number 0 starts with a 0.
 fn is_positive(o: Out, from: u64, to: u64, n: i64)

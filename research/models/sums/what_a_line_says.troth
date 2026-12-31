@@ -1,5 +1,6 @@
-// The test `matching_reads_what_a_line_says` puts this behind examples/loops/matching.troth. It proves that `read` understands exactly the orders that
-// docs/design/MATCHING_ENGINE.md describes, for every line of up to `LONGEST` bytes, and that only an empty line gives no answer.
+// A proof about examples/loops/matching.troth: `read` understands exactly the orders that docs/design/MATCHING_ENGINE.md describes, for every line of up to
+// `LONGEST` bytes, and only an empty line gives no answer.
+//     troth prove examples/loops/matching.troth research/models/sums/what_a_line_says.troth
 
 /// `at[k]` is the number that the digits right before byte `k` say, or `LARGEST + 1` if that is less. With the numbers themselves, as in `is_out`, a line with
 /// a number above 2^63 - 1 would have no such array, and nothing would be proved about it.

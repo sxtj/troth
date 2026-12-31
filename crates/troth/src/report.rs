@@ -3,7 +3,7 @@
 use crate::Compiled;
 use crate::approved::Approved;
 use crate::checker::{Checker, Outcome, Verdict, certs_text};
-use crate::diag::{Diag, Span, line_col, quote, render};
+use crate::diag::{Diag, Sources, Span, json_place, quote, render};
 use crate::sample::Samples;
 use crate::sha256;
 use crate::tree::{self, INDEX, halves};
@@ -18,8 +18,7 @@ use troth_core::{Cmp, Form, Label, Ob, Op, Term, Ty, Var, source};
 use troth_prover::Reason;
 
 pub struct Proof<'a> {
-    pub file: &'a str,
-    pub src: &'a str,
+    pub sources: &'a Sources,
     pub compiled: &'a Compiled,
     /// With it, `report` is about `approved.tree`, whose last functions aren't in `compiled`.
     pub approved: Option<Approved<'a>>,
@@ -37,11 +36,11 @@ impl Proof<'_> {
         self.approved.as_ref().map_or(&self.compiled.tree, |a| &a.tree)
     }
 
-    /// Where function `i` of `tree` comes from: the file, its text, the program, and the number of the function there.
-    fn origin(&self, i: usize) -> (&str, &str, &Compiled, usize) {
+    /// Where function `i` of `tree` comes from: the approved file if it does, the program, and the number of the function there.
+    fn origin(&self, i: usize) -> (Option<&Approved<'_>>, &Compiled, usize) {
         match (&self.approved, i.checked_sub(self.compiled.tree.len())) {
-            (Some(a), Some(i)) => (a.file, a.src, &a.compiled, i),
-            _ => (self.file, self.src, self.compiled, i),
+            (Some(a), Some(i)) => (Some(a), &a.compiled, i),
+            _ => (None, self.compiled, i),
         }
     }
 
@@ -89,11 +88,15 @@ impl Proof<'_> {
         }
         let ok = self.report.obs.iter().filter(|c| c.verdict == Verdict::Ok).count();
         let verdict = if self.report.accepted { "verified" } else { "NOT verified" };
-        out + &format!(
-            "{}: {verdict}, trothck accepted {ok} of {} obligations\n",
-            self.file,
-            self.report.obs.len()
-        )
+        let what = match &self.sources.files[..] {
+            [(file, _)] => file.clone(),
+            // A line for each, because a name can have anything in it but the end of a line.
+            files => {
+                files.iter().for_each(|(file, _)| out += &format!("file {file}\n"));
+                format!("{} files", files.len())
+            }
+        };
+        out + &format!("{what}: {verdict}, trothck accepted {ok} of {} obligations\n", self.report.obs.len())
     }
 
     fn line(&self, i: usize, name: &str, width: usize) -> String {
@@ -119,7 +122,7 @@ impl Proof<'_> {
 
     /// The code and the message if it isn't proved.
     fn kind(&self, c: &Checked) -> (&'static str, &'static str) {
-        let (_, _, compiled, f) = self.origin(c.ob.func as usize);
+        let (_, compiled, f) = self.origin(c.ob.func as usize);
         let span = span(compiled, c);
         let requires = &compiled.program.fns[f].requires;
         // `tree.rs` adds these to the body.
@@ -144,11 +147,10 @@ impl Proof<'_> {
     }
 
     fn unproved(&self, c: &Checked) -> String {
-        let (file, src, compiled, f) = self.origin(c.ob.func as usize);
-        let span = span(compiled, c);
+        let (approved, compiled, f) = self.origin(c.ob.func as usize);
         let (code, message) = self.kind(c);
-        let message = format!("{message} ({})", reason(c));
-        let mut out = render(file, src, &Diag { code, message, span });
+        let d = Diag { code, message: format!("{message} ({})", reason(c)), span: span(compiled, c) };
+        let mut out = approved.map_or_else(|| self.sources.render(&d), |a| render(a.file, a.src, &d));
         let show = self.show(c);
         out += &format!("    to prove: {}\n", show.form(&c.ob.goal, 0));
         if let Some(array) = lengths(&show, &c.ob.goal) {
@@ -174,7 +176,7 @@ impl Proof<'_> {
     }
 
     fn show<'a>(&'a self, c: &'a Checked) -> Show<'a> {
-        let (_, _, compiled, f) = self.origin(c.ob.func as usize);
+        let (_, compiled, f) = self.origin(c.ob.func as usize);
         let params = compiled.tree[f].params.iter().map(|t| t.leaves().len()).sum();
         Show { names: &compiled.names[f], params, now: &c.ob.vars }
     }
@@ -246,9 +248,12 @@ impl Proof<'_> {
         });
         let status = if self.report.accepted { "verified" } else { "unproved" };
         format!(
-            "{{\"schema\":1,\"status\":{},\"file\":{},\"functions\":{}{approved}}}",
+            "{{\"schema\":1,\"status\":{},{},\"functions\":{}{approved}}}",
             quote(status),
-            quote(self.file),
+            match &self.sources.files[..] {
+                [(file, _)] => format!("\"file\":{}", quote(file)),
+                files => format!("\"files\":{}", array(files.iter().map(|(file, _)| quote(file)))),
+            },
             array(functions)
         )
     }
@@ -258,13 +263,15 @@ impl Proof<'_> {
     }
 
     fn obligation(&self, c: &Checked) -> String {
-        let (_, src, compiled, _) = self.origin(c.ob.func as usize);
+        let (approved, compiled, _) = self.origin(c.ob.func as usize);
         let span = span(compiled, c);
-        let ((line, col), (end_line, end_col)) = (line_col(src, span.start), line_col(src, span.end));
+        let several = self.sources.files.len() > 1;
+        let of_approved = |a: &Approved| json_place(Some(a.file).filter(|_| several), a.src, span);
         let mut out = format!(
-            "{{\"id\":{},\"kind\":{},\"line\":{line},\"col\":{col},\"end_line\":{end_line},\"end_col\":{end_col},\"proved\":{}",
+            "{{\"id\":{},\"kind\":{},{},\"proved\":{}",
             quote(&c.id),
             quote(self.kind(c).0),
+            approved.map_or_else(|| self.sources.json_place(span), of_approved),
             c.verdict == Verdict::Ok
         );
         if c.verdict != Verdict::Ok {
@@ -339,14 +346,21 @@ impl Proof<'_> {
                 ])
             )
         });
+        let source = |(file, part): &(String, Range<usize>)| {
+            let hash = sha256::hex(self.sources.text[part.clone()].as_bytes());
+            format!("{{\"file\":{},\"sha256\":{}}}", quote(file), quote(&hash))
+        };
+        let sources: Vec<String> = self.sources.files.iter().map(source).collect();
         // Their contracts say nothing, because nothing satisfies `requires`.
         let fns = self.compiled.tree.iter().zip(&self.vacuous);
         let vacuous: Vec<&str> = fns.filter(|(_, v)| **v).map(|(f, _)| f.name.as_str()).collect();
         seal(format!(
-            "{MANIFEST_START}{}\",\n\"source\":{{\"file\":{},\"sha256\":{}}},\n\"tree_sha256\":{},\n\"certificates_sha256\":{},\n\"checker_sha256\":{},\n\"subject\":\"the source tree, as defined by formal/Troth/Source.lean\",\n\"properties\":{},\n{approved}\"text_to_tree\":\"Tested\",\n\"native_code\":\"none\",\n\"runtime_checks\":\"all kept\",\n\"solvers\":[],\n\"vacuous\":{},\n\"axioms\":{},\n\"trusted\":{},\n\"not_covered\":{}",
+            "{MANIFEST_START}{}\",\n{},\n\"tree_sha256\":{},\n\"certificates_sha256\":{},\n\"checker_sha256\":{},\n\"subject\":\"the source tree, as defined by formal/Troth/Source.lean\",\n\"properties\":{},\n{approved}\"text_to_tree\":\"Tested\",\n\"native_code\":\"none\",\n\"runtime_checks\":\"all kept\",\n\"solvers\":[],\n\"vacuous\":{},\n\"axioms\":{},\n\"trusted\":{},\n\"not_covered\":{}",
             env!("CARGO_PKG_VERSION"),
-            quote(self.file),
-            quote(&sha256::hex(self.src.as_bytes())),
+            match &sources[..] {
+                [source] => format!("\"source\":{source}"),
+                _ => format!("\"sources\":[{}]", sources.join(",\n")),
+            },
             quote(&sha256::hex(tree.as_bytes())),
             quote(&sha256::hex(certs.as_bytes())),
             quote(checker),
