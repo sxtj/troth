@@ -337,7 +337,7 @@ impl Proof<'_> {
                 quote(&sha256::hex(a.src.as_bytes())),
                 array(functions),
                 strings(&a.others(&self.compiled.program)),
-                strings(&["that each added function meets the contract from the file, and returns if it has to"]),
+                strings(&["that each added function meets the contract that it has in the tree, and returns if it has a measure there"]),
                 strings(&[
                     "that each function of the file is in the program",
                     "that no type in the file has changed",

@@ -360,6 +360,10 @@ fn types_are_compared_by_name_and_not_by_number() {
         let (codes, text) = errors(&dir, &new.replace(from, to), &file);
         assert!(codes == ["approved-type"] && text.contains(message), "{from} {to}: {text}");
     }
+    // Types are compared by what is printed, so no type may look like another one.
+    for item in ["struct u64 { x: bool }", "enum bool { A, B }", "enum S { A } struct S { x: u64 }"] {
+        assert_eq!(troth::compile(item).err().unwrap()[0].code, "duplicate-name", "{item}");
+    }
     // The right function is called, although others have the same types.
     let old =
         "fn a(x: u64) -> u64 ensures { result == 1 } { 1 } fn b(x: u64) -> u64 ensures { result == 2 } { 2 }";

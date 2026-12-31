@@ -140,7 +140,7 @@ fn clauses(file: &ast::File, src: &str, f: &ast::Fn, checker: &Checker) -> Optio
     Some(repeat_n(f.name.span, count[1]).chain(spans).collect())
 }
 
-/// The names of all structs and then of all enums, with what they consist of.
+/// The names of all structs and then of all enums, with what they consist of. No two types have the same name, and none has that of a built-in one.
 fn definitions(p: &Program) -> Vec<(&str, String)> {
     let show = |ty: &types::Ty| types::show(&p.structs, &p.enums, ty);
     let structs = p.structs.iter().map(|s| {
