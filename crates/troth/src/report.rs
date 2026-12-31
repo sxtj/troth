@@ -3,7 +3,7 @@
 use crate::Compiled;
 use crate::checker::{Checker, Outcome, Verdict, certs_text};
 use crate::diag::{Diag, line_col, quote, render};
-use crate::sample::{Samples, Value};
+use crate::sample::Samples;
 use crate::sha256;
 use crate::tree::{self, INDEX, halves};
 use crate::types::{self, Program};
@@ -144,9 +144,10 @@ impl Proof<'_> {
     }
 
     /// Sample arguments with their names, in source notation.
-    fn args(&self, i: usize, args: &[Value]) -> String {
+    fn args(&self, i: usize, args: &str) -> String {
         let p = &self.compiled.program;
-        let (f, mut parts) = (&p.fns[i], args.iter());
+        let (f, args) = (&p.fns[i], read_values(args));
+        let mut parts = args.iter();
         let show = |v: &types::Var| format!("{} = {}", v.name, value(p, &v.ty, &mut parts));
         let params: Vec<String> = f.vars[..f.params].iter().map(show).collect();
         f.order.iter().map(|&x| params[x].as_str()).collect::<Vec<_>>().join(", ")
@@ -156,15 +157,7 @@ impl Proof<'_> {
         match o {
             Outcome::Done(results, ok) => {
                 let p = &self.compiled.program;
-                let number = |s: &Sexpr| s.num().expect("a number");
-                let results: Vec<Value> = sexpr::parse(results)
-                    .expect("values")
-                    .iter()
-                    .map(|s| match s.list() {
-                        Ok(items) => Value::Arr(items[1..].iter().map(number).collect()),
-                        Err(_) => Value::Int(number(s)),
-                    })
-                    .collect();
+                let results = read_values(results);
                 let (f, mut parts) = (&p.fns[i], results.iter());
                 let mut out = format!("returns {}", value(p, &f.ret, &mut parts));
                 for v in &f.vars[f.vals..f.params] {
@@ -423,6 +416,23 @@ fn kind(kind: &str) -> (&'static str, &'static str) {
         "decreases" => ("decreases", "the measure might be negative or not decrease"),
         _ => ("obligation", "can't prove an obligation"),
     }
+}
+
+/// Part of a value, as `trothck` prints it.
+#[derive(PartialEq)]
+enum Value {
+    Int(i128),
+    Arr(Vec<i128>),
+}
+
+fn read_values(text: &str) -> Vec<Value> {
+    let number = |s: &Sexpr| s.num().expect("a number");
+    let values = sexpr::parse(text).expect("values");
+    let one = |s: &Sexpr| match s.list() {
+        Ok(items) => Value::Arr(items[1..].iter().map(number).collect()),
+        Err(_) => Value::Int(number(s)),
+    };
+    values.iter().map(one).collect()
 }
 
 /// A value in source notation. Takes what core has for it from `parts`.

@@ -240,9 +240,15 @@ impl Checker {
     }
 
     /// Runs functions in the Lean semantics, once per argument list.
-    pub fn run(&self, tree: &Prog, calls: &[(usize, String)], fuel: u64) -> Result<Vec<Option<Run>>, String> {
+    pub fn run(
+        &self,
+        tree: &Prog,
+        calls: &[(usize, impl AsRef<str>)],
+        fuel: u64,
+    ) -> Result<Vec<Option<Run>>, String> {
         let dir = Scratch::new()?;
-        let input: String = calls.iter().map(|(f, args)| format!("(run {f} {fuel} ({args}))\n")).collect();
+        let input: String =
+            calls.iter().map(|(f, args)| format!("(run {f} {fuel} ({}))\n", args.as_ref())).collect();
         let (lines, _) = self.lines("run", &[&dir.file("tree", &source::program(tree))?], &input)?;
         if lines.len() != calls.len() {
             return Err(format!("trothck run: {} results for {} calls", lines.len(), calls.len()));

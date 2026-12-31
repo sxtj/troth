@@ -96,7 +96,7 @@ zeros  proved       total    14/14 obligations  300/300 samples satisfy `require
 |---|---|
 | `troth check FILE` | Parses the file and checks its types. Doesn't look at contracts |
 | `troth run FILE [FUNCTION] [ARG..]` | Runs `main` or another function. Arguments are integers, `true`, `false`, or arrays like `'[1,2,3]'`, in quotes because of the shell. Prints the result, then the final values of `&mut` parameters |
-| `troth prove FILE` | Verifies all contracts of the file, and runs each function on 300 sample inputs, or once without parameters |
+| `troth prove FILE` | Verifies all contracts of the file, and runs each function on 300 sample inputs, or once without parameters. Where `requires` rules most of them out, some come from calls and results in runs of the program |
 | `troth mutate FILE` | Changes the program in small ways and reports which changes the contracts allow |
 | `troth tree FILE` | Prints the typed source tree, which is what the proof is about |
 | `troth core FILE` | Prints the core program that `trothck` makes of it |
@@ -201,7 +201,7 @@ search stopped, not that the claim is false. It is linear once products are mult
 A proof is only as good as its contract. Two things help to find weak ones.
 
 `troth prove` warns if it can show that nothing satisfies `requires`, because then everything is true, and if none of its
-samples does. It also warns if a function isn't proved to return and no sample run finished:
+samples does. Samples are made up, or come from runs of the program itself. So if a list has to be sorted, give the file a function that makes one, such as a `main`. It also warns if a function isn't proved to return and no sample run finished:
 
 ```
 f  proved       total    1/1 obligations  0/300 samples satisfy `requires`

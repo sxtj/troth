@@ -302,3 +302,23 @@ entry says otherwise. "Commit" is where the change or the measurement can be rep
 - **Copies.** 2 of 19 programs copy an array, in one place each, and one of these is a variable of the compiler's own.
 - **Designs.** [CONTRACT_LOCK.md](../docs/design/CONTRACT_LOCK.md), [PERMUTATIONS.md](../docs/design/PERMUTATIONS.md), [MOVES.md](../docs/design/MOVES.md).
 - **Repeat.** `cargo test -p troth --test proofs shifted`, `cases.py`, and `lake env lean` on `Index.lean` in `formal/`.
+
+## 21. Where do samples come from that satisfy a special contract?
+
+- **Question.** 300 made-up arguments never contain a sorted book with arrays of the right length (section 16). Are the values that the program itself makes good enough?
+- **How.** The interpreter in Rust runs every function on made-up arguments, and then three times on 100 arguments that contain values from earlier runs. What functions return, and what they pass to each other, is kept: at most 100 inputs for each function.
+  They take the place of inputs that don't satisfy `requires`. `trothck` runs them all, and only its answer counts.
+- **Functions without any sample**, before and after:
+
+  | Program | Functions | Before | After | `troth prove` before | After |
+  |---|---|---|---|---|---|
+  | The matching engine | 23 | 10 | 0 | 2.4 s | 2.6 s |
+  | The parser | 89 | 80 | 4 | 13.0 s | 13.2 s |
+  | The lexer | 9 | 2 | 2 | 2.8 s | 2.8 s |
+  | The other examples | 45 | 1 | 0 | at most 0.03 s more | |
+
+- **Mutants of the engine.** Of 655, a run killed 79 before and 271 now. 373 were unknown, and 181 are now. 203 still meet the contract, as before. It takes 41 s instead of 45, because a mutant that a run kills needs no proof.
+- **Luck.** With other random numbers, 254 to 273 are killed.
+- **What didn't help.** Changing one number in half of the values gave more different inputs for small programs, but killed only 198, because fewer trades happened. Numbers from the source text, tried for the lexer, found one input for one of its two functions. Both are left out.
+- **What this doesn't show.** Samples come from what the program does. A case that satisfies `requires` and that the program never reaches doesn't come up.
+- **Repeat.** `cargo test -p troth --test checker samples`, `troth mutate examples/loops/matching.troth`.

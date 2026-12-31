@@ -15,6 +15,8 @@ const MAX_DEPTH: usize = 20_000;
 /// Limit on the length of an array that a program creates. `trothck run` has the same one.
 pub const MAX_ARRAY: usize = 10_000;
 
+const MAX_CALLS: usize = 1000;
+
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Value {
     Int(i128),
@@ -209,25 +211,10 @@ pub fn parse_args(f: &Fn, args: &[&str]) -> Result<Vec<Value>, String> {
 
 /// Runs function `f`. `args` must have the types of its parameters, the `&mut` ones last. Every step costs one `fuel`, and
 /// creating, copying or comparing an array costs its length, which also bounds the memory.
-pub fn run(p: &Program, f: usize, mut args: Vec<Value>, fuel: u64, check_specs: bool) -> Run {
+pub fn run(p: &Program, f: usize, args: Vec<Value>, fuel: u64, check_specs: bool) -> Run {
     crate::on_big_stack(|| {
-        let mut m = Machine {
-            p,
-            fuel,
-            depth: 0,
-            check_specs,
-            violations: vec![],
-            borrows: 0,
-            elements: 0,
-            rows: 0,
-            frames: vec![],
-            outside: false,
-        };
         let f = &p.fns[f];
-        // The variables that the `&mut` parameters refer to are in a frame of their own.
-        let outside = m.frame(args.split_off(f.vals), vec![]);
-        let refs = (0..f.params - f.vals).map(|var| Addr { frame: outside, var, path: vec![] });
-        let frame = m.frame(args, refs.collect());
+        let (mut m, frame) = Machine::new(p, f, args, fuel, check_specs);
         let requires = m.all(&f.requires, frame, false);
         if requires == Ok(true) {
             // They are true, so this is about their indices.
@@ -238,8 +225,7 @@ pub fn run(p: &Program, f: usize, mut args: Vec<Value>, fuel: u64, check_specs: 
                 // Contracts of the outermost call have their own budget.
                 m.fuel = fuel;
                 let ensures = m.all(&f.ensures, frame, true);
-                let finals = (0..f.params - f.vals).map(|var| m.load(outside, var)).collect();
-                (Outcome::Done(v, finals), Some(ensures))
+                (Outcome::Done(v, m.finals(f)), Some(ensures))
             }
             Err(Stop::Fault(fault, span)) => (Outcome::Fault(fault, span), None),
             Err(Stop::Limit) => (Outcome::Limit, None),
@@ -255,6 +241,32 @@ pub fn run(p: &Program, f: usize, mut args: Vec<Value>, fuel: u64, check_specs: 
             rows: m.rows,
         }
     })
+}
+
+/// What `sample.rs` learns from a run.
+pub struct Trace {
+    /// Functions that were called, with their arguments.
+    pub calls: Vec<(usize, Vec<Value>)>,
+    /// If it returned, the result and the final values of the `&mut` parameters.
+    pub end: Vec<Value>,
+}
+
+/// As `run`, on the stack of the caller. `None` if `requires` is false.
+pub fn trace(p: &Program, f: usize, args: Vec<Value>, fuel: u64) -> Option<Trace> {
+    let f = &p.fns[f];
+    let (mut m, frame) = Machine::new(p, f, args, fuel, false);
+    if m.all(&f.requires, frame, false) == Ok(false) {
+        return None;
+    }
+    m.calls = Some(vec![]);
+    let end = m.body(f, frame).map_or(vec![], |v| [vec![v], m.finals(f)].concat());
+    Some(Trace { calls: m.calls.unwrap_or_default(), end })
+}
+
+/// A value of enum `e`.
+pub fn variant(p: &Program, e: usize, i: usize, fields: Vec<Value>) -> Value {
+    let e = &p.enums[e];
+    Value::Variant(i, format!("{}::{}", e.name, e.variants[i].0), fields)
 }
 
 enum Stop {
@@ -317,7 +329,12 @@ struct Machine<'a> {
     borrows: usize,
     elements: usize,
     rows: usize,
+    /// The first `MAX_CALLS` calls, if somebody wants to know.
+    calls: Option<Vec<(usize, Vec<Value>)>>,
 }
+
+/// The frame of the variables that the `&mut` parameters of the outermost call refer to.
+const OUTSIDE: usize = 0;
 
 fn unit() -> Value {
     Value::Tuple(vec![])
@@ -393,7 +410,33 @@ fn enter<'a>(arms: &'a [Arm], v: Value, fr: &mut Frame) -> &'a Block {
     &arm.body
 }
 
-impl Machine<'_> {
+impl<'a> Machine<'a> {
+    /// Ready to run the body of `f` in the frame that it returns.
+    fn new(p: &'a Program, f: &Fn, mut args: Vec<Value>, fuel: u64, check_specs: bool) -> (Self, usize) {
+        let mut m = Machine {
+            p,
+            fuel,
+            depth: 0,
+            check_specs,
+            violations: vec![],
+            borrows: 0,
+            elements: 0,
+            rows: 0,
+            calls: None,
+            frames: vec![],
+            outside: false,
+        };
+        m.frame(args.split_off(f.vals), vec![]);
+        let refs = (0..f.params - f.vals).map(|var| Addr { frame: OUTSIDE, var, path: vec![] });
+        let frame = m.frame(args, refs.collect());
+        (m, frame)
+    }
+
+    /// The final values of the `&mut` parameters of the outermost call.
+    fn finals(&mut self, f: &Fn) -> Vec<Value> {
+        (0..f.params - f.vals).map(|var| self.load(OUTSIDE, var)).collect()
+    }
+
     /// Starts a call and returns its number.
     fn frame(&mut self, args: Vec<Value>, refs: Vec<Addr>) -> usize {
         let mut entry = args.clone();
@@ -452,8 +495,7 @@ impl Machine<'_> {
 
     fn variant(&self, ty: &Ty, i: usize, fields: Vec<Value>) -> Value {
         let Ty::Enum(e) = ty else { unreachable!("type checked") };
-        let e = &self.p.enums[*e];
-        Value::Variant(i, format!("{}::{}", e.name, e.variants[i].0), fields)
+        variant(self.p, *e, i, fields)
     }
 
     fn step(&mut self) -> bool {
@@ -630,8 +672,11 @@ impl Machine<'_> {
             Kind::Len(a) => Value::Int(array(self.eval(a, fr)?).len() as i128),
             Kind::Call(f, args) => {
                 let (values, refs) = self.args(args, fr, e.span)?;
-                let f = &self.p.fns[*f];
                 let callee = self.frame(values, refs);
+                if let Some(calls) = self.calls.as_mut().filter(|calls| calls.len() < MAX_CALLS) {
+                    calls.push((*f, self.frames[callee].entry.clone()));
+                }
+                let f = &self.p.fns[*f];
                 self.check(&f.requires, callee);
                 let v = self.body(f, callee)?;
                 self.check(&f.ensures, callee);

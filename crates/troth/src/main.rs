@@ -136,7 +136,7 @@ fn judge<'a>(file: &'a str, src: &'a str, compiled: &'a Compiled) -> Result<Proo
     let checker = Checker::find().map_err(unchecked)?;
     let limits = Default::default();
     let report = verify::prove(&compiled.tree, &checker, &limits).map_err(unchecked)?;
-    let samples = sample(&compiled.tree, &checker, SAMPLES, SAMPLE_FUEL).map_err(unchecked)?;
+    let samples = sample(compiled, &checker, SAMPLES, SAMPLE_FUEL).map_err(unchecked)?;
     let vacuous = verify::vacuous(&compiled.tree, &checker, &limits).map_err(unchecked)?;
     let proof = Proof { file, src, compiled, report, samples, vacuous };
     if let Some(f) = proof.contradiction() {

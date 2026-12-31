@@ -126,7 +126,7 @@ change, so it keeps a copy, and the next store copies whole arrays. All this is 
 6. **A wrong contract hides others.** I once had a false clause in `ensures`. Its obligation failed, and everything that came
    after it was accepted, because it follows from something false. "1240 of 1241 accepted" meant nothing. Only a file that
    verifies as a whole counts.
-7. **Samples don't help.** None of 300 random inputs satisfies the `requires` of a function that takes a parser, so there are no
+7. **Samples didn't help** at first. (Since then they also come from [runs](../../research/LOG.md#21-where-do-samples-come-from-that-satisfy-a-special-contract), and 4 of 89 functions are left without one.) None of 300 random inputs satisfies the `requires` of a function that takes a parser, so there are no
    counterexamples.
 
 The prover also found three real mistakes in my contracts, for example that `binary` has to promise that the next token doesn't

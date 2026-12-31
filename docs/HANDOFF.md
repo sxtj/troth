@@ -120,8 +120,8 @@ people who come from outside.
 A, B, C and E are done. **If the owner hasn't said otherwise, go on in this order:**
 
 1. **What the three designs of 2026-12-30 recommend**: [approved contracts](design/CONTRACT_LOCK.md) (D), [permutations](design/PERMUTATIONS.md), and [notes about copies](design/MOVES.md). Each says what to build and what not.
-2. **Samples that satisfy `requires`** (at the end of E). It needs no yes.
-3. **F**, in any order.
+2. **F**, in any order.
+3. **G**.
 
 F needs nobody and is a good way to get to know the code. Two packages that both change `formal/` shouldn't run at the same time.
 
@@ -181,13 +181,11 @@ language, and [the log](../research/LOG.md#16-what-does-a-program-with-a-state-t
 
 - **Left out:** any proof about the text, several instruments, owners, orders that never wait.
 
-**Next: samples that satisfy `requires`**, item 2 of that list. It needs no yes, since nobody has to trust samples.
+**After it: samples that satisfy `requires`, done.** `sample.rs` makes up arguments, runs the program on them in `interp.rs`, and takes what functions return and pass to each other as more arguments. `trothck` still says whether they satisfy `requires`.
 
-- **Goal.** `troth prove` and `troth mutate` run functions on arguments that satisfy `requires`, also if those are as special as a sorted book.
-- **Read first:** `crates/troth/src/sample.rs`, where `sample` makes the arguments up, `mutate.rs`, which uses them, and the numbers in [the log](../research/LOG.md#16-what-does-a-program-with-a-state-that-has-to-stay-valid-cost).
-- **An idea, not tried:** take arguments from calls. What `start` and `order` return is a book, so the results of functions, and the arguments that they pass on, can be samples for others of the same type.
-- **Done when:** the functions about the book no longer get the warning that nothing may satisfy their contract, and fewer than 387 of the engine's 673 mutants are unknown. Give both numbers before and after, and the times of `troth prove` on all examples.
-- **Traps:** a contract that nothing satisfies must still get the warning. The same file must give the same samples each time. Samples must never decide a verdict: that is the exit code of `trothck check`.
+- **What it gave:** [the log](../research/LOG.md#21-where-do-samples-come-from-that-satisfy-a-special-contract) has the numbers.
+- **Tried, and not better:** changing one number in a value that came up, and preferring numbers that the function mentions.
+- **Left out:** text with a certain form. Two functions of the lexer, and four of the parser, still have no sample.
 
 ### F. Small starters
 

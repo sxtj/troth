@@ -541,16 +541,85 @@ fn ill_typed_elements_are_rejected() {
 #[test]
 fn oversized_samples_do_not_count() {
     let src = "fn f(n: u16) -> [i64] ensures { forall k in 0..n: result[k] == 7 } { [7; n] }";
-    let tree = troth::compile(src).unwrap().tree;
-    let samples = troth::sample::sample(&tree, &Checker::find().unwrap(), 300, 20_000).unwrap();
+    let compiled = troth::compile(src).unwrap();
+    let samples = troth::sample::sample(&compiled, &Checker::find().unwrap(), 300, 20_000).unwrap();
     assert!(samples[0].ran > 200 && samples[0].ran < 300, "{samples:?}");
     assert_eq!(samples[0].admitted, samples[0].ran);
     // The ranges of nested quantifiers multiply. This took minutes.
     let nested = "fn f() ensures { forall i in 0..3000: forall j in 0..3000: i + j >= 0 } { }
         fn g() ensures { forall i in 0..90: forall j in 0..90: i + j >= 0 } { }";
-    let tree = troth::compile(nested).unwrap().tree;
-    let samples = troth::sample::sample(&tree, &Checker::find().unwrap(), 300, 20_000).unwrap();
+    let compiled = troth::compile(nested).unwrap();
+    let samples = troth::sample::sample(&compiled, &Checker::find().unwrap(), 300, 20_000).unwrap();
     assert_eq!([samples[0].ran, samples[1].ran], [0, 1]);
+}
+
+/// Nobody makes up a sorted list whose length is right, so it has to come from a run.
+#[test]
+fn samples_come_from_runs() {
+    let list = "struct List { items: [Item], len: u64 }
+        struct Item { key: i64, id: i64 }
+        spec fn sorted(l: List) -> bool {
+            l.items.len() == 9 && l.len <= 9 && (forall i in 1..l.len: l.items[i - 1].key < l.items[i].key)
+        }
+        fn new() -> List ensures { sorted(result) } { List { items: [Item { key: 0, id: 0 }; 9], len: 0 } }
+        /// Puts it at the end.
+        fn add(l: &mut List, key: i64) -> bool
+            requires { sorted(l) }
+            ensures { sorted(final(l)), result ==> final(l).len == old(l).len + 1 }
+        {
+            if l.len < 9 && (l.len == 0 || l.items[l.len - 1].key < key) {
+                l.items[l.len] = Item { key: key, id: 7 };
+                l.len = l.len + 1;
+                last(l, 1) >= 0
+            } else {
+                false
+            }
+        }
+        fn last(l: List, n: u64) -> i64
+            requires { sorted(l), 0 < n, n <= l.len }
+            ensures { result == l.items[l.len - n].id }
+        { l.items[l.len - n].id }
+        fn never(l: List) requires { sorted(l), l.len == 2, l.items[0].key == l.items[1].key } { }";
+    let checker = Checker::find().unwrap();
+    let samples = |src: &str| {
+        let compiled = troth::compile(src).unwrap();
+        let inputs = troth::sample::inputs(&compiled, 300);
+        let samples = troth::sample::sample(&compiled, &checker, 300, 20_000).unwrap();
+        // `interp.rs` finds them, and `trothck` agrees.
+        assert_eq!(
+            inputs.iter().map(|i| i.fit).collect::<Vec<_>>(),
+            samples.iter().map(|s| s.admitted).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            samples,
+            troth::sample::sample(&compiled, &checker, 300, 20_000).unwrap(),
+            "not the same each time"
+        );
+        samples
+    };
+    let good = samples(list);
+    assert!(good[1].admitted > 50 && good[2].admitted > 50 && good[1].ran == 300, "{good:?}");
+    assert!(good.iter().all(|s| s.counterexample.is_none()), "{good:?}");
+    assert_eq!((good[3].ran, good[3].admitted), (300, 0));
+    // Only a list with two items shows it.
+    let bad = samples(
+        &list.replace("result == l.items[l.len - n].id }\n        {", "result >= 0, l.len < 2 }\n        {"),
+    );
+    assert!(bad[2].counterexample.is_some(), "{bad:?}");
+
+    let dir = scratch("runs");
+    std::fs::write(dir.join("a"), list).unwrap();
+    let results = ["prove", "mutate"].map(|command| troth(&dir, &[command, "a"]));
+    std::fs::remove_dir_all(dir).unwrap();
+    let warnings = results[0].1.matches("warning: nothing satisfies `requires`").count();
+    assert!(
+        results[0].0 == 0 && warnings == 1 && results[0].1.matches("warning").count() == 1,
+        "{}",
+        results[0].1
+    );
+    // A mutant of `last` gets the inputs of `last`.
+    let killed = results[1].1.lines().find(|l| l.starts_with("last: ")).unwrap();
+    assert!(killed.contains("mutants, ") && !killed.contains(" 0 killed"), "{killed}");
 }
 
 /// Runs `troth` in `dir` and returns its exit code and everything that it printed.
