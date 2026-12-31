@@ -316,7 +316,7 @@ and in 3,360 random functions, and no right one is refused because of them. Six 
 `requires` used up the budget. Still open: a contract that uses two indices in turns can fill the memory, and expressions without an index can count twice against the limit for sizes. The [limitations](KNOWN_LIMITATIONS.md) said otherwise about the first, and are corrected. Nobody but the author has read these fixes.
 
 **Cases that are left out, and shorter obligations** ([review](research/reviews/cases/README.md), on 2026-12-31). This changed the lowering and its proof, and how `troth` reads what `trothck` prints. No wrong contract is accepted, nothing that verified before is lost, and no obligation is gone whose case can happen: 511 random programs
-with 102,200 calls, 600 random functions, and 17,910 obligations compared as text. What was wrong is small: sentences in the documents that promised more than is true, a broken checker in a test that broke for another reason than its name says, no test for the names of obligations, and messages that show the wrong line of
+with 102,200 calls, 435 random functions, and 17,910 obligations compared as text. What was wrong is small: sentences in the documents that promised more than is true, a broken checker in a test that broke for another reason than its name says, no test for the names of obligations, and messages that show the wrong line of
 nonsense from `trothck`, or a panic. All of that is fixed, and nobody but the author has read these fixes. Still so: a `trothck` that prints a million nested `not`s crashes `troth`.
 
 Each reviewer also fixed some of what they found, except for the last four reviews. Only the author of the rest has read those fixes. All have tests, except that

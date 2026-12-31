@@ -1203,6 +1203,12 @@ fn the_same_condition_is_decided_once() {
         src
     });
     holds_and_fails(functions, &programs.each_ref().map(|src| (&src[..], "<=", "<")));
+    // Also a condition around the formula with the value.
+    let src = format!(
+        "{functions} fn f(c: bool, n: i64) ensures {{ if c {{ n <= w(c, n) }} else {{ n < w(c, n) }} }} {{ }}"
+    );
+    let (report, _) = verify(&src);
+    assert!(report.accepted && report.obs.len() == 2);
 }
 
 /// Programs that verified before branches were joined, and then didn't for a while.
