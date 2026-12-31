@@ -74,7 +74,7 @@ def restore():
 
 for name in sys.argv[1:] or PLANTED:
     restore()
-    start = time.time()
+    start = time.monotonic()
     for file, old, new in PLANTED[name]:
         text = open(path := f"{COPY}/{file}").read()
         assert text.count(old) == 1, (name, file, text.count(old))
@@ -88,5 +88,5 @@ for name in sys.argv[1:] or PLANTED:
     if not code:
         code, out = sh("cargo test --release --no-fail-fast -p troth --lib --test checker --test proofs --test corpus --test hostile")
         where = "noticed only by older tests"
-    print(f"{name:36} {where + ': ' + ', '.join(failed(out)[:5]) if code else 'NOT NOTICED'}  {time.time() - start:.0f} s", flush=True)
+    print(f"{name:36} {where + ': ' + ', '.join(failed(out)[:5]) if code else 'NOT NOTICED'}  {time.monotonic() - start:.0f} s", flush=True)
 restore()

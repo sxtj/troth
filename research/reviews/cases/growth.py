@@ -83,10 +83,10 @@ PROGRAMS = {
 
 def timed(cmd, ck=None):
     """Seconds of CPU, seconds, exit code, output."""
-    before, start = resource.getrusage(resource.RUSAGE_CHILDREN), time.time()
+    before, start = resource.getrusage(resource.RUSAGE_CHILDREN), time.monotonic()
     out = subprocess.run(cmd, capture_output=True, text=True, env={**os.environ, "TROTHCK": ck or ""})
     after = resource.getrusage(resource.RUSAGE_CHILDREN)
-    return after.ru_utime - before.ru_utime, time.time() - start, out
+    return after.ru_utime - before.ru_utime, time.monotonic() - start, out
 
 
 if __name__ == "__main__":
