@@ -263,6 +263,7 @@ def readLemma : Sexpr → Read Lemma
   | .list [.atom "permtrans", a, b, c] => return .permTrans (← readTable a) (← readTable b) (← readTable c)
   | .list [.atom "permlen", a, b] => return .permLen (← readTable a) (← readTable b)
   | .list [.atom "permswap", a, i, j] => return .permSwap (← readTable a) (← readTerm i) (← readTerm j)
+  | .list [.atom "permindex", a, b, p] => return .permIndex (← readTable a) (← readTable b) (← readTerm p)
   | s => bad "lemma" s
 
 partial def readCert : Sexpr → Read Cert

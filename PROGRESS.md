@@ -6,7 +6,7 @@ State with first native code, programs that read and write, named constants, a p
 
 `troth` parses and type checks a program, runs it, prints its typed source tree, searches for proofs of its
 contracts, and has `trothck` check them. `trothck` lowers the tree to core and checks it there. It is compiled from the
-Lean code that the soundness theorems are about. All nine programs in [examples/](examples) verify, with termination: 557 obligations.
+Lean code that the soundness theorems are about. All ten programs in [examples/](examples) verify, with termination: 668 obligations.
 So do the lexer and the parser of Troth, in Troth ([frontend/](frontend/README.md)), with 3,616 and 11,701. The compiler doesn't use them. The largest example is a [matching engine](docs/design/MATCHING_ENGINE.md), with 1,332: what a line does to the book is proved
 completely, so that only one result is allowed. How bytes become a line, and what is written, is only tested.
 
@@ -303,7 +303,7 @@ again: no difference in 6,320 other calls, and none of 1,299 false claims verifi
 **Enums in arrays, elements as `&mut` arguments, and `permutation` of structs** ([review](research/reviews/arrays_of_structs/README.md#steps-2-and-3), on 2026-12-30). This changed core and four rules of the checker, with their proof ([decision 18](docs/decisions/0018-core-compares-tables.md)). Another reviewer than for the first part
 found no false contract that verifies, among 1,908 random false claims and about 500 other programs, and no difference in about 44,600 calls of 3,541 random programs. What was wrong:
 
-- Open: after `swap(&mut a[i], &mut a[j])`, `permutation(a, old(a))` isn't found for elements with most enums, or with 15 or more fields. In place it is ([limitations](KNOWN_LIMITATIONS.md)).
+- Open: after `swap(&mut a[i], &mut a[j])`, `permutation(a, old(a))` isn't found for elements with most enums. In place it is ([limitations](KNOWN_LIMITATIONS.md)). With 15 or more fields it wasn't either, and now it is with up to 60.
 - Open: the limits for arguments and literals count elements and not their fields, so a short program can need too much memory. `trothck` is stopped then.
 - Messages about arrays of enums had goals that nobody could have written, and once another code than the documents say. Fixed. LANGUAGE_SPEC.md and SOURCE.md had wrong sentences, one of them about the type of a literal such as `[(1, 2), (3, x)]`. Corrected.
 

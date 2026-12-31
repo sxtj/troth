@@ -302,3 +302,19 @@ entry says otherwise. "Commit" is where the change or the measurement can be rep
 - **Copies.** 2 of 19 programs copy an array, in one place each, and one of these is a variable of the compiler's own.
 - **Designs.** [CONTRACT_LOCK.md](../docs/design/CONTRACT_LOCK.md), [PERMUTATIONS.md](../docs/design/PERMUTATIONS.md), [MOVES.md](../docs/design/MOVES.md).
 - **Repeat.** `cargo test -p troth --test proofs shifted`, `cases.py`, and `lake env lean` on `Index.lean` in `formal/`.
+
+## 22. What does a merge need, and why did wide swaps take so long?
+
+- **Question.** [The design](../docs/design/PERMUTATIONS.md) proposed a rule about an array of positions, `by p` to name that array, and to find out why a swap of wide structs through a call takes ten times the steps.
+- **The rule.** Proved in Lean on the day it was written, with fewer conditions than the design had: how long the array of positions and the later columns are doesn't matter ([decision 20](../docs/decisions/0020-permutations-by-positions.md)).
+- **`by p`.** Not needed. The search takes the array from `b[k] == a[p[k]]`, which the program says anyway. A merge of integers and of structs with up to 15 fields, a merge sort, a partition from both ends and a reversal verify without it. The last one needs a `prove` that says it in this form.
+- **Wide swaps.** The contract of `swap` gives new values, so each column needs a proof that two writes to it are the same as a swap. The search had the lemmas for all columns at once, and looked for a side that is refuted at once in all of them during each proof. Now it takes one column after the other:
+
+  | Fields | 10 | 15 | 20 | 30 | 60 | 100 |
+  |---|---|---|---|---|---|---|
+  | Before | 0.6 s | 1.8 s | not found, 3 s | | | |
+  | After | 0.2 s | 0.4 s | 0.7 s | 1.4 s | 5.9 s | not found, 16 s |
+
+- **What went wrong on the way.** The first version tried every pair of arrays that some `forall` connects, and never gave up. On random obligations it took minutes and more than 5 GB. Now a guess whose condition was refuted counts as wrong, and after four the search stops. The random tests miss as many proofs as before. All programs that existed have
+  the same trees, core programs and obligations, and take as long.
+- **Repeat.** `cargo test -p troth-prover positions`, `cargo test -p troth --test proofs permutation`, [planted.py](reviews/permutations/planted.py).

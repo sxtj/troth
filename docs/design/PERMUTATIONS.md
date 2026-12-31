@@ -1,17 +1,23 @@
 # More that `permutation` can prove
 
-Status: 2026-12-30. **Nothing of it is built yet**, and only its author has read it. The owner left it to the author whether to go on. The author's decision: build 2 and 3 of the recommendation, and leave out what the page advises against. The programs in [research/models/permutation](../../research/models/permutation) back what it says about today.
-**Inference** marks a conclusion of mine that no source and no proof backs.
+Status: 2026-12-30. **2 and 3 of the recommendation are built** ([decision 20](../decisions/0020-permutations-by-positions.md)), 4 isn't, as advised. [What came out differently](#what-came-out-differently) says where this page was wrong. The programs in
+[research/models/permutation](../../research/models/permutation) back what it says about the time before. **Inference** marks a conclusion of mine that no source and no proof backs.
 
 ## Recommendation
 
 1. **Correct what we said.** The roadmap and three other pages said that a rotation or a sort that shifts elements can't be proved to be a permutation, and that this needs another rule in the checker. **That was wrong.** Both
-   verify today, with a second array that only the proof reads. Done with this page.
+   verified already, with a second array that only the proof reads.
 2. **Let the search do more**: find the last step, so that `prove a == g;` isn't needed, and swaps of wide structs through a call. This changes only code that nobody has to trust.
 3. **Add one rule to the checker, about an array of positions.** Then a merge can prove it too, and with it everything that says where each element came from. This changes the checker and its proof.
 4. **Don't add `a[j := x]` to contracts.** It would only save the second array, and that one costs nothing in native code.
 
-If only one of them is built, take 3.
+## What came out differently
+
+- **`by p` isn't needed**, so there is no new syntax and the parser in Troth stays as it is. This page said that the search would have to try each array. But a program says `b[k] == a[p[k]]` anyway, in an invariant or a `prove`, and the search takes `p` from there.
+- **The rule needs fewer conditions.** The length of `p` and of the columns after the first ones doesn't matter, since both `sel` and a row are 0 where an array ends. The proof goes through without them.
+- **Why wide swaps took so long.** Each column needs a proof that two writes to it are the same as a swap. The search had the lemmas for all columns at once, and looked at all of them again in the proof of each. Now it takes one column after the other. 15 fields take 0.4 s instead of 1.8 s, and 20, 30 and 60 are found, in 0.7, 1.4
+  and 6 s. 100 aren't.
+- **Two things that the page didn't expect of a guess.** The first array that looks right can be the wrong one: in the insertion below, `a[k] == old(a)[k]` for the rest of the array suggests `old(a)`, and not `g`. So a guess that fails is recognized, and the next one is tried, four at most.
 
 ## What works today
 
@@ -38,30 +44,30 @@ fn rotate(a: &mut [i64])
         j = j + 1;
     }
     a[j] = x;
-    prove a == g;
 }
 ```
 
-In `a`, the element `x` is missing during the loop, and another one is there twice. In `g`, it moves along by swaps, and those are found. [shift.troth](../../research/models/permutation/shift.troth) has this and
-one step of an insertion sort, with the claim that the result is sorted: 95 obligations.
+In `a`, the element `x` is missing during the loop, and another one is there twice. In `g`, it moves along by swaps, and those are found. At the end, both are equal, which the search finds from the invariant. [shift.troth](../../research/models/permutation/shift.troth) has this and
+one step of an insertion sort, with the claim that the result is sorted: 95 obligations, or 93 without the two lines `prove a == g;` that were needed before.
 
 `troth build` leaves `g` out, because only proofs read it. Without that, the two functions would copy an array once each. `troth run` and `trothck` do make the copy.
+
+A merge works with an array of positions: [merge_sort.troth](../../examples/merge_sort.troth), 111 obligations.
 
 ## What doesn't work
 
 | Program | Why |
 |---|---|
-| The same without `prove a == g;` | The search doesn't look for two arrays that are equal only because all elements are, if the goal is a `permutation` |
-| Merging two halves into a new array, counting sort, removing gaps | The elements go to another array, and no swap leads from one to the other |
-| `swap(&mut a[i], &mut a[j])` with structs of 15 or more fields | The search takes too many steps |
-| The same with most enums | Core doesn't know that the columns of the other variants are 0 |
+| A counting sort | Nothing says which element came from where. The number of equal elements would have to be a term |
+| Any of this with most enums, unless elements are swapped in place | Core doesn't know that the columns of the other variants are 0, and the rules need them to be equal |
+| `swap(&mut a[i], &mut a[j])` with structs of 100 or more fields | The search takes too many steps |
 
 ## The new rule: an array of positions
 
 A program can keep an array `p` that says, for each element of `b`, where in `a` it came from. If `p` names no position twice, `b` is a permutation of `a`:
 
 ```text
-len(p) = len(b) = len(a)
+len(b) = len(a)
 forall i in 0..len(b):  0 <= p[i] < len(a)  and  b[i] = a[p[i]]
 forall i in 0..len(b):  forall j in 0..i:  p[j] != p[i]
 ----------------------------------------------------------------
@@ -73,25 +79,17 @@ For tables, `b[i] = a[p[i]]` is there once for each column. In a program:
 ```troth
 if i < mid && (j == a.len() || a[i] <= a[j]) { b[k] = a[i]; p[k] = i; i = i + 1; }
 else { b[k] = a[j]; p[k] = j; j = j + 1; }
-...
-prove permutation(b, a) by p;
 ```
 
-- **The facts can be proved already.** [merge.troth](../../research/models/permutation/merge.troth) merges two sorted halves, and proves that the result is sorted and every line above except the last: 52 obligations, at the first attempt.
-- **The reason is a small proof.** [Index.lean](../../research/models/permutation/Index.lean) has it for lists, in 43 lines, without new axioms. It is **not** the rule of the checker. That one has to be about terms and tables, with columns of different lengths,
-  and be proved in `Lemma.form_sound`.
-- **`by p` says which array.** The search would otherwise have to try each one. It only helps the search: `trothck` sees a certificate with the rule and `p` in it.
-- **`p` costs nothing in native code** if only proofs read it (**inference**: it was left out in `rotate`, and nobody measured `merge`).
+The invariant says the two `forall`s for `0..k`. After the loop, `permutation(b, a)` is found.
 
-**What changes:** a constructor of `Lemma` with its formula and proof in `Check.lean`, the reader in `Main.lean`, CORE.md, the copy of the rule in `crates/prover`, the search, and `by` in the parser. The meaning of programs stays the same, and so do the
-certificates that exist. The parser in Troth needs `by` as well.
-
-**What can go wrong:** forgetting `p[j] != p[i]`, or one of the two bounds. Each of them makes a false claim provable, for example that `1 1` is a permutation of `1 2`. The proof in Lean can't pass then, and each condition gets a test with a certificate that lacks it.
+- **The reason is a small proof.** [Index.lean](../../research/models/permutation/Index.lean) had it for lists, in 43 lines. The rule of the checker is about terms and tables, and took 80 (`index_rows` and `Lemma.form_sound` in `Check.lean`).
+- **`p` costs nothing in native code** if only proofs read it.
+- **Each condition matters.** Forgetting `p[j] != p[i]` would make `1 1` a permutation of `1 2`. The proof in Lean can't pass then, and a test takes away each condition and has both checkers refuse the certificate.
 
 ## Swaps through a call
 
-**Many fields.** With ten times as many steps, structs with 15 and 20 fields are found, in 4.0 and 8.4 seconds, and one with 30 isn't. So a higher limit alone isn't the answer. Nobody has looked for the reason yet. The same swap in place is found with 250 fields, so the rules aren't the problem, and
-whoever changes the search should start by comparing the two.
+**Many fields.** [Solved for up to 60](#what-came-out-differently).
 
 **Enums.** `final(p) == old(q)` says that both are the same variant with the same fields. It says nothing about the columns of the other variants. In every run they are 0, and [decision 18](../decisions/0018-core-compares-tables.md) left out telling core.
 With a struct that imitates such an enum, and the zeros written into the contract by hand, the swap is found: 17 obligations ([zeros.troth](../../research/models/permutation/zeros.troth)). There are two ways to do that in the lowering, and I tried neither:
@@ -110,16 +108,10 @@ I wouldn't build either until a program needs it. The swap in place works, and b
 - **A rule for shifting a range by one.** Handles a rotation without a second array, and nothing else.
 - **Permutations of a part**, as `permut_sub` in Why3. Useful for recursive sorts, where each call orders its own range. Today, such a contract says `permutation` of the whole array and `forall` for what is outside. Nobody has missed it yet.
 
-## Done when
-
-- `rotate` and the insertion verify without `prove a == g;`.
-- A merge sort in `examples/` verifies with `permutation` and `sorted`, without a trusted step.
-- For each condition of the rule: a certificate that lacks it is refused by both checkers, and a program shows what would go wrong.
-- All examples have the same number of obligations as before, and no more than a tenth more time.
-
 ## Open
 
-Whether `prove permutation(b, a) by p;` is the best way to write it. `by` can be decided again without a change of the rule.
+- Enums, as above.
+- A `prove forall k in 0..b.len(): b[k] == a[p[k]];` is needed if the program says it in other words, as in `p[k] == n - 1 - k && b[k] == a[n - 1 - k]`. If that happens often, `by p` could write it.
 
 ## What was read
 

@@ -20,7 +20,7 @@ check again. One rule stays the same throughout: anything may propose, and only 
 ## Next, in this order
 
 1. **Samples that satisfy `requires`**, so that `troth prove` and `troth mutate` can say something about functions like those of [the matching engine](#what-the-matching-engine-said). This changes nothing that has to be trusted.
-2. **More in `permutation`.** A swap is found to be one, also of structs ([decision 18](docs/decisions/0018-core-compares-tables.md)), and elements that are shifted are with a second array that only the proof reads. A merge into a new array isn't. That needs another rule in the checker ([design](docs/design/PERMUTATIONS.md)). Until 2026-12-30, this page said that a shift needs one too, which was wrong.
+2. **More in `permutation`. Done for now.** A swap is found to be one, also of structs ([decision 18](docs/decisions/0018-core-compares-tables.md)), and elements that are shifted are with a second array that only the proof reads. A merge into a new array is with an array that says where each element came from, by a new rule in the checker ([decision 20](docs/decisions/0020-permutations-by-positions.md)). Open: elements with most enums, and claims about how often a value is there.
 3. **Input and output**: a verified function `step(state, input) -> (state, output)` runs in a small trusted loop, in `trothck` or natively
    ([decision 16](docs/decisions/0016-programs-that-run-in-a-loop.md)). It reads and writes bytes and nothing else. Effects in signatures come after that, if at all ([design](docs/design/EFFECTS.md)).
 4. **A held-out copy of approved contracts** that a new version still has to meet, because agents tend to weaken a

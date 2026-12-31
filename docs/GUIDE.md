@@ -183,9 +183,11 @@ holds also helps the search, as an intermediate step.
 - For an array of structs, say what stays with whole elements, as in `final(a)[k] == old(a)[k]`. A claim about each field can miss one. After `a[i].x = 1;`, the search knows that the other fields and elements are as before.
 - `swap(&mut a[i], &mut a[j])` needs `i != j`, or the error is `mut-overlap`. If they can be equal, write
   `if i != j { swap(&mut a[i], &mut a[j]); }`. `swap(&mut a[i].x, &mut a[j].y)` doesn't need it: different fields are apart.
-- To swap two structs, move whole elements, as in `let t = a[i]; a[i] = a[j]; a[j] = t;`. Then `permutation(a, old(a))` is found. After `swap(&mut a[i], &mut a[j])`, it isn't for elements with most enums or with many fields ([limitations](../KNOWN_LIMITATIONS.md#language)).
-- If a loop shifts elements, one of them is missing from the array until the end. Keep a second array in which that element moves along by swaps, say how the two differ, and end with `prove a == g;`
+- To swap two structs, move whole elements, as in `let t = a[i]; a[i] = a[j]; a[j] = t;`. Then `permutation(a, old(a))` is found. After `swap(&mut a[i], &mut a[j])`, it isn't for elements with most enums ([limitations](../KNOWN_LIMITATIONS.md#language)).
+- If a loop shifts elements, one of them is missing from the array until the end. Keep a second array in which that element moves along by swaps, and say how the two differ
   ([example](design/PERMUTATIONS.md#what-works-today)). Native code leaves that array out.
+- If elements go to another array, as in a merge, keep an array `p` of the places where they come from. Say `b[k] == a[p[k]]`, and that no place is there twice, as in `forall k in 0..n: forall l in 0..k: p[l] != p[k]`. Then `permutation(b, a)` is found
+  ([merge_sort.troth](../examples/merge_sort.troth)).
 - Integers in contracts have no limit, so `a + b` can't overflow there. In code, it can.
 - An index in a contract must not be out of bounds either. If nothing else rules it out, the contract has to:
   `result < a.len(), a[result] == 0`, or `result < a.len() ==> a[result] == 0`. An error whose goal looks like
