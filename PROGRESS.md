@@ -379,7 +379,7 @@ seemed to. The first design allowed a program that refuses everything, one that 
 go through the whole input, from `start` on, and that program is refused. That wasn't a soundness bug: `trothck` proved what the contracts say. It shows how easily a contract can be about less than its author thinks. Counts and sentences that were wrong are corrected.
 A third reviewer attacked them as they are now, and no wrong answer got past them. It could still change the specification together with the program without a test that fails, and that is closed. Nobody but the author has read what was changed after that, which is comments, documents and tests.
 
-Each reviewer also fixed some of what they found, except for the last twelve reviews. Only the author of the rest has read those fixes. All have tests, except that
+Each reviewer also fixed some of what they found, except for the last thirteen reviews. Only the author of the rest has read those fixes. All have tests, except that
 obligations are read one at a time. What the author changed after the review of all of it together, a message, comments and documents, nobody else has read.
 
 ## Known bugs and gaps
