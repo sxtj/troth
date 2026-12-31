@@ -60,9 +60,11 @@ pub struct Run {
     /// Specifications that were false or had an index outside of its array, in any function, if the run was asked to
     /// check them.
     pub violations: Vec<Span>,
-    /// How many calls with `&mut` arguments returned, and how many of them had an element of an array there.
+    /// How many calls with `&mut` arguments returned, how many of them had an element of an array there, and how many one of
+    /// an array of structs, or a part of one.
     pub borrows: usize,
     pub elements: usize,
+    pub rows: usize,
 }
 
 impl Display for Value {
@@ -113,7 +115,7 @@ fn core_values(p: &Program, v: Option<&Value>, ty: &Ty, out: &mut Vec<String>) {
             let v = if let Some(Value::Variant(i, _, vs)) = v { Some((*i, vs)) } else { None };
             core_variants(p, v, &p.enums[*e].variants, out);
         }
-        (Ty::Arr(elem), v) if matches!(**elem, Ty::Struct(_) | Ty::Tuple(_)) => {
+        (Ty::Arr(elem), v) if matches!(**elem, Ty::Struct(_) | Ty::Tuple(_) | Ty::Enum(_)) => {
             // One array for each integer of an element, and none has an element if there is no value.
             let texts = |v| {
                 let mut one = vec![];
@@ -217,6 +219,7 @@ pub fn run(p: &Program, f: usize, mut args: Vec<Value>, fuel: u64, check_specs: 
             violations: vec![],
             borrows: 0,
             elements: 0,
+            rows: 0,
             frames: vec![],
             outside: false,
         };
@@ -242,7 +245,15 @@ pub fn run(p: &Program, f: usize, mut args: Vec<Value>, fuel: u64, check_specs: 
             Err(Stop::Limit) => (Outcome::Limit, None),
             Err(Stop::Fuel | Stop::Return(_)) => (Outcome::Fuel, None),
         };
-        Run { outcome, requires, ensures, violations: m.violations, borrows: m.borrows, elements: m.elements }
+        Run {
+            outcome,
+            requires,
+            ensures,
+            violations: m.violations,
+            borrows: m.borrows,
+            elements: m.elements,
+            rows: m.rows,
+        }
     })
 }
 
@@ -253,12 +264,20 @@ enum Stop {
     Return(Value),
 }
 
-/// Where data is: in a variable of the call that owns it, at the end of a path of fields. An index can be the last.
-#[derive(Clone, PartialEq)]
+/// Where data is: in a variable of the call that owns it, at the end of a path of fields. One of them can be an index.
+#[derive(Clone)]
 struct Addr {
     frame: usize,
     var: usize,
     path: Vec<usize>,
+}
+
+impl Addr {
+    /// Whether one is the other, or in it.
+    fn overlaps(&self, other: &Addr) -> bool {
+        let n = self.path.len().min(other.path.len());
+        (self.frame, self.var, &self.path[..n]) == (other.frame, other.var, &other.path[..n])
+    }
 }
 
 #[derive(Clone)]
@@ -297,6 +316,7 @@ struct Machine<'a> {
     violations: Vec<Span>,
     borrows: usize,
     elements: usize,
+    rows: usize,
 }
 
 fn unit() -> Value {
@@ -414,7 +434,7 @@ impl Machine<'_> {
         }
     }
 
-    /// What an index outside of an array gives in a specification: 0 in every place.
+    /// What an index outside of an array gives in a specification: 0 in every place, and the first variant of an enum.
     fn zero(&self, ty: &Ty) -> Value {
         match ty {
             Ty::Bool => Value::Bool(false),
@@ -422,6 +442,10 @@ impl Machine<'_> {
                 Value::Tuple(self.p.structs[*s].fields.iter().map(|f| self.zero(&f.1)).collect())
             }
             Ty::Tuple(tys) => Value::Tuple(tys.iter().map(|t| self.zero(t)).collect()),
+            Ty::Enum(e) => {
+                let fields = &self.p.enums[*e].variants[0].1;
+                self.variant(ty, 0, fields.iter().map(|t| self.zero(t)).collect())
+            }
             _ => Value::Int(0),
         }
     }
@@ -537,10 +561,12 @@ impl Machine<'_> {
         }
         for (p, index) in places {
             let a = self.address(p, fr);
-            refs.push(if let Some(i) = index { self.element(a, i, span)? } else { a });
+            let mut a = if let Some(i) = index { self.element(a, i, span)? } else { a };
+            a.path.extend(&p.part);
+            refs.push(a);
         }
-        // Anything else that overlaps is refused before the program runs.
-        if (1..refs.len()).any(|i| refs[..i].contains(&refs[i])) {
+        // What overlaps for any index is refused before the program runs.
+        if (1..refs.len()).any(|i| refs[..i].iter().any(|a| a.overlaps(&refs[i]))) {
             return Err(Stop::Fault(Fault::Assert, span));
         }
         Ok((values, refs))
@@ -613,6 +639,10 @@ impl Machine<'_> {
                 let mut places =
                     args.iter().filter_map(|a| if let Arg::Place(p) = a { Some(p) } else { None });
                 self.elements += places.clone().any(|p| p.index.is_some()) as usize;
+                let is_row = |(p, x): (&Place, &crate::types::Var)| {
+                    p.index.is_some() && !(p.part.is_empty() && matches!(x.ty, Ty::Bool | Ty::Int(..)))
+                };
+                self.rows += places.clone().zip(&f.vars[f.vals..]).any(is_row) as usize;
                 self.borrows += places.next().is_some() as usize;
                 v
             }

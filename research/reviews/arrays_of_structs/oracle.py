@@ -11,6 +11,7 @@ MAXLEN = 2**63 - 1
 class V:  # a value of an enum
     def __init__(self, i, fs): self.i, self.fs = i, fs
     def __eq__(self, o): return isinstance(o, V) and (self.i, self.fs) == (o.i, o.fs)
+    def __hash__(self): return hash((self.i, self.fs))
     def __repr__(self): return f"V({self.i},{self.fs})"
 
 
@@ -42,17 +43,31 @@ def tmod(a, b): return a - b * tdiv(a, b)
 class World:
     """Types, functions and how to print and evaluate them."""
 
-    def __init__(self): self.structs, self.enums, self.fns, self.specs, self.consts = [], [], [], [], []
+    def __init__(self):
+        self.structs, self.enums, self.fns, self.specs, self.consts = [], [], [], [], []
+        # What a run came to: "enum elements", "literals", "parts", "several parts", "permutation", "permutation true".
+        self.used = set()
 
     def comps(self, t):
         return [f[1] for f in self.structs[t[1]][1]] if t[0] == "struct" else list(t[1])
 
     def scalars(self, t):
-        """How many integers and booleans, or None with an array or enum inside."""
+        """How many integers and booleans, with those that say which variant an enum is, or None with an array inside."""
         if scalar(t): return 1
-        if t[0] in ("arr", "enum"): return None
+        if t[0] == "arr": return None
+        if t[0] == "enum":
+            vs = self.enums[t[1]][1]
+            ns = [self.scalars(c) for _, ts in vs for c in ts]
+            return None if None in ns else sum(ns) + len(vs) - 1
         ns = [self.scalars(c) for c in self.comps(t)]
         return None if None in ns else sum(ns)
+
+    def enums_in(self, t):
+        """Whether an element of this type has an enum in it."""
+        return t[0] == "enum" or t[0] in ("struct", "tuple") and any(map(self.enums_in, self.comps(t)))
+
+    def touch(self, t):
+        if not scalar(t) and self.enums_in(t): self.used.add("enum elements")
 
     def ty(self, t):
         k = t[0]
@@ -110,6 +125,7 @@ class World:
     def zero(self, t):
         if isint(t): return 0
         if t[0] == "bool": return False
+        if t[0] == "enum": return V(0, tuple(self.zero(c) for c in self.enums[t[1]][1][0][1]))
         return tuple(self.zero(c) for c in self.comps(t))
 
     def r(self, e, ctx=False):
@@ -157,6 +173,7 @@ class World:
         if k == "call":
             return e[2].name + "(" + ", ".join("&mut " + self.place(a[1]) if a[0] == "ref" else self.r(a[1], True) for a in e[3]) + ")"
         if k == "scall": return e[2].name + "(" + ", ".join(self.r(a, True) for a in e[3]) + ")"
+        if k == "perm": return f"permutation({self.r(e[2])}, {self.r(e[3])})"
         if k == "quant": return f"({e[2]} {e[3].name} in {self.r(e[4])}..{self.r(e[5])}: {self.r(e[6])})"
         raise ValueError(k)
 
@@ -243,6 +260,16 @@ class World:
 
     def set(self, p, env, new): env[id(p[0])] = self.put(env[id(p[0])], p[1], new)
 
+    def at(self, p):
+        """The type of the elements of the array at a place."""
+        t = p[0].ty
+        for i in p[1]: t = self.comps(t)[i]
+        return t[1]
+
+    def take(self, v, way):
+        for i in way: v = v[i]
+        return v
+
     def exec(self, s, env):
         self.steps += 1
         if self.steps > 20000: raise TooLong
@@ -258,6 +285,7 @@ class World:
                 x = self.ev(s[2], env)
                 a = self.get(p, env)
                 if not 0 <= i < len(a): raise Fault("bounds")
+                self.touch(self.at(p))
                 self.set(p, env, a[:i] + [self.put(a[i], p[3], x)] + a[i + 1:])
         elif k == "expr": self.ev(s[1], env)
         elif k == "if":
@@ -290,6 +318,7 @@ class World:
         if k == "index":
             a, i = ev(e[2]), ev(e[3])
             if not 0 <= i < len(a): raise Fault("bounds")
+            self.touch(t)
             return a[i]
         if k == "len": return len(ev(e[2]))
         if k == "bin":
@@ -318,7 +347,9 @@ class World:
             if not 0 <= n <= MAXLEN: raise Fault("overflow")
             if n > 500: raise TooLong
             return [x] * n
-        if k == "array": return [ev(x) for x in e[2]]
+        if k == "array":
+            if not scalar(t[1]): self.used.add("literals")
+            return [ev(x) for x in e[2]]
         if k == "call":
             vals = []
             for a in e[3]:
@@ -327,15 +358,22 @@ class World:
             refs = [(j, a[1], vals[j]) for j, a in enumerate(e[3]) if a[0] == "ref"]
             for j, p, i in refs:
                 if i is not None and not 0 <= i < len(self.get(p, env)): raise Fault("bounds")
-            seen = [(id(p[0]), tuple(p[1]), i) for _, p, i in refs if i is not None]
-            if len(set(seen)) < len(seen): raise Fault("assert")
-            for j, p, i in refs: vals[j] = self.get(p, env) if i is None else self.get(p, env)[i]
+            elems = [(id(p[0]), tuple(p[1]), i, tuple(p[3])) for _, p, i in refs if i is not None]
+            for n, (v, path, i, way) in enumerate(elems):
+                for u, qath, j, other in elems[:n]:
+                    # The same element, or one is a part of the other. Different fields of one element are apart.
+                    if (v, path, i) == (u, qath, j) and all(x == y for x, y in zip(way, other)): raise Fault("assert")
+            for j, p, i in refs: vals[j] = self.get(p, env) if i is None else self.take(self.get(p, env)[i], p[3])
             res, finals = self.call(e[2], vals)
+            rows = [p for _, p, i in refs if i is not None and not scalar(self.at(p))]
+            if rows: self.used.add("parts")
+            if len(rows) > 1: self.used.add("several parts")
+            for p in rows: self.touch(self.at(p))
             for (j, p, i), new in zip(refs, finals):
                 if i is None: self.set(p, env, new)
                 else:
                     a = self.get(p, env)
-                    self.set(p, env, a[:i] + [new] + a[i + 1:])
+                    self.set(p, env, a[:i] + [self.put(a[i], p[3], new)] + a[i + 1:])
             return res
         raise ValueError(k)
 
@@ -386,6 +424,14 @@ class World:
         if k == "tuple": return tuple([sp(x) for x in e[2]])
         if k == "variant": return V(e[2], tuple([sp(x) for x in e[3]]))
         if k == "scall": return self.sp(e[2].body, {id(v): sp(a) for v, a in zip(e[2].params, e[3])}, strict)
+        if k == "perm":
+            a, b = sp(e[2]), list(sp(e[3]))
+            same = len(a) == len(b)
+            for x in a:
+                if x in b: b.remove(x)
+                else: same = False
+            if not scalar(e[2][1][1]): self.used |= {"permutation"} | ({"permutation true"} if same and a else set())
+            return same
         if k == "quant":
             lo, hi = sp(e[4]), sp(e[5])
             if hi - lo > 60: raise TooLong
@@ -402,7 +448,7 @@ class World:
 
     def outcome(self, f, args):
         """('done', result, finals, requires, ensures) or ('fault', kind, requires)."""
-        self.steps, self.depth = 0, 0
+        self.steps, self.depth, self.used = 0, 0, set()
         entry = {id(v): a for v, a in zip(f.params, args)}
         req = self.holds(f.req, entry, False)
         self.steps = 0
@@ -420,7 +466,7 @@ class Gen:
     def __init__(self, seed, contracts=True, provable=False):
         self.g = random.Random(seed)
         self.w, self.n, self.contracts, self.provable = World(), 0, contracts, provable
-        self.scope, self.nocall, self.inloop, self.inner, self.fn = [], False, 0, 0, None
+        self.scope, self.nocall, self.inloop, self.inner, self.fn, self.want_perm = [], False, 0, 0, None, False
         self.types()
         if self.contracts: self.spec_fns()
 
@@ -434,14 +480,19 @@ class Gen:
     def int_ty(self): return ("int", self.g.choice(["i64", "i64", "u64", "u8", "i8", "i16"]))
     def scalar_ty(self): return BOOL if self.chance(25) else self.int_ty()
 
+    def flats(self):
+        """Structs and enums without arrays."""
+        ts = [("struct", i) for i in range(len(self.w.structs))] + [("enum", i) for i in range(len(self.w.enums))]
+        return [t for t in ts if self.w.scalars(t) is not None]
+
     def flat_ty(self, depth=1):
-        flats = [("struct", i) for i in range(len(self.w.structs)) if self.w.scalars(("struct", i)) is not None]
-        if depth and flats and self.chance(35): return self.g.choice(flats)
+        flats = self.flats()
+        if depth and flats and self.chance(40): return self.g.choice(flats)
         if depth and self.chance(12): return ("tuple", tuple(self.flat_ty(0) for _ in range(self.g.randint(2, 3))))
         return self.scalar_ty()
 
     def row_ty(self):
-        flats = [("struct", i) for i in range(len(self.w.structs)) if self.w.scalars(("struct", i))]
+        flats = [t for t in self.flats() if self.w.scalars(t)]
         if flats and self.chance(80): return self.g.choice(flats)
         for _ in range(9):
             t = ("tuple", tuple(self.flat_ty(1) for _ in range(self.g.randint(2, 3))))
@@ -459,9 +510,12 @@ class Gen:
 
     def types(self):
         w = self.w
+        flat = lambda n: w.enums.append((self.name("E"), [(self.name("V"), [self.flat_ty() for _ in range(self.g.choice([0, 1, 1, 2]))]) for _ in range(n)]))
         if self.chance(50): w.structs.append((self.name("N"), []))
+        if self.chance(80): flat(self.g.choice([1, 2, 2, 3, 3, 4]))
         for _ in range(self.g.randint(2, 3)):
             w.structs.append((self.name("P"), [(self.name("p"), self.flat_ty()) for _ in range(self.g.randint(1, 4))]))
+        if self.chance(50): flat(self.g.randint(2, 3))
         self.small()
         for _ in range(self.g.randint(0, 1)):
             w.enums.append((self.name("E"), [(self.name("V"), [self.any_ty(False) for _ in range(self.g.randint(0, 2))]) for _ in range(self.g.randint(1, 4))]))
@@ -585,7 +639,7 @@ class Gen:
                 return ("logic", t, self.g.choice(["&&", "||"]), a, b)
             return ("bool", t, self.chance(50))
         if k == "arr":
-            if scalar(t[1]) and self.chance(50): return ("array", t, [self.expr(t[1], d - 1) for _ in range(self.g.randint(1, 3))])
+            if self.chance(50 if scalar(t[1]) else 35): return ("array", t, [self.expr(t[1], d - 1) for _ in range(self.g.randint(1, 3))])
             n = ("int", ("int", self.g.choice(["i64", "u8", "i8"])), self.g.choice([1, 2, 0] + [3] * 27 + [4, 5] if self.chance(99) else [-1]))
             if d > 0 and self.chance(3): n = self.expr(self.int_ty(), 1)
             return ("fill", t, self.expr(t[1], d - 1), n)
@@ -674,23 +728,63 @@ class Gen:
                 continue
             ps = []
             for p in self.places(lambda t: t == v.ty):
-                if p[5] and p[3]: continue  # not a field of an element
-                if p[5] and not scalar(p[4]): continue
-                clash = any(q[0] is p[0] and all(a == b for a, b in zip(q[1], p[1])) for q in used)
-                if p[5]: clash = any(q[0] is p[0] and all(a == b for a, b in zip(q[1], p[1])) for q in used if not q[5]) or \
-                        any(q[0] is p[0] and q[1] != p[1] and all(a == b for a, b in zip(q[1], p[1])) for q in used)
-                if not clash: ps.append(p)
+                # Two elements of one array are up to their indices.
+                if not any(q[0] is p[0] and not (p[5] and q[5]) and all(a == b for a, b in zip(q[1], p[1])) for q in used): ps.append(p)
             if not ps: return None
             p = self.g.choice(ps)
             index = None
             if p[5]:
                 index = self.small_index()
-                if index[0] == "int" and any(q[5] and q[0] is p[0] for q in used): index = ("bin", index[1], "+", index, ("int", index[1], 0))
+                index = self.apart(index, [q[3] for q in used if q[5] and q[0] is p[0] and q[1] == p[1]], p[3])
             used.append(p)
-            args.append(("ref", (p[0], p[1], index, ())))
+            args.append(("ref", (p[0], p[1], index, p[3])))
         return ("call", t, f, args)
 
+    def apart(self, index, ways, way):
+        """The same literal twice is an error, unless the parts are different ones."""
+        if index[0] == "int" and any(all(a == b for a, b in zip(way, w)) for w in ways): return ("bin", index[1], "+", index, ("int", index[1], 0))
+        return index
+
+    def swapper(self, t):
+        for f in self.w.fns:
+            if f.name.startswith("sw") and f.params[0].ty == t: return f
+        f = Fn()
+        p, q, x = Var("p", t, True, "ref"), Var("q", t, True, "ref"), Var("x", t, False)
+        eq = lambda a, b: ("cmp", BOOL, "==", ("final", t, a), ("old", t, b))
+        f.name, f.params, f.ret, f.req, f.ens, f.wrapper = self.name("sw"), [p, q], BOOL, [], [eq(p, q), eq(q, p)], False
+        f.body = ([("let", x, ("var", t, p)), ("assign", (p, (), None, ()), ("var", t, q)), ("assign", (q, (), None, ()), ("var", t, x))], ("bool", BOOL, True))
+        self.w.fns.append(f)
+        return f
+
+    def swap(self):
+        """Exchanges two elements or parts of them, by a call or by hand. Now and then something goes wrong on the way."""
+        ps = [p for p in self.places(lambda t: True) if p[5]]
+        ps = [p for p in ps if not scalar(self.w.at(p))] or ps
+        if not ps: return None
+        p = self.g.choice([p for p in ps if not p[3]] if self.chance(65) else ps)
+        others = [q for q in ps if q[4] == p[4] and q[0] is p[0] and q[1] == p[1]]
+        q = p if self.chance(80) else self.g.choice(others)
+        i, j = self.small_index(), self.small_index()
+        t = p[4]
+        if self.chance(50) and not self.nocall:
+            return ("expr", ("call", BOOL, self.swapper(t), [("ref", (p[0], p[1], i, p[3])), ("ref", (q[0], q[1], self.apart(j, [p[3]], q[3]), q[3]))]))
+        x = Var(self.name("t"), t, False)
+
+        def read(p, i):
+            e, t = ("var", p[0].ty, p[0]), p[0].ty
+            for c in p[1]: t = self.w.comps(t)[c]; e = ("field", t, e, c)
+            t = t[1]
+            e = ("index", t, e, i)
+            for c in p[3]: t = self.w.comps(t)[c]; e = ("field", t, e, c)
+            return e
+        k = i if self.chance(92) else self.small_index()
+        ss = [("let", x, read(p, i)), ("assign", (p[0], p[1], i, p[3]), read(q, j)), ("assign", (q[0], q[1], j, q[3]), ("var", t, x) if self.chance(92) else read(p, k))]
+        return ("if", ("bool", BOOL, True), (ss, None), None)
+
     def stmt(self, d):
+        if self.chance(9):
+            s = self.swap()
+            if s: return s
         r = self.g.random()
         ps = self.places(lambda t: True)
         rows = [p for p in ps if p[5] and not (scalar(p[4]) and not p[3])]
@@ -806,9 +900,9 @@ class Gen:
             r = self.g.random()
             if r < .08: return ("if", t, self.sexpr(BOOL, d - 1), ([], self.sexpr(t, d - 1)), ([], self.sexpr(t, d - 1)))
             if r < .16:
-                es = [p for i in range(len(self.w.enums)) for p in self.paths(("enum", i), self.sv, rows=False)]
+                es = [p for i in range(len(self.w.enums)) for p in self.paths(("enum", i), self.sv)]
                 if es:
-                    e = self.g.choice(es)
+                    e = self.sindex(self.g.choice(es))
                     return ("match", t, e, self.sarms(e[1], t, d - 1))
             if r < .24 and not self.provable or r < .1:
                 fs = [f for f in self.w.specs if f.ret == t]
@@ -827,9 +921,16 @@ class Gen:
         if k == "bool":
             if d <= 0: return ("bool", t, self.chance(50))
             r = self.g.random()
-            if r < .22: return ("cmp", t, self.g.choice(["==", "!=", "<", "<=", ">", ">="]), self.sexpr(MATH, d - 1), self.sexpr(MATH, d - 1))
+            if r < .10 or self.want_perm:
+                a = [p for p in self.arrays() if not scalar(p[1][1])] or self.arrays()
+                if a:
+                    pairs = [(p, q) for p in a for q in a if p != q and p[1] == q[1]]
+                    if pairs and self.chance(85): return ("perm", t, *map(self.sindex, self.g.choice(pairs)))
+                    a = self.g.choice(a)
+                    return ("perm", t, a, self.sexpr(a[1], d - 1))
+            if r < .27: return ("cmp", t, self.g.choice(["==", "!=", "<", "<=", ">", ">="]), self.sexpr(MATH, d - 1), self.sexpr(MATH, d - 1))
             if r < .5:  # whole values
-                es = [p for ty in {q[1] for q in self.sv} | {("struct", i) for i in range(len(self.w.structs))} | {q[1][1] for q in self.arrays()} if not isint(ty) for p in self.paths(ty, self.sv)]
+                es = [p for ty in {q[1] for q in self.sv} | set(self.flats()) | {("struct", i) for i in range(len(self.w.structs))} | {q[1][1] for q in self.arrays()} if not isint(ty) for p in self.paths(ty, self.sv)]
                 if es:
                     e = self.g.choice(es)
                     return ("cmp", t, self.g.choice(["==", "==", "!="]), self.sindex(e), self.sexpr(e[1], d - 1))
@@ -904,6 +1005,9 @@ class Gen:
             for _ in range(self.g.randint(1, 3)):
                 t = ("arr", self.row_ty()) if self.chance(45) else self.any_ty()
                 ref = self.chance(35)
+                if ref and self.chance(45): t = self.flat_ty()
+                # Two arrays of one type, so that there is something to compare.
+                if f.params and f.params[-1].ty[0] == "arr" and self.chance(35): t = f.params[-1].ty
                 f.params.append(Var(self.name("a"), t, ref or self.chance(40), "ref" if ref else "param"))
         f.ret = self.any_ty()
         self.fn, self.scope, self.inloop = f, list(f.params), 0
@@ -913,7 +1017,36 @@ class Gen:
         if self.contracts:
             f.req = [self.claim([("var", v.ty, v) for v in f.params], 1) for _ in range(self.g.randint(0, 1) if f.params else 0)]
             f.ens = [self.claim(self.after(f)) for _ in range(self.g.randint(1, 2))]
+            if self.chance(30):
+                self.want_perm = True
+                f.ens.append(self.claim(self.after(f), 1))
+                self.want_perm = False
         return f
+
+    def args(self, f):
+        """Values for the parameters. Often an array has the elements of the one before in another order, or nearly."""
+        out = []
+        for v in f.params:
+            a = self.value(v.ty)
+            if out and v.ty[0] == "arr" and f.params[len(out) - 1].ty == v.ty and self.chance(75): a = self.near(out[-1], v.ty[1])
+            out.append(a)
+        return out
+
+    def near(self, a, t):
+        a = list(a)
+        self.g.shuffle(a)
+        r = self.g.random()
+        if r < .5 or not a: return a
+        if r < .75 and t[0] in ("struct", "tuple") and self.w.comps(t):
+            # One field is in an order of its own, so each field alone is a rearrangement.
+            c = self.g.randrange(len(self.w.comps(t)))
+            col = [x[c] for x in a]
+            self.g.shuffle(col)
+            return [x[:c] + (y,) + x[c + 1:] for x, y in zip(a, col)]
+        i, j = self.g.randrange(len(a)), self.g.randrange(len(a))
+        if r < .9: a[i] = a[j]  # the same elements, not equally often
+        else: a[i] = self.value(t)
+        return a
 
     def after(self, f):
         out = [("result", f.ret)]
@@ -923,7 +1056,7 @@ class Gen:
         return out
 
     def build(self, v, t, pre):
-        """An expression with this value. Arrays of structs need statements, which go to `pre`."""
+        """An expression with this value. Some arrays of structs are made by statements, which go to `pre`."""
         k = t[0]
         w = self.w
         if isint(t): return ("int", t, v)
@@ -931,7 +1064,7 @@ class Gen:
         if k == "struct": return ("struct", t, [(i, self.build(x, c, pre)) for i, (x, c) in enumerate(zip(v, w.comps(t)))])
         if k == "tuple": return ("tuple", t, [self.build(x, c, pre) for x, c in zip(v, t[1])])
         if k == "enum": return ("variant", t, v.i, [self.build(x, c, pre) for x, c in zip(v.fs, w.enums[t[1]][1][v.i][1])])
-        if scalar(t[1]) and v: return ("array", t, [self.build(x, t[1], pre) for x in v])
+        if v and (scalar(t[1]) or len(str(v)) % 2): return ("array", t, [self.build(x, t[1], pre) for x in v])
         a = Var(self.name("b"), t, True)
         first = v[0] if v else w.zero(t[1])
         pre.append(("let", a, ("fill", t, self.build(first, t[1], pre), ("int", ("int", "i64"), len(v)))))
@@ -973,7 +1106,7 @@ def program(seed, functions=5, runs=3, contracts=True):
                 f = g.function(g.chance(75))
                 g.w.fns.append(f)
                 for _ in range(runs if f.params else 1):
-                    args = [g.value(v.ty) for v in f.params]
+                    args = g.args(f)
                     calls.append((f, args, g.wrap(f, args) if f.params else f))
             g.w.fns += [c[2] for c in calls if c[0].params]
             return g, calls

@@ -68,7 +68,8 @@ def Term.vars (S : Var → Bool) : Term → Bool
 
 def Form.vars (S : Var → Bool) : Form → Bool
   | .lit _ => true
-  | .cmp _ a b | .aeq a b | .perm a b => a.vars S && b.vars S
+  | .cmp _ a b | .aeq a b => a.vars S && b.vars S
+  | .perm as bs => as.all (·.vars S) && bs.all (·.vars S)
   | .hasTy t _ => t.vars S
   | .not p => p.vars S
   | .and p q | .or p q | .imp p q => p.vars S && q.vars S
@@ -85,7 +86,8 @@ def Term.closed (d : Nat) : Term → Bool
 
 def Form.closed (d : Nat) : Form → Bool
   | .lit _ => true
-  | .cmp _ a b | .aeq a b | .perm a b => a.closed d && b.closed d
+  | .cmp _ a b | .aeq a b => a.closed d && b.closed d
+  | .perm as bs => as.all (·.closed d) && bs.all (·.closed d)
   | .hasTy t _ => t.closed d
   | .not p => p.closed d
   | .and p q | .or p q | .imp p q => p.closed d && q.closed d
@@ -110,7 +112,8 @@ def Term.sort (Γ : TyEnv) (arr : Bool) : Term → Bool
 def Form.sorts (Γ : TyEnv) : Form → Bool
   | .lit _ => true
   | .cmp _ a b => a.sort Γ false && b.sort Γ false
-  | .aeq a b | .perm a b => a.sort Γ true && b.sort Γ true
+  | .aeq a b => a.sort Γ true && b.sort Γ true
+  | .perm as bs => as.all (·.sort Γ true) && bs.all (·.sort Γ true)
   | .hasTy t (.int _ _) => t.sort Γ false
   | .hasTy t (.arr _ _) => t.sort Γ true
   | .not p => p.sorts Γ

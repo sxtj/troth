@@ -18,7 +18,7 @@ there `(a[i], b[i]).0` looks the same, although `b` can be shorter. It lost the 
 **Which variables the claims are about.** Only those that exist outside of the branch or the loop. Core doesn't know that a variable is empty before its first assignment. So for one that is declared in a branch, the claim couldn't be proved on the other way. The first version made
 it for all variables that a branch assigns, and so `match e { E::A(orders) => .., E::B => .. }` never verified. `Exp.sets` in `Lower.lean` says how this is found out. If it is wrong, a proof is lost, and nothing false is accepted.
 
-**What is refused**, each with an error: elements with an enum or an array in them, or without any integer or boolean, and a literal `[a, b]` with structs (`array-element`); `&mut a[i]` and `&mut a[i].x` for an array of structs
+**What is refused.** Since [decision 18](0018-core-compares-tables.md), only arrays in elements, elements without any integer or boolean, and one as a parameter of `main`. In this step, each with an error: elements with an enum or an array in them, or without any integer or boolean, and a literal `[a, b]` with structs (`array-element`); `&mut a[i]` and `&mut a[i].x` for an array of structs
 (`mut-place`); one as a parameter of `main` (`main-params`); and `permutation` (`permutation-element`), because two arrays can be rearrangements of each other in each column and still not as a whole.
 
 **Alternatives.** The front end could make the columns. That needs nothing in Lean, but then the meaning of `[Order]` would be in `tree.rs`, where only tests look at it. Core could get arrays
@@ -28,4 +28,4 @@ of structs of its own. That changes what everything else rests on, and it would 
 
 **Not covered.** That native code does the same is tested and not proved, as for everything else there.
 
-**Revisit** if programs need `permutation` on structs, or arrays in elements, more than what is here.
+**Revisit** if programs need arrays in elements.

@@ -363,8 +363,19 @@ theorem stores_run {l : Nat} {x : Var} : ∀ {ys : List Var} {ns ms zs : List In
 theorem reads_set {σ : Store} {x : Var} {v : Troth.Val} {ys : List Var} (h : x ∉ ys) : reads (σ.set x v) ys = reads σ ys :=
   List.map_congr_left fun y hy => by rw [Store.get_set, ite_eq_right fun e : y = x => h (e ▸ hy)]
 
-theorem fillAll_run {l : Nat} {n : Var} {k : Int} : ∀ {xs ys : List Var} {ns : List Int} {s : Stmt} {σ : Store},
-    fillAll l n xs ys = some s → (∀ x ∈ xs, x ≠ n ∧ x ∉ ys) → reads σ ys = ns.map .int → σ.get n = .int k →
+/-- The expression has the same outcome after changes of `xs`. -/
+def Stays (xs : List Var) (e : AExp) (r : Except Fault Troth.Val) (σ : Store) : Prop :=
+  ∀ σ' : Store, (∀ y, y ∉ xs → σ'.get y = σ.get y) → e.eval σ' = r
+
+theorem Stays.set {x : Var} {xs : List Var} {e : AExp} {r : Except Fault Troth.Val} {σ : Store} {v : Troth.Val}
+    (h : Stays (x :: xs) e r σ) : Stays xs e r (σ.set x v) := by
+  refine fun σ' h' => h σ' fun y hy => ?_
+  simp only [List.mem_cons, not_or] at hy
+  rw [h' y hy.2, Store.get_set, ite_eq_right hy.1]
+
+theorem fillAll_run {l : Nat} {n : AExp} {k : Int} : ∀ {xs ys : List Var} {ns : List Int} {s : Stmt} {σ : Store},
+    fillAll l n xs ys = some s → (∀ x ∈ xs, x ∉ ys) → reads σ ys = ns.map .int →
+    Stays xs n (if inRange 0 maxLen k then .ok (.int k) else .error .overflow) σ →
     (inRange 0 maxLen k = true → ∀ κ, Reaches P (.run s κ σ) (.run .skip κ (σ.setMany xs ((ns.map (List.replicate k.toNat ·)).map .arr)))) ∧
       (inRange 0 maxLen k = false → xs ≠ [] → ∀ κ, Reaches P (.run s κ σ) (.fault .overflow))
   | [], [], ns, s, σ, h, _, hr, _ => by
@@ -381,22 +392,21 @@ theorem fillAll_run {l : Nat} {n : Var} {k : Int} : ∀ {xs ys : List Var} {ns :
     constructor
     · intro hk
       refine then_reaches (by simp) (σ' := σ.set x (.arr (List.replicate k.toNat n'))) (fun κ => .step ?_ .refl) ?_
-      · simp only [Troth.step, AExp.eval, hr.1, hn, Res.int, bind, Except.bind, hk, ite_true]
-      · refine (fillAll_run h (fun z hz => ?_) ?_ ?_).1 hk
+      · simp only [Troth.step, AExp.eval, hr.1, hn σ fun _ _ => rfl, Res.int, hk, ite_true]
+      · refine (fillAll_run h (fun z hz => ?_) ?_ hn.set).1 hk
         · have := hx z (.tail _ hz)
           simp only [List.mem_cons, not_or] at this
-          exact ⟨this.1, this.2.2⟩
-        · rw [reads_set h1.2.2]; exact hr.2
-        · rw [Store.get_set, ite_eq_right (Ne.symm h1.1), hn]
+          exact this.2
+        · rw [reads_set h1.2]; exact hr.2
     · intro hk _
       refine then_fault (by simp) fun κ => .step ?_ .refl
-      simp only [Troth.step, AExp.eval, hr.1, hn, Res.int, bind, Except.bind, hk]
+      simp only [Troth.step, AExp.eval, hr.1, hn σ fun _ _ => rfl, Res.int, hk]
       rfl
   | [], _ :: _, _, _, _, h, _, _, _ | _ :: _, [], _, _, _, h, _, _, _ => by simp [fillAll] at h
 
-theorem storeAll_run {l : Nat} {i : Var} {k : Int} : ∀ {xs ys : List Var} {ns : List Int} {cs : List (List Int)} {s : Stmt}
-    {σ : Store}, storeAll l i xs ys = some s → (∀ x ∈ xs, x ≠ i ∧ x ∉ ys) → distinct xs = true → reads σ ys = ns.map .int →
-    reads σ xs = cs.map .arr → σ.get i = .int k →
+theorem storeAll_run {l : Nat} {i : AExp} {k : Int} : ∀ {xs ys : List Var} {ns : List Int} {cs : List (List Int)} {s : Stmt}
+    {σ : Store}, storeAll l i xs ys = some s → (∀ x ∈ xs, x ∉ ys) → distinct xs = true → reads σ ys = ns.map .int →
+    reads σ xs = cs.map .arr → Stays xs i (.ok (.int k)) σ →
     ((∀ c ∈ cs, inBounds c k = true) → ∀ κ, Reaches P (.run s κ σ) (.run .skip κ (σ.setMany xs ((setCols cs k.toNat ns).map .arr)))) ∧
       ((∀ c ∈ cs, inBounds c k = false) → xs ≠ [] → ∀ κ, Reaches P (.run s κ σ) (.fault .bounds))
   | [], [], ns, cs, s, σ, h, _, _, _, _, _ => by
@@ -417,50 +427,142 @@ theorem storeAll_run {l : Nat} {i : Var} {k : Int} : ∀ {xs ys : List Var} {ns 
       have hk := hb c (.head _)
       refine then_reaches (by simp) (σ' := σ.set x (.arr (c.set k.toNat n))) (fun κ => .step ?_ .refl) ?_
       · have : ¬ k < 0 := by simp only [inBounds, Bool.and_eq_true, decide_eq_true_eq] at hk; omega
-        simp only [Troth.step, AExp.eval, hr.1, hi, hc.1, Res.int, hk, ite_true, setI, this, ite_false]
-      · refine (storeAll_run (cs := cs) h (fun z hz => ?_) hd.2 ?_ ?_ ?_).1 fun c hc => hb c (.tail _ hc)
+        simp only [Troth.step, AExp.eval, hr.1, hi σ fun _ _ => rfl, hc.1, Res.int, hk, ite_true, setI, this, ite_false]
+      · refine (storeAll_run (cs := cs) h (fun z hz => ?_) hd.2 ?_ ?_ hi.set).1 fun c hc => hb c (.tail _ hc)
         · have := hx z (.tail _ hz)
           simp only [List.mem_cons, not_or] at this
-          exact ⟨this.1, this.2.2⟩
-        · rw [reads_set h1.2.2]; exact hr.2
+          exact this.2
+        · rw [reads_set h1.2]; exact hr.2
         · rw [reads_set hd.1]; exact hc.2
-        · rw [Store.get_set, ite_eq_right (Ne.symm h1.1), hi]
     · intro hb _
       refine then_fault (by simp) fun κ => .step ?_ .refl
-      simp only [Troth.step, AExp.eval, hr.1, hi, hc.1, Res.int, hb c (.head _)]
+      simp only [Troth.step, AExp.eval, hr.1, hi σ fun _ _ => rfl, hc.1, Res.int, hb c (.head _)]
       rfl
   | [], _ :: _, _, _, _, _, h, _, _, _, _, _ | _ :: _, [], _, _, _, _, h, _, _, _, _, _ => by simp [storeAll] at h
+
+theorem setMany_twice {σ σ' : Store} {xs : List Var} {vs ws : List Troth.Val} (hw : xs.length = ws.length)
+    (hd : distinct xs = true) (h : Same σ' (σ.setMany xs vs)) : Same (σ'.setMany xs ws) (σ.setMany xs ws) := by
+  intro y
+  by_cases hy : y ∈ xs
+  · have : reads (σ'.setMany xs ws) xs = reads (σ.setMany xs ws) xs := by rw [reads_setMany hd hw, reads_setMany hd hw]
+    exact List.map_inj_left.mp this y hy
+  · rw [Store.get_setMany_of_not_mem hy, h y, Store.get_setMany_of_not_mem hy, Store.get_setMany_of_not_mem hy]
+
+theorem storeAll_ne {l : Nat} {i : AExp} {xs ys : List Var} {s : Stmt} (h : storeAll l i xs ys = some s) (h0 : xs ≠ []) : s ≠ .skip := by
+  cases xs with
+  | nil => exact absurd rfl h0
+  | cons x xs =>
+    cases ys with
+    | nil => simp [storeAll] at h
+    | cons y ys =>
+      simp only [storeAll, Option.map_eq_map, Option.map_eq_some_iff] at h
+      obtain ⟨s', _, rfl⟩ := h
+      cases s' <;> simp [Stmt.then]
+
+theorem fillAll_length {l : Nat} {n : AExp} : ∀ {xs ys : List Var} {s : Stmt}, fillAll l n xs ys = some s → xs.length = ys.length
+  | [], [], _, _ => rfl
+  | _ :: _, _ :: _, _, h => by
+    simp only [fillAll, Option.map_eq_map, Option.map_eq_some_iff] at h
+    obtain ⟨_, h, _⟩ := h
+    exact congrArg (· + 1) (fillAll_length h)
+  | [], _ :: _, _, h | _ :: _, [], _, h => by simp [fillAll] at h
+
+theorem fillAll_ne {l : Nat} {n : AExp} {xs ys : List Var} {s : Stmt} (h : fillAll l n xs ys = some s) (h0 : xs ≠ []) : s ≠ .skip := by
+  cases xs with
+  | nil => exact absurd rfl h0
+  | cons x xs =>
+    cases ys with
+    | nil => simp [fillAll] at h
+    | cons y ys =>
+      simp only [fillAll, Option.map_eq_map, Option.map_eq_some_iff] at h
+      obtain ⟨s', _, rfl⟩ := h
+      cases s' <;> simp [Stmt.then]
+
+/-- The other elements of a literal go to an array that is long enough. -/
+theorem storeRows_run {l : Nat} {xs : List Var} {u : Ty} (h0 : xs ≠ []) (hd : distinct xs = true) (hf : u.flat = true) : ∀ {t : Ty} {i : Nat}
+    {ys : List Var} {v : Val} {rs : List Elem} {s : Stmt} {σ : Store}, storeRows l xs i t ys = some s → u.each t = true → v.like t = true →
+    reads σ ys = v.leaves t → (∀ x ∈ xs, x ∉ ys) → rs.length = i + t.count → reads σ xs = (cols u rs).map .arr →
+    (∀ x ∈ v.comps.map Val.elem, x.like u = true) ∧
+    ∃ σ', Same σ' (σ.setMany xs ((cols u (rs.take i ++ v.comps.map Val.elem)).map .arr)) ∧ ∀ κ, Reaches P (.run s κ σ) (.run .skip κ σ')
+  | .unit, i, ys, v, rs, s, σ, h, _, hv, _, _, hl, hx => by
+    simp only [storeRows, Option.some.injEq] at h
+    subst h
+    obtain rfl := Val.like_unit hv
+    have h0 : Val.unit.comps = [] := rfl
+    refine ⟨by simp [h0], σ, ?_, fun κ => .refl⟩
+    rw [h0, List.map_nil, List.append_nil, List.take_of_length_le (by simp only [Ty.count] at hl; omega), ← hx]
+    exact fun y => (setMany_reads y).symm
+  | .pair a b, i, ys, v, rs, s, σ, h, he, hv, hr, hn, hl, hx => by
+    simp only [storeRows, bind, Option.bind_eq_some_iff, Option.some.injEq] at h
+    obtain ⟨s₁, h1, s₂, h2, rfl⟩ := h
+    simp only [Ty.each, Bool.and_eq_true] at he
+    obtain ⟨x, w, rfl, hvx, hvw⟩ := Val.like_pair hv
+    obtain ⟨e1, e2⟩ := Val.elem_like (Val.like_like hvx he.1) hf
+    have hy : ys.length = a.width + b.width := by
+      have := congrArg List.length hr
+      simpa only [reads, List.length_map, Val.width hv, Ty.width] using this
+    rw [← List.take_append_drop a.width ys, reads_append, Val.leaves] at hr
+    obtain ⟨r1, r2⟩ := List.append_inj hr (by simp only [reads, List.length_map, List.length_take, Val.width hvx]; omega)
+    rw [Val.leaves_like hvx he.1, e2] at r1
+    simp only [Ty.count] at hl
+    have hi : ¬ (i : Int) < 0 := by omega
+    have run := (storeAll_run (P := P) (k := i) h1 (fun z hz h => hn z hz (List.mem_of_mem_take h)) hd r1 hx fun _ _ => rfl).1
+      fun c hc => by simp only [inBounds, cols_length hc, Bool.and_eq_true, decide_eq_true_eq]; omega
+    rw [Int.toNat_natCast, ← cols_set] at run
+    have hc : ∀ rs : List Elem, xs.length = ((cols u rs).map Troth.Val.arr).length := by
+      intro rs
+      have := congrArg List.length hx
+      simpa only [reads, List.length_map, cols_count] using this
+    obtain ⟨k1, σ', k2, k3⟩ := storeRows_run h0 hd hf (rs := rs.set i x.elem) (σ := σ.setMany xs ((cols u (rs.set i x.elem)).map .arr))
+      h2 he.2 hvw (by rw [reads_setMany_of_not_mem fun y hy hz => hn y hz (List.mem_of_mem_drop hy)]; exact r2)
+      (fun z hz h => hn z hz (List.mem_of_mem_drop h)) (by rw [List.length_set]; omega) (reads_setMany hd (hc _))
+    refine ⟨fun y hy => ?_, σ', ?_, ?_⟩
+    · simp only [Val.comps, List.map_cons, List.mem_cons] at hy
+      exact hy.elim (fun h => h ▸ e1) (k1 y)
+    · intro y
+      rw [k2 y, setMany_twice (hc _) hd (fun _ => rfl) y, List.take_succ_eq_append_getElem (by rw [List.length_set]; omega),
+        List.getElem_set_self, List.take_set_of_le (Nat.le_refl _), List.append_assoc]
+      rfl
+    · exact then_reaches (storeAll_ne h1 h0) run k3
+  | .int _ _, _, _, _, _, _, _, _, he, _, _, _, _, _ | .arr _ _, _, _, _, _, _, _, _, he, _, _, _, _, _
+  | .sum _ _, _, _, _, _, _, _, _, he, _, _, _, _, _ | .rows _, _, _, _, _, _, _, _, he, _, _, _, _, _ => by simp [Ty.each] at he
 
 /-- The variables of the part at `way` are some of those of the whole, in a row, and changing the part changes only their integers. -/
 theorem Ty.way_spec : ∀ {way : List Bool} {u : Ty} {ys zs : List Var} {tv : Ty}, u.way way ys = some (zs, tv) →
     ys.length = u.width → ∃ pre post : List Var, ys = pre ++ (zs ++ post) ∧ zs.length = tv.width ∧
-      ∀ x w : Elem, x.like u = true → w.like tv = true → (Elem.put w way x).like u = true ∧
-        ∃ p m q : List Int, x.ints = p ++ (m ++ q) ∧ p.length = pre.length ∧ m.length = zs.length ∧
-          (Elem.put w way x).ints = p ++ (w.ints ++ q)
+      ∀ x : Elem, x.like u = true → (x.part way).like tv = true ∧
+        ∃ p q : List Int, x.ints u = p ++ ((x.part way).ints tv ++ q) ∧ p.length = pre.length ∧
+          ∀ w : Elem, w.like tv = true → (Elem.put w way x).like u = true ∧ (Elem.put w way x).ints u = p ++ (w.ints tv ++ q)
   | [], u, ys, zs, tv, h, hl => by
     simp only [Ty.way, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
-    refine ⟨[], [], by simp, hl, fun x w hx hw => ⟨hw, [], x.ints, [], by simp, rfl, ?_, by simp [Elem.put]⟩⟩
-    rw [hl, Elem.ints_length hx]
+    exact ⟨[], [], by simp, hl, fun x hx => ⟨by simpa only [Elem.part] using hx, [], [], by simp [Elem.part], rfl,
+      fun w hw => ⟨hw, by simp [Elem.put]⟩⟩⟩
   | d :: way, u, ys, zs, tv, h, hl => by
     cases u with
     | pair a b =>
       simp only [Ty.width] at hl
       cases d <;> simp only [Ty.way] at h
       · obtain ⟨pre, post, h1, h2, h4⟩ := Ty.way_spec h (by rw [List.length_take]; omega)
-        refine ⟨pre, post ++ ys.drop a.width, ?_, h2, fun x w hx hw => ?_⟩
+        refine ⟨pre, post ++ ys.drop a.width, ?_, h2, fun x hx => ?_⟩
         · rw [← List.append_assoc zs, ← List.append_assoc pre, ← h1, List.take_append_drop]
         · obtain ⟨x, y, rfl, hx, hy⟩ := Elem.like_pair hx
-          obtain ⟨l1, p, m, q, l2, l3, l4, l5⟩ := h4 x w hx hw
-          exact ⟨by simp [Elem.put, Elem.like, l1, hy], p, m, q ++ y.ints, by simp [Elem.ints, l2], l3, l4, by simp [Elem.put, Elem.ints, l5]⟩
+          obtain ⟨l1, p, q, l2, l3, l4⟩ := h4 x hx
+          refine ⟨by simpa only [Elem.part] using l1, p, q ++ y.ints b, by simp [Elem.ints, Elem.fst, Elem.snd, Elem.part, l2], l3,
+            fun w hw => ?_⟩
+          obtain ⟨l5, l6⟩ := l4 w hw
+          exact ⟨by simp [Elem.put, Elem.like, l5, hy], by simp [Elem.put, Elem.ints, Elem.fst, Elem.snd, l6]⟩
       · obtain ⟨pre, post, h1, h2, h4⟩ := Ty.way_spec h (by rw [List.length_drop]; omega)
-        refine ⟨ys.take a.width ++ pre, post, ?_, h2, fun x w hx hw => ?_⟩
+        refine ⟨ys.take a.width ++ pre, post, ?_, h2, fun x hx => ?_⟩
         · rw [List.append_assoc, ← h1, List.take_append_drop]
         · obtain ⟨x, y, rfl, hx, hy⟩ := Elem.like_pair hx
-          obtain ⟨l1, p, m, q, l2, l3, l4, l5⟩ := h4 y w hy hw
-          refine ⟨by simp [Elem.put, Elem.like, l1, hx], x.ints ++ p, m, q, by simp [Elem.ints, l2], ?_, l4, by simp [Elem.put, Elem.ints, l5]⟩
-          rw [List.length_append, List.length_append, l3, Elem.ints_length hx, List.length_take]
-          omega
+          obtain ⟨l1, p, q, l2, l3, l4⟩ := h4 y hy
+          refine ⟨by simpa only [Elem.part] using l1, x.ints a ++ p, q, by simp [Elem.ints, Elem.fst, Elem.snd, Elem.part, l2], ?_,
+            fun w hw => ?_⟩
+          · rw [List.length_append, List.length_append, l3, Elem.ints_length, List.length_take]
+            omega
+          · obtain ⟨l5, l6⟩ := l4 w hw
+            exact ⟨by simp [Elem.put, Elem.like, l5, hx], by simp [Elem.put, Elem.ints, Elem.fst, Elem.snd, l6]⟩
     | _ => simp [Ty.way] at h
 
 theorem setCols_append {as bs : List (List Int)} {i : Nat} {ms ns : List Int} (h : as.length = ms.length) :
@@ -470,50 +572,55 @@ theorem setCols_append {as bs : List (List Int)} {i : Nat} {ms ns : List Int} (h
 theorem way_reads {u tv : Ty} {way : List Bool} {ys zs : List Var} {xs : List Elem} {σ : Store} (h : u.way way ys = some (zs, tv))
     (hd : distinct ys = true) (hr : reads σ ys = (cols u xs).map .arr) :
     zs.length = tv.width ∧ distinct zs = true ∧
-      ∃ cs : List (List Int), reads σ zs = cs.map .arr ∧ ∀ c ∈ cs, c.length = xs.length := by
+      ∃ cs : List (List Int), reads σ zs = cs.map .arr ∧ (∀ c ∈ cs, c.length = xs.length) ∧
+        ∀ k x, xs[k]? = some x → x.like u = true → (x.part way).like tv = true ∧ cs.map (·.getD k 0) = (x.part way).ints tv := by
   have hl : ys.length = u.width := by
     have := congrArg List.length hr
     simpa only [reads, List.length_map, cols_count] using this
-  obtain ⟨pre, post, rfl, h1, _⟩ := Ty.way_spec h hl
-  obtain ⟨cp, cr, e1, _, hr⟩ := List.map_eq_append_iff.mp (hr.symm.trans (reads_append ..))
+  obtain ⟨pre, post, rfl, h1, h2⟩ := Ty.way_spec h hl
+  obtain ⟨cp, cr, e1, hp, hr⟩ := List.map_eq_append_iff.mp (hr.symm.trans (reads_append ..))
   obtain ⟨cm, cq, rfl, hm, _⟩ := List.map_eq_append_iff.mp (hr.trans (reads_append ..))
-  exact ⟨h1, (distinct_append (distinct_append hd).2).1, cm, hm.symm, fun c hc => cols_length (t := u) (by simp [e1, hc])⟩
+  refine ⟨h1, (distinct_append (distinct_append hd).2).1, cm, hm.symm, fun c hc => cols_length (t := u) (by simp [e1, hc]), fun k x hk hx => ?_⟩
+  obtain ⟨l1, p, q, l2, l3, _⟩ := h2 x hx
+  have at' := cols_at (t := u) hk
+  rw [e1, l2, List.map_append, List.map_append] at at'
+  obtain ⟨_, a2⟩ := List.append_inj at' (by simpa [reads, l3] using congrArg List.length hp)
+  exact ⟨l1, (List.append_inj a2 (by simpa [reads, h1, Elem.ints_length] using congrArg List.length hm)).1⟩
 
 /-- Storing in the columns of a part of an element is storing the element with that part changed. -/
 theorem storeRow_same {u tv : Ty} {way : List Bool} {ys zs : List Var} {xs : List Elem} {x w : Elem} {k : Nat} {σ : Store}
     (h : u.way way ys = some (zs, tv)) (hd : distinct ys = true) (hr : reads σ ys = (cols u xs).map .arr)
     (hx : ∀ x ∈ xs, x.like u = true) (hk : xs[k]? = some x) (hw : w.like tv = true) :
     ∃ cs, reads σ zs = cs.map .arr ∧ (∀ c ∈ cs, c.length = xs.length) ∧ (Elem.put w way x).like u = true ∧
-      Same (σ.setMany zs ((setCols cs k w.ints).map .arr)) (σ.setMany ys ((cols u (xs.set k (Elem.put w way x))).map .arr)) := by
+      Same (σ.setMany zs ((setCols cs k (w.ints tv)).map .arr)) (σ.setMany ys ((cols u (xs.set k (Elem.put w way x))).map .arr)) := by
   have hl : ys.length = u.width := by
     have := congrArg List.length hr
     simpa only [reads, List.length_map, cols_count] using this
-  obtain ⟨pre, post, rfl, _, h1⟩ := Ty.way_spec h hl
-  obtain ⟨l1, p, m, q, l2, l3, l4, l5⟩ := h1 x w (hx x (List.mem_of_getElem? hk)) hw
+  obtain ⟨pre, post, rfl, hz, h1⟩ := Ty.way_spec h hl
+  obtain ⟨_, p, q, l2, l3, l4⟩ := h1 x (hx x (List.mem_of_getElem? hk))
+  obtain ⟨l1, l5⟩ := l4 w hw
   -- The columns before, of, and after the part.
   obtain ⟨cp, cr, e1, hp, hr⟩ := List.map_eq_append_iff.mp (hr.symm.trans (reads_append ..))
   obtain ⟨cm, cq, rfl, hm, hq⟩ := List.map_eq_append_iff.mp (hr.trans (reads_append ..))
-  have at' := cols_at hx hk
+  have at' := cols_at (t := u) hk
   rw [e1, l2, List.map_append, List.map_append] at at'
   have n1 : cp.length = p.length := by simpa [reads, l3] using congrArg List.length hp
-  have n2 : cm.length = m.length := by simpa [reads, l4] using congrArg List.length hm
+  have n2 : cm.length = tv.width := by simpa [reads, hz] using congrArg List.length hm
   obtain ⟨a1, a2⟩ := List.append_inj at' (by simpa using n1)
-  obtain ⟨a2, a3⟩ := List.append_inj a2 (by simpa using n2)
+  obtain ⟨a2, a3⟩ := List.append_inj a2 (by simpa [Elem.ints_length] using n2)
   have hd' := distinct_append hd
   refine ⟨cm, hm.symm, fun c hc => cols_length (t := u) (by simp [e1, hc]), l1, ?_⟩
-  rw [cols_set hx l1, e1, l5, setCols_append n1, setCols_append (by
-    rw [n2, l4]
-    have := (Elem.ints_length hw)
-    simp_all), ← a1, setCols_same, ← a3, setCols_same]
+  rw [cols_set, e1, l5, setCols_append n1, setCols_append (by
+    rw [n2, Elem.ints_length]), ← a1, setCols_same, ← a3, setCols_same]
   have w1 : (cm.map Troth.Val.arr).length = zs.length := by rw [hm]; simp [reads]
-  have w2 : w.ints.length = cm.length := by rw [Elem.ints_length hw]; simp_all
+  have w2 : (w.ints tv).length = cm.length := by rw [Elem.ints_length]; simp_all
   rw [List.map_append, List.map_append, setMany_append (by rw [hp]; simp [reads]),
     setMany_append (by simp [setCols, w2]; simpa using w1.symm)]
   have s1 : Same (σ.setMany pre (cp.map .arr)) σ := by rw [hp]; exact setMany_reads
-  have s2 := Same.setMany (xs := zs) (vs := (setCols cm k w.ints).map .arr) s1
+  have s2 := Same.setMany (xs := zs) (vs := (setCols cm k (w.ints tv)).map .arr) s1
   intro y
   rw [Same.setMany s2 y, hq]
-  have : reads (σ.setMany zs ((setCols cm k w.ints).map .arr)) post = reads σ post :=
+  have : reads (σ.setMany zs ((setCols cm k (w.ints tv)).map .arr)) post = reads σ post :=
     reads_setMany_of_not_mem (distinct_disjoint hd'.2)
   rw [← this]
   exact (setMany_reads y).symm
@@ -609,12 +716,15 @@ theorem Prim.stmt_run {l : Nat} {ys xs : List Var} {t u : Ty} {p : Prim} {s : St
     obtain ⟨r1, r2⟩ := List.append_inj hr (by simp only [reads, List.length_map, hlen, Val.width ha])
     simp only [reads, List.map_cons, List.map_nil, Val.leaves, List.cons.injEq, and_true] at r2
     rw [Val.leaves_like ha hl, a2] at r1
-    obtain ⟨h1, h2⟩ := fillAll_run (P := P) h (fun x hx' => ⟨fun e => hx x hx' (e ▸ hmem), fun h => hx x hx' (List.mem_of_mem_take h)⟩) r1 r2
+    have stays : Stays xs (.cast 0 maxLen (.var n)) (if inRange 0 maxLen j then .ok (.int j) else .error .overflow) σ := by
+      intro σ' h'
+      simp only [AExp.eval, h' n fun hn => hx n hn hmem, r2, Res.int, bind, Except.bind]
+    obtain ⟨h1, h2⟩ := fillAll_run (P := P) h (fun x hx' h => hx x hx' (List.mem_of_mem_take h)) r1 stays
     simp only [Prim.eval]
     split
     · next hj =>
       refine .inl ⟨_, rfl, Val.rows_like (.inl hw) fun x hx => by rw [List.eq_of_mem_replicate hx, a1], _, fun _ => rfl, ?_⟩
-      rw [Val.leaves, cols_replicate a1]
+      rw [Val.leaves, cols_replicate]
       exact h1 hj
     · next hj =>
       refine .inr ⟨_, rfl, h2 (by simpa using hj) ?_⟩
@@ -622,6 +732,41 @@ theorem Prim.stmt_run {l : Nat} {ys xs : List Var} {t u : Ty} {p : Prim} {s : St
       cases hz : ys.take e.width with
       | nil => rw [hz, List.length_nil] at hlen; exact hw (by rw [← Ty.like_width hl, ← hlen])
       | cons => rw [hz] at h; simp [fillAll] at h
+  | collectRows u' =>
+    simp only [Prim.stmt] at h
+    split at h <;> simp only [Option.ite_none_right_eq_some, reduceCtorEq] at h
+    next a b =>
+    simp only [Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true', List.contains_eq_mem, decide_eq_false_iff_not, decide_eq_true_eq,
+      bind, Option.bind_eq_some_iff, Option.some.injEq] at h
+    obtain ⟨⟨⟨hx, hd⟩, hk⟩, s₁, h1, s₂, h2, rfl⟩ := h
+    simp only [Prim.ty, Ty.each, Option.ite_none_right_eq_some, Bool.and_eq_true, Ty.row, bne_iff_ne, Option.some.injEq] at hu
+    obtain ⟨⟨⟨hl, he⟩, hf, hw⟩, rfl⟩ := hu
+    obtain ⟨x, w, rfl, hvx, hvw⟩ := Val.like_pair hv
+    obtain ⟨e1, e2⟩ := Val.elem_like (Val.like_like hvx hl) hf
+    have hy : ys.length = a.width + b.width := by
+      have := congrArg List.length hr
+      simpa only [reads, List.length_map, Val.width hv, Ty.width] using this
+    rw [← List.take_append_drop a.width ys, reads_append, Val.leaves] at hr
+    obtain ⟨r1, r2⟩ := List.append_inj hr (by simp only [reads, List.length_map, List.length_take, Val.width hvx]; omega)
+    rw [Val.leaves_like hvx hl, e2] at r1
+    have hr : inRange 0 maxLen (b.count + 1 : Nat) = true := by simp only [inRange, Bool.and_eq_true, decide_eq_true_eq]; omega
+    have run := (fillAll_run (P := P) (k := (b.count + 1 : Nat)) h1 (fun x h h' => hx x h (List.mem_of_mem_take h')) r1
+      fun _ _ => by rw [hr]; rfl).1 hr
+    rw [Int.toNat_natCast, ← cols_replicate] at run
+    have hz : xs.length = u'.width := by
+      rw [fillAll_length h1, List.length_take, hy, Ty.like_width hl]
+      omega
+    have h0 : xs ≠ [] := by rintro rfl; exact hw hz.symm
+    have hc : ∀ rs : List Elem, xs.length = ((cols u' rs).map Troth.Val.arr).length := by
+      intro rs; rw [List.length_map, cols_count, hz]
+    obtain ⟨k1, σ', k2, k3⟩ := storeRows_run (P := P) (rs := List.replicate (b.count + 1) x.elem) h0 hd hf h2 he hvw
+      (by rw [reads_setMany_of_not_mem fun y hy h => hx y h (List.mem_of_mem_drop hy)]; exact r2)
+      (fun x h h' => hx x h (List.mem_of_mem_drop h')) (by rw [List.length_replicate, Nat.add_comm]) (reads_setMany hd (hc _))
+    refine .inl ⟨_, rfl, Val.rows_like (.inl hw) fun y hy => ?_, σ', fun y => ?_, then_reaches (fillAll_ne h1 h0) run k3⟩
+    · simp only [Val.comps, List.map_cons, List.mem_cons] at hy
+      exact hy.elim (fun h => h ▸ e1) (k1 y)
+    · rw [k2 y, setMany_twice (hc _) hd (fun _ => rfl) y]
+      rfl
   | _ => exact simple h
 
 /-! ## Expressions -/
@@ -755,8 +900,8 @@ theorem operand_run {C : Ctx} {call : Nat → List Val → End} {a : Exp} {low :
     rintro v env' σ' ⟨h3, h4, h5, h6⟩
     exact ok' v env' σ' h3 (by rw [evalArgs_vars, h4]) h5 h6
 
-theorem arguments_run {C : Ctx} {call : Nat → List Val → End} {a : Exp} {low : Low} {p : Place} {m m' : Temps} {s : Stmt}
-    {es : List AExp} {t : Ty} (ok : low.Ok audit C E P n (a.run call holds n)) (h : arguments C a low p m = some (s, es, t, m'))
+theorem operandIn_run {C : Ctx} {call : Nat → List Val → End} {a : Exp} {low : Low} {new : Bool} {m m' : Temps} {s : Stmt}
+    {es : List AExp} {t : Ty} (ok : low.Ok audit C E P n (a.run call holds n)) (h : operandIn C a low new m = some (s, es, t, m'))
     (hm : C.limit ≤ m.next) :
     m.next ≤ m'.next ∧ ∀ {env : Env} {σ : Store} {f : Val → Env → Out} {R : Val → Env → Store → Prop} {u : Stmt},
       C.Rel E env σ →
@@ -764,7 +909,7 @@ theorem arguments_run {C : Ctx} {call : Nat → List Val → End} {a : Exp} {low
         Sim audit P C.Returns n (f v env') R u σ') →
       (∀ σ' e, Kinds σ' es t.leaves → evalArgs σ' es = .error e → ∀ k, Reaches P (.run u k σ') (.fault e)) →
       Sim audit P C.Returns n ((a.run call holds n env).andThen f) R (s.then u) σ := by
-  unfold arguments at h
+  unfold operandIn at h
   split at h
   · simp only [bind, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨⟨s', xs, t', m₁⟩, h, rfl, rfl, rfl, rfl⟩ := h

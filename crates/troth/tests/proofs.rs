@@ -361,7 +361,22 @@ fn elements_as_arguments() {
     assert!(!verify(&src.replace(by_hand, "swap(&mut a[i], &mut a[m]);")).0.accepted);
 }
 
-/// Arrays of structs. Each program holds with the first text, and not with the second.
+/// Each program has to verify with the first text for `HERE`, and must not with the second.
+fn holds_and_fails(functions: &str, cases: &[(&str, &str, &str)]) {
+    let mut wrong = vec![];
+    for (src, holds, fails) in cases {
+        let with = |text: &str| verify(&format!("{functions}\n{}", src.replace("HERE", text)));
+        let (report, total) = with(holds);
+        if !report.accepted || !total {
+            wrong.push(format!("refused: {src} {holds}"));
+        }
+        if with(fails).0.accepted {
+            wrong.push(format!("accepted: {src} {fails}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 #[test]
 fn arrays_of_structs() {
     let functions = "struct O { key: i64, id: i64, qty: u8 }
@@ -476,18 +491,171 @@ fn arrays_of_structs() {
         // An index in a contract has to exist.
         ("fn f(a: [O]) requires { HERE a[0] == a[1] } { }", "a.len() > 1,", "a.len() > 0,"),
     ];
-    let mut wrong = vec![];
-    for (src, holds, fails) in cases {
-        let with = |text: &str| verify(&format!("{functions}\n{}", src.replace("HERE", text)));
-        let (report, total) = with(holds);
-        if !report.accepted || !total {
-            wrong.push(format!("refused: {src} {holds}"));
-        }
-        if with(fails).0.accepted {
-            wrong.push(format!("accepted: {src} {fails}"));
-        }
-    }
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    holds_and_fails(functions, &cases);
+}
+
+/// Literals, enums in elements, and elements and their parts as `&mut` arguments.
+#[test]
+fn parts_of_elements() {
+    let functions = "struct P { x: i64, y: i64 } enum E { A, B(i64), C(bool, P) } struct W { n: i64, e: E }
+        fn set(x: &mut i64, n: i64) ensures { final(x) == n } { x = n; }
+        fn swap(x: &mut i64, y: &mut i64) ensures { final(x) == old(y), final(y) == old(x) } { let t = x; x = y; y = t; }
+        fn exchange(x: &mut P, y: &mut P) ensures { final(x) == old(y), final(y) == old(x) } { let t = x; x = y; y = t; }
+        fn both(p: &mut P, y: &mut i64) ensures { final(p) == old(p), final(y) == 0 } { y = 0; }
+        fn reset(e: &mut E) ensures { final(e) == E::A } { e = E::A; }";
+    holds_and_fails(
+        functions,
+        &[
+            // Literals.
+            (
+                "fn f(p: P, q: P) -> [P] ensures { HERE } { [p, q] }",
+                "result.len() == 2 && result[0] == p && result[1] == q",
+                "result[0].x == q.x",
+            ),
+            (
+                "fn f(p: P) { let a = [P { y: p.x, x: p.y }, p]; prove HERE; }",
+                "a[0].x == a[1].y && a[0].y == a[1].x",
+                "a[0].x == a[1].x",
+            ),
+            ("fn f(p: P, i: u64) requires { HERE } { let q = [p, p, p][i]; prove q == p; }", "i < 3", "i <= 3"),
+            // An element as an argument needs a bounds check.
+            ("fn f(mut a: [P], i: u64) requires { HERE } { exchange_with(&mut a[i]); } fn exchange_with(p: &mut P) { }", "i < a.len()", "i <= a.len()"),
+            ("fn f(mut a: [P], i: i64) requires { i < a.len(), HERE } { set(&mut a[i].y, 1); }", "i >= 0", "i >= -1"),
+            // What the callee says about its parameter is about this part. Everything else stays.
+            (
+                "fn f(mut a: [P], i: u64, n: i64) requires { i < a.len() } { set(&mut a[i].y, n); prove HERE; }",
+                "a[i].y == n && a[i].x == old(a)[i].x && a.len() == old(a).len()
+                    && (forall k in 0..a.len(): k != i ==> a[k] == old(a)[k]) && (forall k in 0..a.len(): a[k].x == old(a)[k].x)",
+                "a[i].x == n",
+            ),
+            (
+                "fn f(mut a: [P], i: u64, n: i64) requires { i < a.len() } { set(&mut a[i].y, n); prove HERE; }",
+                "a[i].y == n",
+                "a[i].y == old(a)[i].y",
+            ),
+            (
+                "fn f(mut a: [P], i: u64, j: u64) requires { i < a.len(), j < a.len(), i != j }
+                    { exchange(&mut a[i], &mut a[j]); prove HERE; }",
+                "a[i] == old(a)[j] && a[j] == old(a)[i]",
+                "a[i] == old(a)[i]",
+            ),
+            // Elements of the same array need different indices,
+            ("fn f(mut a: [P], i: u64, j: u64) requires { i < a.len(), j < a.len(), HERE } { exchange(&mut a[i], &mut a[j]); }", "i != j", "true"),
+            ("fn f(mut a: [P], i: u64, j: u64) requires { i < a.len(), j < a.len(), HERE } { swap(&mut a[i].x, &mut a[j].x); }", "i < j", "i <= j"),
+            ("fn f(mut a: [P], i: u64, j: u64) requires { i < a.len(), j < a.len(), HERE } { both(&mut a[i], &mut a[j].y); }", "i != j", "true"),
+            // but different fields don't, also of the same element.
+            (
+                "fn f(mut a: [P], i: u64, j: u64) requires { i < a.len(), j < a.len() } { swap(&mut a[i].x, &mut a[j].y); prove HERE; }",
+                "a[i].x == old(a)[j].y && a[j].y == old(a)[i].x",
+                "a[i].x == old(a)[i].x",
+            ),
+            (
+                "fn f(mut a: [P], i: u64) requires { i < a.len() } { swap(&mut a[i].x, &mut a[i].y); prove HERE; }",
+                "a[i].x == old(a)[i].y && a[i].y == old(a)[i].x",
+                "a[i] == old(a)[i]",
+            ),
+            // Enums in elements.
+            (
+                "fn f(n: i64) -> [E] ensures { HERE } { [E::A, E::B(n), E::C(true, P { x: n, y: 1 })] }",
+                "result[0] == E::A && result[1] == E::B(n) && result[2] == E::C(true, P { x: n, y: 1 })",
+                "result[0] == E::B(0)",
+            ),
+            (
+                "fn f(a: [E], i: u64) -> i64 requires { i < a.len() } ensures { HERE }
+                    { match a[i] { E::A => 1, E::B(n) => n, E::C(b, p) => if b { p.x } else { p.y } } }",
+                "a[i] == E::B(5) ==> result == 5",
+                "a[i] != E::A ==> result == 5",
+            ),
+            (
+                "fn f(mut a: [W], i: u64) requires { i < a.len() } { reset(&mut a[i].e); prove HERE; }",
+                "a[i].e == E::A && a[i].n == old(a)[i].n",
+                "a[i] == old(a)[i]",
+            ),
+            (
+                "fn f(mut a: [E], b: [E]) requires { a == b, a.len() > 1 } { a[0] = E::B(2); a[0] = b[0]; prove HERE; }",
+                "a[0] == b[0] && a[1] == b[1]",
+                "a[0] == b[1]",
+            ),
+            // A match in a contract.
+            (
+                "fn f(mut a: [E]) requires { a.len() > 0, HERE } { a[0] = match a[0] { E::B(n) => E::B(n - 1), _ => a[0] }; }",
+                "match a[0] { E::B(n) => n > 0, _ => true }",
+                "match a[0] { E::B(n) => true, _ => false }",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn permutations_of_structs() {
+    let functions = "struct P { x: i64, y: i64 } struct Q { p: P, b: bool } enum E { A, B(i64), C(bool, P) }
+        fn exchange(a: &mut P, b: &mut P) ensures { final(a) == old(b), final(b) == old(a) } { let t = a; a = b; b = t; }
+        fn shuffle(a: &mut [P]) ensures { permutation(final(a), old(a)) } { }";
+    let swap = "requires { i < a.len(), j < a.len() } ensures { permutation(result, old(a)) }";
+    let cases = [
+        // Both elements with all of their fields.
+        ("fn f(mut a: [P], i: u64, j: u64) -> [P] SWAP { HERE a }", "let t = a[i]; a[i] = a[j]; a[j] = t;", "let t = a[i].x; a[i].x = a[j].x; a[j].x = t;"),
+        ("fn f(mut a: [P], i: u64, j: u64) -> [P] SWAP { HERE a }", "let t = a[i]; a[i] = a[j]; a[j] = t;", "let t = a[i]; a[i] = a[j]; a[j].x = t.x;"),
+        (
+            "fn f(mut a: [P], i: u64, j: u64) -> [P] SWAP
+                { let t = a[i]; a[i].x = a[j].x; a[i].y = a[j].y; a[j].x = HERE; a[j].y = t.y; a }",
+            "t.x",
+            "t.y",
+        ),
+        ("fn f(mut a: [P], i: u64, j: u64) -> [P] SWAP { if HERE { exchange(&mut a[i], &mut a[j]); } a }", "i != j", "i <= j"),
+        ("fn f(mut a: [Q], i: u64, j: u64) -> [Q] SWAP { let t = a[i]; a[i] = a[j]; HERE a }", "a[j] = t;", "a[j].p = t.p;"),
+        ("fn f(mut a: [E], i: u64, j: u64) -> [E] SWAP { let t = a[i]; a[i] = a[j]; a[j] = HERE; a }", "t", "E::A"),
+        (
+            "fn f(mut a: [(i64, u8)], i: u64, j: u64) -> [(i64, u8)] SWAP { let t = a[i]; a[i] = a[j]; a[j] = HERE; a }",
+            "t",
+            "(t.0, 0)",
+        ),
+        // Element by element, not field by field: (1, 1), (2, 2) is no rearrangement of (1, 2), (2, 1).
+        (
+            "fn f() { let a = [P { x: 1, y: 1 }, P { x: 2, y: 2 }]; let mut b = a; HERE prove permutation(a, b); }",
+            "b[0] = a[1]; b[1] = a[0];",
+            "b[0].y = 2; b[1].y = 1;",
+        ),
+        // Every rearrangement is one of the other way round, and of a rearrangement.
+        ("fn f(a: [P], b: [P], c: [P]) requires { permutation(a, b), HERE } { prove permutation(a, c); }", "permutation(c, b)", "c.len() == b.len()"),
+        ("fn f(mut a: [P]) { shuffle(&mut a); shuffle(&mut a); prove HERE; }", "permutation(old(a), a)", "a == old(a)"),
+        ("fn f(mut a: [P]) { shuffle(&mut a); prove HERE; }", "a.len() == old(a).len()", "a.len() > 0"),
+        ("fn f(a: [P], b: [P]) requires { HERE } { prove permutation(a, b); }", "a == b", "a.len() == b.len()"),
+        // A sort needs both.
+        (
+            "fn sort(a: &mut [P])
+                ensures { forall k in 1..final(a).len(): final(a)[k - 1].x <= final(a)[k].x, permutation(final(a), old(a)) }
+             {
+                let mut i: u64 = 0;
+                while i < a.len()
+                    invariant {
+                        i <= a.len(), permutation(a, old(a)), forall k in 1..i: a[k - 1].x <= a[k].x,
+                        forall k in i..a.len(): i > 0 ==> a[i - 1].x <= a[k].x,
+                    }
+                    decreases a.len() - i
+                {
+                    let mut low = i;
+                    let mut j = i + 1;
+                    while j < a.len()
+                        invariant { i <= low, low < a.len(), i < j, j <= a.len(), forall k in i..j: a[low].x <= a[k].x }
+                        decreases a.len() - j
+                    {
+                        if a[j].x < a[low].x { low = j; }
+                        j = j + 1;
+                    }
+                    let t = a[i];
+                    HERE
+                    a[low] = t;
+                    i = i + 1;
+                }
+             }",
+            "a[i] = a[low];",
+            "a[i].x = a[low].x;",
+        ),
+    ]
+    .map(|(src, holds, fails)| (src.replace("SWAP", swap), holds, fails));
+    let cases: Vec<_> = cases.iter().map(|(src, holds, fails)| (src.as_str(), *holds, *fails)).collect();
+    holds_and_fails(functions, &cases);
 }
 
 /// The lowering claims equal lengths only for variables that exist outside of the branch or the loop. Of one that is declared

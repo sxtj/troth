@@ -75,7 +75,8 @@ pub fn fits(p: &Form, budget: u32) -> bool {
     match p {
         Form::Lit(_) => true,
         Form::HasTy(t, _) => term_fits(t, rest),
-        Form::Cmp(_, a, b) | Form::AEq(a, b) | Form::Perm(a, b) => term_fits(a, rest) && term_fits(b, rest),
+        Form::Cmp(_, a, b) | Form::AEq(a, b) => term_fits(a, rest) && term_fits(b, rest),
+        Form::Perm(a, b) => a.iter().chain(b).all(|t| term_fits(t, rest)),
         Form::Not(p) => fits(p, rest),
         Form::And(p, q) | Form::Or(p, q) | Form::Imp(p, q) => fits(p, rest) && fits(q, rest),
         Form::All(lo, hi, p) => term_fits(lo, rest) && term_fits(hi, rest) && fits(p, rest),
@@ -87,10 +88,11 @@ pub fn terms<'a>(p: &'a Form, f: &mut dyn FnMut(&'a Term)) {
     match p {
         Form::Lit(_) => {}
         Form::HasTy(t, _) => f(t),
-        Form::Cmp(_, a, b) | Form::AEq(a, b) | Form::Perm(a, b) => {
+        Form::Cmp(_, a, b) | Form::AEq(a, b) => {
             f(a);
             f(b);
         }
+        Form::Perm(a, b) => a.iter().chain(b).for_each(f),
         Form::Not(p) => terms(p, f),
         Form::And(p, q) | Form::Or(p, q) | Form::Imp(p, q) => {
             terms(p, f);
@@ -137,7 +139,7 @@ fn subst(p: &Form, d: u32, by: &Term) -> Form {
         Form::Lit(b) => Form::Lit(*b),
         Form::Cmp(c, a, b) => Form::Cmp(*c, term(a), term(b)),
         Form::AEq(a, b) => Form::AEq(term(a), term(b)),
-        Form::Perm(a, b) => Form::Perm(term(a), term(b)),
+        Form::Perm(a, b) => Form::Perm(a.iter().map(term).collect(), b.iter().map(term).collect()),
         Form::HasTy(t, ty) => Form::HasTy(term(t), *ty),
         Form::Not(p) => Form::Not(sub(p)),
         Form::And(p, q) => Form::And(sub(p), sub(q)),
@@ -196,7 +198,8 @@ fn scoped(p: &Form, d: u32) -> bool {
         Form::Lit(_) => true,
         Form::HasTy(t, _) => array(t),
         Form::Cmp(_, a, b) => term_scoped(a, d) && term_scoped(b, d),
-        Form::AEq(a, b) | Form::Perm(a, b) => array(a) && array(b),
+        Form::AEq(a, b) => array(a) && array(b),
+        Form::Perm(a, b) => a.iter().chain(b).all(array),
         Form::Not(p) => scoped(p, d),
         Form::And(p, q) | Form::Or(p, q) | Form::Imp(p, q) => scoped(p, d) && scoped(q, d),
         Form::All(lo, hi, p) => term_scoped(lo, d) && term_scoped(hi, d) && scoped(p, d + 1),
@@ -226,6 +229,12 @@ pub fn element(p: &Form, i: &Term) -> Option<Form> {
     let x = sel(a, i);
     let inside = and(le(&Term::Lit(0), i), lt(i, &len(a)));
     Some(imp(inside, and(le(&Term::Lit(*lo), &x), le(&x, &Term::Lit(*hi)))))
+}
+
+/// The array after the elements at `i` and `j` were exchanged.
+pub fn swap(a: &Term, i: &Term, j: &Term) -> Term {
+    let upd = |a: Term, i: &Term, v| Term::Upd(Box::new(a), Box::new(i.clone()), Box::new(v));
+    upd(upd(a.clone(), i, sel(a, j)), j, sel(a, i))
 }
 
 /// What `lem` appends.
@@ -282,18 +291,24 @@ pub fn statement(l: &Lemma) -> Option<Form> {
             let same = Form::All(zero, len(a), Box::new(eq(&sel(a, &i), &sel(b, &i))));
             imp(and(eq(&len(a), &len(b)), same), Form::AEq(a.clone(), b.clone()))
         }
-        Lemma::PermEq(a, b) => imp(Form::AEq(a.clone(), b.clone()), Form::Perm(a.clone(), b.clone())),
+        Lemma::PermEq(a, b) if a.len() == b.len() => {
+            let equal = a.iter().zip(b).map(|(a, b)| Form::AEq(a.clone(), b.clone()));
+            imp(equal.reduce(and)?, Form::Perm(a.clone(), b.clone()))
+        }
         Lemma::PermTrans(a, b, c) => {
-            let same = |a: &Term, b: &Term| Form::Perm(a.clone(), b.clone());
+            let same = |a: &Table, b: &Table| Form::Perm(a.clone(), b.clone());
             imp(and(same(a, b), same(c, b)), same(a, c))
         }
-        Lemma::PermLen(a, b) => imp(Form::Perm(a.clone(), b.clone()), eq(&len(a), &len(b))),
+        Lemma::PermLen(a, b) => imp(Form::Perm(a.clone(), b.clone()), eq(&len(a.first()?), &len(b.first()?))),
+        // Every column has to have both rows.
         Lemma::PermSwap(a, i, j) => {
-            let inside = |i: &Term| and(le(&zero, i), lt(i, &len(a)));
-            let upd = |a: Term, i: &Term, v| Term::Upd(Box::new(a), Box::new(i.clone()), Box::new(v));
-            let swapped = upd(upd(a.clone(), i, sel(a, j)), j, sel(a, i));
-            imp(and(inside(i), inside(j)), Form::Perm(swapped, a.clone()))
+            let (first, rest) = a.split_first()?;
+            let inside = |i: &Term| and(le(&zero, i), lt(i, &len(first)));
+            let also = rest.iter().map(|a| and(lt(i, &len(a)), lt(j, &len(a))));
+            let swapped = a.iter().map(|a| swap(a, i, j)).collect();
+            imp(also.fold(and(inside(i), inside(j)), and), Form::Perm(swapped, a.clone()))
         }
+        Lemma::PermEq(..) => return None,
     })
 }
 
@@ -618,12 +633,11 @@ pub fn lemma_args(l: &Lemma) -> Vec<&Term> {
         Lemma::CongSel(a, b, c) | Lemma::CongArr(a, b, c) => vec![a, b, c],
         Lemma::MulMono(a, b, c) | Lemma::MulCong(a, b, c) => vec![a, b, c],
         Lemma::Div(a, _) | Lemma::AEqRefl(a) => vec![a],
-        Lemma::DivVar(a, b)
-        | Lemma::SelOut(a, b)
-        | Lemma::AEqExt(a, b)
-        | Lemma::PermEq(a, b)
-        | Lemma::PermLen(a, b) => vec![a, b],
-        Lemma::AEqTrans(a, b, c) | Lemma::PermTrans(a, b, c) | Lemma::PermSwap(a, b, c) => vec![a, b, c],
+        Lemma::DivVar(a, b) | Lemma::SelOut(a, b) | Lemma::AEqExt(a, b) => vec![a, b],
+        Lemma::AEqTrans(a, b, c) => vec![a, b, c],
+        Lemma::PermEq(a, b) | Lemma::PermLen(a, b) => a.iter().chain(b).collect(),
+        Lemma::PermTrans(a, b, c) => a.iter().chain(b).chain(c).collect(),
+        Lemma::PermSwap(a, i, j) => a.iter().chain([i, j]).collect(),
     }
 }
 
@@ -696,25 +710,50 @@ mod tests {
                 "(imp (and (le (var 2) (var 3)) (le 0 4)) (le (mul (var 2) 4) (mul (var 3) 4)))",
             ),
             (Lemma::AEqRefl(a.clone()), "(aeq (var 0) (var 0))"),
-            (Lemma::PermEq(a.clone(), b.clone()), "(imp (aeq (var 0) (var 1)) (perm (var 0) (var 1)))"),
+            (Lemma::PermEq(vec![a.clone()], vec![b.clone()]), "(imp (aeq (var 0) (var 1)) (perm (var 0) (var 1)))"),
             (
-                Lemma::PermTrans(a.clone(), b.clone(), term("(var 4)")),
+                Lemma::PermTrans(vec![a.clone()], vec![b.clone()], vec![term("(var 4)")]),
                 "(imp (and (perm (var 0) (var 1)) (perm (var 4) (var 1))) (perm (var 0) (var 4)))",
             ),
             (
-                Lemma::PermLen(a.clone(), b.clone()),
+                Lemma::PermLen(vec![a.clone()], vec![b.clone()]),
                 "(imp (perm (var 0) (var 1)) (eq (len (var 0)) (len (var 1))))",
             ),
             (
-                Lemma::PermSwap(a.clone(), i.clone(), j.clone()),
+                Lemma::PermSwap(vec![a.clone()], i.clone(), j.clone()),
                 "(imp (and (and (le 0 (var 2)) (lt (var 2) (len (var 0))))
                     (and (le 0 (var 3)) (lt (var 3) (len (var 0))))) (perm (upd (upd (var 0) (var 2)
                     (sel (var 0) (var 3))) (var 3) (sel (var 0) (var 2))) (var 0)))",
             ),
+            (
+                Lemma::PermEq(vec![a.clone(), b.clone()], vec![b.clone(), a.clone()]),
+                "(imp (and (aeq (var 0) (var 1)) (aeq (var 1) (var 0)))
+                    (perm (cols (var 0) (var 1)) (cols (var 1) (var 0))))",
+            ),
+            (
+                Lemma::PermLen(vec![a.clone(), b.clone()], vec![b.clone()]),
+                "(imp (perm (cols (var 0) (var 1)) (var 1)) (eq (len (var 0)) (len (var 1))))",
+            ),
+            // Both columns have to have both rows.
+            (
+                Lemma::PermSwap(vec![a.clone(), b.clone()], i.clone(), j.clone()),
+                "(imp (and (and (and (le 0 (var 2)) (lt (var 2) (len (var 0))))
+                    (and (le 0 (var 3)) (lt (var 3) (len (var 0)))))
+                    (and (lt (var 2) (len (var 1))) (lt (var 3) (len (var 1)))))
+                    (perm (cols (upd (upd (var 0) (var 2) (sel (var 0) (var 3))) (var 3) (sel (var 0) (var 2)))
+                    (upd (upd (var 1) (var 2) (sel (var 1) (var 3))) (var 3) (sel (var 1) (var 2))))
+                    (cols (var 0) (var 1))))",
+            ),
         ] {
             assert_eq!(statement(&lemma), Some(form(text)));
         }
-        assert_eq!(statement(&Lemma::Div(i, 0)), None);
+        assert_eq!(statement(&Lemma::Div(i.clone(), 0)), None);
+        // Tables without columns, or with different numbers of them.
+        assert_eq!(statement(&Lemma::PermEq(vec![], vec![])), None);
+        assert_eq!(statement(&Lemma::PermEq(vec![a.clone(), b.clone()], vec![a.clone()])), None);
+        assert_eq!(statement(&Lemma::PermEq(vec![a.clone()], vec![a.clone(), b.clone()])), None);
+        assert_eq!(statement(&Lemma::PermLen(vec![a], vec![])), None);
+        assert_eq!(statement(&Lemma::PermSwap(vec![], i, j)), None);
     }
 
     #[test]

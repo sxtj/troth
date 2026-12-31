@@ -45,13 +45,16 @@ pub enum Term {
     Upd(Box<Term>, Box<Term>, Box<Term>),
 }
 
+/// The columns, which are arrays. The first one says how many rows there are.
+pub type Table = Vec<Term>;
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Form {
     Lit(bool),
     Cmp(Cmp, Term, Term),
     AEq(Term, Term),
-    /// One array is a rearrangement of the other.
-    Perm(Term, Term),
+    /// One table is a rearrangement of the rows of the other. An array is a table with one column.
+    Perm(Table, Table),
     HasTy(Term, Ty),
     Not(Box<Form>),
     And(Box<Form>, Box<Form>),
@@ -88,10 +91,10 @@ pub enum Lemma {
     SelOut(Term, Term),
     AEqTrans(Term, Term, Term),
     AEqExt(Term, Term),
-    PermEq(Term, Term),
-    PermTrans(Term, Term, Term),
-    PermLen(Term, Term),
-    PermSwap(Term, Term, Term),
+    PermEq(Table, Table),
+    PermTrans(Table, Table, Table),
+    PermLen(Table, Table),
+    PermSwap(Table, Term, Term),
 }
 
 /// A refutation of a context, which starts as `hyps ++ [not goal]`. Indices refer to positions in

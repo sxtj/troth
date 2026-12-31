@@ -8,7 +8,7 @@ types, and prints the tree that is defined here. Everything that a program does 
 `Src.runFn` and `Src.Spec.eval`.
 
 Structs and tuples are nested pairs that end in `unit`: `(a, b)` is `pair a (pair b unit)`. An array holds integers or, as
-`rows`, structs and tuples of them. An enum is a tree of
+`rows`, structs, tuples and enums of them. An enum is a tree of
 sums, with the tuple of the fields of one variant at each leaf: `A`, `B`, `C` and `D` are `sum (sum A B) (sum C D)`. A
 `bool` is an integer that is 0 or 1.
 -/
@@ -23,7 +23,7 @@ inductive Ty where
   | pair (a b : Ty)
   /-- Either an `a` or a `b`. -/
   | sum (a b : Ty)
-  /-- An array of structs or tuples of type `t`. The lowering only accepts a `t` that is made of integers. -/
+  /-- An array of structs, tuples or enums of type `t`. The lowering only accepts a `t` that is made of integers. -/
   | rows (t : Ty)
   deriving Repr, DecidableEq, Inhabited
 
@@ -32,6 +32,8 @@ inductive Elem where
   | unit
   | int (n : Int)
   | pair (a b : Elem)
+  | inl (a : Elem)
+  | inr (b : Elem)
   deriving Repr, DecidableEq, Inhabited
 
 inductive Val where
@@ -48,22 +50,29 @@ def Elem.val : Elem → Val
   | .unit => .unit
   | .int n => .int n
   | .pair a b => .pair a.val b.val
+  | .inl a => .inl a.val
+  | .inr b => .inr b.val
 
 def Val.elem : Val → Elem
   | .int n => .int n
   | .pair a b => .pair a.elem b.elem
+  | .inl a => .inl a.elem
+  | .inr b => .inr b.elem
   | _ => .unit
 
-/-- What an index outside an array of structs gives in a specification: 0 for each integer. -/
+/-- What an index outside an array of structs gives in a specification: 0 for each integer, and a left value for a sum. -/
 def Ty.zero : Ty → Elem
   | .int _ _ => .int 0
   | .pair a b => .pair a.zero b.zero
+  | .sum a _ => .inl a.zero
   | _ => .unit
 
 def Elem.hasTy : Elem → Ty → Bool
   | .unit, .unit => true
   | .int n, .int lo hi => inRange lo hi n
   | .pair v w, .pair a b => v.hasTy a && w.hasTy b
+  | .inl v, .sum a _ => v.hasTy a
+  | .inr w, .sum _ b => w.hasTy b
   | _, _ => false
 
 def Val.hasTy : Val → Ty → Bool
@@ -137,6 +146,12 @@ def Elem.put (w : Elem) : List Bool → Elem → Elem
   | true :: way, .pair a b => .pair a (Elem.put w way b)
   | _, x => x
 
+/-- The part at `way`. -/
+def Elem.part : List Bool → Elem → Elem
+  | false :: way, .pair a _ => a.part way
+  | true :: way, .pair _ b => b.part way
+  | _, x => x
+
 /-- The components of a tuple of integers. -/
 def Val.ints? : Val → Option (List Int)
   | .unit => some []
@@ -168,6 +183,8 @@ inductive Prim where
   | row
   /-- `(e, n)` is an array of `n` copies of the struct `e`, of type `t`. -/
   | fillRows (t : Ty)
+  /-- An array of the components of a tuple of structs, at least one, of type `t`. -/
+  | collectRows (t : Ty)
   deriving Repr, DecidableEq, Inhabited
 
 def fit (lo hi n : Int) : Except Fault Val := if inRange lo hi n then .ok (.int n) else .error .overflow
@@ -191,6 +208,7 @@ def Prim.eval : Prim → Val → Option (Except Fault Val)
   | .fill _ _, .pair (.int e) (.int n) =>
     some (if inRange 0 maxLen n then .ok (.arr (List.replicate n.toNat e)) else .error .overflow)
   | .collect _ _, v => v.ints?.map fun xs => .ok (.arr xs)
+  | .collectRows _, v => some (.ok (.rows (v.comps.map Val.elem)))
   | .pick is, v => some (.ok (tuple (is.map v.nth)))
   | _, _ => none
 
@@ -210,8 +228,9 @@ inductive Place where
   | fst (p : Place)
   | snd (p : Place)
   | pair (p q : Place)
-  /-- The element of the array at `p` whose index is in variable `i`. Only a call can have it, see `Place.check`. -/
-  | elem (p : Place) (i : Nat)
+  /-- The part at `way` of the element of the array at `p` whose index is in variable `i`. An integer has no parts. Only a call
+  can have it, see `Place.check`. -/
+  | elem (p : Place) (i : Nat) (way : List Bool := [])
   deriving Repr, DecidableEq, Inhabited
 
 def Place.read (env : Env) : Place → Val
@@ -220,7 +239,10 @@ def Place.read (env : Env) : Place → Val
   | .fst p => (p.read env).fst
   | .snd p => (p.read env).snd
   | .pair p q => .pair (p.read env) (q.read env)
-  | .elem p i => .int (getI (p.read env).toArr (env.get i).toInt)
+  | .elem p i way =>
+    match p.read env with
+    | .rows xs => (((rowAt xs (env.get i).toInt).getD .unit).part way).val
+    | v => .int (getI v.toArr (env.get i).toInt)
 
 def Place.write (env : Env) : Place → Val → Env
   | .unit, _ => env
@@ -228,12 +250,18 @@ def Place.write (env : Env) : Place → Val → Env
   | .fst p, v => p.write env (.pair v (p.read env).snd)
   | .snd p, v => p.write env (.pair (p.read env).fst v)
   | .pair p q, v => q.write (p.write env v.fst) v.snd
-  | .elem p i, v => p.write env (.arr (setI (p.read env).toArr (env.get i).toInt v.toInt))
+  | .elem p i way, v =>
+    match p.read env with
+    | .rows xs =>
+      match rowAt xs (env.get i).toInt with
+      | some x => p.write env (.rows (xs.set (env.get i).toInt.toNat (v.elem.put way x)))
+      | none => env
+    | w => p.write env (.arr (setI w.toArr (env.get i).toInt v.toInt))
 
 /-! ### The places of a call
 
 A call that changes several places needs them to be apart. For variables and their components, that depends only on the
-program. For two elements of one array, it depends on the indices.
+program. For two elements of one array, it depends on the indices, unless they are different parts, as in `a[i].x` and `a[j].y`.
 -/
 
 /-- The places in a tuple of places. -/
@@ -257,14 +285,14 @@ def Place.meets (p q : Place) : Bool :=
 
 /-- The array of an element, and any other place itself. -/
 def Place.whole : Place → Place
-  | .elem p _ => p
+  | .elem p _ _ => p
   | p => p
 
 /-- Whether two places of a call overlap, except for two elements of one array. The variable with the index of an element
 can't be the other place either. -/
 def Place.overlap : Place → Place → Bool
-  | .elem p _, .elem q _ => p != q && p.meets q
-  | .elem p i, q | q, .elem p i => p.meets q || (Place.var i).meets q
+  | .elem p _ _, .elem q _ _ => p != q && p.meets q
+  | .elem p i _, q | q, .elem p i _ => p.meets q || (Place.var i).meets q
   | p, q => p.meets q
 
 /-- Whether a call can have these places, as far as that doesn't depend on indices. -/
@@ -272,15 +300,18 @@ def apart : List Place → Bool
   | [] => true
   | p :: ps => p.whole.path.isSome && ps.all (!p.overlap ·) && apart ps
 
-/-- The variables whose values have to differ, because they are indices of the same array. -/
+/-- The variables whose values have to differ, because they are indices of the same array, and one part would be the other or in it. -/
 def clashes : List Place → List (Nat × Nat)
   | [] => []
   | p :: ps => ps.filterMap (fun q => match p, q with
-      | .elem p i, .elem q j => if p == q then some (i, j) else none
+      | .elem p i s, .elem q j t => if p == q && (s.isPrefixOf t || t.isPrefixOf s) then some (i, j) else none
       | _, _ => none) ++ clashes ps
 
 def Place.inside (env : Env) : Place → Bool
-  | .elem p i => inBounds (p.read env).toArr (env.get i).toInt
+  | .elem p i _ =>
+    match p.read env with
+    | .rows xs => (rowAt xs (env.get i).toInt).isSome
+    | v => inBounds v.toArr (env.get i).toInt
   | _ => true
 
 /-- Why a call can't start with the places in `p`, if it can't. `Exp.lower` refuses a program in which this is `stuck`. -/
@@ -373,7 +404,10 @@ def Spec.eval (V : View) : Spec → Val
   | .row t a i => ((rowAt (a.eval V).toRows (i.eval V).toInt).getD t.zero).val
   | .cmp c a b => ofBool (c.eval (a.eval V).toInt (b.eval V).toInt)
   | .same a b => ofBool (decide (a.eval V = b.eval V))
-  | .perm a b => ofBool (decide ((a.eval V).toArr.Perm (b.eval V).toArr))
+  | .perm a b =>
+    match a.eval V, b.eval V with
+    | .rows xs, .rows ys => ofBool (decide (xs.Perm ys))
+    | v, w => ofBool (decide (v.toArr.Perm w.toArr))
   | .not p => ofBool (!(p.eval V).truth)
   | .and p q => ofBool ((p.eval V).truth && (q.eval V).truth)
   | .or p q => ofBool ((p.eval V).truth || (q.eval V).truth)

@@ -23,7 +23,9 @@ fn claims_of_proved_functions_hold() {
             let (src, calls) = troth::r#gen::generate(seed);
             let c = match troth::compile(&src) {
                 // As in `differential.rs`, a few programs are too much for the compiler.
-                Err(d) if ["spec-too-large", "type-too-large"].contains(&d[0].code) => continue,
+                Err(d) if ["spec-too-large", "type-too-large", "list-too-long"].contains(&d[0].code) => {
+                    continue;
+                }
                 c => c.unwrap_or_else(|e| panic!("seed {seed}: {e:?}\n{src}")),
             };
             let report =

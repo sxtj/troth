@@ -57,7 +57,7 @@ def Form.shift (c k : Nat) : Form → Form
   | .lit b => .lit b
   | .cmp o a b => .cmp o (a.shift c k) (b.shift c k)
   | .aeq a b => .aeq (a.shift c k) (b.shift c k)
-  | .perm a b => .perm (a.shift c k) (b.shift c k)
+  | .perm as bs => .perm (as.map (·.shift c k)) (bs.map (·.shift c k))
   | .hasTy t ty => .hasTy (t.shift c k) ty
   | .not p => .not (p.shift c k)
   | .and p q => .and (p.shift c k) (q.shift c k)
@@ -89,19 +89,26 @@ def Ty.width : Ty → Nat
   | .sum a b => a.width + b.width + 1
   | .rows t => t.width
 
-/-- Only integers and tuples of them. -/
+/-- Only integers, and tuples and sums of them. -/
 def Ty.flat : Ty → Bool
   | .unit | .int _ _ => true
-  | .pair a b => a.flat && b.flat
+  | .pair a b | .sum a b => a.flat && b.flat
   | _ => false
+
+/-- Whether each integer in it can be 0. -/
+def Ty.zeroed : Ty → Bool
+  | .int lo hi => inRange lo hi 0
+  | .pair a b | .sum a b => a.zeroed && b.zeroed
+  | _ => true
 
 /-- What the elements of an array can be. They need an integer, since the length of the array is that of its columns. -/
 def Ty.row (t : Ty) : Bool := t.flat && t.width != 0
 
-/-- All arrays in it have elements that are allowed. -/
+/-- All arrays in it have elements that are allowed. In the columns of a sum, the side that isn't there is 0. Core asks for
+that only outside of arrays. -/
 def Ty.ok : Ty → Bool
   | .pair a b | .sum a b => a.ok && b.ok
-  | .rows t => t.row
+  | .rows t => t.row && t.zeroed
   | _ => true
 
 /-- That the columns of each array of structs in a value of this type are equally long. `xs` are the variables of the value. -/
@@ -134,6 +141,17 @@ def Ty.ints : Ty → Bool
   | .pair (.int _ _) t => t.ints
   | _ => false
 
+/-- Tuples of values of a type like `t`. -/
+def Ty.each (t : Ty) : Ty → Bool
+  | .unit => true
+  | .pair a b => a.like t && t.each b
+  | _ => false
+
+/-- The number of components of a tuple. -/
+def Ty.count : Ty → Nat
+  | .pair _ b => b.count + 1
+  | _ => 0
+
 def Prim.ty : Prim → Ty → Option Ty
   | .bin _ lo hi, _ | .cast lo hi, _ => some (.int lo hi)
   | .cmp _, _ | .not, _ => some (.int 0 1)
@@ -146,6 +164,7 @@ def Prim.ty : Prim → Ty → Option Ty
   | .row, _ => none
   | .fillRows t, .pair e _ => if e.like t && t.row then some (.rows t) else none
   | .fillRows _, _ => none
+  | .collectRows t, u => if t.each u && t.row then some (.rows t) else none
 
 /-! ## Specifications -/
 
@@ -204,10 +223,11 @@ def sameColumns : List Term → List Term → Option Form
   | a :: as, b :: bs => (sameColumns as bs).map (.and (.aeq a b))
   | _, _ => none
 
-/-- A struct of type `t` whose integers are `ts`. -/
+/-- An element of type `t` whose integers are `ts`. -/
 def LVal.ofTerms : Ty → List Term → LVal
   | .int _ _, t :: _ => .int t
   | .pair a b, ts => .pair (ofTerms a (ts.take a.width)) (ofTerms b (ts.drop a.width))
+  | .sum a b, t :: ts => .sum (.cmp .eq t (.lit 0)) (ofTerms a (ts.take a.width)) (ofTerms b (ts.drop a.width))
   | _, _ => .unit
 
 def LVal.same : LVal → LVal → Option Form
@@ -284,7 +304,9 @@ def Spec.lower : Spec → Scope → Option Cases
     | _, _ => none
   | .same a b, K => both (a.lower K) (b.lower K) fun v w => formula (v.same w)
   | .perm a b, K => both (a.lower K) (b.lower K) fun
-    | .arr s, .arr t => formula (some (.perm s t))
+    | .arr s, .arr t => formula (some (.perm [s] [t]))
+    -- The rows of the columns are the elements.
+    | .rows t cs, .rows u ds => formula (if t.like u then some (.perm cs ds) else none)
     | _, _ => none
   | .not p, K => formula do some (.not (← (← p.lower K).form))
   | .and p q, K => formula do some (.and (← (← p.lower K).form) (← (← q.lower K).form))
@@ -348,7 +370,7 @@ def conj (ps : List Form) (p : Form) : Form := ps.foldr .and p
 def Place.sets (x : Nat) : Place → Nat
   | .unit => 0
   | .var y => if y == x then 1 else 0
-  | .fst p | .snd p | .elem p _ => p.sets x
+  | .fst p | .snd p | .elem p _ _ => p.sets x
   | .pair p q => p.sets x + q.sets x
 
 /-- How often `e` assigns to source variable `x`: on the way through its branches where that is most often, once through
@@ -450,7 +472,7 @@ def Prim.code (es : List AExp) (t : Ty) : Prim → Option Code
     | [a, i], .pair (.arr _ _) (.int _ _) => some (.vals [.idx a i])
     | _, _ => none
   | .pick is => if es.all AExp.simple then (fun xs => .vals xs.flatten) <$> is.mapM (part es t) else none
-  | .fill _ _ | .collect _ _ | .fillRows _ => none
+  | .fill _ _ | .collect _ _ | .fillRows _ | .collectRows _ => none
 
 /-- An element of an array of structs, or a part of one. Its code reads the same index of columns of one array. They have the
 same length, so all of these reads fault or none, and leaving out some of them is no difference. The code alone doesn't show
@@ -516,16 +538,23 @@ def stores (l : Nat) (x : Var) (i : Nat) : List Var → Stmt
   | y :: ys => (Stmt.store l x (.lit i) (.var y)).then (stores l x (i + 1) ys)
 
 /-- Element `i` of each column in `xs` takes the value of its variable in `ys`. -/
-def storeAll (l : Nat) (i : Var) : List Var → List Var → Option Stmt
+def storeAll (l : Nat) (i : AExp) : List Var → List Var → Option Stmt
   | [], [] => some .skip
-  | x :: xs, y :: ys => (Stmt.store l x (.var i) (.var y)).then <$> storeAll l i xs ys
+  | x :: xs, y :: ys => (Stmt.store l x i (.var y)).then <$> storeAll l i xs ys
   | _, _ => none
 
 /-- Each column in `xs` gets `n` copies of the value of its variable in `ys`. -/
-def fillAll (l : Nat) (n : Var) : List Var → List Var → Option Stmt
+def fillAll (l : Nat) (n : AExp) : List Var → List Var → Option Stmt
   | [], [] => some .skip
-  | x :: xs, y :: ys => (Stmt.fill l x (.var y) (.cast 0 maxLen (.var n))).then <$> fillAll l n xs ys
+  | x :: xs, y :: ys => (Stmt.fill l x (.var y) n).then <$> fillAll l n xs ys
   | _, _ => none
+
+/-- Elements `i`, `i + 1`, … of the array of structs with the columns `xs` take the values of the components of a tuple of type `t`,
+whose variables are `ys`. -/
+def storeRows (l : Nat) (xs : List Var) (i : Nat) : Ty → List Var → Option Stmt
+  | .pair a b, ys => do
+    some ((← storeAll l (.lit i) xs (ys.take a.width)).then (← storeRows l xs (i + 1) b (ys.drop a.width)))
+  | _, _ => some .skip
 
 /-- The part at `way` of a value of this type that is in `xs`: its variables and its type. -/
 def Ty.way : Ty → List Bool → List Var → Option (List Var × Ty)
@@ -558,8 +587,15 @@ def Prim.stmt (l : Nat) (ys : List Var) (t : Ty) (xs : List Var) (p : Prim) : Op
     match t with
     | .pair e (.int _ _) =>
       match ys.drop e.width with
-      | [n] => if xs.all (!ys.contains ·) then fillAll l n xs (ys.take e.width) else none
+      | [n] => if xs.all (!ys.contains ·) then fillAll l (.cast 0 maxLen (.var n)) xs (ys.take e.width) else none
       | _ => none
+    | _ => none
+  | .collectRows _ =>
+    match t with
+    | .pair a b =>
+      if xs.all (!ys.contains ·) && distinct xs && decide (b.count < maxLen) then do
+        some ((← fillAll l (.lit (b.count + 1)) xs (ys.take a.width)).then (← storeRows l xs 1 b (ys.drop a.width)))
+      else none
     | _ => none
   | p => do (← p.code (ys.map .var) t).assign l xs
 
@@ -579,21 +615,27 @@ def Place.slots (C : Ctx) : Place → Option (List Var × Ty)
     let (xs, a) ← p.slots C
     let (ys, b) ← q.slots C
     some (xs ++ ys, .pair a b)
-  | .elem _ _ => none
+  | .elem _ _ _ => none
 
-/-- An element of an array that a call changes, as core variables. It is in `tmp` during the call. -/
+/-- An element of a core array that a call changes, as core variables. It is in `tmp` during the call. -/
 structure Lent where
   arr : Var
   idx : Var
   tmp : Var
 
-/-- The core variables that a call assigns for its places, and their type. Those for elements are new. Everything else
-keeps its variables. -/
+/-- The core variables that a call assigns for its places, and their type. Those for elements are new, one for each column of the
+part. Everything else keeps its variables. -/
 def Place.lend (C : Ctx) : Place → Temps → Option (List Var × Ty × List Lent × Temps)
-  | .elem p i, m =>
+  | .elem p i way, m =>
     match p.slots C, (Place.var i).slots C with
     | some ([a], .arr lo hi), some ([x], .int _ _) =>
-      some ([m.next], .int lo hi, [⟨a, x, m.next⟩], (m.alloc (.int lo hi)).2)
+      if way.isEmpty then some ([m.next], .int lo hi, [⟨a, x, m.next⟩], (m.alloc (.int lo hi)).2) else none
+    | some (ys, .rows u), some ([x], .int _ _) => do
+      let (zs, t) ← u.way way ys
+      -- Without an integer in this part, nothing would check the index.
+      if t.row && distinct ys then
+        some ((m.alloc t).1, t, List.zipWith (fun z y => ⟨z, x, y⟩) zs (m.alloc t).1, (m.alloc t).2)
+      else none
     | _, _ => none
   | .pair p q, m => do
     let (xs, a, us, m) ← p.lend C m
@@ -642,13 +684,23 @@ def operand (C : Ctx) (a : Exp) (low : Low) (m : Temps) : Option (Stmt × List A
     let (s, xs, t, m) ← atoms C a low m
     some (s, xs.map .var, t, m)
 
-/-- The arguments by value of a call with these places. If there are elements, the arguments are put in variables, because
-a fault in one of them comes before an index of a place that is out of bounds. -/
-def arguments (C : Ctx) (a : Exp) (low : Low) (p : Place) (m : Temps) : Option (Stmt × List AExp × Ty × Temps) :=
-  if p.parts.any fun | .elem _ _ => true | _ => false then do
+/-- As `operand`, but always in new variables if `new` is true. -/
+def operandIn (C : Ctx) (a : Exp) (low : Low) (new : Bool) (m : Temps) : Option (Stmt × List AExp × Ty × Temps) :=
+  if new then do
     let (s, xs, t, m) ← atoms C a low m
     some (s, xs.map .var, t, m)
   else operand C a low m
+
+/-- Whether the arguments by value of a call with these places have to be in variables. If there are elements, a fault in an
+argument comes before an index of a place that is out of bounds. -/
+def Place.late (p : Place) : Bool := p.parts.any fun | .elem _ _ _ => true | _ => false
+
+/-- Whether this has code that can fault, such as an element of an array. A `case` reads parts of its value after the tag, so
+it needs that in variables. -/
+def Exp.faults (C : Ctx) (a : Exp) : Bool :=
+  match a.code C with
+  | some (.vals es) => !es.all AExp.simple
+  | _ => false
 
 /-- As a condition, after the statement. -/
 def condition (C : Ctx) (a : Exp) (low : Low) (m : Temps) : Option (Stmt × BExp × Temps) :=
@@ -699,7 +751,7 @@ def Exp.lower (C : Ctx) (e : Exp) (l : Nat) (t : Ty) (xs : List Var) (m : Temps)
         some (s.then ((Stmt.assign l x (.lit 1)).then (clear l (xs.take ta.width) ta.leaves)), m)
       | _, _ => none
     | .case ty e p q a b => do
-      match ← operand C e (e.lower C l) m, p.slots C, q.slots C with
+      match ← operandIn C e (e.lower C l) (e.faults C) m, p.slots C, q.slots C with
       | (s, y :: ys, .sum ta tb, m), some (ps, tp), some (qs, tq) =>
         if (y :: ys).all AExp.simple && ta.like tp && tb.like tq then
           let left ← assigns l ps (ys.take ta.width)
@@ -761,7 +813,7 @@ def Exp.lower (C : Ctx) (e : Exp) (l : Nat) (t : Ty) (xs : List Var) (m : Temps)
         match es, ta with
         | i :: vs, .pair (.int _ _) te =>
           -- Without an integer in this part, nothing would check the index.
-          if te.like tv && tv.row && distinct ys && zs.all (!es.contains ·) then some (s.then (← storeAll l i zs vs), m) else none
+          if te.like tv && tv.row && distinct ys && zs.all (!es.contains ·) then some (s.then (← storeAll l (.var i) zs vs), m) else none
         | _, _ => none
       | _, _ => none
     | .loop c inv dec body =>
@@ -787,7 +839,7 @@ def Exp.lower (C : Ctx) (e : Exp) (l : Nat) (t : Ty) (xs : List Var) (m : Temps)
       | _ => none
     | .call f a p => do
       let fd ← C.P[f]?
-      let (s, es, ta, m) ← arguments C a (a.lower C l) p m
+      let (s, es, ta, m) ← operandIn C a (a.lower C l) p.late m
       let (ys, tp, us, m') ← p.lend C m
       -- What comes after `apart` is always true if that is. Checking it is easier than proving it.
       if ta.like (tupleTy (fd.params.take fd.vals)) && tp == tupleTy fd.refs && fd.ret.like t && apart p.parts &&

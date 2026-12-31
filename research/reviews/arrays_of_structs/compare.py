@@ -10,7 +10,7 @@ os.makedirs(WORK, exist_ok=True)
 TROTH, TROTHCK = ROOT + "/target/release/troth", ROOT + "/formal/.lake/build/bin/trothck"
 ENV = {**os.environ, "TROTHCK": TROTHCK, "TROTH_MEMORY_MB": "1500", "TROTH_SECONDS": "60"}
 count = collections.Counter()
-OK_REFUSALS = {"spec-too-large", "program-too-large", "type-too-large"}
+OK_REFUSALS = {"spec-too-large", "program-too-large", "type-too-large", "list-too-long"}
 
 
 def sh(*cmd, input=None):
@@ -30,13 +30,15 @@ def one(seed, dir):
         return [] if codes and codes <= OK_REFUSALS else [f"seed {seed}: refused {tree.stderr[:600]}"]
     open(path + ".tree", "w").write(tree.stdout)
     index = {f.name: i for i, f in enumerate(w.fns)}
-    wanted, lines = [], []
+    wanted, lines, used = [], [], set()
     for f, args, t in calls:
         try: o = w.outcome(f, args)
         except oracle.TooLong:
             count["too long for me"] += 1
             continue
         wanted.append((f, args, t, o))
+        used |= w.used
+        for u in w.used: count["calls with " + u] += 1
         text = [x for v, a in sorted(zip(f.params, args), key=lambda p: p[0].kind == "ref") for x in w.core(a, v.ty)]
         lines.append(f"(run {index[f.name]} 100000 ({' '.join(text)}))\n")
     lean = sh(TROTHCK, "run", path + ".tree", input="".join(lines))
@@ -65,6 +67,7 @@ def one(seed, dir):
         elif line != want: out.append(f"seed {seed} {f.name}: I say {want}, trothck run says {line}")
     if "(row (pair" in tree.stdout: count["programs with reads"] += 1
     if "(storerow" in tree.stdout: count["programs with stores"] += 1
+    for u in used: count["programs with " + u] += 1
     count["programs"] += 1
     if not out:
         os.remove(path); os.remove(path + ".tree")

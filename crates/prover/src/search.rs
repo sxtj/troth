@@ -1150,50 +1150,82 @@ impl Search {
 
     /// Lemmas for `(perm x y)`, if there is a way from `x` to `y` by known facts, swaps and writes
     /// that change nothing. The model says which writes are of that kind.
-    fn rearrange(&mut self, x: &Term, y: &Term, facts: &[Rc<Form>]) -> Res<Vec<Lemma>> {
+    fn rearrange(&mut self, x: &Table, y: &Table, facts: &[Rc<Form>]) -> Res<Vec<Lemma>> {
         // Pairs `(a, b)`, and the lemmas that lead to `(perm a b)`.
-        let mut steps: Vec<(Term, Term, Vec<Lemma>)> = vec![];
-        let mut arrays = vec![x.clone(), y.clone()];
+        let mut steps: Vec<(Table, Table, Vec<Lemma>)> = vec![];
+        let mut tables = vec![x.clone(), y.clone()];
+        let mut equal: Vec<(&Term, &Term)> = vec![];
         for fact in facts {
             let (a, b, lemmas) = match &**fact {
-                Form::Perm(a, b) => (a, b, vec![]),
-                Form::AEq(a, b) => (a, b, vec![Lemma::PermEq(a.clone(), b.clone())]),
+                Form::Perm(a, b) => (a.clone(), b.clone(), vec![]),
+                Form::AEq(a, b) if x.len() == 1 => {
+                    let (a, b) = (vec![a.clone()], vec![b.clone()]);
+                    (a.clone(), b.clone(), vec![Lemma::PermEq(a, b)])
+                }
+                Form::AEq(a, b) => {
+                    equal.extend([(a, b), (b, a)]);
+                    continue;
+                }
                 _ => continue,
             };
-            arrays.extend([a.clone(), b.clone()]);
-            steps.push((a.clone(), b.clone(), lemmas));
+            tables.extend([a.clone(), b.clone()]);
+            steps.push((a, b, lemmas));
         }
-        let same = |a: &Term, b: &Term| {
-            vec![Lemma::AEqExt(a.clone(), b.clone()), Lemma::PermEq(a.clone(), b.clone())]
-        };
         let mut n = 0;
-        while let Some(t) = arrays.get(n).cloned() {
-            self.lp.tick(10 + n)?;
+        while let Some(t) = tables.get(n).cloned() {
+            self.lp.tick(10 + n * t.len())?;
             n += 1;
-            let Term::Upd(b, j, w) = &t else { continue };
-            if arrays[..n - 1].contains(&t) {
+            if tables[..n - 1].contains(&t) {
                 continue;
             }
-            arrays.push((**b).clone());
-            if !self.inside(j, b)? || self.may_equal(w, &sel(b, j))? {
-                steps.push((t.clone(), (**b).clone(), same(&t, b)));
-            }
-            if let Term::Upd(a, i, v) = &**b
-                && self.inside(i, a)?
-                && self.inside(j, a)?
-                && self.may_equal(v, &sel(a, j))?
-                && self.may_equal(w, &sel(a, i))?
-            {
-                let first = Term::Upd(a.clone(), i.clone(), Box::new(sel(a, j)));
-                let swapped = Term::Upd(Box::new(first), j.clone(), Box::new(sel(a, i)));
-                let swap = Lemma::PermSwap((**a).clone(), (**i).clone(), (**j).clone());
-                if swapped != t {
-                    steps.push((t.clone(), swapped.clone(), same(&t, &swapped)));
+            // Equalities of columns make a table if there is one for each. The first one of a column belongs to the first ones of
+            // the others, as in `b == a`, and so on.
+            if t.len() > 1 {
+                self.lp.tick(equal.len() * t.len())?;
+                let others = |a: &Term| equal.iter().filter(|e| e.0 == a).map(|e| e.1).collect::<Vec<_>>();
+                let others: Vec<Vec<&Term>> = t.iter().map(others).collect();
+                for k in 0..others.iter().map(Vec::len).max().unwrap_or(0) {
+                    let other = t.iter().zip(&others).map(|(a, bs)| (*bs.get(k).unwrap_or(&a)).clone());
+                    let other: Table = other.collect();
+                    let mut lemmas = vec![];
+                    for (a, b) in t.iter().zip(&other) {
+                        let known = |f: &Rc<Form>| matches!(&**f, Form::AEq(c, d) if c == a && d == b);
+                        if a == b {
+                            lemmas.push(Lemma::AEqRefl(a.clone()));
+                        } else if !facts.iter().any(known) {
+                            // The fact has the sides the other way around.
+                            let turned = Lemma::AEqTrans(a.clone(), a.clone(), b.clone());
+                            lemmas.extend([Lemma::AEqRefl(a.clone()), turned]);
+                        }
+                    }
+                    lemmas.push(Lemma::PermEq(t.clone(), other.clone()));
+                    steps.push((t.clone(), other.clone(), lemmas));
+                    tables.push(other);
                 }
-                steps.push((swapped, (**a).clone(), vec![swap]));
+            }
+            // Without the last write to a column, if it changes nothing.
+            let mut before = t.clone();
+            for a in &mut before {
+                if let Term::Upd(b, j, w) = &*a
+                    && (!self.inside(j, b)? || self.may_equal(w, &sel(b, j))?)
+                {
+                    *a = (**b).clone();
+                }
+            }
+            if before != t {
+                steps.push((t.clone(), before.clone(), same(&t, &before)));
+                tables.push(before);
+            }
+            if let Some((a, i, j)) = self.swapped(&t)? {
+                let after: Table = a.iter().map(|a| swap(a, &i, &j)).collect();
+                if after != t {
+                    steps.push((t.clone(), after.clone(), same(&t, &after)));
+                }
+                steps.push((after, a.clone(), vec![Lemma::PermSwap(a.clone(), i, j)]));
+                tables.push(a);
             }
         }
-        // Breadth first from `y`: the arrays that were reached, the one before each, and the step.
+        // Breadth first from `y`: the tables that were reached, the one before each, and the step.
         let mut reached = vec![(y, 0, 0)];
         let mut n = 0;
         while n < reached.len() && reached[n].0 != x {
@@ -1216,8 +1248,8 @@ impl Search {
             way.push((reached[before].0, to, &steps[k]));
             n = before;
         }
-        let refl = |a: &Term| [Lemma::AEqRefl(a.clone()), Lemma::PermEq(a.clone(), a.clone())];
-        let trans = |a: &Term, b: &Term, c: &Term| Lemma::PermTrans(a.clone(), b.clone(), c.clone());
+        let refl = |a: &Table| same(a, a);
+        let trans = |a: &Table, b: &Table, c: &Table| Lemma::PermTrans(a.clone(), b.clone(), c.clone());
         let mut lemmas = vec![];
         if way.is_empty() {
             lemmas.extend(refl(x));
@@ -1225,7 +1257,7 @@ impl Search {
         let last = way.len();
         for (n, (from, to, (a, _, step))) in way.into_iter().rev().enumerate() {
             lemmas.extend(step.iter().cloned());
-            // Two steps are joined by the array on the right of both.
+            // Two steps are joined by the table on the right of both.
             let left = if n == 0 && last > 1 { from } else { to };
             let right = if left == from { to } else { from };
             if a != left {
@@ -1237,6 +1269,28 @@ impl Search {
             }
         }
         Ok(lemmas)
+    }
+
+    /// The table, and `i` and `j`, if the last two writes to each of its columns exchanged the rows `i` and `j`, in the model.
+    fn swapped(&mut self, t: &Table) -> Res<Option<(Table, Term, Term)>> {
+        let mut rows = None;
+        let mut before = vec![];
+        for t in t {
+            let Term::Upd(b, j, w) = t else { return Ok(None) };
+            let Term::Upd(a, i, v) = &**b else { return Ok(None) };
+            let (i0, j0) = rows.get_or_insert_with(|| ((**i).clone(), (**j).clone())).clone();
+            if !(self.may_equal(i, &i0)?
+                && self.may_equal(j, &j0)?
+                && self.inside(i, a)?
+                && self.inside(j, a)?
+                && self.may_equal(v, &sel(a, j))?
+                && self.may_equal(w, &sel(a, i))?)
+            {
+                return Ok(None);
+            }
+            before.push((**a).clone());
+        }
+        Ok(rows.map(|(i, j)| (before, i, j)))
     }
 
     fn may_equal(&mut self, a: &Term, b: &Term) -> Res<bool> {
@@ -1406,6 +1460,15 @@ impl Offset {
     }
 }
 
+/// Lemmas for `(perm a b)`, if each column of `a` has the elements of the same one of `b`.
+fn same(a: &Table, b: &Table) -> Vec<Lemma> {
+    let columns = a
+        .iter()
+        .zip(b)
+        .map(|(a, b)| if a == b { Lemma::AEqRefl(a.clone()) } else { Lemma::AEqExt(a.clone(), b.clone()) });
+    columns.chain([Lemma::PermEq(a.clone(), b.clone())]).collect()
+}
+
 enum Trigger {
     /// Interesting for any index at which the array is read.
     Index(Term, Offset),
@@ -1427,10 +1490,7 @@ fn triggers(p: &Form, d: u32, out: &mut Vec<Trigger>) {
         }
         Form::Lit(_) => {}
         Form::HasTy(t, _) => index_triggers(t, d, out),
-        Form::Perm(a, b) => {
-            index_triggers(a, d, out);
-            index_triggers(b, d, out);
-        }
+        Form::Perm(a, b) => a.iter().chain(b).for_each(|a| index_triggers(a, d, out)),
         Form::Cmp(_, a, b) | Form::AEq(a, b) => {
             index_triggers(a, d, out);
             index_triggers(b, d, out);
@@ -1572,6 +1632,7 @@ impl Emit {
     fn rename(&mut self, rule: Rule, fresh: u64) -> Rule {
         let fact = |i: u32| self.facts[i as usize];
         let term = |t: &Term| rename_term(t, &self.vars);
+        let table = |a: Table| -> Table { a.iter().map(term).collect() };
         match rule {
             Rule::Expand(i) => Rule::Expand(fact(i)),
             Rule::Cases(i) => Rule::Cases(fact(i)),
@@ -1596,10 +1657,10 @@ impl Emit {
                 Lemma::SelOut(a, i) => Lemma::SelOut(term(&a), term(&i)),
                 Lemma::AEqTrans(a, b, c) => Lemma::AEqTrans(term(&a), term(&b), term(&c)),
                 Lemma::AEqExt(a, b) => Lemma::AEqExt(term(&a), term(&b)),
-                Lemma::PermEq(a, b) => Lemma::PermEq(term(&a), term(&b)),
-                Lemma::PermTrans(a, b, c) => Lemma::PermTrans(term(&a), term(&b), term(&c)),
-                Lemma::PermLen(a, b) => Lemma::PermLen(term(&a), term(&b)),
-                Lemma::PermSwap(a, i, j) => Lemma::PermSwap(term(&a), term(&i), term(&j)),
+                Lemma::PermEq(a, b) => Lemma::PermEq(table(a), table(b)),
+                Lemma::PermTrans(a, b, c) => Lemma::PermTrans(table(a), table(b), table(c)),
+                Lemma::PermLen(a, b) => Lemma::PermLen(table(a), table(b)),
+                Lemma::PermSwap(a, i, j) => Lemma::PermSwap(table(a), term(&i), term(&j)),
             }),
         }
     }
@@ -1612,7 +1673,7 @@ fn rename_form(p: &Form, vars: &BTreeMap<Var, Var>) -> Form {
         Form::Lit(_) => p.clone(),
         Form::Cmp(c, a, b) => Form::Cmp(*c, term(a), term(b)),
         Form::AEq(a, b) => Form::AEq(term(a), term(b)),
-        Form::Perm(a, b) => Form::Perm(term(a), term(b)),
+        Form::Perm(a, b) => Form::Perm(a.iter().map(term).collect(), b.iter().map(term).collect()),
         Form::HasTy(t, ty) => Form::HasTy(term(t), *ty),
         Form::Not(p) => Form::Not(sub(p)),
         Form::And(p, q) => Form::And(sub(p), sub(q)),

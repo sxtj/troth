@@ -24,13 +24,16 @@ pub fn generate(seed: u64) -> (String, Vec<(String, Vec<Value>)>) {
         if g.chance(50) {
             let e = g.enums.len();
             let mut variants: Vec<Vec<Ty>> = vec![];
+            // An array can hold it.
+            let flat = g.chance(50);
             for _ in 0..1 + g.below(7) {
                 // Many fields have simple types, so that the enum doesn't get too large.
                 let n = g.below(5);
                 let depth = (n < 3) as usize;
                 // Fields of the same type can be mixed up. It takes three to see in which direction.
-                let same = if g.chance(50) { Some(g.ty(depth)) } else { None };
-                variants.push((0..n).map(|_| same.clone().unwrap_or_else(|| g.ty(depth))).collect());
+                let ty = |g: &mut Gen| if flat { g.flat_ty(depth) } else { g.ty(depth) };
+                let same = if g.chance(50) { Some(ty(&mut g)) } else { None };
+                variants.push((0..n).map(|_| same.clone().unwrap_or_else(|| ty(&mut g))).collect());
             }
             let all: Vec<_> = variants.iter().enumerate().collect();
             let text = g.list(&all, |g, (i, tys)| {
@@ -125,6 +128,11 @@ fn is_scalar(ty: &Ty) -> bool {
     matches!(ty, Ty::Bool | Ty::Int(..))
 }
 
+/// Whether this is an array of structs, enums or tuples.
+fn holds_rows(array: &Var) -> bool {
+    matches!(&array.ty, Ty::Arr(elem) if !is_scalar(elem))
+}
+
 fn show(ty: &Ty) -> String {
     match ty {
         Ty::Bool => "bool".into(),
@@ -195,16 +203,16 @@ impl Gen {
         }
     }
 
-    /// A type without arrays and enums in it.
+    /// A type without arrays in it.
     fn flat_ty(&mut self, depth: usize) -> Ty {
         if depth == 0 || self.chance(60) { self.scalar_ty() } else { self.row_ty() }
     }
 
-    /// A struct or tuple that an array can hold.
+    /// A struct, enum or tuple that an array can hold.
     fn row_ty(&mut self) -> Ty {
-        let flat = |g: &Self, ty: &Ty| g.is_flat(ty);
-        let structs: Vec<Ty> = (0..self.structs.len()).map(Ty::Struct).filter(|t| flat(self, t)).collect();
-        match self.pick(&structs) {
+        let named = (0..self.structs.len()).map(Ty::Struct).chain((0..self.enums.len()).map(Ty::Enum));
+        let named: Vec<Ty> = named.filter(|t| self.is_flat(t) && self.has_scalar(t)).collect();
+        match self.pick(&named) {
             Some(ty) if self.chance(80) => ty,
             _ => Ty::Tuple((0..2 + self.below(2)).map(|_| self.scalar_ty()).collect()),
         }
@@ -212,26 +220,41 @@ impl Gen {
 
     fn is_flat(&self, ty: &Ty) -> bool {
         match ty {
-            Ty::Arr(_) | Ty::Enum(_) => false,
+            Ty::Arr(_) => false,
+            Ty::Enum(e) => self.enums[*e].iter().flatten().all(|t| self.is_flat(t)),
             ty => self.components(ty).iter().all(|c| self.is_flat(&c.1)),
         }
     }
 
-    /// An element of an array of structs or a part of one, for which `ok` is true. The name goes on after the array and the index.
-    /// Nothing in it is mutable if the array isn't.
-    fn part(&mut self, ok: impl Fn(&Var) -> bool) -> Option<(Var, Var)> {
+    /// An enum with one variant and no fields has none.
+    fn has_scalar(&self, ty: &Ty) -> bool {
+        match ty {
+            Ty::Enum(e) => {
+                let variants = &self.enums[*e];
+                variants.len() > 1 || variants[0].iter().any(|t| self.has_scalar(t))
+            }
+            ty => is_scalar(ty) || self.components(ty).iter().any(|c| self.has_scalar(&c.1)),
+        }
+    }
+
+    /// An array, and an element of it or a part of one, for which `ok` is true. The name of the part goes on after the array and
+    /// the index. Nothing in it is mutable if the array isn't.
+    fn part(&mut self, ok: impl Fn(&Var, &Var) -> bool) -> Option<(Var, Var)> {
         let mut all = vec![];
         for array in self.paths() {
-            if let Ty::Arr(elem) = &array.ty
-                && !is_scalar(elem)
-            {
+            if let Ty::Arr(elem) = &array.ty {
                 let mut parts = vec![];
                 let whole = Var { name: String::new(), ty: (**elem).clone(), mutable: array.mutable };
                 self.paths_in(&whole, &mut parts);
-                all.extend(parts.into_iter().filter(&ok).map(|part| (array.clone(), part)));
+                // It has nothing to store.
+                parts.iter_mut().for_each(|part| part.mutable &= self.has_scalar(&part.ty));
+                parts.retain(|part| ok(&array, part));
+                all.extend(parts.into_iter().map(|part| (array.clone(), part)));
             }
         }
-        self.pick(&all)
+        let is_hot = |a: &Var| self.hot.iter().any(|h| !apart(h, &a.name));
+        let hot: Vec<(Var, Var)> = all.iter().filter(|p| is_hot(&p.0)).cloned().collect();
+        if !hot.is_empty() && self.chance(50) { self.pick(&hot) } else { self.pick(&all) }
     }
 
     fn components(&self, ty: &Ty) -> Vec<(String, Ty)> {
@@ -313,49 +336,47 @@ impl Gen {
     /// `None` if there is no place for a `&mut` parameter.
     fn call_of(&mut self, f: usize) -> Option<String> {
         let (params, ret) = self.fns[f].clone();
-        // An index follows if the flag is set.
-        let mut places: Vec<(String, bool)> = vec![];
+        // An index follows if there is a second name, and then this part of the element.
+        let mut places: Vec<(String, Option<String>)> = vec![];
         // A place with the type of the result.
         let mut like = None;
         for (_, ty) in params.iter().filter(|p| p.0) {
-            let array = Ty::Arr(ty.clone().into());
             let free = |p: &Var| p.mutable && places.iter().all(|q| apart(&q.0, &p.name));
-            let another = |p: &Var| p.ty == array && places.contains(&(p.name.clone(), true));
-            let element = match self.path(another) {
-                // Those of an array of structs can't be `&mut` arguments.
-                _ if !is_scalar(ty) => None,
+            let another = |p: &Var| places.iter().any(|q| q.0 == p.name && q.1.is_some());
+            let fits = |part: &Var| part.mutable && part.ty == *ty;
+            let element = match self.part(|a, part| another(a) && fits(part)) {
                 Some(p) if self.chance(60) => Some(p),
-                _ if self.chance(60) => self.path(|p| p.ty == array && (free(p) || another(p))),
+                _ if self.chance(60) => self.part(|a, part| (free(a) || another(a)) && fits(part)),
                 _ => None,
             };
-            if let Some(p) = element {
-                places.push((p.name, true));
+            if let Some((array, part)) = element {
+                places.push((array.name, Some(part.name)));
                 continue;
             }
             let p = self.path(|p| p.ty == *ty && free(p))?;
             if *ty == ret {
                 like = Some(p.name.clone());
             }
-            places.push((p.name, false));
+            places.push((p.name, None));
         }
         let hot = places.iter().map(|p| p.0.clone()).collect();
         let outer = std::mem::replace(&mut self.hot, hot);
         let mut places = places.into_iter();
-        // Arrays and indices of the elements so far.
-        let mut taken: Vec<(String, String)> = vec![];
+        // Arrays, indices and parts of the elements so far.
+        let mut taken: Vec<(String, String, String)> = vec![];
         let args = self.list(&params, |g, (by_ref, t)| {
             if *by_ref {
                 let (place, element) = places.next().expect("one for each");
-                if !element {
+                let Some(part) = element else {
                     return format!("&mut {place}");
-                }
+                };
                 let before = taken.iter().find(|t| t.0 == place).map(|t| t.1.clone());
                 let index = before.filter(|_| g.chance(30)).unwrap_or_else(|| g.index());
-                let new = (place, index);
-                // The same literal twice is an error.
-                let cast = if new.1.parse::<u8>().is_ok() && taken.contains(&new) { " as u8" } else { "" };
-                let text = format!("&mut {}[{}{cast}]", new.0, new.1);
-                taken.push(new);
+                // The same literal twice is an error, unless the parts are apart.
+                let twice = taken.iter().any(|t| t.0 == place && t.1 == index && !apart(&t.2, &part));
+                let cast = if index.parse::<u8>().is_ok() && twice { " as u8" } else { "" };
+                let text = format!("&mut {place}[{index}{cast}]{part}");
+                taken.push((place, index, part));
                 return text;
             }
             // Another call, which often changes the same places.
@@ -378,20 +399,28 @@ impl Gen {
         }
         let f = self.below(self.fns.len());
         let mut text = String::new();
-        for (by_ref, ty) in self.fns[f].0.clone() {
-            if by_ref && matches!(ty, Ty::Int(..) | Ty::Bool) && self.chance(40) {
+        for (_, ty) in self.fns[f].0.clone().into_iter().filter(|p| p.0) {
+            if matches!(ty, Ty::Int(..) | Ty::Bool) && self.chance(40) {
                 // For elements, of which the literals among the indices exist.
                 let (items, name) = (self.list(&[(); 3], |g, _| g.rigid(&ty)), self.fresh());
                 let ty = Ty::Arr(ty.into());
                 text += &format!("let mut {name}: {} = [{items}];\n", show(&ty));
                 self.vars.push(Var { name, ty, mutable: true });
-            } else if by_ref && (self.chance(20) || self.path(|p| p.mutable && p.ty == ty).is_none()) {
-                // Often a field.
-                let around: Vec<Ty> = (0..self.structs.len())
-                    .filter(|s| self.structs[*s].iter().any(|field| field.1 == ty))
-                    .map(Ty::Struct)
-                    .collect();
-                let around = if self.chance(60) { self.pick(&around) } else { None };
+                continue;
+            }
+            // Often a field.
+            let around: Vec<Ty> = (0..self.structs.len())
+                .filter(|s| self.structs[*s].iter().any(|field| field.1 == ty))
+                .map(Ty::Struct)
+                .collect();
+            let around = if self.chance(60) { self.pick(&around) } else { None };
+            let elem = around.clone().unwrap_or(ty.clone());
+            if self.is_flat(&elem) && !is_scalar(&elem) && self.has_scalar(&ty) && self.chance(60) {
+                let (items, name) = (self.list(&[(); 3], |g, _| g.rigid(&elem)), self.fresh());
+                let ty = Ty::Arr(elem.into());
+                text += &format!("let mut {name}: {} = [{items}];\n", show(&ty));
+                self.vars.push(Var { name, ty, mutable: true });
+            } else if self.chance(20) || self.path(|p| p.mutable && p.ty == ty).is_none() {
                 let ty = around.unwrap_or(ty);
                 let (init, name) = (self.expr(&ty), self.fresh());
                 text += &format!("let mut {name}: {} = {init};\n", show(&ty));
@@ -493,7 +522,7 @@ impl Gen {
         // Two faults show which part is evaluated first.
         let faults = self.chance(5);
         let first = if faults { self.fault(elem) } else { self.rigid(elem) };
-        if is_scalar(elem) && self.chance(50) {
+        if self.chance(if is_scalar(elem) { 50 } else { 30 }) {
             let rest: String = (0..self.below(4)).map(|_| format!(", {}", self.expr(elem))).collect();
             return format!("[{first}{rest}]");
         }
@@ -532,8 +561,8 @@ impl Gen {
             }
             4 | 5 if !self.pure && self.chance(40) => {
                 // An element is dropped, but not its index check.
-                if let Some((a, part)) = self.part(|p| p.ty == *ty)
-                    && let Some((b, other)) = self.part(|_| true)
+                if let Some((a, part)) = self.part(|a, p| holds_rows(a) && p.ty == *ty)
+                    && let Some((b, other)) = self.part(|a, _| holds_rows(a))
                 {
                     let value = format!("{}[{}]", a.name, self.index());
                     let other = format!("{}[{}]{}", b.name, self.index(), other.name);
@@ -553,15 +582,14 @@ impl Gen {
             }
             5 | 6 => {
                 if self.chance(50)
-                    && let Some((a, part)) = self.part(|p| p.ty == *ty)
+                    && let Some((a, part)) = self.part(|a, p| holds_rows(a) && p.ty == *ty)
                 {
                     return format!("{}[{}]{}", a.name, self.index(), part.name);
                 }
                 if let Some(a) = self.path(|p| p.ty == Ty::Arr(ty.clone().into())) {
                     return format!("{}[{}]", a.name, self.index());
                 }
-                let can_hold =
-                    is_scalar(ty) || matches!(ty, Ty::Struct(_) | Ty::Tuple(_)) && self.is_flat(ty);
+                let can_hold = self.is_flat(ty) && self.has_scalar(ty);
                 if !self.pure && can_hold {
                     return format!("{}[{}]", self.array(ty), self.index());
                 }
@@ -730,7 +758,7 @@ impl Gen {
             }
             2..=4 => {
                 if self.chance(40)
-                    && let Some((a, part)) = self.part(|p| p.mutable)
+                    && let Some((a, part)) = self.part(|a, p| holds_rows(a) && p.mutable)
                 {
                     let outer = std::mem::replace(&mut self.hot, vec![a.name.clone()]);
                     let (index, value) = (self.index(), self.expr(&part.ty));
@@ -959,8 +987,7 @@ impl Gen {
                     }
                 }
                 9 => {
-                    let arrays: Vec<_> =
-                        vars.iter().filter(|p| matches!(&p.ty, Ty::Arr(t) if is_scalar(t))).collect();
+                    let arrays: Vec<_> = vars.iter().filter(|p| matches!(p.ty, Ty::Arr(_))).collect();
                     if let Some(a) = self.pick(&arrays) {
                         // Preferably another one.
                         let same: Vec<_> =
@@ -1008,6 +1035,7 @@ impl Gen {
                 // Often the same types, so that calls find places.
                 0..=3 if by_ref => INTS[3].1.clone(),
                 4 | 5 if by_ref => Ty::Arr(INTS[3].1.clone().into()),
+                6 | 7 if by_ref => self.row_ty(),
                 _ => self.ty(2),
             };
             refs.push(by_ref);

@@ -122,13 +122,27 @@ impl Display for Term {
     }
 }
 
+/// A table with one column is written like that array.
+struct Cols<'a>(&'a [Term]);
+
+impl Display for Cols<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        if let [a] = self.0 {
+            return write!(f, "{a}");
+        }
+        write!(f, "(cols")?;
+        self.0.iter().try_for_each(|a| write!(f, " {a}"))?;
+        write!(f, ")")
+    }
+}
+
 impl Display for Form {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
             Form::Lit(b) => write!(f, "{b}"),
             Form::Cmp(c, a, b) => write!(f, "({c} {a} {b})"),
             Form::AEq(a, b) => write!(f, "(aeq {a} {b})"),
-            Form::Perm(a, b) => write!(f, "(perm {a} {b})"),
+            Form::Perm(a, b) => write!(f, "(perm {} {})", Cols(a), Cols(b)),
             Form::HasTy(t, ty) => write!(f, "(hasty {t} {ty})"),
             Form::Not(p) => write!(f, "(not {p})"),
             Form::And(p, q) => write!(f, "(and {p} {q})"),
@@ -153,10 +167,10 @@ impl Display for Lemma {
             Lemma::SelOut(a, i) => write!(f, "(selout {a} {i})"),
             Lemma::AEqTrans(a, b, c) => write!(f, "(aeqtrans {a} {b} {c})"),
             Lemma::AEqExt(a, b) => write!(f, "(aeqext {a} {b})"),
-            Lemma::PermEq(a, b) => write!(f, "(permeq {a} {b})"),
-            Lemma::PermTrans(a, b, c) => write!(f, "(permtrans {a} {b} {c})"),
-            Lemma::PermLen(a, b) => write!(f, "(permlen {a} {b})"),
-            Lemma::PermSwap(a, i, j) => write!(f, "(permswap {a} {i} {j})"),
+            Lemma::PermEq(a, b) => write!(f, "(permeq {} {})", Cols(a), Cols(b)),
+            Lemma::PermTrans(a, b, c) => write!(f, "(permtrans {} {} {})", Cols(a), Cols(b), Cols(c)),
+            Lemma::PermLen(a, b) => write!(f, "(permlen {} {})", Cols(a), Cols(b)),
+            Lemma::PermSwap(a, i, j) => write!(f, "(permswap {} {i} {j})", Cols(a)),
         }
     }
 }
@@ -213,6 +227,13 @@ impl Term {
     }
 }
 
+fn table(s: &Sexpr) -> Read<Table> {
+    match s.node() {
+        Ok(("cols", columns)) => columns.iter().map(Term::read).collect(),
+        _ => Ok(vec![Term::read(s)?]),
+    }
+}
+
 impl Form {
     pub fn read(s: &Sexpr) -> Read<Form> {
         let sub = |s: &Sexpr| Form::read(s).map(Box::new);
@@ -222,7 +243,7 @@ impl Form {
         let (head, rest) = s.node()?;
         Ok(match (head, rest) {
             ("aeq", [a, b]) => Form::AEq(Term::read(a)?, Term::read(b)?),
-            ("perm", [a, b]) => Form::Perm(Term::read(a)?, Term::read(b)?),
+            ("perm", [a, b]) => Form::Perm(table(a)?, table(b)?),
             ("hasty", [t, ty]) => Form::HasTy(Term::read(t)?, Ty::read(ty)?),
             ("not", [p]) => Form::Not(sub(p)?),
             ("and", [p, q]) => Form::And(sub(p)?, sub(q)?),

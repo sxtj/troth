@@ -295,7 +295,7 @@ theorem Exp.lower_run (calls : CallOk audit C.P P call n)
     simp only [Option.ite_none_right_eq_some, Bool.and_eq_true, Option.bind_eq_some_iff, Option.some.injEq,
       Prod.mk.injEq] at h
     obtain ⟨⟨⟨hs, hlp⟩, hlq⟩, left, h2, right, h3, ⟨r, m₃⟩, h4, ⟨r', m₄⟩, h5, rfl, rfl⟩ := h
-    obtain ⟨g1, r1⟩ := operand_run (ihe l) h1 hm
+    obtain ⟨g1, r1⟩ := operandIn_run (ihe l) h1 hm
     obtain ⟨g2, r2⟩ := iha l h4 (Nat.le_trans hm g1) (D.mono g1)
     obtain ⟨g3, r3⟩ := ihb l h5 (Nat.le_trans hm (Nat.le_trans g1 g2)) (D.mono (Nat.le_trans g1 g2))
     refine ⟨Nat.le_trans g1 (Nat.le_trans g2 g3), ?_⟩
@@ -491,13 +491,14 @@ theorem Exp.lower_run (calls : CallOk audit C.P P call n)
     obtain ⟨rs, hq, hwu, hrs⟩ := Val.like_rows q1
     rw [hq, Val.leaves] at q2
     simp only [reads, List.map_cons, Val.leaves, List.singleton_append, List.cons.injEq] at v2
-    obtain ⟨z1, z2, cs, z3, z4⟩ := way_reads hway hd q2
+    obtain ⟨z1, z2, cs, z3, z4, _⟩ := way_reads hway hd q2
     obtain ⟨e1, e2⟩ := Val.elem_like (Val.like_like he hl) hf
     rw [Val.leaves_like he hl, e2] at v2
     simp only [hq]
+    have stays : Stays zs (.var i) (.ok (.int i')) σ₁ := fun σ' h' => by simp only [AExp.eval, h' i fun hi => (hz i hi).1 rfl, v2.1]
     rcases rowAt_cases rs i' with ⟨x, r1, r2, r3, r4⟩ | ⟨r1, r2⟩ <;> simp only [r1]
     · obtain ⟨cs, c1, c3, c4, c5⟩ := storeRow_same hway hd q2 hrs r3 e1
-      have run := (storeAll_run (P := P) h2 hz z2 v2.2 c1 v2.1).1
+      have run := (storeAll_run (P := P) h2 (fun x h => (hz x h).2) z2 v2.2 c1 stays).1
         (fun c hc => r4 c (c3 c hc)) k
       have like : (Val.rows (rs.set i'.toNat (Elem.put e.elem way x))).like (.rows u) = true := by
         refine Val.rows_like (hwu.imp id fun h => by simp [h]) fun y hy => ?_
@@ -507,7 +508,7 @@ theorem Exp.lower_run (calls : CallOk audit C.P P call n)
       rw [c5 y]
       exact v4.place v3 hp y y1 y2 y3
     · -- The part has a column, so the first store checks the index.
-      exact (storeAll_run (P := P) h2 hz z2 v2.2 z3 v2.1).2 (fun c hc => r2 c (z4 c hc)) (by rintro rfl; exact hw z1.symm) k
+      exact (storeAll_run (P := P) h2 (fun x h => (hz x h).2) z2 v2.2 z3 stays).2 (fun c hc => r2 c (z4 c hc)) (by rintro rfl; exact hw z1.symm) k
   | store p a iha =>
     intro l t xs m m' s h hm D
     unfold Exp.lower at h
@@ -647,7 +648,7 @@ theorem Exp.lower_run (calls : CallOk audit C.P P call n)
       Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨fd, hf, ⟨s₁, es, ta, m₁⟩, h1, ⟨ys, tp, us, m₂⟩, hp, ⟨⟨⟨⟨⟨hl, rfl⟩, hr⟩, hd⟩, ha⟩, hs⟩, rfl, rfl⟩ := h
     simp only [List.all_eq_true, Bool.and_eq_true, Bool.not_eq_true', List.contains_eq_mem, decide_eq_false_iff_not] at ha
-    obtain ⟨g1, r1⟩ := arguments_run (iha l) h1 hm
+    obtain ⟨g1, r1⟩ := operandIn_run (iha l) h1 hm
     have g2 := Place.lend_next hp
     have hm₁ := Nat.le_trans hm g1
     refine ⟨Nat.le_trans g1 g2, ?_⟩
@@ -695,12 +696,12 @@ theorem Exp.lower_run (calls : CallOk audit C.P P call n)
         · rw [w1 (List.isEmpty_iff.mp h), v2]
         · rw [(evalArgs_before old h).1, v2]
       refine (differ_run fun i j hij => ?_).then ?_
-      · obtain ⟨q, h3, h4⟩ := mem_clashes hij
-        exact ⟨Place.lend_idx rel₂ hp q i h3, Place.lend_idx rel₂ hp q j h4⟩
+      · obtain ⟨q, s, t, h3, h4⟩ := mem_clashes hij
+        exact ⟨Place.lend_idx rel₂ hp q i s h3, Place.lend_idx rel₂ hp q j t h4⟩
       rintro _ env₁ σ₂ ⟨rfl, rfl⟩
       -- The call assigns `xs` and `ys`.
-      have p2 := L.reads σ₂ (fun y hy => old y (Nat.lt_of_lt_of_le hy hm₁)) w3
-      obtain ⟨u, u1, u2, u3⟩ := tuple_append (Val.like_like v1 hl) L.like
+      have p2 := L.reads inside σ₂ (fun y hy => old y (Nat.lt_of_lt_of_le hy hm₁)) w3
+      obtain ⟨u, u1, u2, u3⟩ := tuple_append (Val.like_like v1 hl) (L.like inside)
       rw [fd.split] at u2 u3
       have he : evalArgs σ₂ (es ++ ys.map .var) = .ok (u.leaves (tupleTy fd.params)) := by
         rw [evalArgs_append, v2', evalArgs_vars, p2, u3, Val.leaves_like v1 hl]
@@ -758,8 +759,8 @@ theorem Exp.lower_run (calls : CallOk audit C.P P call n)
       rcases Bool.or_eq_true_iff.mp hs with h | h
       · obtain rfl := List.isEmpty_iff.mp h
         have hc : clashes p.parts = [] := List.eq_nil_iff_forall_not_mem.mpr fun ⟨i, j⟩ hij => by
-          obtain ⟨q, h, _⟩ := mem_clashes hij
-          exact Place.lend_none hp q i h
+          obtain ⟨q, s, _, h, _⟩ := mem_clashes hij
+          exact Place.lend_none rel hp q i s h
         rw [hc]
         exact .step (by simp only [takeOut, differ, putBack, Stmt.then, Troth.step, evalArgs_error he]) .refl
       · obtain ⟨_, vs, h⟩ := evalArgs_before (σ := σ') (σ' := σ') (fun _ _ => rfl) h
@@ -848,9 +849,9 @@ theorem ofVars_is {σ : Store} : ∀ {t : Ty} {b : Nat} {v : Val}, v.like t = tr
     unfold LVal.Is
     rcases Val.like_sum h with ⟨x, rfl, hx⟩ | ⟨x, rfl, hx⟩ <;> simp only [Val.leaves, List.cons.injEq] at hr
     · have h1 := ihs hx (reads_pair hr.2 (Val.width hx)).1 ρ
-      simp [LVal.ofVars, LVal.eval, LVal.Even, Form.eval, Term.eval, hr.1, Cmp.eval, h1.1, h1.2]
+      simp [LVal.ofVars, LVal.eval, LVal.Good, Form.eval, Term.eval, hr.1, Cmp.eval, h1.1, h1.2]
     · have h1 := iht hx (reads_pair hr.2 (Ty.zeros_length s)).2 ρ
-      simp [LVal.ofVars, LVal.eval, LVal.Even, Form.eval, Term.eval, hr.1, Cmp.eval, h1.1, h1.2]
+      simp [LVal.ofVars, LVal.eval, LVal.Good, Form.eval, Term.eval, hr.1, Cmp.eval, h1.1, h1.2]
   | rows t _ =>
     intro b v h hr ρ
     obtain ⟨xs, rfl, hw, hx⟩ := Val.like_rows h
@@ -858,9 +859,8 @@ theorem ofVars_is {σ : Store} : ∀ {t : Ty} {b : Nat} {v : Val}, v.like t = tr
       have := congrArg (List.map Troth.Val.toArr) hr
       simpa [reads, Val.leaves, Function.comp_def, Troth.Val.toArr, Ty.width] using this
     unfold LVal.Is
-    simp only [LVal.ofVars, LVal.eval, LVal.Even, List.map_map, Function.comp_def, Term.eval, this, List.length_map,
-      List.length_range', rowsOf_cols hx hw, true_and]
-    exact cols_even
+    simp only [LVal.ofVars, LVal.eval, LVal.Good, List.map_map, Function.comp_def, Term.eval, this, rowsOf_cols ⟨hx, hw⟩, true_and]
+    exact ⟨xs, ⟨hx, hw⟩, rfl⟩
 
 theorem valsFrom_is {σ : Store} : ∀ {ts : List Ty} {b : Nat} {v : Val}, v.like (tupleTy ts) = true →
     reads σ (List.range' b (widths ts)) = v.leaves (tupleTy ts) → ∀ {x : Nat} {w : LVal}, (valsFrom b ts)[x]? = some w →
@@ -992,6 +992,9 @@ theorem Elem.hasTy_iff {x : Elem} : ∀ {t : Ty}, x.hasTy t = true ↔ x.like t 
     constructor
     · rintro ⟨⟨h1, h2⟩, h3, h4⟩; exact ⟨⟨h1, h3⟩, h2, h4⟩
     · rintro ⟨⟨h1, h3⟩, h2, h4⟩; exact ⟨⟨h1, h2⟩, h3, h4⟩
+  | inl a ih | inr a ih =>
+    intro t
+    cases t <;> simp only [Elem.hasTy, Elem.like, Bool.false_eq_true, false_and, Elem.val, Val.hasTy, ih]
   | _ => intro t; cases t <;> simp [Elem.hasTy, Elem.like, Elem.val, Val.hasTy]
 
 /-- Only for types that the lowering accepts. An array of structs without an integer would have no column. -/
@@ -1011,7 +1014,7 @@ theorem hasTy_like {v : Val} : ∀ {t : Ty}, t.ok = true → v.hasTy t = true �
     intro t ok h
     cases t <;> simp only [Val.hasTy, Bool.and_eq_true, List.all_eq_true, Bool.false_eq_true] at h
     simp only [Ty.ok, Ty.row, Bool.and_eq_true, bne_iff_ne] at ok
-    exact Val.rows_like (.inl ok.2) fun x hx => (Elem.hasTy_iff.mp (h.2 x hx)).1
+    exact Val.rows_like (.inl ok.1.2) fun x hx => (Elem.hasTy_iff.mp (h.2 x hx)).1
   | _ => intro t _ h; cases t <;> simp_all [Val.hasTy, Val.like]
 
 /-- The defaults of these types have these types. -/
@@ -1039,50 +1042,61 @@ theorem fit_short : ∀ {cs : List (List Int)} {ts : List Troth.Ty}, valsFit (cs
     · cases t <;> simp only [column, Troth.Val.hasTy, Bool.and_eq_true, decide_eq_true_eq] at h <;> exact h.1.1
     · exact fit_short h.2 d hd
 
-/-- Each integer of each element is in its range, and so is each integer of each column. -/
-theorem cols_hasTy : ∀ {t : Ty} {xs : List Elem}, xs.length ≤ maxLen → (∀ x ∈ xs, x.hasTy t = true) →
-    valsFit ((cols t xs).map .arr) (t.leaves.map column) = true := by
-  have none : ∀ {t : Ty} {xs : List Elem}, (∀ x : Elem, x.hasTy t = false) → (∀ x ∈ xs, x.hasTy t = true) →
-      valsFit ((cols t xs).map .arr) (t.leaves.map column) = true := by
-    intro t xs h hx
-    cases xs with
-    | nil => exact empty_fit (by rw [cols_count, Ty.leaves_length]) fun c hc => List.length_eq_zero_iff.mp (cols_length hc)
-    | cons x xs => have := hx x (.head _); simp [h] at this
+/-- Each integer of each element is in its range, and so is each integer of each column. The columns of one side of a sum also have
+elements for the other side, which are 0. -/
+theorem cols_hasTy : ∀ {t : Ty} {xs : List Elem}, t.flat = true → t.zeroed = true → xs.length ≤ maxLen →
+    (∀ x ∈ xs, x.hasTy t = true ∨ x = .unit) → valsFit ((cols t xs).map .arr) (t.leaves.map column) = true := by
   intro t
   induction t with
   | unit => intros; rfl
   | int lo hi =>
-    intro xs hl hx
+    intro xs _ hz hl hx
     simp only [cols, Ty.leaves, List.map_cons, List.map_nil, column, valsFit, Troth.Val.hasTy, List.length_map, hl, decide_true,
       Bool.true_and, Bool.and_true, List.all_eq_true, List.mem_map, forall_exists_index, and_imp, forall_apply_eq_imp_iff₂]
     intro x h
-    have := hx x h
-    cases x <;> simp_all [Elem.hasTy, Elem.toInt]
+    rcases hx x h with h | rfl
+    · cases x <;> simp_all [Elem.hasTy, Elem.toInt]
+    · exact hz
   | pair a b iha ihb =>
-    intro xs hl hx
-    have : ∀ x ∈ xs, x.fst.hasTy a = true ∧ x.snd.hasTy b = true := by
+    intro xs hf hz hl hx
+    simp only [Ty.flat, Ty.zeroed, Bool.and_eq_true] at hf hz
+    have : ∀ x ∈ xs, (x.fst.hasTy a = true ∨ x.fst = .unit) ∧ (x.snd.hasTy b = true ∨ x.snd = .unit) := by
       intro x h
       have := hx x h
       cases x <;> simp_all [Elem.hasTy, Elem.fst, Elem.snd]
     rw [cols, Ty.leaves, List.map_append, List.map_append, valsFit_append (by simp [cols_count, Ty.leaves_length]),
-      iha (by simpa using hl) (by simpa using fun x h => (this x h).1), ihb (by simpa using hl) (by simpa using fun x h => (this x h).2)]
+      iha hf.1 hz.1 (by simpa using hl) (by simpa using fun x h => (this x h).1),
+      ihb hf.2 hz.2 (by simpa using hl) (by simpa using fun x h => (this x h).2)]
     rfl
-  | _ => intro xs _ hx; exact none (fun x => by cases x <;> rfl) hx
+  | sum a b iha ihb =>
+    intro xs hf hz hl hx
+    simp only [Ty.flat, Ty.zeroed, Bool.and_eq_true] at hf hz
+    have : ∀ x ∈ xs, inRange 0 1 x.toInt = true ∧ (x.fst.hasTy a = true ∨ x.fst = .unit) ∧ (x.snd.hasTy b = true ∨ x.snd = .unit) := by
+      intro x h
+      have := hx x h
+      cases x <;> simp_all [Elem.hasTy, Elem.fst, Elem.snd, Elem.toInt, inRange]
+    rw [cols, Ty.leaves, List.map_cons, List.map_cons, valsFit, List.map_append, List.map_append,
+      valsFit_append (by simp [cols_count, Ty.leaves_length]),
+      iha hf.1 hz.1 (by simpa using hl) (by simpa using fun x h => (this x h).2.1),
+      ihb hf.2 hz.2 (by simpa using hl) (by simpa using fun x h => (this x h).2.2)]
+    simp only [column, Troth.Val.hasTy, List.length_map, hl, decide_true, Bool.true_and, Bool.and_true, List.all_eq_true,
+      List.mem_map, forall_exists_index, and_imp, forall_apply_eq_imp_iff₂]
+    exact fun x h => (this x h).1
+  | _ => intro xs hf; simp [Ty.flat] at hf
 
-theorem hasTy_cols : ∀ {t : Ty} {xs : List Elem}, (∀ x ∈ xs, x.like t = true) →
-    valsFit ((cols t xs).map .arr) (t.leaves.map column) = true → ∀ x ∈ xs, x.hasTy t = true := by
+theorem hasTy_cols : ∀ {t : Ty} {xs : List Elem}, (∀ x ∈ xs, x.like t = true ∨ x = .unit) →
+    valsFit ((cols t xs).map .arr) (t.leaves.map column) = true → ∀ x ∈ xs, x.like t = true → x.hasTy t = true := by
   intro t
   induction t with
   | int lo hi =>
-    intro xs hx h x hm
+    intro xs _ h x hm hx
     simp only [cols, Ty.leaves, List.map_cons, List.map_nil, column, valsFit, Troth.Val.hasTy, Bool.and_true, Bool.and_eq_true,
       List.all_eq_true] at h
     have h1 := h.2 _ (List.mem_map_of_mem hm)
-    have := hx x hm
     cases x <;> simp_all [Elem.like, Elem.hasTy, Elem.toInt]
   | pair a b iha ihb =>
-    intro xs hx h x hm
-    have : ∀ x ∈ xs, x.fst.like a = true ∧ x.snd.like b = true := by
+    intro xs hx h x hm hl
+    have : ∀ x ∈ xs, (x.fst.like a = true ∨ x.fst = .unit) ∧ (x.snd.like b = true ∨ x.snd = .unit) := by
       intro x h
       have := hx x h
       cases x <;> simp_all [Elem.like, Elem.fst, Elem.snd]
@@ -1090,9 +1104,19 @@ theorem hasTy_cols : ∀ {t : Ty} {xs : List Elem}, (∀ x ∈ xs, x.like t = tr
       Bool.and_eq_true] at h
     have h1 := iha (by simpa using fun x h => (this x h).1) h.1 _ (List.mem_map_of_mem hm)
     have h2 := ihb (by simpa using fun x h => (this x h).2) h.2 _ (List.mem_map_of_mem hm)
-    have := hx x hm
     cases x <;> simp_all [Elem.like, Elem.hasTy, Elem.fst, Elem.snd]
-  | _ => intro xs hx _ x hm; have := hx x hm; cases x <;> simp_all [Elem.like, Elem.hasTy]
+  | sum a b iha ihb =>
+    intro xs hx h x hm hl
+    have : ∀ x ∈ xs, (x.fst.like a = true ∨ x.fst = .unit) ∧ (x.snd.like b = true ∨ x.snd = .unit) := by
+      intro x h
+      have := hx x h
+      cases x <;> simp_all [Elem.like, Elem.fst, Elem.snd]
+    rw [cols, Ty.leaves, List.map_cons, List.map_cons, valsFit, List.map_append, List.map_append,
+      valsFit_append (by simp [cols_count, Ty.leaves_length]), Bool.and_eq_true, Bool.and_eq_true] at h
+    have h1 := iha (by simpa using fun x h => (this x h).1) h.2.1 _ (List.mem_map_of_mem hm)
+    have h2 := ihb (by simpa using fun x h => (this x h).2) h.2.2 _ (List.mem_map_of_mem hm)
+    cases x <;> simp_all [Elem.like, Elem.hasTy, Elem.fst, Elem.snd]
+  | _ => intro xs _ _ x _ hx; cases x <;> simp_all [Elem.like, Elem.hasTy]
 
 theorem leaves_hasTy {v : Val} : ∀ {t : Ty}, v.like t = true → valsFit (v.leaves t) t.leaves = true →
     v.hasTy t = true := by
@@ -1130,7 +1154,7 @@ theorem leaves_hasTy {v : Val} : ∀ {t : Ty}, v.like t = true → valsFit (v.le
             exact fit_short h' c hc
         · exact Nat.zero_le _
       simp only [Val.hasTy, hl, decide_true, Bool.true_and, List.all_eq_true]
-      exact hasTy_cols hx h'
+      exact fun x hm => hasTy_cols (fun x h => .inl (hx x h)) h' x hm (hx x hm)
     | _ => simp [Val.like] at h
   | _ => intro t h; cases t <;> simp_all [Val.hasTy, Val.like, Val.leaves, Ty.leaves, valsFit, Troth.Val.hasTy]
 
@@ -1159,9 +1183,10 @@ theorem hasTy_leaves {v : Val} : ∀ {t : Ty}, t.ok = true → Fine t.leaves →
     rw [Val.leaves, Ty.leaves, valsFit, valsFit_append (by simp [Ty.zeros]), ih ok.2 ht.2 h, Ty.zeros, ht.1]
     rfl
   | rows xs =>
-    intro t _ _ h
+    intro t ok _ h
     cases t <;> simp only [Val.hasTy, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq, Bool.false_eq_true] at h
-    exact cols_hasTy h.1 h.2
+    simp only [Ty.ok, Ty.row, Bool.and_eq_true] at ok
+    exact cols_hasTy ok.1.1 ok.2 h.1 fun x hx => .inl (h.2 x hx)
   | _ => intro t _ _ h; cases t <;> simp_all [Val.hasTy, Val.leaves, Ty.leaves, valsFit, Troth.Val.hasTy]
 
 theorem argsFit_like : ∀ {vs : List Val} {ts : List Ty}, ts.all Ty.ok = true → argsFit vs ts = true →

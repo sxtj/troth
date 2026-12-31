@@ -78,6 +78,7 @@ def pin(w, e, v, out):
 def slit(w, v, t):
     if isint(t): return ("int", MATH, v)
     if t == BOOL: return ("bool", BOOL, v)
+    if t[0] == "enum": return ("variant", t, v.i, [slit(w, x, c) for x, c in zip(v.fs, w.enums[t[1]][1][v.i][1])])
     es = [slit(w, x, c) for x, c in zip(v, w.comps(t))]
     return ("struct", t, list(enumerate(es))) if t[0] == "struct" else ("tuple", t, es)
 
@@ -97,6 +98,10 @@ def tweak(g, w, v, t):
         i = g.g.randrange(len(v))
         return v[:i] + [tweak(g, w, v[i], t[1])] + v[i + 1:]
     if t[0] == "enum":
+        vs = w.enums[t[1]][1]
+        if len(vs) > 1 and (not v.fs or g.chance(40)):
+            i = g.g.choice([i for i in range(len(vs)) if i != v.i])
+            return oracle.V(i, tuple(g.value(c) for c in vs[i][1]))
         if not v.fs: return v
         i = g.g.randrange(len(v.fs))
         return oracle.V(v.i, v.fs[:i] + (tweak(g, w, v.fs[i], w.enums[t[1]][1][v.i][1][i]),) + v.fs[i + 1:])
@@ -115,7 +120,7 @@ def make(seed):
             w = g.w
             for _ in range(g.g.randint(0, 2)): w.fns.append(g.function())
             f = g.function(g.chance(80))
-            args = [g.value(v.ty) for v in f.params]
+            args = g.args(f)
             o = w.outcome(f, args)
             if o[0] == "fault" and g.chance(85): continue
             f.req = []
@@ -125,6 +130,10 @@ def make(seed):
                 outs = [(("result", f.ret), o[1])] + [(("final", v.ty, v), a) for v, a in zip([v for v in f.params if v.kind == "ref"], o[2])]
                 f.ens = [] if r < .5 else [f.ens[0]]
                 for e, a in outs: pin(w, e, tweak(g, w, a, e[1]) if g.chance(45) else a, f.ens)
+            if g.chance(35):
+                g.want_perm = True
+                f.ens.append(g.claim(g.after(f), 1))
+                g.want_perm = False
             w.fns.append(f)
             w.olds = {}
             return g, f, args
@@ -144,15 +153,17 @@ def one(seed, dir):
     if "functions" not in j:
         codes = {d["code"] for d in j.get("diagnostics", j.get("errors", []))}
         count["refused " + ",".join(sorted(codes))] += 1
-        return [] if codes & {"spec-too-large", "program-too-large", "type-too-large"} else [f"seed {seed}: refused {p.stdout[:500]}"]
+        return [] if codes & {"spec-too-large", "program-too-large", "type-too-large", "list-too-long"} else [f"seed {seed}: refused {p.stdout[:500]}"]
     me = next(x for x in j["functions"] if x["name"] == f.name)
     proved = me["status"] == "proved"
     count[("proved" if proved else "not proved") + (" and true" if wrong is None else " but false: " + wrong if proved else " and false: " + wrong)] += 1
+    for u in w.used: count[("false" if wrong else "true and proved" if proved else "true, not proved") + " with " + u] += 1
     out = []
     if proved and wrong: out.append(f"seed {seed}: FALSE CONTRACT VERIFIED ({wrong}) {path}")
     kinds = collections.Counter(o["kind"] for o in me["obligations"] if not o["proved"])
     text = w.fn(f)
-    if not proved and wrong is None and os.environ.get("INCOMPLETE"): out.append(f"seed {seed}: true but not proved: {dict(kinds)} {path}")
+    # Without a kind, it is a function that this one calls.
+    if not proved and wrong is None and kinds and os.environ.get("INCOMPLETE"): out.append(f"seed {seed}: true but not proved: {dict(kinds)} {path}")
     if (p.returncode == 0) != (j["status"] == "verified"): out.append(f"seed {seed}: exit code {p.returncode} {j['status']}")
     if any("lengths" in str(o) and not o["proved"] for o in me["obligations"]): out.append(f"seed {seed}: array-lengths")
     if not out: os.remove(path)

@@ -1,0 +1,5 @@
+// error: mut-overlap
+struct Q { x: i64, y: i64 }
+struct P { n: i64, q: Q }
+fn f(x: &mut i64, q: &mut Q) { }
+fn g(mut a: [P]) requires { a.len() > 0 } { f(&mut a[0].q.y, &mut a[0].q); }

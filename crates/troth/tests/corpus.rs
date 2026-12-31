@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use troth::checker::{self, Checker};
-use troth::interp::{Outcome, core_text, parse_args, parse_value, run};
+use troth::interp::{Outcome, Value, core_text, parse_args, parse_value, run};
 
 const FUEL: u64 = 1_000_000;
 
@@ -111,6 +111,50 @@ fn permutations() {
                 let ours = run(&c.program, f, args, FUEL, false);
                 assert_eq!((ours.requires, core.req), (Ok(*want), *want), "{}: {a} {b}", function.name);
             }
+        }
+    }
+}
+
+/// Whole elements count, and outside of an array everything is 0, `false` or the first variant.
+#[test]
+fn contracts_about_structs_in_arrays() {
+    let src = "struct P { x: i64, y: bool } enum E { A(bool), B(i64) }
+        fn structs(a: [P], b: [P]) requires { permutation(a, b) } { }
+        fn enums(a: [E], b: [E]) requires { permutation(a, b) } { }
+        fn no_struct(a: [P], b: [P]) requires { a[-1] == P { x: 0, y: false }, b[b.len()] == a[a.len()], !a[9].y } { }
+        fn no_enum(a: [E], b: [E])
+            requires { a[-1] == E::A(false), b[b.len()] == a[9], match b[9] { E::A(on) => !on, E::B(_) => false } } { }";
+    let c = troth::compile(src).unwrap_or_else(|d| panic!("{d:?}"));
+    let lean = Checker::find().unwrap();
+    assert_eq!(lean.well_typed(&c.tree), Ok(true));
+    let array = |xs: &[(i128, bool)], enums: bool| {
+        let element = |&(x, on): &(i128, bool)| match (enums, on) {
+            (false, on) => Value::Tuple(vec![Value::Int(x), Value::Bool(on)]),
+            (true, true) => Value::Variant(0, "A".into(), vec![Value::Bool(x != 0)]),
+            (true, false) => Value::Variant(1, "B".into(), vec![Value::Int(x)]),
+        };
+        Value::Arr(xs.iter().map(element).collect::<Vec<_>>().into())
+    };
+    let (t, f) = (true, false);
+    let cases: [(&[_], &[_], bool); 8] = [
+        (&[], &[], true),
+        (&[(1, t), (0, f)], &[(0, f), (1, t)], true),
+        (&[(1, t), (0, f), (1, t)], &[(1, t), (1, t), (0, f)], true),
+        // Each field alone is rearranged.
+        (&[(1, t), (0, f)], &[(1, f), (0, t)], false),
+        (&[(1, t), (1, t), (0, f)], &[(1, t), (0, f), (0, f)], false),
+        (&[(1, t)], &[(1, f)], false),
+        (&[(1, t)], &[(0, t)], false),
+        (&[(0, f)], &[(0, f), (0, f)], false),
+    ];
+    for (a, b, permuted) in cases {
+        for (i, function) in c.program.fns.iter().enumerate() {
+            let args = [a, b].map(|xs| array(xs, i % 2 == 1)).to_vec();
+            let in_core = core_text(&c.program, args.iter().zip(function.vars.iter().map(|v| &v.ty)));
+            let lean = lean.run(&c.tree, &[(i, in_core)], FUEL).unwrap().remove(0).unwrap();
+            let ours = run(&c.program, i, args, FUEL, false);
+            let want = permuted || i > 1;
+            assert_eq!((ours.requires, lean.req), (Ok(want), want), "{}: {a:?} {b:?}", function.name);
         }
     }
 }

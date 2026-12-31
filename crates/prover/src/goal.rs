@@ -150,10 +150,11 @@ fn arrays(p: &Form, out: &mut HashSet<Var>) {
             arrays(p, out);
             arrays(q, out);
         }
-        Form::AEq(a, b) | Form::Perm(a, b) => {
+        Form::AEq(a, b) => {
             array(a, out);
             array(b, out);
         }
+        Form::Perm(a, b) => a.iter().chain(b).for_each(|a| array(a, out)),
         _ => {}
     }
     terms(p, &mut |t| in_term(t, out));

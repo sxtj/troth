@@ -20,7 +20,7 @@ check again. One rule stays the same throughout: anything may propose, and only 
 ## Next, in this order
 
 1. **Samples that satisfy `requires`**, so that `troth prove` and `troth mutate` can say something about functions like those of [the matching engine](#what-the-matching-engine-said). This changes nothing that has to be trusted.
-2. **More of arrays of structs.** Step 1 of [the design](docs/design/ARRAYS_OF_STRUCTS.md) is built ([decision 17](docs/decisions/0017-arrays-of-structs-are-columns.md)). Step 2 is `[x, y]` with structs and `&mut a[i]`, `&mut a[i].x`. Step 3 is `permutation`, which changes core, and enums in elements. Each waits for the owner's yes.
+2. **More in `permutation`.** A swap is found to be one, also of structs ([decision 18](docs/decisions/0018-core-compares-tables.md)). A rotation or an insertion isn't, for integers either, so a sort that shifts elements can't prove it. That needs another rule in the checker, and has no design yet.
 3. **Input and output**: a verified function `step(state, input) -> (state, output)` runs in a small trusted loop, in `trothck` or natively
    ([decision 16](docs/decisions/0016-programs-that-run-in-a-loop.md)). It reads and writes bytes and nothing else. Effects in signatures come after that, if at all ([design](docs/design/EFFECTS.md)).
 4. **A held-out copy of approved contracts** that `prove` compares with, because agents tend to weaken a
