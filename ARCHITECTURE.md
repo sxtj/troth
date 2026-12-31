@@ -34,7 +34,7 @@ One rule shapes everything: **anything may propose, only a small proved checker 
 | `formal/Main.lean` | `trothck`: reads source trees and certificates, prints verdicts, and runs `start` and `step` on real input | Trusted (parsing, exit code, the loop) |
 | `crates/core` | Source trees, formulas and certificates in Rust, and their text format | Trusted (printing trees) |
 | `crates/troth` | Compiler front end, reference interpreter, command line | The step to the tree and reporting are trusted |
-| `crates/troth/src/native.rs`, `native_runtime.rs` | Core to Rust text, for `troth build` | Trusted for the native program, not for a verdict |
+| `crates/troth/src/native.rs`, `unread.rs`, `sink.rs`, `native_runtime.rs` | Core to Rust text, for `troth build` | Trusted for the native program, not for a verdict |
 | `crates/prover` | Certificate search | Untrusted |
 | `frontend/` | A lexer and a parser of Troth, in Troth. A test of the language, compared with the Rust | Not used by the compiler |
 

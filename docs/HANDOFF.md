@@ -119,8 +119,9 @@ people who come from outside.
 
 A, B, C and E are done. **If the owner hasn't said otherwise, go on in this order:**
 
-1. **What the three designs of 2026-12-30 recommend**: [approved contracts](design/CONTRACT_LOCK.md) (D, built, and a review comes next) and [notes about copies](design/MOVES.md). Each says what to build and what not. The third one, about [permutations](design/PERMUTATIONS.md), is built.
-2. **F**, in any order.
+1. **What each entry below lists as left**, first of all in D: a test with an agent that has to get past an approved contract.
+2. **F**, two small ones.
+3. **H**, if the owner says yes to a part of it.
 
 F needs nobody and is a good way to get to know the code. Two packages that both change `formal/` shouldn't run at the same time.
 
@@ -135,7 +136,7 @@ F needs nobody and is a good way to get to know the code. Two packages that both
 - The typed tree kept the values and the places of a call apart, and so lost their order. Now it keeps the arguments as written.
 - `mutate.rs`, `report.rs` and `Expr::leaves` in `types.rs` also look at the arguments of a call.
 
-**After it:** moves, so that arrays aren't copied. [MOVES.md](design/MOVES.md) is the design. It advises to show where an array is copied, and not to change the language.
+**After it:** moves, so that arrays aren't copied. [MOVES.md](design/MOVES.md) is the design. `troth build` shows where an array is copied, and the language stays as it is. An operator `copy` (step 2 there) needs a yes from the owner.
 
 ### B. Native code: built as an experiment
 
@@ -143,7 +144,7 @@ F needs nobody and is a good way to get to know the code. Two packages that both
 [Decision 15](decisions/0015-native-code-through-rust.md) says how it works and what is trusted, [PROGRESS.md](../PROGRESS.md) what was tested,
 and [BENCHMARKS.md](../BENCHMARKS.md#native-code) has first times.
 
-- **Files:** `native.rs` (the printer), `native_runtime.rs` (Rust text that is put in front of each program), `tests/native.rs`. Core is read
+- **Files:** `native.rs` (the printer), `unread.rs` and `sink.rs` (what they do to core before it is printed: leave out what only proofs need, and copy arrays late), `native_runtime.rs` (Rust text that is put in front of each program), `tests/native.rs`. Core is read
   from the text that `trothck core` prints, so a change of that format changes `native.rs` too.
 - **To test more:** `FIRST=5000 PROGRAMS=600 cargo test -p troth --test native random`, with `OPTIMIZE=1` for `rustc -O`. The script
   `research/reviews/native/planted.py` plants bugs.

@@ -17,15 +17,17 @@ check again. One rule stays the same throughout: anything may propose, and only 
 | 6 Specification validation | Started: vacuity warnings, sample runs, mutation tests, no index out of bounds in contracts, approved contracts |
 | 7 Simulation, 8 Applications, 9 Advanced guarantees, 10 Ecosystem | Not started, except termination from phase 9 |
 
-## Next, in this order
+## Next
+
+The four points that stood here are built, since 2026-12-31. Each says what it leaves open. What comes after them [is the owner's to decide](#for-the-owner-to-decide).
 
 1. **More in `permutation`. Done for now.** A swap is found to be one, also of structs ([decision 18](docs/decisions/0018-core-compares-tables.md)), and elements that are shifted are with a second array that only the proof reads. A merge into a new array is with an array that says where each element came from, by a new rule in the checker ([decision 20](docs/decisions/0020-permutations-by-positions.md)). Open: elements with most enums, and claims about how often a value is there.
 2. **Input and output**: a verified function `step(state, input) -> (state, output)` runs in a small trusted loop, in `trothck` or natively
    ([decision 16](docs/decisions/0016-programs-that-run-in-a-loop.md)). It reads and writes bytes and nothing else. Effects in signatures come after that, if at all ([design](docs/design/EFFECTS.md)).
 3. **A held-out copy of approved contracts** that a new version still has to meet, because agents tend to weaken a
    contract that they can't prove. **Built** as `troth prove --approved` ([design](docs/design/CONTRACT_LOCK.md), [decision 19](docs/decisions/0019-approved-contracts-are-proved-again.md)). Still open: a review, and a test with an agent that tries to get past it.
-4. **Moves** in the language, so that it is an error or at least visible where an array is copied. [The design](docs/design/MOVES.md) advises to show the copies and to leave the language as it is. Native code already moves
-   an array that nothing reads later ([decision 15](docs/decisions/0015-native-code-through-rust.md)). `&mut` arguments work for variables, fields and elements of arrays, as in
+4. **Moves** in the language, so that it is an error or at least visible where an array is copied. [The design](docs/design/MOVES.md) advises to show the copies and to leave the language as it is. That is built: `troth build` notes each copy, and `--no-copies` refuses them.
+   Whether the language needs more is open until the notes show it. Native code already moves an array that nothing reads later ([decision 15](docs/decisions/0015-native-code-through-rust.md)). `&mut` arguments work for variables, fields and elements of arrays, as in
    `swap(&mut a[i], &mut a[j])`, where `i != j` is an obligation ([decision 14](docs/decisions/0014-elements-as-mutable-arguments.md)).
 
 ### What the matching engine said
@@ -42,12 +44,16 @@ is missing. In this order:
 4. **What a function leaves alone.** A function that adds bytes to a buffer has to promise that the length of the array stays, and each loop that calls it has to say it again. **Counted, and not worth a feature yet:** 53 of the 1,266 clauses in the programs of this repository only say how long an array is ([count](research/models/sums/clauses.py)).
 5. **Parameters for contracts.** One function serves both sides of the book, and gets the range of prices as two arguments that it uses only in its contract. Three functions do that, all of them in the engine, so this can wait too.
 
-What didn't hurt: mutable arguments for two sides of one struct, constants, `match` in contracts, and termination, where every measure was obvious. Moves would have changed nothing: `troth build` finds that no array has to be copied.
+What didn't hurt: mutable arguments for two sides of one struct, constants, `match` in contracts, and termination, where every measure was obvious. Moves would have changed nothing: `troth build --no-copies` accepts it.
 
-Also open: **several files, text as a literal, and generics**. [The proposal](docs/design/LARGER_LANGUAGE.md) advises to build the first, the second with the next program about text, and generics when two functions differ only in a type, which none do today. The owner decides.
+### For the owner to decide
 
-Also open: a **type checker in Lean**. 2,500 lines of Rust would go out of what has to be trusted, and 1,500 to 2,500 lines of Lean definitions would come in, which somebody has to read. The lexer and the parser exist in [Troth](frontend/README.md) as a test of the
-language. [The comparison](docs/design/FRONT_END_IN_TROTH.md#the-decision-about-the-rest) advises against a type checker there. The owner decides.
+**Several files, text as a literal, and generics.** [The proposal](docs/design/LARGER_LANGUAGE.md) advises to build the first, the second with the next program about text, and generics when two functions differ only in a type, which none do today.
+
+**A type checker in Lean.** 2,500 lines of Rust would go out of what has to be trusted, and 1,500 to 2,500 lines of Lean definitions would come in, which somebody has to read. The lexer and the parser exist in [Troth](frontend/README.md) as a test of the
+language. [The comparison](docs/design/FRONT_END_IN_TROTH.md#the-decision-about-the-rest) advises against a type checker there.
+
+**A step for contracts that compute**, such as a sum: `iter`. [SUMS.md](docs/design/SUMS.md) advises to wait, because an array of the values in between does it today.
 
 Still open, and needed before anyone relies on Troth: **a person who knows Lean should read the definitions** in `Source.lean` and the
 statements in `Statements.lean`. The owner has accepted the [rules behind them](PROGRESS.md#reviews) from a summary, so the work
