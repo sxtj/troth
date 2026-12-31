@@ -358,3 +358,15 @@ entry says otherwise. "Commit" is where the change or the measurement can be rep
 - **What it costs.** `troth prove` takes twice as long, and the native engine 0.09 s instead of 0.05 for 300,000 lines, because `at` is filled when the program runs.
 - **Also counted: clauses about lengths.** 53 of 1,266 clauses in this repository only say how long an array is, 21 of them in the engine. A rule that lengths stay by themselves isn't worth a change of the language.
 - **Repeat.** `cargo test -p troth --test proofs matching`, `cargo test -p troth --test proofs sums`, `python3 research/models/sums/clauses.py`, `research/reviews/matching/planted.py`.
+
+## 24. What does it take to join two programs in one proof?
+
+- **Question.** [Section 20](#20-does-a-shift-need-a-new-rule-and-what-would-locked-contracts-and-moves-cost) tried approved contracts with a script that edits text. Which form does it need inside of `troth`, and what goes wrong there?
+- **What was built.** [Decision 19](../docs/decisions/0019-approved-contracts-are-proved-again.md). The approved file becomes a source tree of its own, and only the numbers of the called functions change when it is appended to the other one.
+- **Result.** All 12 examples and both front ends still meet all of their own contracts. The five programs that the script had measured have the same numbers of obligations as then.
+- **Trees have no names.** That makes them easy to join, and it is the danger: a tree in which `price` and `quantity` changed places is the same tree. All that a tree leaves out has to be compared before.
+- **Whether it returns.** The functions of the script had no measure, so `trothck` accepted them also for a program that may never return. With a measure above all others it doesn't, because every function that they call needs one then. This cost one line, and took a claim from the front end into the proof.
+- **A guess that was wrong.** I had expected that a larger constant in the new program is refused. It is accepted, and rightly: `requires { n <= LIMIT }` with a larger `LIMIT` allows more.
+- **Which clause failed.** Obligations have no number of their clause, and one clause can make several. A second program, in which each function is there once for each clause, says how many each of them makes. That costs one small run after a failure.
+- **Planted mistakes.** 49 in the comparison, the added functions, the command line and the evidence. Tests notice 47. One of these got through at first: whether a function may never return was asked of the function with the number that it has in the approved file. That could have refused a good program, and not accepted a bad one, since `trothck` looks at the same thing. The other two only do more work.
+- **Repeat.** `cargo test -p troth --test approved`, [planted.py](models/contract_lock/planted.py).

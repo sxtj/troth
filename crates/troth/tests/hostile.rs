@@ -13,7 +13,7 @@ fn codes(src: &str) -> Vec<&'static str> {
         assert!(d.span.start <= d.span.end && d.span.end <= src.len());
         assert!(!troth::diag::render("f", src, d).is_empty());
     }
-    troth::diag::json("rejected", src, &diags);
+    troth::diag::json("rejected", None, src, &diags);
     diags.iter().map(|d| d.code).collect()
 }
 

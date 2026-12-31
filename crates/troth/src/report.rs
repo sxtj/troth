@@ -1,6 +1,7 @@
 //! What `troth prove` reports: text for people, JSON for tools, and evidence that can be checked again.
 
 use crate::Compiled;
+use crate::approved::Approved;
 use crate::checker::{Checker, Outcome, Verdict, certs_text};
 use crate::diag::{Diag, line_col, quote, render};
 use crate::sample::Samples;
@@ -12,7 +13,7 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 use std::path::Path;
 use troth_core::sexpr::{self, Sexpr};
-use troth_core::source::Exp;
+use troth_core::source::{Exp, Prog};
 use troth_core::{Cmp, Form, Label, Ob, Op, Term, Ty, Var, source};
 use troth_prover::Reason;
 
@@ -20,6 +21,8 @@ pub struct Proof<'a> {
     pub file: &'a str,
     pub src: &'a str,
     pub compiled: &'a Compiled,
+    /// With it, `report` is about `approved.tree`, whose last functions aren't in `compiled`.
+    pub approved: Option<Approved<'a>>,
     pub report: Report,
     pub samples: Vec<Samples>,
     pub vacuous: Vec<bool>,
@@ -29,6 +32,19 @@ pub struct Proof<'a> {
 const SHOWN: usize = 12;
 
 impl Proof<'_> {
+    /// What `trothck` checked.
+    fn tree(&self) -> &Prog {
+        self.approved.as_ref().map_or(&self.compiled.tree, |a| &a.tree)
+    }
+
+    /// Where function `i` of `tree` comes from: the file, its text, the program, and the number of the function there.
+    fn origin(&self, i: usize) -> (&str, &str, &Compiled, usize) {
+        match (&self.approved, i.checked_sub(self.compiled.tree.len())) {
+            (Some(a), Some(i)) => (a.file, a.src, &a.compiled, i),
+            _ => (self.file, self.src, self.compiled, i),
+        }
+    }
+
     /// A function that was accepted but fails on a sample. That would be a bug in troth itself.
     pub fn contradiction(&self) -> Option<&str> {
         let bad =
@@ -44,13 +60,7 @@ impl Proof<'_> {
         let width = self.compiled.tree.iter().map(|f| f.name.len()).max().unwrap_or(0);
         for (i, f) in self.compiled.tree.iter().enumerate() {
             let s = &self.samples[i];
-            let (own, ok) = self.count(i);
-            out += &format!(
-                "{:width$}  {:11}  {:7}  {ok}/{own} obligations",
-                f.name,
-                status_name(self.report.status[i]),
-                self.termination(i)
-            );
+            out += &self.line(i, &f.name, width);
             out += &format!("  {}/{} samples satisfy `requires`", s.admitted, s.ran);
             if s.unfinished > 0 {
                 out += &format!(", {} didn't finish", s.unfinished);
@@ -67,6 +77,16 @@ impl Proof<'_> {
                 out += &format!("    counterexample: {}: {}\n", self.args(i, args), self.outcome(i, outcome));
             }
         }
+        if let Some(a) = &self.approved {
+            out += &format!("the contracts in {}, SHA-256 {}:\n", a.file, sha256::hex(a.src.as_bytes()));
+            for (i, f) in a.compiled.tree.iter().enumerate() {
+                out += &(self.line(self.compiled.tree.len() + i, &f.name, width) + "\n");
+            }
+            let others = a.others(&self.compiled.program);
+            if !others.is_empty() {
+                out += &format!("not in {}: {}\n", a.file, others.join(", "));
+            }
+        }
         let ok = self.report.obs.iter().filter(|c| c.verdict == Verdict::Ok).count();
         let verdict = if self.report.accepted { "verified" } else { "NOT verified" };
         out + &format!(
@@ -76,9 +96,15 @@ impl Proof<'_> {
         )
     }
 
+    fn line(&self, i: usize, name: &str, width: usize) -> String {
+        let (own, ok) = self.count(i);
+        let status = status_name(self.report.status[i]);
+        format!("{name:width$}  {status:11}  {:7}  {ok}/{own} obligations", self.termination(i))
+    }
+
     /// Whether the function is proved to return.
     fn termination(&self, i: usize) -> &'static str {
-        match (self.report.status[i], self.compiled.is_total(i)) {
+        match (self.report.status[i], self.tree()[i].dec.is_some()) {
             (Status::Proved, true) => "total",
             (Status::Proved, false) => "partial",
             _ => "unknown",
@@ -93,26 +119,36 @@ impl Proof<'_> {
 
     /// The code and the message if it isn't proved.
     fn kind(&self, c: &Checked) -> (&'static str, &'static str) {
-        let span = self.compiled.spans[c.ob.label as usize];
-        let requires = &self.compiled.program.fns[c.ob.func as usize].requires;
+        let (_, _, compiled, f) = self.origin(c.ob.func as usize);
+        let span = compiled.spans[c.ob.label as usize];
+        let requires = &compiled.program.fns[f].requires;
         // `tree.rs` adds these to the body.
         if c.ob.kind == "prove" && requires.iter().any(|r| r.span == span) {
             return ("bounds", "an index in this `requires` might be out of bounds");
         }
-        if c.ob.kind == "assert" && is_call(&self.compiled.tree[c.ob.func as usize].body, c.ob.label) {
+        if c.ob.kind == "assert" && is_call(&compiled.tree[f].body, c.ob.label) {
             return ("mut-overlap", "two `&mut` arguments might be the same element of an array");
         }
         if lengths(&self.show(c), &c.ob.goal).is_some() {
             return ("array-lengths", "the fields of an array of structs might not be equally long");
         }
-        kind(&c.ob.kind)
+        match c.ob.kind.as_str() {
+            "precondition" if c.ob.func as usize >= self.compiled.tree.len() => {
+                ("approved-requires", "can't show that the new `requires` follows from this contract")
+            }
+            "postcondition" if c.ob.func as usize >= self.compiled.tree.len() => {
+                ("approved-ensures", "can't show that this follows from the new contract")
+            }
+            other => kind(other),
+        }
     }
 
     fn unproved(&self, c: &Checked) -> String {
-        let span = self.compiled.spans[c.ob.label as usize];
+        let (file, src, compiled, f) = self.origin(c.ob.func as usize);
+        let span = compiled.spans[c.ob.label as usize];
         let (code, message) = self.kind(c);
         let message = format!("{message} ({})", reason(c));
-        let mut out = render(self.file, self.src, &Diag { code, message, span });
+        let mut out = render(file, src, &Diag { code, message, span });
         let show = self.show(c);
         out += &format!("    to prove: {}\n", show.form(&c.ob.goal, 0));
         if let Some(array) = lengths(&show, &c.ob.goal) {
@@ -122,7 +158,7 @@ impl Proof<'_> {
             );
         }
         let claims = ["prove", "inv-entry", "inv-step", "postcondition"].contains(&c.ob.kind.as_str());
-        if claims && self.compiled.indexed[c.ob.func as usize] && is_index(&c.ob.goal) {
+        if claims && compiled.indexed[f] && is_index(&c.ob.goal) {
             out += "    note: if this is about an index in the contract, that must not be out of bounds\n";
         }
         let known: Vec<_> = related(&c.ob);
@@ -138,9 +174,9 @@ impl Proof<'_> {
     }
 
     fn show<'a>(&'a self, c: &'a Checked) -> Show<'a> {
-        let f = c.ob.func as usize;
-        let params = self.compiled.tree[f].params.iter().map(|t| t.leaves().len()).sum();
-        Show { names: &self.compiled.names[f], params, now: &c.ob.vars }
+        let (_, _, compiled, f) = self.origin(c.ob.func as usize);
+        let params = compiled.tree[f].params.iter().map(|t| t.leaves().len()).sum();
+        Show { names: &compiled.names[f], params, now: &c.ob.vars }
     }
 
     /// Sample arguments with their names, in source notation.
@@ -177,7 +213,6 @@ impl Proof<'_> {
             let counterexample = s.counterexample.as_ref().map_or("null".into(), |(args, outcome)| {
                 format!("{{\"arguments\":{},\"outcome\":{}}}", quote(&self.args(i, args)), quote(&self.outcome(i, outcome)))
             });
-            let obligations = self.report.obs.iter().filter(|c| c.ob.func as usize == i).map(|c| self.obligation(c));
             format!(
                 "{{\"name\":{},\"status\":{},\"termination\":{},\"vacuous\":{},\"samples\":{{\"ran\":{},\"admitted\":{},\"unfinished\":{}}},\"counterexample\":{counterexample},\"obligations\":{}}}",
                 quote(&self.compiled.tree[i].name),
@@ -187,22 +222,45 @@ impl Proof<'_> {
                 s.ran,
                 s.admitted,
                 s.unfinished,
-                array(obligations),
+                self.obligations(i),
+            )
+        });
+        let approved = self.approved.as_ref().map_or(String::new(), |a| {
+            let functions = a.compiled.tree.iter().enumerate().map(|(i, f)| {
+                let i = self.compiled.tree.len() + i;
+                format!(
+                    "{{\"name\":{},\"status\":{},\"termination\":{},\"obligations\":{}}}",
+                    quote(&f.name),
+                    quote(status_name(self.report.status[i])),
+                    quote(self.termination(i)),
+                    self.obligations(i)
+                )
+            });
+            format!(
+                ",\"approved\":{{\"file\":{},\"sha256\":{},\"functions\":{},\"not_in_file\":{}}}",
+                quote(a.file),
+                quote(&sha256::hex(a.src.as_bytes())),
+                array(functions),
+                strings(&a.others(&self.compiled.program))
             )
         });
         let status = if self.report.accepted { "verified" } else { "unproved" };
         format!(
-            "{{\"schema\":1,\"status\":{},\"file\":{},\"functions\":{}}}",
+            "{{\"schema\":1,\"status\":{},\"file\":{},\"functions\":{}{approved}}}",
             quote(status),
             quote(self.file),
             array(functions)
         )
     }
 
+    fn obligations(&self, i: usize) -> String {
+        array(self.report.obs.iter().filter(|c| c.ob.func as usize == i).map(|c| self.obligation(c)))
+    }
+
     fn obligation(&self, c: &Checked) -> String {
-        let span = self.compiled.spans[c.ob.label as usize];
-        let ((line, col), (end_line, end_col)) =
-            (line_col(self.src, span.start), line_col(self.src, span.end));
+        let (_, src, compiled, _) = self.origin(c.ob.func as usize);
+        let span = compiled.spans[c.ob.label as usize];
+        let ((line, col), (end_line, end_col)) = (line_col(src, span.start), line_col(src, span.end));
         let mut out = format!(
             "{{\"id\":{},\"kind\":{},\"line\":{line},\"col\":{col},\"end_line\":{end_line},\"end_col\":{end_col},\"proved\":{}",
             quote(&c.id),
@@ -224,7 +282,7 @@ impl Proof<'_> {
     /// Writes what `trothck check program.tree program.certs` needs to repeat the verdict, and a manifest.
     /// Only for an accepted program.
     pub fn write_evidence(&self, dir: &Path, checker: &Checker) -> Result<(), String> {
-        let tree = source::program(&self.compiled.tree);
+        let tree = source::program(self.tree());
         let certs = certs_text(&self.report.certs);
         let binary = std::fs::read(&checker.path)
             .map_err(|e| format!("can't read {}: {e}", checker.path.display()))?;
@@ -256,12 +314,36 @@ impl Proof<'_> {
                 property(i, "if `requires` holds, the function returns", returns),
             ]
         });
-        let strings = |items: &[&str]| array(items.iter().map(|s| quote(s)));
+        let approved = self.approved.as_ref().map_or(String::new(), |a| {
+            let added = &self.tree()[self.compiled.tree.len()..];
+            let functions = a.compiled.tree.iter().zip(added).map(|(f, added)| {
+                format!(
+                    "{{\"function\":{},\"added\":{},\"has_to_return\":{}}}",
+                    quote(&f.name),
+                    quote(&added.name),
+                    added.dec.is_some()
+                )
+            });
+            format!(
+                "\"approved\":{{\"file\":{},\"sha256\":{},\"who_wrote_it\":\"Unknown\",\"functions\":{},\"not_in_file\":{},\"in_the_certificates\":{},\"only_checked_by_the_front_end\":{}}},\n",
+                quote(a.file),
+                quote(&sha256::hex(a.src.as_bytes())),
+                array(functions),
+                strings(&a.others(&self.compiled.program)),
+                strings(&["that each added function meets the contract that it has in the tree, and returns if it has a measure there"]),
+                strings(&[
+                    "that each function of the file is in the program",
+                    "that no type in the file has changed",
+                    "that a function has to return, unless the file says `partial`",
+                    "that an added function has the contract from the file, and only calls the function"
+                ])
+            )
+        });
         // Their contracts say nothing, because nothing satisfies `requires`.
         let fns = self.compiled.tree.iter().zip(&self.vacuous);
         let vacuous: Vec<&str> = fns.filter(|(_, v)| **v).map(|(f, _)| f.name.as_str()).collect();
         seal(format!(
-            "{MANIFEST_START}{}\",\n\"source\":{{\"file\":{},\"sha256\":{}}},\n\"tree_sha256\":{},\n\"certificates_sha256\":{},\n\"checker_sha256\":{},\n\"subject\":\"the source tree, as defined by formal/Troth/Source.lean\",\n\"properties\":{},\n\"text_to_tree\":\"Tested\",\n\"native_code\":\"none\",\n\"runtime_checks\":\"all kept\",\n\"solvers\":[],\n\"vacuous\":{},\n\"axioms\":{},\n\"trusted\":{},\n\"not_covered\":{}",
+            "{MANIFEST_START}{}\",\n\"source\":{{\"file\":{},\"sha256\":{}}},\n\"tree_sha256\":{},\n\"certificates_sha256\":{},\n\"checker_sha256\":{},\n\"subject\":\"the source tree, as defined by formal/Troth/Source.lean\",\n\"properties\":{},\n{approved}\"text_to_tree\":\"Tested\",\n\"native_code\":\"none\",\n\"runtime_checks\":\"all kept\",\n\"solvers\":[],\n\"vacuous\":{},\n\"axioms\":{},\n\"trusted\":{},\n\"not_covered\":{}",
             env!("CARGO_PKG_VERSION"),
             quote(self.file),
             quote(&sha256::hex(self.src.as_bytes())),
@@ -337,6 +419,10 @@ pub fn clear_evidence(dir: &Path) -> Result<(), String> {
 
 fn array(items: impl Iterator<Item = String>) -> String {
     format!("[{}]", items.collect::<Vec<_>>().join(","))
+}
+
+fn strings(items: &[&str]) -> String {
+    array(items.iter().map(|s| quote(s)))
 }
 
 /// The hypotheses without types and conditional facts of variables that have nothing to do with the goal. An `if` or

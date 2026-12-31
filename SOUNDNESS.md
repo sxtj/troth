@@ -93,6 +93,8 @@ the core program, computes the obligations and checks the certificates.
   ([decision 15](docs/decisions/0015-native-code-through-rust.md)).
 - Nothing about the **text** of a program directly. They are about the source tree that the compiler printed for it.
 - Nothing about running out of memory or stack, time, or information leaks.
+- Nothing about **approved contracts** as such. With `--approved`, the theorems hold for the functions that `troth` adds, which have the approved contracts and only call those of the program. That the program's functions therefore meet these contracts is a short
+  conclusion that was made by hand. That the added functions are the right ones, and that types and functions are still there, is tested ([decision 19](docs/decisions/0019-approved-contracts-are-proved-again.md)).
 - Nothing about whether a contract says what its author meant. One trap is closed by the front end, which is tested and not
   proved: in the tree, an index out of bounds is 0, and the front end adds the condition that there is none. A mistake
   there could miss such an index, but not make a false claim about the tree pass
@@ -109,7 +111,7 @@ the core program, computes the obligations and checks the certificates.
 2. `formal/Main.lean`: reading source trees, and the exit code. For `troth serve` also the loop that reads each input and writes each output.
 3. `formal/Troth/Source.lean`: that it defines what a Troth program is meant to do.
 4. `crates/troth`: lexer, parser, type checker, the step to the source tree (`tree.rs`), and the way results are
-   reported. For `troth serve` also the two functions in `checker.rs` that pass bytes on. What native programs need in addition is in
+   reported. For `--approved` also `approved.rs`. For `troth serve` also the two functions in `checker.rs` that pass bytes on. What native programs need in addition is in
    [decision 15](docs/decisions/0015-native-code-through-rust.md) and [decision 16](docs/decisions/0016-programs-that-run-in-a-loop.md).
 5. `crates/core/src/source.rs` and `sexpr.rs`: printing source trees, and reading what `trothck` answers. A mistake in the
    reading can't turn a refusal into a yes, because the exit code must agree.

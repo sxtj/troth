@@ -1,5 +1,6 @@
 //! What `prove` accepts, and what it must not.
 
+use troth::approved::{Approved, contracts};
 use troth::checker::Checker;
 use troth::verify::{Report, prove};
 
@@ -9,13 +10,18 @@ fn verify(src: &str) -> (Report, bool) {
     (report, (0..c.tree.len()).all(|i| c.is_total(i)))
 }
 
-/// Accepts the example, and rejects it after each replacement.
+/// Accepts the example, also with its own contracts as approved ones, and rejects it after each replacement.
 fn example(name: &str, wrong: &[(&str, &str)]) {
     let path = format!("{}/../../examples/{name}.troth", env!("CARGO_MANIFEST_DIR"));
     let src = std::fs::read_to_string(path).unwrap();
-    let (report, total) = verify(&src);
-    assert!(report.accepted, "{name}");
-    assert!(total, "{name}");
+    let c = troth::compile(&src).unwrap_or_else(|d| panic!("{name}: {d:?}"));
+    assert!((0..c.tree.len()).all(|i| c.is_total(i)), "{name}");
+    let functions: Vec<&str> = c.program.fns.iter().map(|f| f.name.as_str()).collect();
+    let file = contracts(&src, &c, &functions);
+    let tree = Approved::new("", &file, &c).unwrap_or_else(|d| panic!("{name}: {d:?}")).tree;
+    // All functions of the program, and one more for each of them.
+    assert_eq!((&tree[..c.tree.len()], tree.len()), (&c.tree[..], 2 * c.tree.len()));
+    assert!(prove(&tree, &Checker::find().unwrap(), &Default::default()).unwrap().accepted, "{name}");
     for (from, to) in wrong {
         assert_eq!(src.matches(from).count(), 1, "{name}: {from}");
         let changed = src.replace(from, to);

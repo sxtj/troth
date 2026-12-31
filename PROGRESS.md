@@ -1,6 +1,6 @@
 # Progress
 
-State with first native code, programs that read and write, named constants, a parser of Troth in Troth, a matching engine, and arrays of structs, enums and tuples, 2026-12-30. What is next: [ROADMAP.md](ROADMAP.md). Times: [BENCHMARKS.md](BENCHMARKS.md).
+State with first native code, programs that read and write, named constants, a parser of Troth in Troth, a matching engine, arrays of structs, enums and tuples, and approved contracts, 2026-12-30. What is next: [ROADMAP.md](ROADMAP.md). Times: [BENCHMARKS.md](BENCHMARKS.md).
 
 ## What runs
 
@@ -14,7 +14,7 @@ completely, so that only one result is allowed, and so is what is written for it
   functions with `&mut` parameters, also for elements and their fields as in `swap(&mut a[i].x, &mut a[j].x)`, loops, recursion, early return, `assert`.
 - **Contracts**: `requires`, `ensures`, `invariant`, `decreases`, `prove`, `spec fn`, `old`, `final`, bounded `forall`
   and `exists`, `permutation`, also of structs.
-- **Commands**: `check`, `tree`, `core`, `run`, `prove` (with JSON and exported evidence), `mutate`, `serve`, which runs a
+- **Commands**: `check`, `tree`, `core`, `run`, `prove` (with JSON and exported evidence), `contracts` and `prove --approved`, which notice a contract that was made weaker ([decision 19](docs/decisions/0019-approved-contracts-are-proved-again.md)), `mutate`, `serve`, which runs a
   function `step` on standard input and output, and as an experiment `build`, which makes a native program through `rustc`. That is tested, not proved.
 
 ## What is proved
@@ -32,7 +32,7 @@ The step from the text of a program to its tree isn't proved. The next section i
 
 | Test | Result |
 |---|---|
-| `cargo test` | 135 tests pass, 1 is skipped because it only prints times |
+| `cargo test` | TESTS tests pass, 1 is skipped because it only prints times |
 | Programs that must be rejected, with their error codes | 315 of 315 |
 | Runs with a known result (`// run:` lines) | 387 of 387 |
 | Examples with a wrong contract or a broken implementation | 43 of 43 rejected |
@@ -45,6 +45,8 @@ The step from the text of a program to its tree isn't proved. The next section i
 | Lexer and parser in Troth, built natively, against the ones in Rust: 47,114 texts, 9,119 of them without an error, the others with 12 kinds of errors | no difference |
 | 28 bugs planted in the lexer and the parser in Troth ([table](research/reviews/frontend/README.md)) | 21 noticed by that comparison, the other 7 by the proof |
 | Matching engine, built natively, against a second one that an agent wrote from the description alone: 200 inputs of 1,000 lines, one of 20,000, one in single bytes, and one with `troth serve` | no difference |
+| Programs whose contracts, types or functions changed, against approved contracts, about 60 | refused with the right error, or accepted if the approved contract still follows |
+| All 12 examples, the lexer and the parser in Troth, each against all of its own contracts | accepted. 1,888 obligations instead of 1,332 for the matching engine, 13,606 instead of 11,701 for the parser |
 | Search against brute force on small values | proved nothing invalid |
 | Rust certificate check against the one in Lean, about 105,000 certificates | they agree, except for one harmless case below |
 | Broken, missing, lying or too hungry `trothck`, 14 kinds | never reported as verified |
@@ -318,6 +320,9 @@ and in 3,360 random functions, and no right one is refused because of them. Six 
 **Cases that are left out, and shorter obligations** ([review](research/reviews/cases/README.md), on 2026-12-31). This changed the lowering and its proof, and how `troth` reads what `trothck` prints. No wrong contract is accepted, nothing that verified before is lost, and no obligation is gone whose case can happen: 511 random programs
 with 102,200 calls, 600 random functions, and 17,910 obligations compared as text. What was wrong is small: sentences in the documents that promised more than is true, a broken checker in a test that broke for another reason than its name says, no test for the names of obligations, and messages that show the wrong line of
 nonsense from `trothck`, or a panic. All of that is fixed, and nobody but the author has read these fixes. Still so: a `trothck` that prints a million nested `not`s crashes `troth`.
+
+**Approved contracts** ([decision 19](docs/decisions/0019-approved-contracts-are-proved-again.md), on 2026-12-30). **Not reviewed yet**, only its author has read it. `trothck` proves that the approved contracts still hold. That no function is gone, that no type changed, and which functions have to
+return is checked by the front end, which is tested and not proved. Of 49 mistakes that the author planted, tests notice 47, one of them only after a case was added. The other two only do more work and change no result.
 
 Each reviewer also fixed some of what they found, except for the last four reviews. Only the author of the rest has read those fixes. All have tests, except that
 obligations are read one at a time. What the author changed after the review of all of it together, a message, comments and documents, nobody else has read.

@@ -75,10 +75,14 @@
 - A function whose variables have thousands of parts takes minutes to verify. Nested `match`es with `_` on an enum with
   many variants get there quickly.
 - Loop invariants and measures must be written by hand.
+- `--approved` can refuse a contract that means the same or more, because the search doesn't find every proof. It refuses every change of a type or a parameter, also a wider one, and only sees functions that the approved file names.
+  It knows a function by its contract alone, so what only the body shows doesn't count. There is no warning about an approved contract whose `requires` nothing satisfies, and every program meets such a one.
 - Nothing is cached. Every `prove` starts again.
 
 ## Tools
 
+- `--approved` is only for `troth prove`. `troth build`, `serve` and `mutate` refuse it.
+- `troth contracts` prints an item too many if a field or a parameter has the name of a `spec fn`, a constant or a type. It leaves out comments between the items.
 - Sample runs and mutation tests use a few hundred small inputs per function. Finding nothing means little.
   Values whose parts have to fit together, such as sorted arrays, come only from runs of the program. If no function makes one, or a function wants certain bytes in a text, there may be no sample. Then the warning that nothing may satisfy `requires` says little.
 - Both interpreters give up on a single array with more than 10,000 elements. Many smaller arrays can still use a
