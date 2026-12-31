@@ -23,6 +23,6 @@
 
 **Costs.** Sample runs and counterexamples depend on the order of the files, as they do on the order of the functions in one. Messages join the names with ` + `, which a file name can have in it too. JSON and the manifest tell them apart. Two names in the list can look the same, for example with letters of another alphabet. `troth build a.troth .troth` still overwrites a file with that name. A mistake in the first file hides those in the others, because the parser stops at the first one, as before.
 
-**Review.** [One](../../research/reviews/several_files/README.md), by an AI agent that had written none of it. It found the file that was read twice and five smaller things. Nobody but the author has read the fixes.
+**Review.** [One](../../research/reviews/several_files/README.md), by an AI agent that had written none of it. It found the file that was read twice and five smaller things. Since then, an agent that had written none of it has read the whole change to `crates/troth/src` as it is now, and repeated the first finding on it. It found nothing wrong.
 
 **Revisit** if two parts of a program need the same name for different things, or if a program gets so many files that nobody wants to list them.

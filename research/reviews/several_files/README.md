@@ -35,4 +35,4 @@ These four are in the tests now. The last one, another choice among names that a
 
 **Not checked:** a file that somebody changes while `troth` reads it, Linux, and `troth serve` when `requires` turns out false. 400 larger random programs took too long for `cut.py`, and the 60 smallest were used.
 
-Since then, the author of the change fixed what is above. Nobody else has read these fixes. `findings.sh TROTH TROTHCK` shows findings 1, 2, 3 and 4.
+The author of the change fixed what is above. Since then, an agent that had written none of it has read the whole change to `crates/troth/src` as it is now, and repeated the first finding on it. It found nothing wrong. Nobody else has read the new tests. `findings.sh TROTH TROTHCK` shows findings 1, 2, 3 and 4.
