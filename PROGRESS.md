@@ -33,7 +33,7 @@ The step from the text of a program to its tree isn't proved. The next section i
 
 | Test | Result |
 |---|---|
-| `cargo test` | 161 tests pass, 1 is skipped because it only prints times |
+| `cargo test` | 171 tests pass, 1 is skipped because it only prints times |
 | Programs that must be rejected, with their error codes | 315 of 315 |
 | Runs with a known result (`// run:` lines) | 390 of 390 |
 | Examples with a wrong contract or a broken implementation | 48 of 48 rejected |
@@ -48,6 +48,8 @@ The step from the text of a program to its tree isn't proved. The next section i
 | Matching engine, built natively, against a second one that an agent wrote from the description alone: 200 inputs of 1,000 lines, one of 20,000, one in single bytes, and one with `troth serve` | no difference |
 | Programs whose contracts, types or functions changed, against approved contracts, about 60 | refused with the right error, or accepted if the approved contract still follows |
 | All 12 examples, the lexer and the parser in Troth, each against all of its own contracts | accepted. 3,134 obligations instead of 2,208 for the matching engine (measured again since it has contracts about text), 13,606 instead of 11,701 for the parser |
+| Programs of the repository cut into a file for each item, 200 random programs too, and 315 wrong ones between other files | the same trees, errors and places |
+| Every command for one file, against the version before there could be several: 432 programs, 4,744 pairs of runs, and 4,007 short command lines | the same, except for the usage text. All 139 command lines that worked before do the same |
 | Search against brute force on small values | proved nothing invalid |
 | Rust certificate check against the one in Lean, about 105,000 certificates | they agree, except for one harmless case below |
 | Broken, missing, lying or too hungry `trothck`, 20 kinds | never reported as verified |
@@ -369,6 +371,7 @@ obligations are read one at a time. What the author changed after the review of 
 
 - The Rust copy of the certificate check rejects a few certificates that Lean accepts, for products above the size
   limit. This can lose a proof, not make a false one.
+- The test `dialogue` in `tests/serve.rs` failed once on 2026-12-31, in a run of all tests: 20 seconds after nobody read its output any more, the program hadn't ended. It passed 12 times since. The cause isn't known.
 - See [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) for what is missing on purpose.
 
 ## Soundness bugs so far
