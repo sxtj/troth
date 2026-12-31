@@ -942,8 +942,13 @@ fn run_prints_final_values() {
     // `ensures` is false, but the interpreter doesn't come to an end, because an index might be outside later.
     std::fs::write(dir.join("a"), "fn f(n: u64) ensures { forall i in 0..n: i < 5 } { }").unwrap();
     let endless = troth(&dir, &["run", "a", "f", "9000000000"]);
+    // Outside of an array it is 0, so the second is true, but nothing with such a `requires` verifies.
+    std::fs::write(dir.join("a"), "fn f(a: [i64]) requires { a[1] >= 0 } { }").unwrap();
+    let [inside, outside] = ["[1,2]", "[1]"].map(|a| troth(&dir, &["run", "a", "f", a]));
     std::fs::remove_dir_all(dir).unwrap();
     assert!(endless.0 == 0 && endless.1.contains("couldn't check `ensures`"), "{endless:?}");
+    assert_eq!(inside, (0, "()\n".into()));
+    assert!(outside.0 == 0 && outside.1.contains("`requires` has an index out of bounds"), "{outside:?}");
     assert_eq!(results[0], (0, "20\nfinal(a) = 21\nfinal(c) = 7\n".into()));
     assert!(results[1].0 == 2 && results[1].1.contains("`f` takes 3 arguments, not 2"), "{results:?}");
     assert_eq!(other, (0, "()\n".into()));

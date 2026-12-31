@@ -57,6 +57,8 @@ pub enum SpecErr {
 pub struct Run {
     pub outcome: Outcome,
     pub requires: Result<bool, SpecErr>,
+    /// Whether it has an index outside of its array, for these arguments.
+    pub requires_outside: bool,
     /// `None` if the function didn't return.
     pub ensures: Option<Result<bool, SpecErr>>,
     /// Specifications that were false or had an index outside of its array, in any function, if the run was asked to
@@ -216,6 +218,7 @@ pub fn run(p: &Program, f: usize, args: Vec<Value>, fuel: u64, check_specs: bool
         let f = &p.fns[f];
         let (mut m, frame) = Machine::new(p, f, args, fuel, check_specs);
         let requires = m.all(&f.requires, frame, false);
+        let requires_outside = m.outside;
         if requires == Ok(true) {
             // They are true, so this is about their indices.
             m.check(&f.requires, frame);
@@ -234,6 +237,7 @@ pub fn run(p: &Program, f: usize, args: Vec<Value>, fuel: u64, check_specs: bool
         Run {
             outcome,
             requires,
+            requires_outside,
             ensures,
             violations: m.violations,
             borrows: m.borrows,
@@ -323,7 +327,7 @@ struct Machine<'a> {
     fuel: u64,
     depth: usize,
     check_specs: bool,
-    /// Whether a specification had an index outside of its array since this was last reset.
+    /// Whether a specification had an index outside of its array since `all` started.
     outside: bool,
     violations: Vec<Span>,
     borrows: usize,
@@ -748,8 +752,8 @@ impl<'a> Machine<'a> {
 
     /// Whether all are true, and, if `inside`, have no index outside of its array.
     fn all(&mut self, clauses: &[Expr], fr: usize, inside: bool) -> Result<bool, SpecErr> {
+        self.outside = false;
         for c in clauses {
-            self.outside = false;
             if !truth(self.spec(c, fr)?) || inside && self.outside {
                 return Ok(false);
             }

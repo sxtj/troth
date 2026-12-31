@@ -68,6 +68,11 @@ pub fn json(status: &str, src: &str, diags: &[Diag]) -> String {
     format!("{{\"status\":{},\"diagnostics\":[{}]}}", quote(status), items.join(","))
 }
 
+/// In place of `json` if there is no answer, because the command itself went wrong.
+pub fn no_answer_json(message: &str) -> String {
+    format!("{{\"status\":\"failed\",\"message\":{},\"diagnostics\":[]}}", quote(message))
+}
+
 pub fn quote(s: &str) -> String {
     let mut out = String::from('"');
     for c in s.chars() {

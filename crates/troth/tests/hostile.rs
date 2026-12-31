@@ -415,6 +415,15 @@ fn command_line() {
         assert_eq!((code, out.as_str()), (Some(2), ""), "{args:?}");
         assert!(!message.is_empty() && !message.contains("panicked"), "{args:?}: {message}");
     }
+    // Also without an answer there is JSON, for whoever reads it.
+    for args in
+        [&["check", "/no/such/file", "--json"][..], &["prove", &binary, "--json"], &["prove", "--json"]]
+    {
+        let (code, out, message) = troth(args);
+        let message = message.trim_end().replace('\n', "\\u000a");
+        let want = format!("{{\"status\":\"failed\",\"message\":\"{message}\",\"diagnostics\":[]}}\n");
+        assert_eq!((code, out), (Some(2), want), "{args:?}");
+    }
     assert_eq!(troth(&["run", &good, "1", "[4,-5]"]), (Some(0), "-5\n".into(), String::new()));
     let (code, _, message) = troth(&["run", &good, "main", "2", "[4,5]"]);
     assert_eq!(code, Some(1));

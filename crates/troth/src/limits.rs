@@ -79,14 +79,14 @@ impl Meter {
     }
 }
 
-/// Ends this program with exit code 2 when it uses too much memory itself.
-pub fn watch_self(limits: Limits) {
+/// Ends this program with exit code 2 when it uses too much memory itself, and tells `say` why.
+pub fn watch_self(limits: Limits, say: fn(&str)) {
     std::thread::spawn(move || {
         let mut meter = Meter::new(std::process::id());
         loop {
             std::thread::sleep(INTERVAL);
             if meter.memory() > limits.memory {
-                eprintln!("troth: stopped, because it used more than {} MB", limits.memory >> 20);
+                say(&format!("troth: stopped, because it used more than {} MB", limits.memory >> 20));
                 std::process::exit(2);
             }
         }

@@ -116,6 +116,8 @@ $ troth check type.troth --json
 {"status":"rejected","diagnostics":[{"code":"type-mismatch","message":"expected i64, found u8","line":1,"col":22,"end_line":1,"end_col":27}]}
 ```
 
+The `status` is `ok` or `verified` after success, `unproved` or `rejected` if not, and `failed`, with a `message`, if the command itself went wrong.
+
 ## Programs that read and write
 
 [upper.troth](../examples/loops/upper.troth) makes small letters large, and proves it for every byte:

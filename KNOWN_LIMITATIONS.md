@@ -46,8 +46,7 @@
   once, but `s(a, i) + s(a, i + 1)`, nested in 10 spec functions, makes 1024 of them, which take 9 s. With 11, `trothck` needs more than 1.5 GB
   and there is no answer. Without the check that indices are inside, both took under 0.3 s.
 - That every index is inside is one claim for each clause. For a long chain of `&&` it can be too much for the search: 60 calls of a
-  spec function with 26 parts work, 120 don't. As separate clauses they do. `troth run` doesn't say that an index in
-  `requires` is out of bounds; `troth prove` does.
+  spec function with 26 parts work, 120 don't. As separate clauses they do.
 - Arithmetic proofs are linear after products are multiplied out. Something like `2*a*b <= a*a + b*b` isn't found.
   Specifications can divide only by a literal above zero.
 - Specifications have no sequences, sets, multisets or recursive definitions. `permutation(a, b)` is built in,
@@ -88,7 +87,6 @@
 - Messages show a value that no variable holds any more, such as one from before an assignment, as `?7`.
 - The evidence manifest isn't signed.
 - If `prove --evidence` is interrupted while it writes, the next run asks to move the files away.
-- With exit code 2, `--json` prints nothing on standard output, only a message on standard error.
 - `troth` stops `trothck`, and itself, above 4 GB each, and stops one run of `trothck` after 10 minutes.
   `TROTH_MEMORY_MB` and `TROTH_SECONDS` change that. Memory is measured five times a second, so a process can go over
   the limit for a moment. Several `troth`s at once aren't limited together: use `tools/limit.py`.

@@ -2,7 +2,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use troth::Compiled;
 use troth::checker::Checker;
-use troth::diag::{Diag, Span, json, line_col, render};
+use troth::diag::{Diag, Span, json, line_col, no_answer_json, render};
 use troth::interp::{MAX_ARRAY, Outcome, parse_args, run};
 use troth::lexer::misleads;
 use troth::limits::{self, Limits};
@@ -35,7 +35,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match Limits::from_env() {
-        Ok(limits) => limits::watch_self(limits),
+        Ok(limits) => limits::watch_self(limits, |message| _ = usage(message)),
         Err(e) => return usage(&e),
     }
     let result = match args[..] {
@@ -59,6 +59,10 @@ fn main() -> ExitCode {
 
 fn usage(message: &str) -> ExitCode {
     eprintln!("{message}");
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if matches!(args.first().map(|a| &a[..]), Some("check" | "prove")) && args.iter().any(|a| a == "--json") {
+        println!("{}", no_answer_json(message));
+    }
     ExitCode::from(2)
 }
 
@@ -269,6 +273,11 @@ fn run_function(file: &str, args: &[&str]) -> Result<(), ExitCode> {
     let function = &program.fns[f];
     let values = parse_args(function, args).map_err(|e| usage(&e))?;
     let result = run(program, f, values, FUEL, false);
+    if result.requires_outside {
+        eprintln!(
+            "note: `requires` has an index out of bounds for these arguments, which `troth prove` doesn't accept"
+        );
+    }
     if result.requires == Ok(false) {
         eprintln!("note: these arguments don't satisfy `requires`");
     } else if result.ensures == Some(Ok(false)) {
