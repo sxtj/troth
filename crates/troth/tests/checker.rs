@@ -58,10 +58,30 @@ fn a_broken_checker_proves_nothing() {
         ("knows-too-much", r#""$REAL" "$@" | sed 's/same 0/same 9/'"#.into()),
         ("in-full", r#"if [ "$1" = vcgen ]; then shift 2; set -- vcgen "$@"; fi; exec "$REAL" "$@""#.into()),
         ("unknown-function", r#""$REAL" "$@" | sed 's/^(ob 0/(ob 99/'"#.into()),
+        ("other-label", r#""$REAL" "$@" | sed 's/^(ob 0 [0-9]*/(ob 0 1/'"#.into()),
+        ("unknown-label", r#""$REAL" "$@" | sed 's/^(ob 0 [0-9]*/(ob 0 99999/'"#.into()),
     ] {
         // 101 is a panic.
         assert!(![0, 101].contains(&prove_with(name, &script)), "{name}");
     }
+}
+
+/// If everything that it prints agrees, nobody notices the lie, but `troth` has to print something.
+#[test]
+fn labels_that_do_not_exist() {
+    let dir = scratch("labels");
+    let (program, fake) = (dir.join("bad.troth"), dir.join("trothck"));
+    std::fs::write(&program, GOOD.replace("x < 10", "true")).unwrap();
+    let both = r#""$REAL" "$@" > "$0.out"; code=$?; sed -E 's/^\((ob|verdict) 0 [0-9]+/(\1 0 99999/' "$0.out"; exit $code"#;
+    write_script(&fake, &format!("#!/bin/sh\n{both}\n"));
+    for json in [None, Some("--json")] {
+        let mut troth = Command::new(env!("CARGO_BIN_EXE_troth"));
+        let troth = troth.arg("prove").arg(&program).args(json).env("TROTHCK", &fake);
+        let out = troth.env("REAL", Checker::find().unwrap().path).output().unwrap();
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert!(out.status.code() == Some(1) && text.contains("overflow"), "{text}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 /// `vcgen --short` leaves out what the obligation before has. What `troth` makes of it is what `vcgen` prints. Its name comes from that text too.
@@ -78,15 +98,32 @@ fn short_obligations_are_the_same() {
         let full = Command::new(&checker.path).arg("vcgen").arg(dir.join("tree")).output().unwrap().stdout;
         let full = String::from_utf8(full).unwrap();
         let full = full.lines().map(|l| Ob::read(&sexpr::parse(l).unwrap()[0]).unwrap());
-        let mut count = 0;
-        for (ob, full) in checker.vcgen(&tree).unwrap().iter().unwrap().zip(full.clone()) {
-            let ob = ob.unwrap();
+        let short: Vec<_> = checker.vcgen(&tree).unwrap().iter().unwrap().map(Result::unwrap).collect();
+        assert_eq!(short.len(), full.clone().count(), "{src}");
+        for (ob, full) in short.into_iter().zip(full) {
             let known: String = full.hyps.iter().chain([&full.goal]).map(|p| format!("{p}\n")).collect();
             assert_eq!(ob.id, format!("{}-{}", full.kind, &troth::sha256::hex(known.as_bytes())[..12]));
             assert!(ob.ob() == full);
-            count += 1;
         }
-        assert_eq!(count, full.count(), "{src}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// One that closes its output and goes on, and one that leaves its output to a process that goes on.
+#[test]
+fn a_checker_that_only_seems_to_end_is_stopped() {
+    let dir = scratch("seems");
+    let path = dir.join("trothck");
+    let tree = troth::compile(GOOD).unwrap().tree;
+    for script in ["exec >&- 2>&-; exec sleep 20", "sleep 20 & exit 0"] {
+        write_script(&path, &format!("#!/bin/sh\n{script}\n"));
+        let limits = Limits { memory: 1 << 40, time: Duration::from_secs(1) };
+        let start = Instant::now();
+        let error = Checker { path: path.clone(), limits }.obligations(&tree).unwrap_err();
+        assert!(
+            error.contains("ran for more than 1 s") && start.elapsed().as_secs() < 15,
+            "{script}: {error}"
+        );
     }
     std::fs::remove_dir_all(dir).unwrap();
 }

@@ -55,7 +55,7 @@
 - Specifications have no sequences, sets, multisets or recursive definitions. `permutation(a, b)` is built in,
   and proved for swaps. A sort that shifts elements, a rotation or a merge needs [a second array](docs/design/PERMUTATIONS.md#what-works-today) for the proof. Nothing can be proved from how often each value is there,
   as in a sort that counts them and then writes each one that often.
-- A goal that can't be proved may take several seconds before the search gives up, and up to 20 if there are many writes to arrays that a `permutation` is about. In a program with many arrays and quantified facts, a few of them together take a minute.
+- A goal that can't be proved may take several seconds before the search gives up, and longer if there are many writes to arrays that a `permutation` is about: 20 seconds for 12 writes to each of two arrays, and three minutes for 40. In a program with many arrays and quantified facts, a few of them together take a minute.
 - Obligations grow with the program and not with its paths, but the search for one proof can still need a case for
   every path. It finds bounds for integers and array lengths across `if`s in a row by itself, but not across long
   `else if` chains in a row, and not for array elements: a claim about all elements after twelve `if`s that each

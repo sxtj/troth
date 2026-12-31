@@ -2,6 +2,7 @@
 //! killed.
 
 use std::io::{self, Read, Write};
+use std::mem::take;
 use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Output, Stdio};
 use std::sync::{Mutex, PoisonError, mpsc};
@@ -173,49 +174,54 @@ pub fn connect(
     command: &mut Command,
     name: &str,
     send: impl FnOnce(ChildStdin) + Send + 'static,
-    receive: impl FnOnce(ChildStdout) -> io::Result<Vec<u8>> + Send,
+    receive: impl FnOnce(ChildStdout) -> io::Result<Vec<u8>> + Send + 'static,
     limits: Limits,
 ) -> Result<Output, String> {
     let program = Path::new(command.get_program()).display().to_string();
     let fail = |e: io::Error| format!("can't run {program}: {e}");
     command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    let (mut child, watched) = Watched::spawn(command).map_err(fail)?;
+    let (mut child, _watched) = Watched::spawn(command).map_err(fail)?;
     let (start, mut meter) = (Instant::now(), Meter::new(child.id()));
     let stdin = child.stdin.take().unwrap();
     std::thread::spawn(move || send(stdin));
     let (stdout, stderr) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
     let (tell, done) = mpsc::channel();
+    let tell_too = tell.clone();
     // One thread for each pipe, so that neither side blocks on a full one.
-    std::thread::scope(|s| {
-        s.spawn(move || tell.send(receive(stdout)));
-        let stderr = s.spawn(move || read_all(stderr));
-        let stdout = loop {
-            match done.recv_timeout(INTERVAL) {
-                Ok(Ok(stdout)) => break stdout,
-                Ok(Err(e)) => {
-                    // It may wait for input that never comes.
-                    child.kill().and_then(|()| child.wait()).map_err(fail)?;
-                    return Err(format!("{name}: {e}"));
-                }
-                Err(_) => {
-                    let Limits { memory: most, time } = limits;
-                    let why = if meter.memory() > most {
-                        format!("used more than {} MB", most >> 20)
-                    } else if start.elapsed() > time {
-                        format!("ran for more than {} s", time.as_secs())
-                    } else {
-                        continue;
-                    };
-                    child.kill().and_then(|()| child.wait()).map_err(fail)?;
-                    return Err(format!("{name} was stopped, because it {why}"));
-                }
+    std::thread::spawn(move || tell.send((0, receive(stdout))));
+    std::thread::spawn(move || tell_too.send((1, read_all(stderr))));
+    let mut got = [None, None];
+    let mut pause = Duration::from_millis(1);
+    let why = loop {
+        if let [Some(stdout), Some(stderr)] = &mut got {
+            if let Some(status) = child.try_wait().map_err(fail)? {
+                return Ok(Output { status, stdout: take(stdout), stderr: take(stderr) });
             }
-        };
-        let stderr = stderr.join().expect("doesn't panic").map_err(fail)?;
-        let status = child.wait().map_err(fail)?;
-        drop(watched);
-        Ok(Output { status, stdout, stderr })
-    })
+            // It can go on after it has closed both, and nothing tells when it ends.
+            std::thread::sleep(pause);
+            pause = INTERVAL.min(pause * 2);
+        } else {
+            match done.recv_timeout(INTERVAL) {
+                Ok((i, Ok(text))) => {
+                    got[i] = Some(text);
+                    continue;
+                }
+                // It may wait for input that never comes.
+                Ok((_, Err(e))) => break format!("{name}: {e}"),
+                Err(_) => {}
+            }
+        }
+        let Limits { memory: most, time } = limits;
+        if meter.memory() > most {
+            break format!("{name} was stopped, because it used more than {} MB", most >> 20);
+        } else if start.elapsed() > time {
+            break format!("{name} was stopped, because it ran for more than {} s", time.as_secs());
+        }
+    };
+    child.kill().and_then(|()| child.wait()).map_err(fail)?;
+    // What it had written still goes out. A process that it started can keep a pipe open, and nobody waits for that.
+    while done.recv_timeout(Duration::from_secs(1)).is_ok() {}
+    Err(why)
 }
 
 #[cfg(test)]

@@ -256,8 +256,13 @@ impl Checker {
         self.vcgen(tree)?.iter()?.map(|ob| Ok(ob?.ob())).collect()
     }
 
-    /// A verdict per obligation, and whether the checker accepts the program as a whole.
-    pub fn check(&self, tree: &Prog, certs: &[Option<Cert>]) -> Result<(Vec<Verdict>, bool), String> {
+    /// A verdict per obligation, with the function, the label and the kind that it is about, and whether the checker accepts the program as
+    /// a whole.
+    pub fn check(
+        &self,
+        tree: &Prog,
+        certs: &[Option<Cert>],
+    ) -> Result<(Vec<(String, Verdict)>, bool), String> {
         let dir = Scratch::new()?;
         let tree = dir.file("tree", &source::program(tree))?;
         let certs = dir.file("certs", &certs_text(certs))?;
@@ -265,12 +270,15 @@ impl Checker {
         let verdicts = lines
             .iter()
             .map(|line| match line.node()? {
-                ("verdict", [.., v]) => match v.atom()? {
-                    "ok" => Ok(Verdict::Ok),
-                    "missing" => Ok(Verdict::Missing),
-                    "rejected" => Ok(Verdict::Rejected),
-                    _ => Err(format!("bad verdict {line}")),
-                },
+                ("verdict", [func, label, kind, v]) => {
+                    let verdict = match v.atom()? {
+                        "ok" => Verdict::Ok,
+                        "missing" => Verdict::Missing,
+                        "rejected" => Verdict::Rejected,
+                        _ => return Err(format!("bad verdict {line}")),
+                    };
+                    Ok((format!("{func} {label} {kind}"), verdict))
+                }
                 _ => Err(format!("bad verdict {line}")),
             })
             .collect::<Result<Vec<_>, String>>()?;

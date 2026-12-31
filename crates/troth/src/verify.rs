@@ -54,7 +54,14 @@ pub fn prove(tree: &Prog, checker: &Checker, limits: &Limits) -> Result<Report, 
     if verdicts.len() != obs.len() {
         return Err(format!("trothck: {} verdicts for {} obligations", verdicts.len(), obs.len()));
     }
-    obs.iter_mut().zip(verdicts).for_each(|(c, verdict)| c.verdict = verdict);
+    for (c, (about, verdict)) in obs.iter_mut().zip(verdicts) {
+        // `vcgen` and `check` make the obligations independently of each other, and messages come from the first.
+        let ob = format!("{} {} {}", c.ob.func, c.ob.label, c.ob.kind);
+        if about != ob {
+            return Err(format!("trothck: a verdict about `{about}` for the obligation `{ob}`"));
+        }
+        c.verdict = verdict;
+    }
     let status = status(tree, &obs);
     if accepted != status.iter().all(|s| *s == Status::Proved) {
         return Err("trothck's decision doesn't agree with its verdicts".into());

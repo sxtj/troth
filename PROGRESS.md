@@ -345,7 +345,16 @@ return is checked by the front end, which is tested and not proved. Of 49 mistak
 **The text of the matching engine** ([review](research/reviews/text/README.md), on 2026-12-31). The contract of `write` allows one text only. No wrong behaviour in 14,809 lines against a second version of the rules. But the proof about reading said nothing about lines with a number above 2^63 - 1, although the documents said "exactly", and the reviewer wrote an
 engine that takes such a line for an order and passed it. That wasn't a soundness bug: the proof asked for an array that doesn't exist for such a line. It is closed for all lines of up to 10^9 bytes, and that engine is refused. The proof about writing covers all answers now, and not only those to new orders. Nobody but the author has read these fixes.
 
-Each reviewer also fixed some of what they found, except for the last six reviews. Only the author of the rest has read those fixes. All have tests, except that
+**The fixes after these reviews** (a second reader, on 2026-12-31, who wrote none of them): the ones about indices, cases, the engine's text, permutations, and how the parser counts levels. No wrong verdict, and nothing counted too low, in 4,000 random outputs of a broken `trothck`, 2,100 random expressions and 2,400 random obligations. What was wrong, and is fixed:
+
+- `troth` crashed on a label that doesn't exist, and could blame the wrong function or line, if `vcgen` lies. Now it compares what `vcgen` and `check` say that each obligation is about.
+- `TROTH_SECONDS` didn't hold for a `trothck` that closes its output and goes on.
+- The search lost a proof about a struct: four facts about single fields kept it from the one about all fields.
+- Nothing proved that an empty line gives no answer in the engine. The parser still added up the levels of the two bounds of a quantifier.
+
+Still so: 20,000 nested `not`s from a broken `trothck` crash `troth`, and a million short lines can keep it busy for very long. Nobody but the author has read these last fixes.
+
+Each reviewer also fixed some of what they found, except for the last seven reviews. Only the author of the rest has read those fixes. All have tests, except that
 obligations are read one at a time. What the author changed after the review of all of it together, a message, comments and documents, nobody else has read.
 
 ## Known bugs and gaps

@@ -433,7 +433,7 @@ fn one(file: &str, dir: &Path, first: bool) {
         Ok(c) => c,
         Err(e) => return fail(e),
     };
-    if verdicts.contains(&Verdict::Rejected) || accepted != failed.is_none() {
+    if verdicts.iter().any(|(_, v)| *v == Verdict::Rejected) || accepted != failed.is_none() {
         return fail("trothck and the search disagree".into());
     }
     say("outcome", quote(if accepted { "verified" } else { "unproved" }));

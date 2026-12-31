@@ -816,7 +816,7 @@ fn permutations_by_positions() {
 }
 
 /// What stands in the way of a right guess: several columns, whose writes can be left out one by one, a first one without an equation, because
-/// it is an enum, and facts that say of a few elements that they are equal.
+/// it is an enum, facts that say of a few elements that they are equal, and facts about a single field.
 #[test]
 fn wrong_guesses_hide_no_permutation() {
     let types = "enum E { A, B } struct P { x: i64, y: i64, z: i64, w: i64 }";
@@ -840,7 +840,18 @@ fn wrong_guesses_hide_no_permutation() {
     let first =
         "fn f(a: [(E, i64)], b: [(E, i64)]) requires { a.len() == b.len(), forall k in 0..b.len(): HERE }
         { prove permutation(b, a); }";
+    // Where each field comes from, in an order of its own.
+    let own: String = ["x", "y", "z", "w"]
+        .map(|x| format!("forall k in 0..b.len(): {x}[k] < b.len() && b[k].{x} == a[{x}[k]].{x},"))
+        .concat();
+    let own = format!(
+        "fn f(a: [P], b: [P], x: [u64], y: [u64], z: [u64], w: [u64], p: [u64])
+            requires {{ a.len() == b.len(), p.len() == b.len(), x.len() == b.len(), y.len() == b.len(), z.len() == b.len(), w.len() == b.len(),
+                {own} forall k in 0..b.len(): p[k] < b.len() && HERE, forall k in 0..b.len(): forall l in 0..k: p[l] != p[k] }}
+        {{ prove permutation(b, a); }}"
+    );
     let cases = [
+        (&*own, "b[k] == a[p[k]]", "b[k].x == a[p[k]].x"),
         (&*shift("i64"), "g[j] == e", "g[j] == c[j]"),
         (&shift("(i64, i64)"), "g[j] == e", "g[j].0 == e.0"),
         (&shift("P"), "g[j] == e", "g[j].w == e.w"),

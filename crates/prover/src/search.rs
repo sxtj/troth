@@ -1303,6 +1303,10 @@ impl Search {
         }
         let mut seen = HashSet::new();
         found.retain(|f| seen.insert(*f));
+        // An array that says where all fields of an element come from goes before one that says it of a single field.
+        let mut fields = HashMap::new();
+        found.iter().filter_map(|f| f.2).for_each(|p| *fields.entry(p).or_insert(0) += 1);
+        found.sort_by_key(|f| Reverse(f.2.map_or(1, |p| fields[p])));
         let (mut steps, mut tried, mut wrong) = (vec![], HashSet::new(), 0);
         let is = |t: &Term, a: &Term| if exact { t == a } else { root(t) == root(a) };
         for (a, b, p) in found {

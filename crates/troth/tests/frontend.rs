@@ -658,6 +658,11 @@ fn deep() -> Vec<String> {
         body("forall k in 0..1: ", "x", "");
         body("S { a: ", "x", "}");
         texts.push(format!("fn f(x: {}T{}) {{ }}", "[".repeat(n), "]".repeat(n)));
+        let sum = "1 + ".repeat(n);
+        texts.push(format!(
+            "fn f() requires {{ forall k in {sum}k..{sum}k: k{} > k }} {{ }}",
+            " + 1".repeat(n)
+        ));
         texts.push(format!("fn f() {}{}", "{".repeat(n), "}".repeat(n)));
     }
     texts

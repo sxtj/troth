@@ -3,7 +3,7 @@
 use crate::Compiled;
 use crate::approved::Approved;
 use crate::checker::{Checker, Outcome, Verdict, certs_text};
-use crate::diag::{Diag, line_col, quote, render};
+use crate::diag::{Diag, Span, line_col, quote, render};
 use crate::sample::Samples;
 use crate::sha256;
 use crate::tree::{self, INDEX, halves};
@@ -120,7 +120,7 @@ impl Proof<'_> {
     /// The code and the message if it isn't proved.
     fn kind(&self, c: &Checked) -> (&'static str, &'static str) {
         let (_, _, compiled, f) = self.origin(c.ob.func as usize);
-        let span = compiled.spans[c.ob.label as usize];
+        let span = span(compiled, c);
         let requires = &compiled.program.fns[f].requires;
         // `tree.rs` adds these to the body.
         if c.ob.kind == "prove" && requires.iter().any(|r| r.span == span) {
@@ -145,7 +145,7 @@ impl Proof<'_> {
 
     fn unproved(&self, c: &Checked) -> String {
         let (file, src, compiled, f) = self.origin(c.ob.func as usize);
-        let span = compiled.spans[c.ob.label as usize];
+        let span = span(compiled, c);
         let (code, message) = self.kind(c);
         let message = format!("{message} ({})", reason(c));
         let mut out = render(file, src, &Diag { code, message, span });
@@ -259,7 +259,7 @@ impl Proof<'_> {
 
     fn obligation(&self, c: &Checked) -> String {
         let (_, src, compiled, _) = self.origin(c.ob.func as usize);
-        let span = compiled.spans[c.ob.label as usize];
+        let span = span(compiled, c);
         let ((line, col), (end_line, end_col)) = (line_col(src, span.start), line_col(src, span.end));
         let mut out = format!(
             "{{\"id\":{},\"kind\":{},\"line\":{line},\"col\":{col},\"end_line\":{end_line},\"end_col\":{end_col},\"proved\":{}",
@@ -472,6 +472,11 @@ fn status_name(s: Status) -> &'static str {
         Status::Conditional => "conditional",
         Status::Failed => "unproved",
     }
+}
+
+/// The start of the file for a label that doesn't exist, which only a broken `trothck` prints.
+fn span(compiled: &Compiled, c: &Checked) -> Span {
+    compiled.spans.get(c.ob.label as usize).copied().unwrap_or_default()
 }
 
 fn reason(c: &Checked) -> &'static str {

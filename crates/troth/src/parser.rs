@@ -194,6 +194,14 @@ impl Parser<'_> {
         self.check_nesting(self.height)
     }
 
+    /// Reads a tree next to those that are finished, and not on top of them.
+    fn beside<T>(&mut self, parse: impl FnOnce(&mut Self) -> Res<T>) -> Res<T> {
+        let siblings = std::mem::take(&mut self.height);
+        let tree = parse(self)?;
+        self.height = self.height.max(siblings);
+        Ok(tree)
+    }
+
     fn nested<T>(&mut self, parse: impl FnOnce(&mut Self) -> Res<T>) -> Res<T> {
         let siblings = std::mem::take(&mut self.height);
         self.depth += 1;
@@ -395,7 +403,7 @@ impl Parser<'_> {
                 p.expect("in")?;
                 let lo = Box::new(p.binary(0)?);
                 p.expect("..")?;
-                let hi = Box::new(p.binary(0)?);
+                let hi = Box::new(p.beside(|p| p.binary(0))?);
                 p.expect(":")?;
                 let body = Box::new(p.expr()?);
                 let kind = E::Quant { forall, var, lo, hi, body };
@@ -445,9 +453,7 @@ impl Parser<'_> {
             && prec >= min
         {
             self.advance();
-            let left = std::mem::take(&mut self.height);
-            let rhs = self.binary(prec + 1)?;
-            self.height = self.height.max(left);
+            let rhs = self.beside(|p| p.binary(prec + 1))?;
             self.grow()?;
             lhs = Expr { kind: E::Bin(op, lhs.into(), rhs.into()), span: self.since(start) };
             if prec == 2 && matches!(self.binop(), Some((_, 2))) {

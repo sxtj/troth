@@ -143,3 +143,8 @@ fn understands_cancel(o: Out, to: u64, a: i64) -> Line
     }
     l
 }
+
+/// The other way round: an empty line gives no answer, with a carriage return or without.
+fn empty_says_nothing() -> (Line, Line)
+    ensures { result.0.kind == 0, result.1.kind == 0 }
+{ (no_line(), read(no_line(), b'\r')) }

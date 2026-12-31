@@ -1121,12 +1121,11 @@ pub fn compile(text: &str, options: &[&str], limits: limits::Limits, out: &Path)
 /// The Rust text for a program that `trothck` has accepted, and each place in the source where it copies an array, in order.
 pub fn rust(compiled: &Compiled, entry: Entry, checker: &Checker) -> Read<(String, Vec<Diag>)> {
     let (text, copies) = text(&compiled.program, entry, &checker.core(&compiled.tree)?)?;
-    let diag = |(label, why): (usize, _)| Diag {
-        code: "array-copied",
-        message: format!("this copies an array, because {why}"),
-        span: compiled.spans[label],
+    let diag = |(label, why): (usize, _)| {
+        let span = *compiled.spans.get(label).ok_or(format!("trothck core: there is no place {label}"))?;
+        Ok(Diag { code: "array-copied", message: format!("this copies an array, because {why}"), span })
     };
-    let mut places: Vec<Diag> = copies.into_iter().map(diag).collect();
+    let mut places: Vec<Diag> = copies.into_iter().map(diag).collect::<Read<_>>()?;
     places.sort_by_key(|d| d.span.start);
     places.dedup_by_key(|d| d.span.start);
     Ok((text, places))

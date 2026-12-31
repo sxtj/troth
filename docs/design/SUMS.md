@@ -77,7 +77,7 @@ spec fn number(o: Out, from: u64, to: u64, n: i64) -> bool {
 
 - **Two texts that meet the contract for the same trades are the same bytes.** [one_text.troth](../../research/models/sums/one_text.troth) proves that from the contract alone, in 684 obligations, and the test `matching_writes_one_text` checks it.
 - **Reading is easier.** An automaton has a state of a fixed size, so the contract of `read` says what one byte does to it, in a `spec fn next`. [what_a_line_says.troth](../../research/models/sums/what_a_line_says.troth) proves with an array of the
-  values in between that a line of up to 10^9 bytes is taken for an order exactly if it has the form of one, in 254 obligations. Here only the proof has the array, and the engine doesn't.
+  values in between that a line of up to 10^9 bytes is taken for an order exactly if it has the form of one, in 261 obligations. Here only the proof has the array, and the engine doesn't.
 - **The native engine is slower**, by 0.04 s for 3 MB of input, because it fills `at` for every byte that it writes. It writes the same bytes as before.
 - **`exists` was too much for the search.** The first version said that there are two places between the numbers of a trade. Now the function returns them, in an array `marks`.
 - **Lemmas were needed**, for the first time in this program: that a line which was written stays when more is written. They are empty functions with a contract, or a loop.
