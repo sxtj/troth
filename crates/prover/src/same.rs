@@ -286,8 +286,15 @@ fn is_small(p: &Form) -> bool {
     size(p) <= 4
 }
 
-/// Whether this says that arrays have equal elements: `forall k in a..b: x[k] == y[k]`.
+/// Whether this says that arrays have equal elements: `forall k in a..b: x[k] == y[k]`. If the elements are structs, it says so for each field.
 pub fn is_link(p: &Form) -> bool {
-    let is_equal = |p: &Form| matches!(p, Form::Cmp(Cmp::Eq, Term::Sel(_, i), Term::Sel(_, j)) if i == j);
+    fn is_equal(p: &Form) -> bool {
+        match p {
+            // The last field is followed by `true`.
+            Form::And(p, q) => is_equal(p) && (**q == Form::Lit(true) || is_equal(q)),
+            Form::Cmp(Cmp::Eq, Term::Sel(_, i), Term::Sel(_, j)) => i == j,
+            _ => false,
+        }
+    }
     matches!(p, Form::All(_, _, p) if is_equal(p))
 }

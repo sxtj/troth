@@ -666,6 +666,39 @@ fn shifted_elements_are_a_permutation() {
     holds_and_fails("", &cases);
 }
 
+/// A call that leaves all other elements as they are, where an element is a struct. What was known about them goes on being known, also when it is a
+/// claim that speaks of several elements at once.
+#[test]
+fn a_call_keeps_the_other_structs() {
+    let functions = "struct T { kind: u8, open: u64 }
+        spec fn fits(t: [T], i: u64) -> bool {
+            if t[i].open == 1000 { i == 0 && t[i].kind != 2 }
+            else { t[i].open < i && t[t[i].open].kind == 1 && (if t[i - 1].kind == 1 { t[i].kind != 3 } else { t[i].kind == 2 || t[i].kind == 3 }) }
+        }
+        spec fn opens(t: [T], i: u64) -> bool {
+            if t[i].kind == 1 { t[i + 1].open == i }
+            else if t[i].kind == 2 { t[i].open < i && t[i + 1].open == t[t[i].open].open }
+            else { t[i + 1].open == t[i].open }
+        }
+        fn set(t: &mut [T], i: u64, open: u64)
+            requires { i < t.len() }
+            ensures {
+                final(t).len() == old(t).len(), final(t)[i].open == open, final(t)[i].kind == old(t)[i].kind,
+                forall k in 0..i: final(t)[k] == old(t)[k],
+            }
+        { t[i].open = open; }";
+    let keeps = "fn keeps(t: &mut [T], n: u64, open: u64)
+        requires {
+            n + 1 < t.len(), n < 1000, forall i in 0..n + 1: fits(t, i), forall i in 0..n: opens(t, i),
+            forall i in 0..n + 1: t[i].open == 1000 || t[i].open < i,
+            t[n].kind == 1 ==> open == n, t[n].kind == 2 ==> t[n].open < n && open == t[t[n].open].open,
+            t[n].kind != 1 && t[n].kind != 2 ==> open == t[n].open,
+        }
+        ensures { forall i in 0..n + 1: fits(final(t), i), forall i in 0..n: opens(final(t), i) }
+        { set(&mut t, HERE, open); }";
+    holds_and_fails(functions, &[(keeps, "n + 1", "n")]);
+}
+
 /// A contract can speak of a sum, or of the number that a text says, with an array of the values in between. SUMS.md says so.
 #[test]
 fn sums_with_an_array_of_the_values_in_between() {
