@@ -643,6 +643,19 @@ fn messages_name_the_values_of_the_source() {
             &["counterexample: a = true, b = true: returns (), final(a) = true, which breaks"],
             &["?"],
         ),
+        // An array of structs, from the arrays that core has for its fields.
+        (
+            "fn f(a: &mut [P], i: u64) requires { a.len() == 1, i < a.len() } ensures { final(a)[i] == old(a)[i] }
+                { a[i].x = 3; a[i].on = false; }",
+            &[
+                "to prove: old(a)[].on{[i] = 0}[i] == old(a)[i].on\n",
+                "known: old(a).len() == 1\n",
+                "known: old(a)[].on.len() == old(a)[].x.len()\n",
+                "counterexample: a = [P { x: ",
+                "i = 0: returns (), final(a) = [P { x: 3, on: false }], which breaks",
+            ],
+            &["array-lengths", "?"],
+        ),
         (
             "fn f(x: i64) { assert x > 0; }",
             &["error[assert]: the assertion might fail"],

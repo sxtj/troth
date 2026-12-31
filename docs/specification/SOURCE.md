@@ -12,19 +12,20 @@ it. `trothck` reads it, lowers it to [core](CORE.md) and checks it there, and th
 S-expressions, with the atoms of [CORE.md](CORE.md): `N` is a natural number and `I` an integer.
 
 ```
-ty    ::= unit | (int I I) | (arr I I) | (pair ty ty) | (sum ty ty)
+ty    ::= unit | (int I I) | (arr I I) | (rows ty) | (pair ty ty) | (sum ty ty)
 exp   ::= unit | I | (var N) | (pair exp exp) | (fst exp) | (snd exp)
         | (inl ty exp) | (inr ty exp) | (case ty exp place place exp exp)
         | (OP I I exp) | (cast I I exp) | (CMP exp) | (not exp) | (len exp) | (idx exp)
-        | (fill I I exp) | (collect I I exp) | (pick (N*) exp)
+        | (fill I I exp) | (collect I I exp) | (pick (N*) exp) | (row exp) | (fillrows ty exp)
         | (and exp exp) | (or exp exp) | (ite ty exp exp exp) | (seq exp exp)
-        | (assign place exp) | (store place exp) | (loop exp spec (dec spec)? exp)
+        | (assign place exp) | (store place exp) | (storerow place (SIDE*) exp) | (loop exp spec (dec spec)? exp)
         | (ret ty exp) | (assert exp) | (prove spec) | (call N exp place) | (at N exp)
 OP    ::= add | sub | mul | div | mod
 CMP   ::= le | lt | eq
+SIDE  ::= 0 | 1
 place ::= unit | (var N) | (fst place) | (snd place) | (pair place place) | (elem place N)
 spec  ::= unit | I | (var N) | (old N) | result | (bound N) | (arg N)
-        | (pair spec spec) | (fst spec) | (snd spec) | (inl spec) | (inr spec) | (case spec spec spec) | (OP spec spec) | (len spec) | (idx spec spec)
+        | (pair spec spec) | (fst spec) | (snd spec) | (inl spec) | (inr spec) | (case spec spec spec) | (OP spec spec) | (len spec) | (idx spec spec) | (row ty spec spec)
         | (CMP spec spec) | (same spec spec) | (perm spec spec)
         | (not spec) | (and spec spec) | (or spec spec) | (imp spec spec) | (ite spec spec spec)
         | (all spec spec spec) | (app spec spec)
@@ -34,6 +35,8 @@ prog  ::= (program fn*)
 
 - **Values.** A struct or tuple is a nested pair that ends in `unit`: `(a, b)` is `(pair a (pair b unit))`. Component
   `i` is `fst` after `i` times `snd`. A `bool` is an integer from 0 to 1, and as a condition any integer but 0 is true.
+- **Arrays.** An `(arr LO HI)` holds integers from `LO` to `HI`. A `(rows T)` is an array of structs or tuples of type `T`, which is
+  made of integers only, with `pair` and `unit`, and has at least one. `trothck` refuses any other `T`.
 - **Sums.** A value of `(sum A B)` is a left value with an `A` inside, or a right value with a `B`. An enum is a tree of
   sums with one variant at each leaf, as the tuple of its fields. The variants are split in half, and if their number is
   odd, the right half is larger: `A`, `B` and `C` are `(sum A (sum B C))`. An enum with one variant is only the tuple.
@@ -47,6 +50,10 @@ prog  ::= (program fn*)
   `(fill LO HI (pair e n))` and `a[i] = v` is `(store a (pair i v))`. `(collect LO HI t)` is an array of the components
   of the tuple `t`, at least one. `(pick (i j ..) t)` is a tuple of the components `i`, `j`, .. of `t`, for struct
   literals that give the fields in another order.
+- **Arrays of structs** have operations of their own. `a[i]` is `(row (pair a i))`, and `a[i].x` takes a part of that with `fst` and `snd`. `[e; n]` is
+  `(fillrows T (pair e n))`. `a[i].x = v` is `(storerow a W (pair i v))`, where `W` is the way from the struct to the field: 0 goes to the first part of a pair
+  and 1 to the second, so the second field is `(1 0)`. `a[i] = v` has the way `()`. The part there needs at least one integer. `len`, `same`, `assign`
+  and calls take both kinds of arrays. `perm`, `collect` and `(elem p N)` only take arrays of integers.
 - **Variables** are numbered in each function: first the parameters by value (`params`), then the `&mut` parameters
   (`muts`), then the others (`locals`). The variable of a quantifier has a number too, with
   the type `unit`.
@@ -75,7 +82,7 @@ prog  ::= (program fn*)
   outside of its own cases. It sees nothing else from outside, not even quantifiers.
 - `(dec N spec)` in a function is a rank and a measure, as in core.
 
-- **`(idx a i)`** in a specification is 0 if `i` is out of bounds. The compiler doesn't let a contract depend on that. It
+- **`(idx a i)`** in a specification is 0 if `i` is out of bounds, and `(row T a i)` is a `T` in which every integer is 0. The compiler doesn't let a contract depend on that. It
   adds the condition that every index is inside to each clause of `ens`, of an invariant and of a `prove`, and for `req` it
   puts a `prove` with that condition at the start of the body. `trothck` doesn't ask for these: a tree without them means
   what it says.
@@ -96,6 +103,15 @@ values of its `&mut` parameters; all source variables, of which the parameters s
 A call with elements copies each to a temporary, which is the `bounds` check, then has an `assert` for every two of the same array, the core
 call with the temporaries, and a store for each element. Its arguments by value are put in temporaries first, so that their
 faults come before those.
+
+An array of structs becomes one core array for each integer in a struct, its columns, with the range of that integer. A read of an element reads
+the same index of each column that is needed, a store stores to each column of the part, and a fill fills each. Two of these arrays are equal if all columns are.
+
+The columns of one array are always equally long, but core doesn't know that. So the lowering adds this claim, `len` of each
+column equals `len` of the first, to `req` for the parameters, to `ens` for the results, to the invariant of a loop for the arrays that the loop
+changes, and as a `prove` after an `if` or `case` for those that it changes or gives as its value. Variables that are first assigned inside of the loop, `if` or `case` are left out
+(`Exp.sets`), since core knows nothing about them on the other way. All but those in `req` have to be proved for each program. That those in `req`
+are true whenever the arguments have their types is part of the proof of the lowering (`Fn.pre_core`).
 
 An expression that core has too is lowered as it is. Any other becomes statements that put its value in temporaries.
 A loop's condition can't need statements. An `if` or `case` inside a term of a specification is moved out of the formula

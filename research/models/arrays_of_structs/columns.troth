@@ -1,4 +1,4 @@
-// A model for docs/design/ARRAYS_OF_STRUCTS.md: `proposed.troth`, lowered by hand to one array for each field. `even` and `even_list` are the
+// A model for docs/design/ARRAYS_OF_STRUCTS.md: `examples/loops/matching.troth`, lowered by hand to one array for each field. `even` and `even_list` are the
 // facts about lengths that the lowering would add. `troth prove` accepts it.
 //
 // A matching engine: orders come in, and trades go out, the best price first and then the oldest order.

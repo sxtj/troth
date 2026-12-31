@@ -1,3 +1,4 @@
 // error: array-element
-struct P { x: i64 }
+// An array of structs with an array in them. `[P]` alone is allowed, see `array_of_structs` in proofs.rs.
+struct P { x: i64, y: [i64] }
 fn f(a: [P]) -> u64 { a.len() }

@@ -1,0 +1,5 @@
+// error: array-element
+// Nothing would check the index.
+struct E { }
+struct P { e: E, x: i64 }
+fn f(mut a: [P], e: E) { a[0].e = e; }

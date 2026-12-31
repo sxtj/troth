@@ -889,19 +889,29 @@ pub fn entry(p: &Program) -> Res<Option<Entry>> {
     Ok(Some(Entry::Main(i)))
 }
 
-/// Adds Rust that writes a value to `out`, from its parts in core, `r[next]` and so on. Names only get into strings.
-fn show(p: &Program, ty: &types::Ty, next: &mut usize, rust: &mut String) {
+/// Adds Rust that writes a value to `out`, from its parts in core, `r[next]` and so on. `at` is what comes after that: `.at(i)` for
+/// element `i` of an array of structs. Names only get into strings.
+fn show(p: &Program, ty: &types::Ty, at: &str, next: &mut usize, rust: &mut String) {
     let is_bool = match ty {
-        types::Ty::Tuple(tys) => return show_all(p, "", tys, next, rust),
+        types::Ty::Tuple(tys) => return show_all(p, "", tys, at, next, rust),
         types::Ty::Struct(s) => {
             let tys: Vec<_> = p.structs[*s].fields.iter().map(|f| f.1.clone()).collect();
-            return show_all(p, "", &tys, next, rust);
+            return show_all(p, "", &tys, at, next, rust);
         }
         types::Ty::Enum(e) => return show_variant(p, *e, 0..p.enums[*e].variants.len(), next, rust),
+        types::Ty::Arr(t) if matches!(**t, types::Ty::Struct(_) | types::Ty::Tuple(_)) => {
+            say("[", rust);
+            writeln!(rust, "for i in 0..r[{next}].ints().len() {{\nif i > 0 {{").unwrap();
+            say(", ", rust);
+            rust.push_str("}\n");
+            show(p, t, ".at(i)", next, rust);
+            rust.push_str("}\n");
+            return say("]", rust);
+        }
         types::Ty::Arr(t) => **t == types::Ty::Bool,
         t => *t == types::Ty::Bool,
     };
-    writeln!(rust, "r[{next}].show({is_bool}, out)?;").unwrap();
+    writeln!(rust, "r[{next}]{at}.show({is_bool}, out)?;").unwrap();
     *next += 1;
 }
 
@@ -909,13 +919,13 @@ fn say(text: &str, rust: &mut String) {
     writeln!(rust, "out.write_all({text:?}.as_bytes())?;").unwrap();
 }
 
-fn show_all(p: &Program, name: &str, tys: &[types::Ty], next: &mut usize, rust: &mut String) {
+fn show_all(p: &Program, name: &str, tys: &[types::Ty], at: &str, next: &mut usize, rust: &mut String) {
     say(&format!("{name}("), rust);
     for (i, ty) in tys.iter().enumerate() {
         if i > 0 {
             say(", ", rust);
         }
-        show(p, ty, next, rust);
+        show(p, ty, at, next, rust);
     }
     say(")", rust);
 }
@@ -925,7 +935,7 @@ fn show_variant(p: &Program, e: usize, variants: Range<usize>, next: &mut usize,
     if variants.len() == 1 {
         let (name, tys) = &p.enums[e].variants[variants.start];
         let name = format!("{}::{name}", p.enums[e].name);
-        return if tys.is_empty() { say(&name, rust) } else { show_all(p, &name, tys, next, rust) };
+        return if tys.is_empty() { say(&name, rust) } else { show_all(p, &name, tys, "", next, rust) };
     }
     let [a, b] = halves(variants);
     writeln!(rust, "if r[{next}].int() == 0 {{").unwrap();
@@ -955,7 +965,7 @@ fn text(p: &Program, entry: Entry, core: &str) -> Read<String> {
     };
     let params: String = f.vars[..f.params].iter().map(param).collect();
     let mut lines = String::new();
-    show(p, &f.ret, &mut 0, &mut lines);
+    show(p, &f.ret, "", &mut 0, &mut lines);
     let start = format!(
         "fn show(r: &[Val], out: &mut dyn std::io::Write) -> std::io::Result<()> {{\n{lines}Ok(())\n}}\n\
          fn main() -> std::process::ExitCode {{\nstart(&[{params}], |a| Ok(print(&p0::call(0, a)?, show)))\n}}\n"

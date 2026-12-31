@@ -145,13 +145,15 @@ pub enum Do {
     Prove(Expr),
 }
 
-/// `var.path[index]`.
+/// `var.path[index].part`.
 #[derive(Clone, Debug)]
 pub struct Place {
     pub var: VarId,
     pub var_ty: Ty,
     pub path: Vec<usize>,
     pub index: Option<Expr>,
+    /// The path in an element that is a struct. Empty for the whole element, and without an index.
+    pub part: Vec<usize>,
 }
 
 impl Stmt {
@@ -366,6 +368,7 @@ fn types_in(ty: &Ty, structs: usize, out: &mut Vec<usize>) {
         Ty::Struct(s) => out.push(*s),
         Ty::Enum(e) => out.push(structs + e),
         Ty::Tuple(tys) => tys.iter().for_each(|t| types_in(t, structs, out)),
+        Ty::Arr(elem) => types_in(elem, structs, out),
         _ => {}
     }
 }
@@ -443,6 +446,10 @@ impl Env {
             };
             self.sized(&ty, names[i].span)?;
         }
+        // An element can have the type of a struct that is defined later.
+        let fields = file.structs.iter().flat_map(|s| s.fields.iter().map(|f| &f.1));
+        let variants = file.enums.iter().flat_map(|e| e.variants.iter().flat_map(|v| &v.1));
+        fields.chain(variants).try_for_each(|t| self.elements(t))?;
         for c in &file.consts {
             let ty = self.ty(&c.ty)?;
             if !matches!(ty, Ty::Int(..) | Ty::Bool) {
@@ -457,11 +464,12 @@ impl Env {
             let params = self.params(&f.params)?;
             if f.name.name == "main"
                 && let Some(i) = params.iter().position(|(by_ref, t)| {
-                    *by_ref || matches!(t, Ty::Struct(_) | Ty::Enum(_) | Ty::Tuple(_))
+                    let one = if let Ty::Arr(elem) = t { elem } else { t };
+                    *by_ref || !matches!(one, Ty::Bool | Ty::Int(..))
                 })
             {
                 let message =
-                    "`main` takes the values of integers, booleans and arrays, from the command line";
+                    "`main` takes the values of integers, booleans and arrays of them, from the command line";
                 return err("main-params", f.params[i].ty.span, message);
             }
             let ret = f.ret.as_ref().map_or(Ok(UNIT), |t| self.ty(t))?;
@@ -516,6 +524,7 @@ impl Env {
             Ty::Struct(s) => self.parts[*s],
             Ty::Enum(e) => self.parts[self.structs.len() + e],
             Ty::Tuple(tys) => self.parts_of(tys),
+            Ty::Arr(elem) => self.parts(elem),
             _ => 1,
         }
     }
@@ -535,7 +544,39 @@ impl Env {
     fn ty(&self, t: &ast::Type) -> Res<Ty> {
         let ty = self.unsized_ty(t)?;
         self.sized(&ty, t.span)?;
+        self.elements(t)?;
         Ok(ty)
+    }
+
+    /// How many integers and booleans there are in a value, or `None` if there is an array or an enum in it.
+    fn scalars(&self, ty: &Ty) -> Option<usize> {
+        match ty {
+            Ty::Bool | Ty::Int(..) | Ty::Math => Some(1),
+            Ty::Struct(s) => self.structs[*s].fields.iter().map(|f| self.scalars(&f.1)).sum(),
+            Ty::Tuple(tys) => tys.iter().map(|t| self.scalars(t)).sum(),
+            Ty::Arr(_) | Ty::Enum(_) => None,
+        }
+    }
+
+    /// Whether an array can have elements of this type.
+    fn element(&self, ty: &Ty, span: Span) -> Res<()> {
+        let message = match self.scalars(ty) {
+            Some(0) => format!("{} has no integer or boolean, so an array can't hold it", self.show(ty)),
+            None => {
+                "the elements of an array must be integers, booleans, or structs and tuples of them".into()
+            }
+            _ => return Ok(()),
+        };
+        err("array-element", span, message)
+    }
+
+    /// Checks the elements of the arrays in a type, when all structs are known.
+    fn elements(&self, t: &ast::Type) -> Res<()> {
+        match &t.kind {
+            TypeKind::Name(_) => Ok(()),
+            TypeKind::Array(elem) => self.element(&self.unsized_ty(elem)?, elem.span),
+            TypeKind::Tuple(tys) => tys.iter().try_for_each(|t| self.elements(t)),
+        }
     }
 
     fn unsized_ty(&self, t: &ast::Type) -> Res<Ty> {
@@ -552,13 +593,7 @@ impl Env {
                     return err("undefined-type", t.span, format!("there is no type `{name}`"));
                 }
             }
-            TypeKind::Array(elem) => match self.unsized_ty(elem)? {
-                ty @ (Ty::Bool | Ty::Int(..)) => Ty::Arr(ty.into()),
-                _ => {
-                    let message = "the elements of an array must be integers or booleans";
-                    return err("array-element", elem.span, message);
-                }
-            },
+            TypeKind::Array(elem) => Ty::Arr(self.unsized_ty(elem)?.into()),
             // Parentheses around one type only group.
             TypeKind::Tuple(tys) if tys.len() == 1 => self.unsized_ty(&tys[0])?,
             TypeKind::Tuple(tys) => Ty::Tuple(tys.iter().map(|t| self.unsized_ty(t)).collect::<Res<_>>()?),
@@ -813,8 +848,12 @@ impl Checker<'_> {
                 Do::Let(vars, init)
             }
             StmtKind::Assign(place, value) => {
-                let (place, ty) = self.place(place)?;
-                Do::Assign(place, self.check(value, &ty)?)
+                let (to, ty) = self.place(place)?;
+                if to.index.is_some() && self.env.scalars(&ty) == Some(0) {
+                    let message = format!("{} has no integer or boolean to store", self.env.show(&ty));
+                    return err("array-element", place.span, message);
+                }
+                Do::Assign(to, self.check(value, &ty)?)
             }
             StmtKind::Expr(e) => Do::Expr(self.expr(e, None)?),
             StmtKind::Branch(e) => Do::Expr(self.check(e, &UNIT)?),
@@ -846,12 +885,12 @@ impl Checker<'_> {
                     return err("assign-immutable", e.span, message);
                 }
                 let ty = self.vars[var].ty.clone();
-                Ok((Place { var, var_ty: ty.clone(), path: vec![], index: None }, ty))
+                Ok((Place { var, var_ty: ty.clone(), path: vec![], index: None, part: vec![] }, ty))
             }
             A::Field(base, name) => {
                 let (mut place, ty) = self.place(base)?;
                 let (i, ty) = self.field(&ty, name)?;
-                place.path.push(i);
+                if place.index.is_some() { &mut place.part } else { &mut place.path }.push(i);
                 Ok((place, ty))
             }
             A::Index(base, index) => {
@@ -870,6 +909,11 @@ impl Checker<'_> {
             "assign-immutable" | "bad-place" => Diag { code: "mut-place", ..d },
             _ => d,
         })?;
+        if place.index.is_some() && (!place.part.is_empty() || !matches!(ty, Ty::Bool | Ty::Int(..))) {
+            let message = "an element of an array of structs, or a part of it, can't be a `&mut` argument. \
+                           Copy it to a variable, and assign it afterwards";
+            return err("mut-place", p.span, message);
+        }
         if ty != *want {
             let (want, found) = (self.env.show(want), self.env.show(&ty));
             let message =
@@ -961,10 +1005,7 @@ impl Checker<'_> {
     fn element(&mut self, e: &ast::Expr, want: Option<&Ty>) -> Res<Expr> {
         let want = want.and_then(|t| if let Ty::Arr(elem) = t { Some(&**elem) } else { None });
         let x = self.expr(e, want)?;
-        if !matches!(x.ty, Ty::Bool | Ty::Int(..)) {
-            let message = "the elements of an array must be integers or booleans";
-            return err("array-element", e.span, message);
-        }
+        self.env.element(&x.ty, e.span)?;
         Ok(x)
     }
 
@@ -1111,6 +1152,11 @@ impl Checker<'_> {
                 let first = es.iter().position(|e| !flexible(e)).unwrap_or(0);
                 let x = self.element(&es[first], want)?;
                 let ty = x.ty.clone();
+                if !matches!(ty, Ty::Bool | Ty::Int(..)) {
+                    let message = "an array literal can only list integers and booleans. For structs, write \
+                                   `[x; n]` and assign the elements";
+                    return err("array-element", es[first].span, message);
+                }
                 let mut xs: Vec<Expr> = es[..first].iter().map(|e| self.check(e, &ty)).collect::<Res<_>>()?;
                 xs.push(x);
                 for e in &es[first + 1..] {
@@ -1197,6 +1243,10 @@ impl Checker<'_> {
                 if !matches!(x.ty, Ty::Arr(_)) {
                     let message = format!("expected an array, found {}", self.env.show(&x.ty));
                     return err("not-an-array", x.span, message);
+                }
+                if !matches!(&x.ty, Ty::Arr(elem) if matches!(**elem, Ty::Bool | Ty::Int(..))) {
+                    let message = "`permutation` only works for arrays of integers or booleans";
+                    return err("permutation-element", span, message);
                 }
                 Ok((x, y, Ty::Bool))
             }

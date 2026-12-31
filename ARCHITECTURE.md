@@ -23,7 +23,7 @@ One rule shapes everything: **anything may propose, only a small proved checker 
 | Path | What it does | Trusted? |
 |---|---|---|
 | `formal/Troth/Source.lean` | Source trees and what they mean | It is the definition |
-| `formal/Troth/Lower.lean` | Source tree to core. `LowerSpec`, `LowerExp`, `LowerRun`, `LowerCall` and `LowerSound` prove that it keeps the meaning | Proved |
+| `formal/Troth/Lower.lean` | Source tree to core. `Columns`, `LowerSpec`, `LowerExp`, `LowerRun`, `LowerCall` and `LowerSound` prove that it keeps the meaning | Proved |
 | `formal/Troth/Serve.lean`, `Link.lean` | A step function in a loop over a list of inputs, what its outputs satisfy, and when it never has to check `requires` | Proved |
 | `formal/Troth/Syntax.lean`, `Semantics.lean` | Core language and its executable small-step semantics | Proved to agree with `Source.lean` |
 | `formal/Troth/Typing.lean` | Core type checker, and type safety | Proved |
@@ -42,8 +42,8 @@ One rule shapes everything: **anything may propose, only a small proved checker 
 
 - The **obligations are computed inside the checker**. The search only sees a copy, so a wrong or forged
   obligation can lose a proof but not fake one.
-- The **core language is small**: ranged integers and arrays of them. Structs, enums, tuples and booleans
-  are flattened by the lowering, so the proofs about obligations don't deal with them.
+- The **core language is small**: ranged integers and arrays of them. Structs, enums, tuples, booleans and
+  arrays of structs are flattened by the lowering, so the proofs about obligations don't deal with them.
 - **Checked operations stay in the program.** A proof says that no check fails; it doesn't remove checks.
 - **The source language has a meaning of its own in Lean**, and the theorems are about that. The lowering inside
   `trothck` is proved, so nobody has to trust or even read the core program.

@@ -1,0 +1,4 @@
+// error: mut-place
+struct P { x: i64 }
+fn g(x: &mut i64) { }
+fn f(mut a: [P]) requires { a.len() > 0 } { g(&mut a[0].x); }

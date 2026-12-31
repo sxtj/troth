@@ -17,6 +17,9 @@ struct Counts {
     /// Two of those elements were the same.
     same: usize,
     faults: usize,
+    /// Runs that returned, in programs that read, and that store, elements of arrays of structs.
+    row_reads: usize,
+    row_stores: usize,
     /// Lean refused to create an array, because it is too large.
     limits: usize,
     /// At least one side ran out of fuel.
@@ -91,6 +94,7 @@ fn check_seed(lean: &Checker, seed: u64, n: &mut Counts) {
     let text = |f: usize, args: &[Value]| core_text(p, args.iter().zip(p.fns[f].vars.iter().map(|v| &v.ty)));
     let texts: Vec<_> = calls.iter().map(|(f, args)| (*f, text(*f, args))).collect();
     let runs = lean.run(&compiled.tree, &texts, FUEL).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
+    let (tree, done) = (troth_core::source::program(&compiled.tree), n.done);
     for ((f, args), run) in calls.into_iter().zip(runs) {
         let run = run.expect("the arguments have the right types");
         let ours = interp::run(p, f, args.clone(), FUEL, false);
@@ -98,6 +102,8 @@ fn check_seed(lean: &Checker, seed: u64, n: &mut Counts) {
             panic!("seed {seed}, f{f}({args:?})\n{difference}\n{src}");
         }
     }
+    n.row_reads += if tree.contains("(row (pair") { n.done - done } else { 0 };
+    n.row_stores += if tree.contains("(storerow") { n.done - done } else { 0 };
 }
 
 #[test]
@@ -129,9 +135,14 @@ fn interpreter_agrees_with_lean() {
     println!(
         "{elements} of these calls had an element there, and {same} faults come from the same one twice"
     );
+    let (row_reads, row_stores) = (sum(|n| n.row_reads), sum(|n| n.row_stores));
+    println!(
+        "{row_reads} returned in programs that read structs in arrays, {row_stores} where they store them"
+    );
     println!("{contracts} contracts, {too_large} programs too large");
     // Otherwise the generator has stopped testing anything.
     assert!(done > 1000 && faults > 1000 && limits > 10 && inconclusive < (done + faults) / 10);
     assert!(borrows > 300 && elements > 80 && same > 15);
+    assert!(row_reads > 500 && row_stores > 300);
     assert!((too_large as u64) < programs / 100);
 }

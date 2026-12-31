@@ -7,9 +7,11 @@
 - `swap(&mut a[i], &mut a[j])` needs a proof that `i != j`, also if a swap of an element with itself would do no harm. Put
   `if i != j { .. }` around it, or pass the whole array.
 - No borrowing beyond that, moves, recursive types, generics, modules, closures, effects, error handling, strings,
-  floating point or concurrency. Arrays hold only integers and booleans, and assigning one copies it. Native code
+  floating point or concurrency. Assigning an array copies it. Native code
   does that only when one of two copies changes, and usually not if nobody reads the other one later. It misses that for an array that only proofs read if it goes through
   two variables in a loop, as in `p = q; q = a;`, and copies all elements in each round.
+- Arrays hold integers, booleans, and structs and tuples of these. An element can't have an enum or an array in it. For arrays of structs, there is no `[a, b]` with structs, no
+  `&mut a[i]` or `&mut a[i].x`, no `permutation`, and `main` can't have one as a parameter. So a sort of structs can prove that its result is sorted, but not that it has the same elements.
 - A loop that only calls lemmas runs in a native program too, and what it reads is kept for it.
 - Patterns can't be nested, and enums can't be compared with `==` in code. Use `match`.
 - Native code is an experiment, **tested and not proved**. `troth build` needs `rustc`, and refuses a `main` with `requires`. The program
@@ -53,6 +55,9 @@
   `else if` chains in a row, and not for array elements: a claim about all elements after twelve `if`s that each
   change one isn't found, after nine it is. A `prove` after each `if` that says what holds so far makes both easy again
   ([BENCHMARKS.md](BENCHMARKS.md)). `if`s nested 64 deep with code after each take 8 seconds.
+- An array of structs is one array for each integer or boolean in a struct. So obligations grow with the number of fields: about ten more for each in a function that inserts an element.
+  Troth also has to prove that these arrays stay equally long. In a function with very many branches it may not find that, and the error is `array-lengths` or `bounds`. Split the function up then. With four fields, and one store in each branch, it finds it for
+  320 `if`s after each other (3 s), for one chain of 80 `else if`s (13 s and 1.6 GB) and not for 100, and for 24 chains of five after each other and not for 32. If all fields are read at the end, 24 are too many as well. Four plain arrays need less time and memory, and fail at about the same sizes.
 - Each `if` or `match` inside a term of a specification multiplies the formula around it by the number of its cases, also through
   calls of `spec fn`s, and memory grows with the square of that. Ten nested calls of a `spec fn` with one `if` give 1,024 obligations
   and take 2 GB, and one more is too much. `if`s that aren't inside a term, as in `if c { x < y } else { x == y }`, don't multiply.

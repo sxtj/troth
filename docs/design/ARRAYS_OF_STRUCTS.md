@@ -1,6 +1,6 @@
 # Arrays of structs
 
-Status: **a proposal, 2026-12-30. Nothing of it is built**, and the owner hasn't decided. Nobody but its author, an AI agent, has reviewed it or its models. Numbers are from
+Status: **step 1 is built, 2026-12-30** ([decision 17](../decisions/0017-arrays-of-structs-are-columns.md)). Steps 2 and 3 are proposals, and each needs its own yes from the owner. What follows is the text from before step 1 was built. [What came out differently](#what-came-out-differently) is at the end. Numbers are from
 one Apple M3 Pro. The files that they come from are in [research/models/arrays_of_structs](../../research/models/arrays_of_structs).
 
 ## Recommendation
@@ -206,7 +206,7 @@ proved. In Rattle I looked only at the guide, and found nothing on this. A web s
 
 ## The part of the engine about the book
 
-[proposed.troth](../../research/models/arrays_of_structs/proposed.troth) is the whole program. It has never been checked, since nothing can read it yet beyond its syntax. [columns.troth](../../research/models/arrays_of_structs/columns.troth) is the same program lowered by hand, and verifies. For example,
+[matching.troth](../../examples/loops/matching.troth) is the whole program. When this was written, nothing could check it. [columns.troth](../../research/models/arrays_of_structs/columns.troth) is the same program lowered by hand, and verifies. For example,
 
 ```troth
     insert_at(&mut s.key, n, p, key);
@@ -244,3 +244,18 @@ One contract is not the same. `taken` says today that the columns `key` and `id`
 | `mehta2003pointer` | Abstract, §1 to §4, start of §5 | One function for each field |
 | Blood, `std/soa.blood` | The description at the top | Columns with different lengths |
 | Rattle, `docs/GUIDE.md` | Searched for arrays, not read | Nothing found |
+
+## What came out differently
+
+Step 1 was built on the same day. What the text above got wrong or left open:
+
+- **The prototype was unsound.** It decided from the core code which columns `(..).0` may leave out, and there `(a[i], b[i]).0` looks like a part of one element. With a shorter `b`, the program lost a bounds check. No test or run had shown it, and its author found it while planning the proof. The
+  lowering looks at the source now, and `Exp.code_run` proves that nothing is lost. This was never in a released version.
+- **It took more proof than expected**: about 1,800 new lines in `formal/`, where I expected about 800. The largest parts are that all parts of an element have the same fault, and that columns are equally long in every value that a contract speaks about.
+- **`trothck` refuses more trees**, which the compiler never prints: a store to a part of an element without an integer, a fill whose element has another type than the array, and a comparison of arrays of different structs. Without that, the lowering would have been wrong for them.
+- **Lengths are found further than the measurements above say.** The `prove` is after every `if`, also the nested ones of an `else if` chain. With that, all lengths are found for 24 chains of five branches (5.3 s), and not for 32. There, four plain arrays instead of one array of structs fail too,
+  and a function that is split in two verifies. A `prove` about the length doesn't help then, so the message says to split the function up. The function's own claim that the length stays is found for 8 chains, and not for 12 without a `prove`, as above ([chains.py](../../research/models/arrays_of_structs/chains.py)).
+- **A new array in a branch didn't verify at first.** The lowering claimed equal lengths after a branch also for variables that exist only inside of it, and that can't be proved. The [reviewer](../../research/reviews/arrays_of_structs/README.md) found it with the
+  first `match` on an enum with an array of structs in it. All programs that I had measured declare their arrays before the branches.
+- **The engine** has 1,332 obligations, 13 fewer than before and 20 more than when it was lowered by hand. It verified at the first try, without a lemma or a `prove`. The proof that its contract allows only one result does too, so what `taken` no longer says about places behind the last order can't be seen.
+- **Names.** Messages show core's arrays as `a[].x`, which isn't syntax of the language, and an element of one as `a[i].x`.

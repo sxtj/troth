@@ -1,0 +1,144 @@
+// run: fill 2 => [(7, (true, 9)), (7, (true, 9))]
+// run: fill 0 => []
+// run: fill -1 => overflow
+// run: huge => limit
+// run: evaluated_once => ([(1, 1), (1, 1)], 1)
+// run: element_before_length 0 => div-zero
+// run: element_before_length 1 => overflow
+// run: store_element 0 => [(1, (false, 2)), (7, (true, 9)), (7, (true, 9))]
+// run: store_element 2 => [(7, (true, 9)), (7, (true, 9)), (1, (false, 2))]
+// run: store_element 3 => bounds
+// run: store_element -1 => bounds
+// run: store_field 1 => [(7, (true, 9)), (5, (true, 9)), (7, (true, 9))]
+// run: store_field 3 => bounds
+// run: store_inner_struct 1 => [(7, (true, 9)), (7, (false, 4)), (7, (true, 9))]
+// run: store_inner_field 1 => [(7, (true, 9)), (7, (true, 4)), (7, (true, 9))]
+// run: value_before_bounds 0 => div-zero
+// run: value_before_bounds 1 => bounds
+// run: index_before_value 0 => div-zero
+// run: index_before_value 1 => overflow
+// run: value_changes_index => ([(7, (true, 9)), (1, (true, 9)), (7, (true, 9))], 2)
+// run: value_changes_array => [(1, (true, 9)), (7, (true, 9)), (7, (true, 9))]
+// run: overwrites_itself => [(3, 1), (1, 1)]
+// run: copies => ([(7, (true, 9))], [(8, (true, 9))])
+// run: swapped => [(2, 1), (2, 1)]
+// run: dropped 1 => 7
+// run: dropped 2 => bounds
+// run: dropped_first 1 => 9
+// run: dropped_first 2 => bounds
+// run: dropped_field 2 => bounds
+// run: dropped_element 3 => bounds
+// run: guarded false => false
+// run: guarded true => bounds
+// run: search 9 => 2
+// run: search 5 => 3
+// run: too_far => bounds
+// run: inside_values => (([(0, 0)], 1), [(3, (false, 4))])
+// run: chosen true => 2
+// run: chosen false => 1
+// run: in_variant true => 2
+// run: in_variant false => 0
+
+struct In { on: bool, n: u8 }
+struct O { key: i64, low: In }
+struct P { x: i64, y: i64 }
+struct Nothing { }
+struct WithNothing { a: Nothing, x: i64 }
+enum E { Some([O], i64), None }
+
+fn o(key: i64) -> O { O { key: key, low: In { n: 9, on: true } } }
+fn three() -> [O] { [o(7); 3] }
+fn fill(n: i8) -> [O] { [o(7); n] }
+fn huge() -> u64 { [o(7); 9223372036854775807].len() }
+
+fn evaluated_once() -> ([P], i64) {
+    let mut calls = 0;
+    let a = [if true { calls = calls + 1; P { x: calls, y: calls } } else { P { x: 0, y: 0 } }; 2];
+    (a, calls)
+}
+
+fn element_before_length(x: i64) -> [P] { [P { x: 0, y: 1 / x }; -1] }
+
+fn store_element(i: i64) -> [O] {
+    let mut a = three();
+    a[i] = O { key: 1, low: In { on: false, n: 2 } };
+    a
+}
+
+/// The other fields and elements stay.
+fn store_field(i: u64) -> [O] { let mut a = three(); a[i].key = 5; a }
+fn store_inner_struct(i: u64) -> [O] { let mut a = three(); a[i].low = In { on: false, n: 4 }; a }
+fn store_inner_field(i: u64) -> [O] { let mut a = three(); a[i].low.n = 4; a }
+
+fn value_before_bounds(x: i64) -> [O] { let mut a = three(); a[3].key = 1 / x; a }
+fn index_before_value(x: i64) -> [O] { let mut a = three(); a[1 / x].key = 9223372036854775807 + x; a }
+
+fn value_changes_index() -> ([O], i64) {
+    let mut a = three();
+    let mut i = 1;
+    a[i].key = if true { i = 2; 1 } else { 0 };
+    (a, i)
+}
+
+/// The store is to the array that the value left, so only the new one counts.
+fn value_changes_array() -> [O] {
+    let mut a = [o(0); 1];
+    a[0].key = if true { a = three(); 1 } else { 0 };
+    a
+}
+
+fn overwrites_itself() -> [P] {
+    let mut a = [P { x: 0, y: 1 }; 2];
+    a[a[0].x] = P { x: 3, y: a[1].y };
+    a[a[0].y] = P { x: a[1].y, y: a[1].y };
+    a
+}
+
+fn copies() -> ([O], [O]) { let a = [o(7); 1]; let mut b = a; b[0].key = 8; (a, b) }
+
+/// Every field of the new struct is read before the first one is stored.
+fn swapped() -> [P] {
+    let mut a = [P { x: 1, y: 2 }; 2];
+    a[0] = P { x: a[0].y, y: a[0].x };
+    a[1] = P { y: a[1].x, x: a[1].y };
+    a
+}
+
+/// Only one of the two elements is used, but both have to exist.
+fn dropped(i: u64) -> i64 { let a = three(); let b = [o(9); 2]; (a[i], b[i]).0.key }
+fn dropped_first(i: u64) -> i64 { let a = three(); let b = [o(9); 2]; (b[i], a[i]).0.key }
+fn dropped_field(i: u64) -> i64 { let a = three(); let b = [o(9); 2]; (a[i].key, b[i].low.n).0 }
+fn dropped_element(i: u64) { let a = three(); a[i]; }
+
+fn guarded(b: bool) -> bool { let a = three(); b && a[9].low.on }
+
+fn search(key: i64) -> u64 {
+    let mut a = three();
+    a[2].key = 9;
+    let mut i: u64 = 0;
+    while i < a.len() && a[i].key != key decreases 3 - i { i = i + 1; }
+    i
+}
+
+fn too_far() -> u64 {
+    let a = three();
+    let mut i: u64 = 0;
+    while a[i].low.on decreases 4 - i { i = i + 1; }
+    i
+}
+
+fn inside_values() -> (([(u8, i64)], i64), [O]) {
+    let s: ([(u8, i64)], i64) = ([(0, 0); 1], 1);
+    let w = [WithNothing { a: Nothing { }, x: 3 }; 2];
+    (s, [O { key: w[1].x, low: In { on: false, n: 4 } }; 1])
+}
+
+fn chosen(c: bool) -> u64 {
+    let a = [o(1); 2];
+    let b = if c { a } else { [a[1]; 1] };
+    b.len()
+}
+
+fn in_variant(c: bool) -> u64 {
+    match if c { E::Some([o(1); 2], 5) } else { E::None } { E::Some(a, _) => a.len(), E::None => 0 }
+}

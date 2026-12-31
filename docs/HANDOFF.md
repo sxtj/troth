@@ -8,9 +8,9 @@ If this file and the code disagree, the code is right. Fix the file in the same 
 ## Where things stand
 
 - `troth prove` works from the text of a program to a verdict by a checker that is proved sound in Lean. All nine
-  small [examples](../examples) verify, 557 obligations, and so do a [matching engine](design/MATCHING_ENGINE.md), 1,345, and a [lexer and a parser](../frontend/README.md) of Troth, 15,317. [PROGRESS.md](../PROGRESS.md) has the tests, reviews and known gaps.
+  small [examples](../examples) verify, 557 obligations, and so do a [matching engine](design/MATCHING_ENGINE.md), 1,332, and a [lexer and a parser](../frontend/README.md) of Troth, 15,317. [PROGRESS.md](../PROGRESS.md) has the tests, reviews and known gaps.
 - The last things that were added: programs that read and write ([decision 16](decisions/0016-programs-that-run-in-a-loop.md)), named constants and byte literals, a search that needs
-  fewer lemmas ([log](../research/LOG.md#14-can-the-search-do-without-lemmas)), the parser in Troth, and the matching engine. All but the engine is on `main`. The engine is pull request 13 and waits for the owner. Run `git fetch`, and `gh pr list` if there is `gh`, to see whether that has changed.
+  fewer lemmas ([log](../research/LOG.md#14-can-the-search-do-without-lemmas)), the parser in Troth, the matching engine, and arrays of structs ([decision 17](decisions/0017-arrays-of-structs-are-columns.md)). All but the last two are on `main`. The engine is pull request 13 and waits for the owner. Arrays of structs are on branch `rows`, which starts from the engine. Run `git fetch`, and `gh pr list` if there is `gh`, to see whether that has changed.
 - Native code is an experiment that is tested and not proved. There are no modules, generics or strings.
 - Only their author has read the changes that followed the [review of the matching engine](../research/reviews/matching/README.md): the contract of `apply`, `write`, and the tests against the second engine.
 - Nobody independent has reviewed Troth. The owner has accepted the [seven rules](../PROGRESS.md#reviews) that say what a verified
@@ -120,9 +120,8 @@ people who come from outside.
 A, B, C and E are done. **If the owner hasn't said otherwise, go on in this order:**
 
 1. **Samples that satisfy `requires`** (at the end of E). It needs no yes.
-2. **Arrays of structs** (in H), step 1 of [the design](design/ARRAYS_OF_STRUCTS.md), **if the owner has said yes**. Otherwise go on with 3.
-3. **The design document of D.** Build nothing of it either.
-4. **F**, in any order.
+2. **The design document of D.** Build nothing of it.
+3. **F**, in any order.
 
 F needs nobody and is a good way to get to know the code. Two packages that both change `formal/` shouldn't run at the same time.
 
@@ -209,15 +208,15 @@ conjuncts of one formula should share what they have in common. This changes `ob
 
 ### H. A larger language
 
-Arrays of structs, modules, generics, strings, effects in signatures. None has a design. Each starts with one in `docs/design/`, with what
+Modules, generics, strings, effects in signatures, and the rest of arrays of structs. Only the last one has a design. Each starts with one in `docs/design/`, with what
 [Rattle and Blood](../research/FEATURE_MATRIX.md) do and what it costs in `formal/`, and with the owner's yes.
 
-**Arrays of structs come first**: [the matching engine](../ROADMAP.md#what-the-matching-engine-said) missed them most. [The design](design/ARRAYS_OF_STRUCTS.md) has what they mean, what stays an error, what has to change, and when step 1 is done.
-**It waits for the owner's yes.** Until then, nothing of it is built.
+**Arrays of structs: step 1 is done.** [The design](design/ARRAYS_OF_STRUCTS.md) has what is left: step 2 (`[x, y]` with structs, `&mut a[i]` and `&mut a[i].x`) and step 3 (`permutation`, enums in elements). Each needs a yes, and `permutation` changes core. For whoever goes on:
 
-- **Start from** [the prototype](../research/models/arrays_of_structs/README.md): copies of `Source.lean` and `Lower.lean` that compile, without proofs. [Columns.lean](../research/models/Columns.lean) proves the same ideas in a small model.
-- **Trap:** the lowering adds facts about lengths to `requires`. For a function that nobody calls, only the proof about the lowering says that they are true. Don't merge without it.
-- **Trap:** a contract about equality of two arrays of structs says that their columns are equal. That is the same only if the columns of each array are equally long, so the proof has to carry this fact along.
+- **Files:** `Ty.rows`, `Elem` and `storeRow` in `Source.lean`; `Ty.evens`, `Ctx.keep`, `Exp.ofRow` and `storeAll` in `Lower.lean`; [Columns.lean](../formal/Troth/Columns.lean); `Place.part` in `types.rs`. `research/reviews/arrays_of_structs/planted.py` plants mistakes.
+- **Trap:** a rule of the lowering that looks at core code can't see which array a column comes from. Look at the source expression instead.
+- **Trap:** the lowering adds claims about lengths to `requires`, and nobody proves them for a function that nobody calls. `evens_hold` in `LowerSound.lean` does. A new kind of value with arrays in it needs a case there.
+- **Trap:** a part of an element can be without any integer, such as an empty struct. Then no column is read or stored, and nothing would check the index.
 
 ## Questions for the owner
 
@@ -225,7 +224,7 @@ Until there is an answer, do what the last column says.
 
 | Question | Until then |
 |---|---|
-| May step 1 of [arrays of structs](design/ARRAYS_OF_STRUCTS.md) be built? | Nothing is built |
+| May steps 2 and 3 of [arrays of structs](design/ARRAYS_OF_STRUCTS.md) be built? | Neither |
 | The lexer and the parser exist in [Troth](../frontend/README.md) now. Should a type checker follow, in Troth or in Lean? [The design](design/FRONT_END_IN_TROTH.md#the-decision-about-the-rest) compares them | Neither |
 | May `troth build` stay dependent on `rustc`? | Yes, as an experiment with a label |
 | Who that knows Lean, and isn't an AI, can read `Source.lean` and `Statements.lean`? | The documents say that nobody has |

@@ -5,7 +5,7 @@ use crate::checker::{Checker, Outcome, Verdict, certs_text};
 use crate::diag::{Diag, line_col, quote, render};
 use crate::sample::{Samples, Value};
 use crate::sha256;
-use crate::tree::{INDEX, halves};
+use crate::tree::{self, INDEX, halves};
 use crate::types::{self, Program};
 use crate::verify::{Checked, Report, Status};
 use std::collections::BTreeSet;
@@ -102,6 +102,9 @@ impl Proof<'_> {
         if c.ob.kind == "assert" && is_call(&self.compiled.tree[c.ob.func as usize].body, c.ob.label) {
             return ("mut-overlap", "two `&mut` arguments might be the same element of an array");
         }
+        if lengths(&self.show(c), &c.ob.goal).is_some() {
+            return ("array-lengths", "the fields of an array of structs might not be equally long");
+        }
         kind(&c.ob.kind)
     }
 
@@ -112,6 +115,12 @@ impl Proof<'_> {
         let mut out = render(self.file, self.src, &Diag { code, message, span });
         let show = self.show(c);
         out += &format!("    to prove: {}\n", show.form(&c.ob.goal, 0));
+        if let Some(array) = lengths(&show, &c.ob.goal) {
+            out += &format!(
+                "    note: Troth keeps each field of `{array}` in an array of its own, and added this claim about their lengths. \
+                 If this function has many branches, splitting it up helps\n"
+            );
+        }
         let claims = ["prove", "inv-entry", "inv-step", "postcondition"].contains(&c.ob.kind.as_str());
         if claims && self.compiled.indexed[c.ob.func as usize] && is_index(&c.ob.goal) {
             out += "    note: this can come from an index in the contract, which must not be out of bounds\n";
@@ -429,6 +438,15 @@ fn value(p: &Program, ty: &types::Ty, parts: &mut dyn Iterator<Item = &Value>) -
         }
         types::Ty::Tuple(tys) => values(p, tys, parts),
         types::Ty::Enum(e) => variant(p, *e, 0..p.enums[*e].variants.len(), parts),
+        types::Ty::Arr(elem) if matches!(**elem, types::Ty::Struct(_) | types::Ty::Tuple(_)) => {
+            let columns = tree::ty(p, elem).leaves().len();
+            let columns: Vec<&[i128]> = parts.take(columns).map(numbers).collect();
+            let element = |k: usize| {
+                let row: Vec<Value> = columns.iter().map(|xs| Value::Int(xs[k])).collect();
+                value(p, elem, &mut row.iter())
+            };
+            format!("[{}]", (0..columns[0].len()).map(element).collect::<Vec<_>>().join(", "))
+        }
         ty => match (parts.next().expect("one for each part"), ty) {
             (Value::Arr(xs), types::Ty::Arr(elem)) => {
                 format!("[{}]", xs.iter().map(|x| one(x, is_bool(elem))).collect::<Vec<_>>().join(", "))
@@ -436,6 +454,13 @@ fn value(p: &Program, ty: &types::Ty, parts: &mut dyn Iterator<Item = &Value>) -
             (Value::Int(n), ty) => one(n, is_bool(ty)),
             _ => unreachable!("type checked"),
         },
+    }
+}
+
+fn numbers(v: &Value) -> &[i128] {
+    match v {
+        Value::Arr(xs) => xs,
+        Value::Int(_) => unreachable!("type checked"),
     }
 }
 
@@ -454,6 +479,18 @@ fn variant(p: &Program, e: usize, variants: Range<usize>, parts: &mut dyn Iterat
     // Both sides are there.
     let [a, b] = halves(variants).map(|half| variant(p, e, half, parts));
     if is_left { a } else { b }
+}
+
+/// The array of structs whose fields are equally long according to `p`. Only Troth makes such a claim: a program has no name for one field.
+fn lengths(show: &Show, p: &Form) -> Option<String> {
+    match p {
+        Form::Cmp(Cmp::Eq, Term::Len(a), Term::Len(b)) => {
+            let [a, b] = [a, b].map(|a| show.term(a, 0));
+            let array = |a: &str| a.split_once("[].").map(|(array, _)| array.to_string());
+            array(&a).filter(|_| a != b && array(&a) == array(&b))
+        }
+        _ => None,
+    }
 }
 
 /// Prints logic in source notation. `?7` is a value that no variable has any more, such as a variable's value
@@ -498,7 +535,11 @@ impl Show<'_> {
                 };
                 format!("{} {op} {}", operand(a), operand(b))
             }
-            Term::Len(a) => format!("{}.len()", go(a)),
+            // The fields `x` of the structs in `a` are `a[].x`, and `a[i].x` is one of them.
+            Term::Len(a) => format!("{}.len()", go(a).split("[].").next().expect("has a first part")),
+            Term::Sel(a, i) if matches!(**a, Term::Var(_)) && go(a).contains("[].") => {
+                go(a).replacen("[]", &format!("[{}]", go(i)), 1)
+            }
             Term::Sel(a, i) => format!("{}[{}]", go(a), go(i)),
             Term::Upd(a, i, v) => format!("{}{{[{}] = {}}}", go(a), go(i), go(v)),
         }
@@ -519,6 +560,10 @@ impl Show<'_> {
         };
         match p {
             p if tag(p).is_some() => tag(p).expect("just checked"),
+            // Otherwise this would look like `a.len() == a.len()`.
+            Form::Cmp(Cmp::Eq, Term::Len(a), Term::Len(b)) if lengths(self, p).is_some() => {
+                format!("{}.len() == {}.len()", term(a), term(b))
+            }
             Form::Lit(b) => b.to_string(),
             Form::Cmp(c, a, b) => {
                 let c = match c {
@@ -562,4 +607,30 @@ fn range(lo: i128, hi: i128) -> String {
     let unsigned = [8, 16, 32, 64].map(|w| (format!("u{w}"), 0, (1i128 << w) - 1));
     let known = signed.into_iter().chain(unsigned).chain([("bool".into(), 0, 1)]);
     known.into_iter().find(|k| (k.1, k.2) == (lo, hi)).map_or(format!("{lo}..={hi}"), |k| k.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// It takes a function with over a hundred branches to see one of these fail.
+    #[test]
+    fn claims_about_equal_lengths_are_recognized() {
+        let names = ["s.orders[].key", "s.orders[].id", "t[].key", "b", "c"].map(String::from);
+        let show = Show { names: &names, params: names.len(), now: &[] };
+        let len = |x| Term::Len(Term::Var(x).into());
+        let same = |a, b| Form::Cmp(Cmp::Eq, len(a), len(b));
+        assert_eq!(lengths(&show, &same(1, 0)), Some("s.orders".into()));
+        assert_eq!(show.form(&same(1, 0), 0), "s.orders[].id.len() == s.orders[].key.len()");
+        // These can be written in a program.
+        for (a, b, text) in [
+            (0, 0, "s.orders.len() == s.orders.len()"),
+            (0, 2, "s.orders.len() == t.len()"),
+            (3, 4, "b.len() == c.len()"),
+            (0, 3, "s.orders.len() == b.len()"),
+        ] {
+            assert_eq!(lengths(&show, &same(a, b)), None);
+            assert_eq!(show.form(&same(a, b), 0), text);
+        }
+    }
 }

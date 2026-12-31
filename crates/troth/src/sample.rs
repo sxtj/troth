@@ -46,7 +46,7 @@ pub fn sample(tree: &Prog, checker: &Checker, count: usize, fuel: u64) -> Result
         })
         .map(|f| {
             let params = &tree[f].params;
-            let mut args = rng.args(params.iter().flat_map(|t| t.leaves()));
+            let mut args = rng.args(params.iter().flat_map(leaves));
             let mut values = args.iter_mut();
             params.iter().for_each(|t| settle(t, true, &mut values));
             (f, args)
@@ -77,6 +77,16 @@ pub fn sample(tree: &Prog, checker: &Checker, count: usize, fuel: u64) -> Result
     Ok(out)
 }
 
+/// As `Ty::leaves`, and whether it is an array that has to be as long as the one before: another field of the same structs.
+fn leaves(ty: &source::Ty) -> Vec<(Ty, bool)> {
+    match ty {
+        source::Ty::Rows(_) => ty.leaves().into_iter().enumerate().map(|(i, t)| (t, i > 0)).collect(),
+        source::Ty::Pair(a, b) => [leaves(a), leaves(b)].concat(),
+        source::Ty::Sum(a, b) => [vec![(Ty::Int(0, 1), false)], leaves(a), leaves(b)].concat(),
+        _ => ty.leaves().into_iter().map(|t| (t, false)).collect(),
+    }
+}
+
 /// Empties what isn't there: the other side of every sum, and everything if the value itself isn't.
 fn settle<'a>(ty: &source::Ty, is_there: bool, values: &mut impl Iterator<Item = &'a mut Value>) {
     let mut next = || {
@@ -89,6 +99,7 @@ fn settle<'a>(ty: &source::Ty, is_there: bool, values: &mut impl Iterator<Item =
     match ty {
         source::Ty::Unit => {}
         source::Ty::Int(..) | source::Ty::Arr(..) => _ = next(),
+        source::Ty::Rows(_) => ty.leaves().iter().for_each(|_| _ = next()),
         source::Ty::Pair(a, b) => {
             settle(a, is_there, values);
             settle(b, is_there, values);
@@ -113,10 +124,10 @@ impl Rng {
     }
 
     /// Mostly small numbers and limits, and often a number that relates to an earlier argument.
-    fn args(&mut self, types: impl Iterator<Item = Ty>) -> Vec<Value> {
+    fn args(&mut self, types: impl Iterator<Item = (Ty, bool)>) -> Vec<Value> {
         let mut seen: Vec<Int> = vec![];
-        let mut out = vec![];
-        for ty in types {
+        let mut out: Vec<Value> = vec![];
+        for (ty, same_length) in types {
             match ty {
                 Ty::Int(lo, hi) => {
                     let n = self.int(lo, hi, &seen);
@@ -124,7 +135,10 @@ impl Rng {
                     out.push(Value::Int(n));
                 }
                 Ty::Arr(lo, hi) => {
-                    let len = self.below(6);
+                    let len = match out.last() {
+                        Some(Value::Arr(xs)) if same_length => xs.len(),
+                        _ => self.below(6),
+                    };
                     let mut xs: Vec<Int> = (0..len).map(|_| self.int(lo, hi, &seen)).collect();
                     if self.below(2) == 0 {
                         xs.sort();

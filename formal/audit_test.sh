@@ -70,8 +70,12 @@ copy dropped-prove
 sed -i.bak 's/return (\.prove l (← p\.form C\.scope), m)/return (.prove l (.lit ((← p.form C.scope) == (← p.form C.scope))), m)/' "$tmp/dropped-prove/Troth/Lower.lean"
 expect dropped-prove 'LowerSound.lean:.*error\|error: Troth/LowerSound.lean'
 copy dropped-invariant
-sed -i.bak 's/some (\.while l c (← inv\.form C\.scope)/some (.while l c (.lit ((← inv.form C.scope) == (← inv.form C.scope)))/' "$tmp/dropped-invariant/Troth/Lower.lean"
+sed -i.bak '/some (\.while l c/s/(← inv\.form C\.scope)/(.lit ((← inv.form C.scope) == (← inv.form C.scope)))/' "$tmp/dropped-invariant/Troth/Lower.lean"
 expect dropped-invariant 'LowerSound.lean:.*error\|error: Troth/LowerSound.lean'
+# One that adds a claim to `requires` that isn't always true: that an array is as long as the one after it.
+copy wrong-lengths
+sed -i.bak 's/  | \.rows _, x :: xs => xs\.map fun y/  | .rows t, x :: xs => ((x + t.width) :: xs).map fun y/' "$tmp/wrong-lengths/Troth/Lower.lean"
+expect wrong-lengths 'LowerSound.lean:.*error\|error: Troth/LowerSound.lean'
 
 copy other-binary
 printf '#!/bin/sh\nexit 0\n' > "$tmp/other-binary/.lake/build/bin/trothck"

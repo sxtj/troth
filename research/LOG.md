@@ -265,3 +265,16 @@ entry says otherwise. "Commit" is where the change or the measurement can be rep
 - **What is left as a reason.** A contract about whole orders can't forget a field, fields can have their own types, and functions can take and return an element. See [the design](../docs/design/ARRAYS_OF_STRUCTS.md).
 - **Limits.** Nothing can read the new syntax, so the translation by hand is the author's word. The rewritten parser was never compiled.
 - **Repeat.** `troth prove research/models/arrays_of_structs/columns.troth`; [the other files](models/arrays_of_structs/README.md).
+
+## 18. Does an array of structs behave in the proofs like its columns?
+
+- **Question.** [Section 17](#17-what-would-arrays-of-structs-change-in-the-matching-engine) lowered programs by hand. Is it the same if the lowering does it, and can that be proved?
+- **What was built.** Step 1 of [the design](../docs/design/ARRAYS_OF_STRUCTS.md), with the proof ([decision 17](../docs/decisions/0017-arrays-of-structs-are-columns.md)).
+- **A mistake in the prototype.** 735 runs in both semantics had agreed, and its lowering was still wrong for `(a[i], b[i]).0`. None of the three programs had two arrays of different lengths in one expression. What found it was the question what the proof would need: that
+  all reads that are left out fault together. The program is in `tests/run/arrays_of_structs.troth` now, and random programs drop elements of two arrays on purpose.
+- **A lesson about random programs.** They found nothing in the final version. In 30,000 programs, 29,664 runs that returned were in a program that reads a struct from an array, and 10,759 in one that stores one. The counts are part of the test, since a generator that hardly ever makes such programs would show nothing either.
+- **What random programs didn't show.** A new array of structs in a branch never verified, and an independent reviewer found that at once ([review](reviews/arrays_of_structs/README.md)). My tests only looked for false claims that are accepted. Their script also counts true ones that aren't proved: 192 of 1,027
+  before the fix, and 30 of 501 after it, none because of a length. A test that only looks for false claims can't see that a checker refuses too much.
+- **Planted mistakes.** 33 in the definitions, the lowering, the reader and the front end. 13 in the definitions and the lowering break the proof, among them four wrong or missing claims in the `requires` of core. Tests noticed the others, but three of them only after a test was added: a wrong size of contracts, elements that
+  a native program prints in the wrong order, and no claims about lengths after branches, which are only needed after many of them. The proof counts here: a wrong claim about lengths in `requires` changes no run, and only a function that nobody calls could make use of it.
+- **Repeat.** `cargo test -p troth --test proofs arrays_of_structs`, `PROGRAMS=30000 cargo test -p troth --test differential`, [planted.py](reviews/arrays_of_structs/planted.py). Branch `rows`.

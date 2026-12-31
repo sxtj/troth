@@ -9,7 +9,8 @@ theorem in `Troth/` starts to say something else. What the words mean is still d
   `SymExec.lean`, and `erase` in `Erasure.lean`.
 - A step function in a loop (`Src.serve`, `Src.Allowed`, `Src.Ran`, `Src.Fn.stepShape`) in `Serve.lean`, and the two functions that `troth build`
   adds (`Src.startStep`, `Src.stepStep`, `Src.Spec.within`) in `Link.lean`.
-- How source and core values correspond (`Src.Prog.lower`, `leaves`, `Src.tupleTy`) in `Lower.lean` and `LowerExp.lean`.
+- How source and core values correspond (`Src.Prog.lower`, `leaves`, `Src.tupleTy`, `Src.cols` for arrays of structs) in `Lower.lean`, `LowerExp.lean`
+  and `Columns.lean`.
 - The checker: `Cert.check` and `Prog.check` in `Check.lean`, and `Src.Prog.check` in `LowerSound.lean`.
 -/
 

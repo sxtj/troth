@@ -91,7 +91,7 @@ fn zero(t: &Ty) -> Option<Exp> {
     match t {
         Ty::Unit => Some(Exp::Unit),
         Ty::Int(..) => Some(Exp::Lit(0)),
-        Ty::Arr(..) => None,
+        Ty::Arr(..) | Ty::Rows(_) => None,
         Ty::Pair(a, b) => Some(Exp::Pair(zero(a)?.into(), zero(b)?.into())),
         Ty::Sum(a, b) => Some(Exp::Inl((**b).clone(), zero(a)?.into())),
     }
@@ -124,7 +124,7 @@ fn here(e: &Exp, vars: usize) -> Vec<(String, Exp)> {
         // Nobody wrote this one.
         Exp::Assign(Place::Var(x), _) if *x >= vars => vec![],
         Exp::Assign(..) => vec![("remove this assignment".into(), Exp::Unit)],
-        Exp::Store(..) => vec![("remove this store".into(), Exp::Unit)],
+        Exp::Store(..) | Exp::StoreRow(..) => vec![("remove this store".into(), Exp::Unit)],
         // It is ill-typed, and left out, if something needs the result.
         Exp::Call(_, _, p) if *p != Place::Unit => vec![("remove this call".into(), Exp::Unit)],
         Exp::Prim(Prim::Bin(op, lo, hi), a) => {

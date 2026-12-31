@@ -107,6 +107,8 @@ struct Size {
     cases: usize,
     /// The nodes in the conditions of one case.
     guard: usize,
+    /// How many integers it consists of, if all have the same size, as in an element of an array of structs. Otherwise 0.
+    integers: usize,
 }
 
 impl Size {
@@ -117,7 +119,8 @@ impl Size {
             parts.iter().fold(cases, |n, p| n.saturating_add(p.nodes.saturating_mul(cases / p.cases)));
         let largest = parts.iter().fold(1usize, |n, p| n.saturating_add(p.largest));
         let guard = parts.iter().fold(0usize, |n, p| n.saturating_add(p.guard));
-        Size { nodes, largest, depth: 1 + parts.iter().map(|p| p.depth).max().unwrap_or(0), cases, guard }
+        let depth = 1 + parts.iter().map(|p| p.depth).max().unwrap_or(0);
+        Size { nodes, largest, depth, cases, guard, integers: 0 }
     }
 
     /// One or the other, under the condition `k`.
@@ -128,6 +131,7 @@ impl Size {
             depth: 1 + k.depth.max(a.depth).max(b.depth),
             cases: a.cases.saturating_add(b.cases),
             guard: k.form().nodes.saturating_add(a.guard.max(b.guard)),
+            integers: if a.integers == b.integers { a.integers } else { 0 },
         }
     }
 
@@ -139,6 +143,7 @@ impl Size {
             depth: self.depth.max(value.depth),
             cases: self.cases.saturating_mul(value.cases),
             guard: self.guard.saturating_add(value.guard),
+            integers: self.integers,
         }
     }
 
@@ -151,6 +156,12 @@ impl Size {
     /// Any one of its cases.
     fn case(self) -> Size {
         Size { nodes: self.largest, cases: 1, guard: 0, ..self }
+    }
+
+    /// `n` integers of the `of` equally large ones of this.
+    fn part(self, n: usize, of: usize) -> Size {
+        let part = |nodes: usize| nodes.div_ceil(of.max(1)).saturating_mul(n);
+        Size { nodes: part(self.nodes), largest: part(self.largest), integers: n, ..self }
     }
 }
 
@@ -227,6 +238,7 @@ fn weight(t: &Ty) -> usize {
         Ty::Unit => 0,
         Ty::Int(..) | Ty::Arr(..) => 1,
         Ty::Pair(a, b) => weight(a) + weight(b),
+        Ty::Rows(t) => weight(t),
         // The tag is in many places, see `LVal.same`.
         Ty::Sum(a, b) => 7 + weight(a) + weight(b),
     }
@@ -248,7 +260,8 @@ fn value_of(b: &Block) -> &Expr {
     b.tail.as_deref().expect("type checked")
 }
 
-const TRUE: (Spec, Size) = (Spec::Lit(1), Size { nodes: 1, largest: 1, depth: 1, cases: 1, guard: 0 });
+const TRUE: (Spec, Size) =
+    (Spec::Lit(1), Size { nodes: 1, largest: 1, depth: 1, cases: 1, guard: 0, integers: 0 });
 
 fn both((p, n): (Spec, Size), (q, m): (Spec, Size)) -> (Spec, Size) {
     match (&p, &q) {
@@ -273,7 +286,16 @@ fn not(p: Spec) -> Spec {
     Spec::Not(p.into())
 }
 
-/// Without the index.
+/// The number of integers in an element of an array, or in a part of it, in a specification.
+fn integers(p: &Program, t: &types::Ty) -> usize {
+    match t {
+        types::Ty::Math => 1,
+        types::Ty::Tuple(ts) => ts.iter().map(|t| integers(p, t)).sum(),
+        t => weight(&ty(p, t)),
+    }
+}
+
+/// Without the index, and what comes after it.
 fn part_of(place: &types::Place) -> Place {
     place.path.iter().fold(Place::Var(place.var), |to, &i| component(to, i, Place::Fst, Place::Snd))
 }
@@ -288,14 +310,14 @@ fn range(ty: &types::Ty) -> (i128, i128) {
     }
 }
 
-fn ty(p: &Program, t: &types::Ty) -> Ty {
+pub fn ty(p: &Program, t: &types::Ty) -> Ty {
     match t {
         types::Ty::Bool => BOOL,
         types::Ty::Int(lo, hi) => Ty::Int(*lo, *hi),
-        types::Ty::Arr(_) => {
-            let (lo, hi) = range(t);
-            Ty::Arr(lo, hi)
-        }
+        types::Ty::Arr(elem) => match ty(p, elem) {
+            Ty::Int(lo, hi) => Ty::Arr(lo, hi),
+            elem => Ty::Rows(elem.into()),
+        },
         types::Ty::Struct(s) => {
             tuple(p.structs[*s].fields.iter().map(|f| ty(p, &f.1)).collect(), Ty::Unit, Ty::Pair)
         }
@@ -306,7 +328,8 @@ fn ty(p: &Program, t: &types::Ty) -> Ty {
     }
 }
 
-/// Adds what every core variable of a value is in the source, such as `p.x` or `result.0`. The first field of a `Circle`
+/// Adds what every core variable of a value is in the source, such as `p.x` or `result.0`. In an array of structs `a`, all
+/// fields `x` together are `a[].x`. The first field of a `Circle`
 /// in the enum `s` is `s.Circle.0`, and its tag is `s is Circle`, which stands for 0.
 fn names(p: &Program, t: &types::Ty, name: String, out: &mut Vec<String>) {
     match t {
@@ -318,6 +341,9 @@ fn names(p: &Program, t: &types::Ty, name: String, out: &mut Vec<String>) {
             ts.iter().enumerate().for_each(|(i, t)| names(p, t, format!("{name}.{i}"), out));
         }
         types::Ty::Math => {}
+        types::Ty::Arr(elem) if matches!(**elem, types::Ty::Struct(_) | types::Ty::Tuple(_)) => {
+            names(p, elem, format!("{name}[]"), out);
+        }
         _ => out.push(name),
     }
 }
@@ -352,14 +378,25 @@ fn code(e: &Exp) -> Option<Code> {
             (Code::Simple, Code::Simple) => Some(Code::Simple),
             _ => Some(Code::Value),
         },
+        // All parts of an element have the same bounds check, so leaving some of them out loses no fault.
+        Exp::Fst(a) | Exp::Snd(a) if is_row(a) => value(a),
         Exp::Fst(a) | Exp::Snd(a) | Exp::Prim(Prim::Pick(_), a) => code(a).filter(|c| *c == Code::Simple),
-        Exp::Prim(Prim::Fill(..) | Prim::Collect(..), _) => None,
+        Exp::Prim(Prim::Fill(..) | Prim::FillRows(_) | Prim::Collect(..), _) => None,
         Exp::Prim(Prim::Not, a) => code(a).map(|_| Code::Condition),
         Exp::Prim(Prim::Cmp(_), a) => value(a).map(|_| Code::Condition),
         Exp::Prim(_, a) => value(a).map(|_| Code::Value),
         Exp::And(a, b) | Exp::Or(a, b) => code(a).and(code(b)).map(|_| Code::Condition),
         Exp::At(_, a) => code(a),
         _ => None,
+    }
+}
+
+/// Whether this reads an element of an array of structs, or a part of one. As `Exp.ofRow`.
+fn is_row(e: &Exp) -> bool {
+    match e {
+        Exp::Prim(p, _) => *p == Prim::Row,
+        Exp::Fst(a) | Exp::Snd(a) | Exp::At(_, a) => is_row(a),
+        _ => false,
     }
 }
 
@@ -477,8 +514,17 @@ impl<'p> Maker<'p> {
                 let to = part_of(place);
                 match &place.index {
                     Some(i) => {
+                        let is_struct = matches!(ty(self.p, &e.ty), Ty::Pair(..));
                         let (i, e) = (self.value(i)?, self.value(e)?);
-                        (s.span, Exp::Store(to, Exp::Pair(i.into(), e.into()).into()))
+                        let pair = Exp::Pair(i.into(), e.into()).into();
+                        let store = if is_struct || !place.part.is_empty() {
+                            // Component `i` is the first part of what is left after `i` components.
+                            let way = |&i: &usize| std::iter::repeat_n(true, i).chain([false]);
+                            Exp::StoreRow(to, place.part.iter().flat_map(way).collect(), pair)
+                        } else {
+                            Exp::Store(to, pair)
+                        };
+                        (s.span, store)
                     }
                     None => (e.span, Exp::Assign(to, self.value(e)?.into())),
                 }
@@ -569,15 +615,21 @@ impl<'p> Maker<'p> {
                 let (lo, hi) = range(&e.ty);
                 prim(Prim::Cast(lo, hi), self.value(a)?)
             }
-            Kind::Index(a, i) => prim(Prim::Idx, pair(self.value(a)?, self.value(i)?)),
+            Kind::Index(a, i) => {
+                let read = if matches!(ty(self.p, &a.ty), Ty::Rows(_)) { Prim::Row } else { Prim::Idx };
+                prim(read, pair(self.value(a)?, self.value(i)?))
+            }
             Kind::Array(es) => {
                 types::few(es.len(), e.span)?;
                 let (lo, hi) = range(&e.ty);
                 prim(Prim::Collect(lo, hi), self.values(es)?)
             }
             Kind::Fill(x, n) => {
-                let (lo, hi) = range(&e.ty);
-                prim(Prim::Fill(lo, hi), pair(self.value(x)?, self.value(n)?))
+                let fill = match self.carried(ty(self.p, &x.ty), e.span)? {
+                    Ty::Int(lo, hi) => Prim::Fill(lo, hi),
+                    t => Prim::FillRows(t),
+                };
+                prim(fill, pair(self.value(x)?, self.value(n)?))
             }
             Kind::Call(f, args) => self.call(*f, args)?,
             Kind::If(c, a, b) => {
@@ -750,7 +802,7 @@ impl<'p> Maker<'p> {
         self.visited += 1;
         let leaf = |p: Spec| {
             let nodes = weight(&ty(self.p, &e.ty)) + 1;
-            Ok((p, Size { nodes, largest: nodes, depth: 1, cases: 1, guard: 0 }))
+            Ok((p, Size { nodes, largest: nodes, depth: 1, cases: 1, guard: 0, integers: 0 }))
         };
         let (p, size) = match &e.kind {
             Kind::Int(n) => return leaf(Spec::Lit(*n)),
@@ -780,22 +832,35 @@ impl<'p> Maker<'p> {
                 let (a, n) = self.spec(a, frame)?;
                 (not(a), Size::join(&[n.form()]))
             }
-            Kind::Len(a) => {
-                let (a, n) = self.spec(a, frame)?;
-                (Spec::Len(a.into()), Size::join(&[n]))
+            Kind::Len(from) => {
+                let (a, n) = self.spec(from, frame)?;
+                (Spec::Len(a.into()), self.length(from, n))
             }
-            Kind::Field(a, i) => {
-                let (a, mut n) = self.spec(a, frame)?;
+            Kind::Field(from, i) => {
+                let (a, mut n) = self.spec(from, frame)?;
                 if n.depth == 1 {
                     // Only this field of a variable.
                     n.nodes = weight(&ty(self.p, &e.ty)) + 1;
                     n.largest = n.nodes;
+                } else if n.integers > 0 {
+                    n = n.part(integers(self.p, &e.ty), n.integers);
                 }
                 (component(a, *i, Spec::Fst, Spec::Snd), n)
             }
             Kind::Index(a, i) => {
+                let elem = ty(self.p, &a.ty);
                 let ((a, n), (i, m)) = (self.spec(a, frame)?, self.spec(i, frame)?);
-                (Spec::Idx(a.into(), i.into()), Size::join(&[n, m]))
+                let (a, i) = (a.into(), i.into());
+                if let Ty::Rows(elem) = elem {
+                    // One term for each column.
+                    let columns = weight(&elem);
+                    // The type is in the tree too, once for each read.
+                    self.visited += columns;
+                    let one = Size::join(&[n.part(1, columns), m]);
+                    (Spec::Row(*elem, a, i), one.part(columns, 1))
+                } else {
+                    (Spec::Idx(a, i), Size::join(&[n, m]))
+                }
             }
             Kind::Bin(op, a, b) => {
                 let ((x, n), (y, m)) = (self.spec(a, frame)?, self.spec(b, frame)?);
@@ -857,6 +922,12 @@ impl<'p> Maker<'p> {
         Ok((p, size))
     }
 
+    /// Of the length of `a`, which has size `n`. An array of structs has the length of its first column.
+    fn length(&self, a: &Expr, n: Size) -> Size {
+        let n = if let Ty::Rows(elem) = ty(self.p, &a.ty) { n.part(1, weight(&elem)) } else { n };
+        Size::join(&[n])
+    }
+
     /// The condition that every index in `e` is inside of its array. `&&`, `||`, `==>`, `if` and `match` look only at the
     /// parts that they need, from left to right. A quantifier looks at every value of its variable.
     /// It looks at an expression as often as `spec`, which counts.
@@ -883,11 +954,11 @@ impl<'p> Maker<'p> {
             out = both(out, self.inside(a, frame)?);
         }
         let rest = match &e.kind {
-            Kind::Index(a, i) => {
-                let ((a, n), (i, m)) = (self.spec(a, frame)?, self.spec(i, frame)?);
+            Kind::Index(from, i) => {
+                let ((a, n), (i, m)) = (self.spec(from, frame)?, self.spec(i, frame)?);
                 let above = Spec::Cmp(Cmp::Le, Spec::Lit(0).into(), i.clone().into());
                 let below = Spec::Cmp(Cmp::Lt, i.into(), Spec::Len(a.into()).into());
-                both((above, Size::join(&[TRUE.1, m])), (below, Size::join(&[m, Size::join(&[n])])))
+                both((above, Size::join(&[TRUE.1, m])), (below, Size::join(&[m, self.length(from, n)])))
             }
             Kind::Bin(BinOp::Imp, a, b) => {
                 let rest = self.inside(b, frame)?;
@@ -1017,7 +1088,7 @@ impl<'p> Maker<'p> {
         let (p, n) = self.spec_side(field, arms, a, frame, translate)?;
         let (q, m) = self.spec_side(field, arms, b, frame, translate)?;
         // Compares the tag with 0.
-        let tag = Size { nodes: 3, largest: 3, depth: 2, cases: 1, guard: 0 };
+        let tag = Size { nodes: 3, largest: 3, depth: 2, cases: 1, guard: 0, integers: 0 };
         Ok((Spec::Case(x.into(), p.into(), q.into()), Size::either(tag, n, m)))
     }
 

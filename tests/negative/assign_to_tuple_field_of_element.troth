@@ -1,0 +1,2 @@
+// error: bad-place
+fn f(mut a: [(i64, i64)]) requires { a.len() > 0 } { a[0].0 = 1; }
