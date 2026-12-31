@@ -333,7 +333,7 @@ impl Proof<'_> {
                 strings(&["that each added function meets the contract that it has in the tree, and returns if it has a measure there"]),
                 strings(&[
                     "that each function of the file is in the program",
-                    "that no type in the file has changed",
+                    "that no type in the file has changed, and none of a parameter or a result",
                     "that a function has to return, unless the file says `partial`",
                     "that an added function has the contract from the file, and only calls the function"
                 ])

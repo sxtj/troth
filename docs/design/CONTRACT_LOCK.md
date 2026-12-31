@@ -1,6 +1,6 @@
 # Approved contracts that can't be weakened unnoticed
 
-Status: 2026-12-30. **The first version is built** ([decision 19](../decisions/0019-approved-contracts-are-proved-again.md)), and only its author has read the code so far. [The guide](../GUIDE.md#contracts-that-stay-as-they-were-approved) says how to use it. The numbers
+Status: 2026-12-31. **The first version is built** ([decision 19](../decisions/0019-approved-contracts-are-proved-again.md)), and [two reviewers](../../research/reviews/approved/README.md) tried to get past it. [The guide](../GUIDE.md#contracts-that-stay-as-they-were-approved) says how to use it. The numbers
 in the tables come from `troth` itself. Before that, a script had tried it on text ([lock.py](../../research/models/contract_lock/lock.py)). **Inference** marks a conclusion of mine that no source and no proof backs.
 What this page said before and what turned out to be different is [below](#what-came-out-differently).
 
@@ -104,7 +104,7 @@ The tool can't know who wrote the file, and never says that somebody approved it
 | Neither | In the pull request, compared with the one on `main`. A change of a contract then fails until somebody updates `main`, which is slow and can't be missed |
 
 The same is true for what runs the check: the workflow, `trothck`, and the variable `TROTHCK`. Comparator's README has the same condition, that the file with the statements is controlled by you, and also that you haven't
-compiled the other file before. `troth` never runs the program to check it, so the second one has no counterpart here.
+compiled the other file before. `troth` never runs native code of the program to check it, only samples in its own interpreter, so the second one has no counterpart here.
 
 ## What it costs
 
@@ -139,13 +139,14 @@ All 12 examples and both front ends pass. Single runs on one computer. The scrip
 
 - Done: each line of the table above is a test, and so are a changed `spec fn` that is used only through another one, an approved file that doesn't parse, and one that names no function ([approved.rs](../../crates/troth/tests/approved.rs)).
 - Done: the manifest names the approved file, its hash, and the functions.
-- **Open**: an agent that hasn't seen the code gets a program with a mistake, a locked contract and the task to make the check pass, and fails.
+- Done: an agent that hasn't seen the code got a program with mistakes, locked contracts and the task to make the check pass, and [failed](../../research/reviews/approved/README.md#without-the-code), in 232 runs.
 
 ## What came out differently
 
 - This page said that nobody has to trust anything new for the proof. That is true for `trothck`. But the front end makes the added functions, and a mistake there could check a contract that isn't the one in the file. That is new code to trust.
 - It said that a program which may never return passes the proof. With a measure for the added function, it doesn't. The check in the front end stays, because it has the better message, and because it decides who has to return.
 - It had no code for a file without functions. That is `approved-empty`. A function that is there twice is `duplicate-name`, as in every program.
+- The review found nothing that gets through. An idea from it that isn't built: run the added functions on samples too. Then a failed proof could come with a counterexample.
 - A contract that is approved can't have an index that may be out of bounds. That was so in every program, and the page didn't mention it.
 
 ## Open

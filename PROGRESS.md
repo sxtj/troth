@@ -327,23 +327,24 @@ and in 183,052 runs of 1,512 random programs that verify. The statement of the r
 - Open: two steps by positions need a `prove` in between, and a wrong claim about arrays with many writes can take 20 seconds.
 - Three sentences in documents promised too much or too little. Corrected.
 
-Nobody but the author has read these fixes. Of 26 mistakes that the author planted, nine broke the proof, and tests notice the others, one of them only after a test was changed. The reviewer planted 15 more. What gets through there can only lose proofs or time, or is in a test.
+A second reader has looked at the fixes since (below). Of 26 mistakes that the author planted, nine broke the proof, and tests notice the others, one of them only after a test was changed. The reviewer planted 15 more. What gets through there can only lose proofs or time, or is in a test.
 
 The prototype of the first part had a soundness bug: `(a[i], b[i]).0` lost the bounds check of `b[i]`. It was in a branch and never in a version of Troth. `tests/run/arrays_of_structs.troth` has the program (`dropped`).
 
 **The fixes to the check of indices** ([review](research/reviews/index_fixes/README.md), on 2026-12-31). The two commits that answered the review above had been read by nobody but their author. No contract is accepted that can need an index outside of an array, in 1.2 million runs of 1,840 random programs
 and in 3,360 random functions, and no right one is refused because of them. Six smaller problems, four of them about messages, and those are fixed: a note about indices was missing or came too often, `troth mutate` pointed into another function, and `troth run` blamed the body when
-`requires` used up the budget. Still open: a contract that uses two indices in turns can fill the memory, and expressions without an index can count twice against the limit for sizes. The [limitations](KNOWN_LIMITATIONS.md) said otherwise about the first, and are corrected. Nobody but the author has read these fixes.
+`requires` used up the budget. Still open: a contract that uses two indices in turns can fill the memory, and expressions without an index can count twice against the limit for sizes. The [limitations](KNOWN_LIMITATIONS.md) said otherwise about the first, and are corrected. A second reader has looked at the fixes since (below).
 
 **Cases that are left out, and shorter obligations** ([review](research/reviews/cases/README.md), on 2026-12-31). This changed the lowering and its proof, and how `troth` reads what `trothck` prints. No wrong contract is accepted, nothing that verified before is lost, and no obligation is gone whose case can happen: 511 random programs
 with 102,200 calls, 435 random functions, and 17,910 obligations compared as text. What was wrong is small: sentences in the documents that promised more than is true, a broken checker in a test that broke for another reason than its name says, no test for the names of obligations, and messages that show the wrong line of
-nonsense from `trothck`, or a panic. All of that is fixed, and nobody but the author has read these fixes. Still so: a `trothck` that prints a million nested `not`s crashes `troth`.
+nonsense from `trothck`, or a panic. All of that is fixed. A second reader has looked at the fixes since (below). Still so: a `trothck` that prints a million nested `not`s crashes `troth`.
 
-**Approved contracts** ([decision 19](docs/decisions/0019-approved-contracts-are-proved-again.md), on 2026-12-30). **Not reviewed yet**, only its author has read it. `trothck` proves that the approved contracts still hold. That no function is gone, that no type changed, and which functions have to
+**Approved contracts** ([decision 19](docs/decisions/0019-approved-contracts-are-proved-again.md), [review](research/reviews/approved/README.md), on 2026-12-31). A reviewer who wrote none of it found no wrong contract that is accepted, among 95,100 random pairs of an old and a new program. An evaluator of their own judged them, except for about 4,000 where no sample said anything or the new program wasn't proved. An agent without the source tried 232 times to pass three contracts that can't be met, and didn't.
+The reviewer planted 12 mistakes, and the tests missed five. With two of these, `troth` would have ended with 0 when it must not. The tests notice all of them now, and four sentences are corrected. Nobody but the author has read these fixes. `trothck` proves that the approved contracts still hold. That no function is gone, that no type changed, and which functions have to
 return is checked by the front end, which is tested and not proved. Of 49 mistakes that the author planted, tests notice 47, one of them only after a case was added. The other two only do more work and change no result.
 
 **The text of the matching engine** ([review](research/reviews/text/README.md), on 2026-12-31). The contract of `write` allows one text only. No wrong behaviour in 14,809 lines against a second version of the rules. But the proof about reading said nothing about lines with a number above 2^63 - 1, although the documents said "exactly", and the reviewer wrote an
-engine that takes such a line for an order and passed it. That wasn't a soundness bug: the proof asked for an array that doesn't exist for such a line. It is closed for all lines of up to 10^9 bytes, and that engine is refused. The proof about writing covers all answers now, and not only those to new orders. Nobody but the author has read these fixes.
+engine that takes such a line for an order and passed it. That wasn't a soundness bug: the proof asked for an array that doesn't exist for such a line. It is closed for all lines of up to 10^9 bytes, and that engine is refused. The proof about writing covers all answers now, and not only those to new orders. A second reader has looked at the fixes since (below).
 
 **The fixes after these reviews** (a second reader, on 2026-12-31, who wrote none of them): the ones about indices, cases, the engine's text, permutations, and how the parser counts levels. No wrong verdict, and nothing counted too low, in 4,000 random outputs of a broken `trothck`, 2,100 random expressions and 2,400 random obligations. What was wrong, and is fixed:
 
@@ -354,7 +355,7 @@ engine that takes such a line for an order and passed it. That wasn't a soundnes
 
 Still so: 20,000 nested `not`s from a broken `trothck` crash `troth`, and a million short lines can keep it busy for very long. Nobody but the author has read these last fixes.
 
-Each reviewer also fixed some of what they found, except for the last seven reviews. Only the author of the rest has read those fixes. All have tests, except that
+Each reviewer also fixed some of what they found, except for the last eight reviews. Only the author of the rest has read those fixes. All have tests, except that
 obligations are read one at a time. What the author changed after the review of all of it together, a message, comments and documents, nobody else has read.
 
 ## Known bugs and gaps

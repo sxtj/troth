@@ -174,7 +174,7 @@ pub fn contracts(src: &str, compiled: &Compiled, names: &[&str]) -> String {
         file.items.iter().map(|s| (*s, words(s).into_iter().map(|t| t.0).collect())).collect();
     let mut wanted: HashSet<&str> = names.iter().copied().collect();
     let mut kept = vec![false; items.len()];
-    // Also what only has the name of a field or a parameter, which does no harm.
+    // Also what only has the name of a field, a parameter or a variant. That is more than the contracts need, and never less.
     while let Some(i) = (0..items.len()).find(|&i| {
         let name = words_in(&items[i].1).next().expect("every item has a name");
         !kept[i] && wanted.contains(name) && (items[i].1[0] != Tok::Sym("fn") || names.contains(&name))

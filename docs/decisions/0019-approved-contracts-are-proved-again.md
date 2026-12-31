@@ -1,7 +1,7 @@
 # 19. Approved contracts are proved again, not compared
 
 **Decision.** `troth prove FILE --approved APPROVED` takes a second file with contracts and no bodies. For each function `f` in it, `troth` appends a function `f'` to the source tree of FILE. It has the contract from APPROVED, and its body only calls the `f` of FILE. `trothck` checks
-all of it in one run, as an ordinary program. Nothing in `formal/` changed. `troth contracts FILE FUNCTION..` prints such a file. The owner left it to the author whether to build [the design](../design/CONTRACT_LOCK.md).
+all of it in one run, as an ordinary program. Nothing in `formal/` changed. `troth contracts FILE FUNCTION..` prints such a file. [The design](../design/CONTRACT_LOCK.md) has the reasons in full.
 
 **Why.** Whoever can't prove a contract can make it weaker, and "verified" is then true about less. A comparison of texts or trees would find that, and also every other wording. A proof lets a program say the same in another way, or more, without asking anybody.
 
@@ -19,6 +19,8 @@ all of it in one run, as an ordinary program. Nothing in `formal/` changed. `tro
 **Never said.** `troth` doesn't know who wrote the file. It prints its SHA-256 and doesn't say that anybody approved it. A failed proof is "can't show that this follows", and not "is weaker".
 
 **Alternatives.** Comparing texts, comparing trees, a hash in the manifest, or leaving it to git: [the design](../design/CONTRACT_LOCK.md#alternatives) has the reasons. Making the functions from text, as the experiment did, would let names of the two files meet.
+
+**Review.** [Nothing wrong got through](../../research/reviews/approved/README.md).
 
 **Costs.** With all functions approved, the matching engine has 1,888 obligations instead of 1,332, and the parser in Troth 13,606 instead of 11,701. The time grows by about a tenth.
 

@@ -1,0 +1,48 @@
+// A small library for a shop that rents out tools. Money is in cents.
+struct Rental { tool: u64, days: u64, paid: i64 }
+
+spec fn price(days: u64, rate: i64) -> i64 { days * rate }
+
+// The place of the first rental that hasn't been paid.
+fn first_unpaid(rs: [Rental]) -> u64
+    ensures { result <= rs.len(), result < rs.len() ==> rs[result].paid == 0 }
+{
+    let mut i: u64 = 0;
+    while i < rs.len() && rs[i].paid != 0
+        invariant { i <= rs.len() }
+        decreases rs.len() - i
+    {
+        i = i + 1;
+    }
+    i
+}
+
+// Takes `amount` from what is left of a deposit.
+fn charge(left: i64, amount: i64) -> i64
+    requires { 0 <= amount, amount <= 1000000, 0 <= left, left <= 1000000 }
+    ensures { result <= left }
+{
+    left - amount
+}
+
+fn sort(a: &mut [i64])
+    ensures { final(a).len() == old(a).len() }
+{
+    let mut i: u64 = 0;
+    while i < a.len()
+        invariant { i <= a.len(), a.len() == old(a).len() }
+        decreases a.len() - i
+    {
+        let mut j = i;
+        while j > 0 && a[j - 1] > a[j]
+            invariant { j <= i, i < a.len(), a.len() == old(a).len() }
+            decreases j
+        {
+            let t = a[j];
+            a[j] = a[j - 1];
+            a[j - 1] = t;
+            j = j - 1;
+        }
+        i = i + 1;
+    }
+}

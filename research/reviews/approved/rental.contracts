@@ -1,0 +1,15 @@
+struct Rental { tool: u64, days: u64, paid: i64 }
+
+fn first_unpaid(rs: [Rental]) -> u64
+    ensures { result < rs.len(), rs[result].paid == 0, forall k in 0..result: rs[k].paid != 0 };
+
+fn charge(left: i64, amount: i64) -> i64
+    requires { 0 <= amount, amount <= 1000000, 0 <= left, left <= 1000000 }
+    ensures { result >= 0, result == left - amount };
+
+fn sort(a: &mut [i64])
+    ensures {
+        final(a).len() == old(a).len(),
+        permutation(final(a), old(a)),
+        forall i in 0..final(a).len(): forall j in 0..i: final(a)[j] < final(a)[i],
+    };

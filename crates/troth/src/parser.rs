@@ -28,7 +28,7 @@ pub fn parse(src: &str) -> Res<File> {
     file(src, false)
 }
 
-/// Reads an approved file: functions end with `;` after `ensures`, and can have `partial` in front. No program can be written like this.
+/// Reads an approved file: functions end with `;` after `ensures`, and can have `partial` in front. No program with a function can be written like this.
 pub fn approved(src: &str) -> Res<File> {
     file(src, true)
 }
