@@ -79,7 +79,7 @@ fn main() -> ExitCode {
         // The name of the program is missing, or it is that of a source file.
         ("build", [] | ["--no-copies"]) if files.len() > 1 => {
             let last = files[files.len() - 1];
-            Err(usage(&format!("{last} is a source file, and would be lost")))
+            file_name(last).and_then(|()| Err(usage(&format!("{last} is a source file, and would be lost"))))
         }
         _ => Err(usage(USAGE)),
     };
@@ -99,11 +99,16 @@ fn is_source(file: &str) -> bool {
     Path::new(file).extension().is_some_and(|e| e.eq_ignore_ascii_case("troth"))
 }
 
-fn read(file: &str) -> Result<String, ExitCode> {
-    // Messages start with the name, which must not look like a message itself.
+/// Messages start with the name, which must not look like a message itself.
+fn file_name(file: &str) -> Result<(), ExitCode> {
     if file.contains(misleads) {
         return Err(usage(&format!("the file name {file:?} has control characters")));
     }
+    Ok(())
+}
+
+fn read(file: &str) -> Result<String, ExitCode> {
+    file_name(file)?;
     std::fs::read_to_string(file).map_err(|e| usage(&format!("can't read {file}: {e}")))
 }
 
@@ -114,7 +119,10 @@ fn read_all(files: &[&str]) -> Result<Sources, ExitCode> {
 
 /// Compiles files as one program, or prints why it can't be.
 fn load(files: &[&str], as_json: bool) -> Result<(Sources, Compiled), ExitCode> {
-    let sources = read_all(files)?;
+    compile(read_all(files)?, as_json)
+}
+
+fn compile(sources: Sources, as_json: bool) -> Result<(Sources, Compiled), ExitCode> {
     match troth::compile_files(&sources) {
         Ok(compiled) => Ok((sources, compiled)),
         Err(diags) => {
@@ -178,15 +186,18 @@ fn contracts(files: &[&str], functions: &[&str]) -> Result<(), ExitCode> {
 /// Succeeds only if `trothck` accepts the whole program, together with the functions for the approved file.
 fn prove(files: &[&str], Options { as_json, evidence, approved }: Options) -> Result<(), ExitCode> {
     let contracts = approved.map(read).transpose()?;
+    if let Some(dir) = evidence
+        && dir.contains(misleads)
+    {
+        return Err(usage(&format!("the folder name {dir:?} has control characters")));
+    }
+    // Only once. A pipe has nothing left the second time, and the proof would be about a program without it.
+    let sources = read_all(files)?;
     if let Some(dir) = evidence {
-        if dir.contains(misleads) {
-            return Err(usage(&format!("the folder name {dir:?} has control characters")));
-        }
-        let sources = read_all(files)?;
         Checker::find().map_err(|e| usage(&format!("{}: not verified: {e}", sources.names())))?;
         report::clear_evidence(Path::new(dir)).map_err(|e| usage(&e))?;
     }
-    let (sources, compiled) = load(files, as_json)?;
+    let (sources, compiled) = compile(sources, as_json)?;
     let approved = approved.zip(contracts.as_deref()).map(|(file, contracts)| {
         Approved::new(file, contracts, &compiled).map_err(|diags| {
             if as_json {
@@ -266,9 +277,7 @@ fn serve(files: &[&str], partial: bool) -> Result<(), ExitCode> {
 /// Makes a native program that runs `main`, or `start` and `step`, if `trothck` accepts all of the source. With `no_copies` also only if
 /// it copies no array.
 fn build(files: &[&str], out: &str, no_copies: bool) -> Result<(), ExitCode> {
-    if out.contains(misleads) {
-        return Err(usage(&format!("the file name {out:?} has control characters")));
-    }
+    file_name(out)?;
     let (sources, compiled) = load(files, false)?;
     let file = sources.names();
     let same = |a: &str, b: &str| {

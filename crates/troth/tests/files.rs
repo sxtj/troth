@@ -1,5 +1,6 @@
 //! One program in several files: that it is the same program as in one file, and that every message names the right file.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use troth::diag::{Diag, Sources, Span, render};
@@ -57,7 +58,8 @@ fn error(files: &[(&str, &str)]) -> (&'static str, String, usize, usize) {
     (d.code, name.into(), span.start, span.end)
 }
 
-/// What is wrong with a file, and where, doesn't depend on the files before and after it.
+/// What is wrong with a file, and where, doesn't depend on the files before and after it, at least if they define no types. Which type of a
+/// cycle gets the blame does.
 #[test]
 fn other_files_change_no_error() {
     let programs = programs("tests/negative");
@@ -182,12 +184,13 @@ fn prove_two_files() {
 
     let (code, out, _) = troth(&dir, "prove a.troth wrong.troth");
     let error = "wrong.troth:4:3: error[postcondition]";
-    assert!(code == 1 && out.starts_with(error) && out.contains("\n2 files: NOT verified"), "{out}");
+    let end = "\nfile a.troth\nfile wrong.troth\n2 files: NOT verified, trothck accepted ";
+    assert!(code == 1 && out.starts_with(error) && out.contains(end), "{out}");
     let (code, out, _) = troth(&dir, "prove a.troth wrong.troth --json");
     let places = |file| out.matches(&format!(",\"file\":\"{file}\",\"line\":")).count();
     assert_eq!((code, places("a.troth"), places("wrong.troth")), (1, 3, 3), "{out}");
     assert!(
-        out.contains("\"kind\":\"postcondition\",\"file\":\"wrong.troth\",\"line\":4,\"col\":3,"),
+        out.contains("\"kind\":\"postcondition\",\"file\":\"wrong.troth\",\"line\":4,\"col\":3,\"end_line\":4,\"end_col\":36"),
         "{out}"
     );
     std::fs::remove_dir_all(dir).unwrap();
@@ -215,8 +218,10 @@ fn names_that_are_taken() {
         \"message\":\"`MOST` is already defined, at other.troth:1:4\",\"file\":\"a.troth\",\"line\":2,";
     assert!(code == 1 && out.contains(want), "{out}");
     // The same file twice, also under another name.
-    let (code, _, err) = troth(&dir, "check a.troth ./a.troth");
-    assert!(code == 1 && err.matches("error[duplicate-name]").count() == 4, "{err}");
+    for args in ["check a.troth a.troth", "check a.troth ./a.troth"] {
+        let (code, _, err) = troth(&dir, args);
+        assert!(code == 1 && err.matches("error[duplicate-name]").count() == 4, "{err}");
+    }
     // In one file, the message is the old one, and it is for names that aren't those of items.
     write(
         &dir,
@@ -257,6 +262,30 @@ fn evidence_names_every_file() {
     assert!(code == 2 && err.starts_with("can't read gone.troth"), "{err}");
     manifest();
     assert_eq!(troth(&dir, "prove b.troth --evidence ev").0, 1);
+    assert!(!dir.join("ev/manifest.json").exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A pipe has its text only once. If a file were read twice, the proof would be about a program without it.
+#[test]
+fn a_file_is_read_once() {
+    let dir = scratch("once");
+    let wrong = "fn wrong(x: u64) -> u64 ensures { result > x } { x }";
+    write(&dir, &[("a.troth", "fn f() { }")]);
+    for (args, code) in [
+        ("prove /dev/stdin a.troth", 1),
+        ("prove /dev/stdin a.troth --evidence ev", 1),
+        ("prove /dev/stdin --evidence ev", 1),
+        ("prove a.troth --approved /dev/stdin --evidence ev", 1),
+        ("check /dev/stdin a.troth", 0),
+    ] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_troth"));
+        command.args(args.split(' ')).current_dir(&dir).stdin(Stdio::piped()).stdout(Stdio::piped());
+        let mut child = command.stderr(Stdio::null()).spawn().unwrap();
+        child.stdin.take().unwrap().write_all(wrong.as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(out.status.code(), Some(code), "{args}: {}", String::from_utf8_lossy(&out.stdout));
+    }
     assert!(!dir.join("ev/manifest.json").exists());
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -348,10 +377,14 @@ fn max(a: u64, b: u64) -> u64
     let out = run("build a.troth main.troth out --no-copies", 1);
     assert!(out.contains("main.troth:2:") && out.contains("error[array-copied]"), "{out}");
     assert_eq!(run("build --no-copies a.troth main.troth out", 1), out);
+    let out = run("build a.troth main.troth out", 0);
+    assert!(out.lines().any(|l| l.starts_with("main.troth:2:") && l.contains(": note: ")), "{out}");
     // No source is overwritten, whatever its name.
     std::os::unix::fs::symlink("main.troth", dir.join("link")).unwrap();
     assert_eq!(run("build a.troth main.troth link", 2), "link is a source file, and would be lost\n");
     assert_eq!(run("build a.troth main.troth", 2), "main.troth is a source file, and would be lost\n");
+    std::fs::copy(dir.join("a.troth"), dir.join("plain")).unwrap();
+    assert_eq!(run("build plain main.troth plain", 2), "plain is a source file, and would be lost\n");
     assert_eq!(std::fs::read_to_string(dir.join("main.troth")).unwrap(), copies);
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -377,6 +410,9 @@ fn which_arguments_are_files() {
         ("build a.troth out b.troth", 2, "usage"),
         ("build a.troth out --no-copies b.troth", 2, "usage"),
         ("build --no-copies a.troth", 2, "usage"),
+        // Somebody forgot the name of the program.
+        ("build a.troth b.troth", 2, "b.troth is a source file, and would be lost"),
+        ("build --no-copies a.troth b.troth", 2, "b.troth is a source file, and would be lost"),
         ("run a.troth main b.troth", 2, "`main` takes 0 arguments"),
         ("run a.troth f b.troth", 2, "`b.troth` isn't a valid argument"),
         ("contracts a.troth main b.troth", 2, "a.troth has no function `b.troth`"),
@@ -398,6 +434,8 @@ fn which_arguments_are_files() {
         format!("check a.troth {bad}"),
         format!("prove {bad} a.troth"),
         format!("prove a.troth b.troth {bad} --json"),
+        format!("build a.troth {bad}"),
+        format!("build a.troth {bad} --no-copies"),
     ] {
         let (code, out, err) = troth(&dir, &args);
         assert!(

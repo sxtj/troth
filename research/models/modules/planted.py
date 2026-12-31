@@ -53,7 +53,15 @@ planted.BUGS = {
     "in-front": ("`check --json` takes one file", (MAIN, '["check", "--json", _, ..] | ', '["check", "--json", _] | ')),
     "overwrites": ("`troth build` only spares the first file", (MAIN, "files.iter().any(|file| same(file, out))", "same(files[0], out)")),
     "names": ("only the first name is looked at for control characters", (MAIN, "Ok((f.to_string(), read(f)?))", "Ok((f.to_string(), if *f == files[0] { read(f)? } else { std::fs::read_to_string(f).unwrap_or_default() }))")),
-    "late": ("the old evidence is gone before all files are read", (MAIN, "        let sources = read_all(files)?;\n        Checker", "        let sources = read_all(&files[..1])?;\n        Checker")),
+    "late": ("the old evidence is gone before all files are read", (MAIN, "    let sources = read_all(files)?;\n    if let Some(dir) = evidence {\n", "    let sources = read_all(files);\n    if let Some(dir) = evidence {\n        let sources = Sources::new(vec![]);\n"), (MAIN, "= compile(sources, as_json)?", "= compile(sources?, as_json)?")),
+    # What a reviewer found, or what the tests of before didn't notice
+    "twice": ("the files are read again for the proof", (MAIN, "let (sources, compiled) = compile(sources, as_json)?;", "let (sources, compiled) = load(files, as_json)?;")),
+    "raw-name": ("the last name of `troth build` is printed as it is", (MAIN, "file_name(last).and_then(", "Ok(()).and_then(")),
+    "note": ("the note about a copy has the line in all files together", (MAIN, 'eprintln!("{}: note: {}", sources.position(d.span), d.message)', 'eprintln!("{file}:{}: note: {}", troth::diag::line_col(&sources.text, d.span.start).0, d.message)')),
+    "only-last": ("`troth build` only spares the last file", (MAIN, "files.iter().any(|file| same(file, out))", "same(files[files.len() - 1], out)")),
+    "once": ("a file that is given twice counts once", (MAIN, "    let all: Result<_, ExitCode> = files.iter()", "    let mut files = files.to_vec();\n    files.dedup();\n    let all: Result<_, ExitCode> = files.iter()")),
+    "failed": ("a proof that fails doesn't list the files", (REPORT, 'files.iter().for_each(|(file, _)| out += &format!("file {file}\\n"));', 'if self.report.accepted {\n files.iter().for_each(|(file, _)| out += &format!("file {file}\\n"));\n }')),
+    "ends": ("a place in JSON ends where it starts", (DIAG, "json_place(Some(file).filter(|_| self.files.len() > 1), src, span)", "json_place(Some(file).filter(|_| self.files.len() > 1), src, Span { end: span.start, ..span })")),
 }
 
 if __name__ == "__main__":

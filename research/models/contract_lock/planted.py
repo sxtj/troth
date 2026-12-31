@@ -52,7 +52,7 @@ planted.BUGS = {
     "keyword": ("a normal program can have `partial` functions", (PARSER, "let partial = approved && ", "let partial = ")),
     "semicolon": ("the `;` can be left out", (PARSER, '            self.expect(";")?;\n            (None, itself', '            self.eat(";");\n            (None, itself')),
     # Messages, the command line and the evidence
-    "origin": ("errors point into the program", (REPORT, "(Some(a), Some(i)) => (a.file, a.src, &a.compiled, i),", "(Some(a), Some(i)) => (self.file, self.src, &a.compiled, i),")),
+    "origin": ("errors point into the program", (REPORT, "(Some(a), Some(i)) => (Some(a), &a.compiled, i),", "(Some(a), Some(i)) => (None, &a.compiled, i),")),
     "lengths": ("claims about lengths count as clauses", (APPROVED, "repeat_n(e.span, n - count[1])", "repeat_n(e.span, *n)")),
     "clause": ("a failed `ensures` points to all clauses", (APPROVED, "s.len() == claims.len()", "s.len() > claims.len()")),
     "accepted": ("exit code 0 if the functions of the program are proved", (MAIN, "    if proof.report.accepted { Ok(()) }", "    if proof.report.status[..compiled.tree.len()].iter().all(|s| *s == verify::Status::Proved) { Ok(()) }")),
@@ -60,7 +60,7 @@ planted.BUGS = {
     "ignored": ("other commands ignore it or take it for something else", (MAIN, 'if args.contains(&"--approved") && args[0] != "prove" {', "if false {")),
     "values": ("an option can be the value of the one before", (MAIN, '.filter(|v| !v.starts_with("--"))', "")),
     "twice": ("the last one of two approved files counts", (MAIN, "            if twice {", "            if twice && as_json_only() {"), (MAIN, "/// Of `troth prove`.\n", "fn as_json_only() -> bool {\n    false\n}\n\n/// Of `troth prove`.\n")),
-    "late": ("a mistyped name costs the evidence", (MAIN, "    let contracts = approved.map(read).transpose()?;\n", ""), (MAIN, "    let (src, compiled) = load(file)?;\n    let approved = approved.zip", "    let (src, compiled) = load(file)?;\n    let contracts = approved.map(read).transpose()?;\n    let approved = approved.zip")),
+    "late": ("a mistyped name costs the evidence", (MAIN, "    let contracts = approved.map(read).transpose()?;\n", ""), (MAIN, "    let approved = approved.zip", "    let contracts = approved.map(read).transpose()?;\n    let approved = approved.zip")),
     "stays": ("evidence of before stays if the approved file is refused", (MAIN, "    if let Some(dir) = evidence {\n        if dir", "    if let Some(dir) = evidence.filter(|_| approved.is_none()) {\n        if dir")),
     "tree": ("the evidence has the program without the added functions", (REPORT, "source::program(self.tree())", "source::program(&self.compiled.tree)")),
     "hash": ("the manifest has the hash of the program", (REPORT, '                quote(&sha256::hex(a.src.as_bytes())),\n                array(functions),\n                strings(&a.others(&self.compiled.program)),\n                strings(', '                quote(&sha256::hex(self.src.as_bytes())),\n                array(functions),\n                strings(&a.others(&self.compiled.program)),\n                strings(')),
