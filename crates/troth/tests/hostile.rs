@@ -86,7 +86,8 @@ fn nesting_that_is_allowed() {
         "enum E {{ A, B(i64), C, D }}
          fn m(e: E) -> i64 {{ {} }} fn n(e: E) requires {{ {} > 0 }} {{ }}
          fn a() -> i64 {{ {} }} fn b(c: bool) -> i64 {{ {} }} fn c() -> i64 {{ {} }}
-         fn d(x: i64) requires {{ {} < 1 }} {{ prove {} true; }}",
+         fn d(x: i64) requires {{ {} < 1 }} {{ prove {} true; }}
+         fn e(a: [i64]) -> bool requires {{ a.len() > 0 }} {{ {} a[0] < 9 }}",
         deep("match e { E::A => { ", " } E::B(x) => x, E::C => 1, E::D => 2 }", 60),
         deep("match e { E::A => ", ", E::B(_) => 3, E::C => 1, E::D => 2 }", 60),
         deep("(1 - ", ")", 95),
@@ -94,6 +95,8 @@ fn nesting_that_is_allowed() {
         "1 - ".repeat(190) + "1",
         "x + ".repeat(150) + "x",
         "forall k in 0..1: ".to_string() + &"x > 1 ==> ".repeat(180),
+        // Only the higher side of an operator counts.
+        "a[0] * 2 > 0 || ".repeat(190),
     );
     let c = troth::compile(&src).unwrap_or_else(|d| panic!("{d:?}"));
     assert_eq!(Checker::find().unwrap().well_typed(&c.tree), Ok(true));

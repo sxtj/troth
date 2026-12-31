@@ -119,8 +119,8 @@ people who come from outside.
 
 A to E and G are done, except for what each entry lists as left. **If the owner hasn't said otherwise, go on in this order:**
 
-1. **What each entry below lists as left**, first of all in D: a test with an agent that has to get past an approved contract.
-2. **F**, two small ones.
+1. **What each entry below lists as left.**
+2. **F**, one small thing.
 3. **H**, if the owner says yes to a part of it.
 
 F needs nobody and is a good way to get to know the code. Two packages that both change `formal/` shouldn't run at the same time.
@@ -170,7 +170,7 @@ semantics. `troth build` makes a native program of them. [Decision 16](decisions
 [Decision 19](decisions/0019-approved-contracts-are-proved-again.md) says how, [the design](design/CONTRACT_LOCK.md) why, and [the guide](GUIDE.md#contracts-that-stay-as-they-were-approved) how to use it.
 
 - **Files:** `approved.rs`; `parser::approved`; `origin`, `obligations` and `manifest` in `report.rs`; `Options` in `main.rs`; `tests/approved.rs`. [planted.py](../research/models/contract_lock/planted.py) plants bugs.
-- **Left:** a review, since only the author has read it. A test with an agent that gets a program with a mistake and an approved contract, and has to make the check pass.
+- **Left:** nothing that is needed. Agents that got a program with a mistake didn't get past it ([log](../research/LOG.md#26-does-an-agent-weaken-a-contract-when-nobody-watches)).
 - **Left out:** `--approved` for `troth build` and `troth serve`, and types that may grow.
 - **Trap:** the source tree has no names of types and no order of values and `&mut` parameters. What the tree doesn't show has to be compared in the typed programs, before the trees are joined. Whoever adds a new kind of type has to add it to `definitions`.
 - **Trap:** the added functions come after those of the program. Whatever looks at all functions of a proof has to know that (`origin` in `report.rs`), or it takes the wrong file for a message.
@@ -192,10 +192,8 @@ language, and [the log](../research/LOG.md#16-what-does-a-program-with-a-state-t
 
 ### F. Small starters
 
-All that were here are done. The [review of the index check](../research/reviews/index_fixes/README.md) left two small ones:
-
-1. An expression without an index in a `match`, or in the argument of a `spec fn`, counts twice against the limit of 1,000,000 (`spec_call` and `spec_match` in `tree.rs`), so a few right contracts are `spec-too-large`.
-2. The parser adds up the levels of both sides of an operator, instead of taking the higher one. So a chain of 67 parts like `a[0] > 0 || ..` is `nesting-too-deep`, although LANGUAGE_SPEC.md allows 200 levels. The parser in Troth has to change with it.
+All that were here are done. The [review of the index check](../research/reviews/index_fixes/README.md) left one small thing: an expression without an index in a `match`, or in the argument of a `spec fn`, counts twice against the limit of 1,000,000 (`spec_call` and `spec_match` in `tree.rs`),
+so a few right contracts are `spec-too-large`.
 
 ### G. Specifications that explode: better
 

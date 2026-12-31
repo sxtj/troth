@@ -644,6 +644,8 @@ fn deep() -> Vec<String> {
         body("", "x", ".a");
         body("", "x", " as T");
         body("", "x", " + 1");
+        body("a[0] * 2 > 0 || ", "x", "");
+        body("x + y * (", "x", ") + z");
         body("x ==> ", "x", "");
         body("1 + (", "x", ")");
         body("x && !", "x", "");

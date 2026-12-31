@@ -445,7 +445,9 @@ impl Parser<'_> {
             && prec >= min
         {
             self.advance();
+            let left = std::mem::take(&mut self.height);
             let rhs = self.binary(prec + 1)?;
+            self.height = self.height.max(left);
             self.grow()?;
             lhs = Expr { kind: E::Bin(op, lhs.into(), rhs.into()), span: self.since(start) };
             if prec == 2 && matches!(self.binop(), Some((_, 2))) {
