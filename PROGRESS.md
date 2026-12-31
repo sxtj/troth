@@ -15,7 +15,7 @@ completely, so that only one result is allowed. How bytes become a line, and wha
 - **Contracts**: `requires`, `ensures`, `invariant`, `decreases`, `prove`, `spec fn`, `old`, `final`, bounded `forall`
   and `exists`, `permutation`, also of structs.
 - **Commands**: `check`, `tree`, `core`, `run`, `prove` (with JSON and exported evidence), `mutate`, `serve`, which runs a
-  function `step` on standard input and output, and as an experiment `build`, which makes a native program through `rustc`. That is tested, not proved.
+  function `step` on standard input and output, and as an experiment `build`, which makes a native program through `rustc`. That is tested, not proved. It notes where the program copies an array, and with `--no-copies` refuses such a program.
 
 ## What is proved
 
@@ -32,7 +32,7 @@ The step from the text of a program to its tree isn't proved. The next section i
 
 | Test | Result |
 |---|---|
-| `cargo test` | 130 tests pass, 1 is skipped because it only prints times |
+| `cargo test` | 133 tests pass, 1 is skipped because it only prints times |
 | Programs that must be rejected, with their error codes | 315 of 315 |
 | Runs with a known result (`// run:` lines) | 387 of 387 |
 | Examples with a wrong contract or a broken implementation | 43 of 43 rejected |
@@ -245,6 +245,15 @@ reviewer. What was wrong is time and memory:
 
 The author compared the final version with both older ones on 1,746 new random programs with 8,949 calls: the same results, never more bytes in all, and in 6 calls up to 9 bytes more at once. The author also planted 65
 bugs in all, which the tests notice. Only the author has looked at the last fix.
+
+**Notes about copies** ([design](docs/design/MOVES.md#step-1-notes)). `troth build` says where a program copies an array, and why. The compiler also makes fewer copies of its own: it assigns an array to another variable as late as possible ([sink.rs](crates/troth/src/sink.rs)).
+**Only its author has read this so far.** A mistake there would give wrong results without a word from `rustc`, so this is what was tested:
+
+- 1,749 of 1,998 random programs are printed differently since then, and none copies in more places. 1,500 other random programs give the same as the Lean semantics, in 8,322 runs that returned and 8,760 that faulted. 600 random core programs give the same as the evaluator in Python from the first review, in 4,272 runs.
+- Compared with the version before, the results are the same in these 4,272 runs, and in 1,500 of 500 other small programs. No call counts more bytes in all. One counts one byte more at once, because a parameter that nothing assigns to any more is borrowed, and its caller keeps the array.
+- Of the 19 programs in this repository that can be built, one has a note, and it is right. In the random programs, the number of copies in the Rust text is the number of recorded ones.
+- The author planted 28 mistakes in it, of which the tests missed two at first, and planted 23 older ones about moved and shared arrays again. The tests notice all of them now.
+- The programs in `benchmarks/native` and the engine are as fast as before. A sort that looks at its array in `same(a, first(a))` at the end takes 0.07 s instead of 0.69 s.
 
 **Programs that run in a loop** ([decision 16](docs/decisions/0016-programs-that-run-in-a-loop.md), [review](research/reviews/serve/README.md) at `9b029d2`). No `step` ran without
 a proof or with a false `requires`, and `troth serve` and native programs never differed, in 662 random programs with 13,734 calls. What was wrong, and is fixed:
