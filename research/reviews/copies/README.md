@@ -30,7 +30,7 @@ I planted 14 mistakes. Four got through, two of them in finding 2 and two that o
 
 ## The final version, by the author
 
-Nobody else has read it.
+Another agent, who had written none of it, has read the final `sink.rs` line by line and found no mistake. It ran nothing for that.
 
 - `sinkcheck`, with all bodies of up to 4 statements and 1,000,000 other random ones: no difference. It first called 19,437 of them wrong, and with the reviewer's own proposal it does too: an assignment that is inside of a branch or a loop can read `y` where it read `x`, and `sinkcheck` wanted the text of before. Now it compares only
   the place, the label and the variable that is assigned, and leaves the rest to the values. It still sees every planted mistake that changes a value (`sinkplant.py`). A seed also gives the same bodies each time now.
