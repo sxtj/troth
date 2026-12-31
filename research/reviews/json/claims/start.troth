@@ -1,0 +1,2 @@
+// See step.troth.
+fn start() -> State ensures { result.text.len() == 0, !result.long } { State { text: [0; 0], long: false, p: Parsed { ok: false, n: 0, open: [0; 0] } } }

@@ -1,0 +1,164 @@
+// What a JSON text is, RFC 8259 rule by rule, and what the program writes. Nothing here runs, and nothing here is proved. It is what the proofs of the other
+// files are about. What they prove is in the contracts of `only_json` and `every_json` in exact.troth, and of `start` and `step` in minify.troth.
+//
+// A rule with a `*` or a `/` in it can be applied in many ways. A `Json` says how it was applied to one text: what the tokens are, which bracket is open
+// before each, and where the characters of the strings begin. So a text is JSON if there is a `Json` for which `is_json` is true.
+
+/// Longer texts aren't read. Section 9 allows a limit.
+const LONGEST: u64 = 1_000_000_000_000;
+
+/// Bytes `from` to `to` of the text. `open` is the number of the `[` or `{` around the token, or `NONE`. In a number, `int` and `frac` are where the rules
+/// of the same names end. If there is no fraction, `frac == int`, and if there is no exponent, `to == frac`. `name` is true for the string in front of a colon.
+struct Token { kind: u8, from: u64, to: u64, int: u64, frac: u64, name: bool, open: u64 }
+
+/// `tokens[0..count]` are the tokens, and `tokens[count]` is the `END`. If a character of a string starts at byte `k`, it
+/// has `sizes[k]` bytes. Elsewhere, `sizes` says nothing.
+struct Json { tokens: [Token], count: u64, sizes: [u8] }
+
+// The kinds. A bracket, a comma and a colon have their own byte.
+const END: u8 = 0;
+const WORD: u8 = b'a';
+const NUMBER: u8 = b'0';
+const STRING: u8 = b'"';
+const NONE: u64 = 0xffff_ffff_ffff_ffff;
+
+// Section 2. `JSON-text = ws value ws`, and the first line is `ws`. White space can stand between any two tokens.
+
+spec fn is_space(b: u8) -> bool { b == 0x20 || b == 0x09 || b == 0x0a || b == 0x0d }
+spec fn spaces(text: [u8], from: u64, to: u64) -> bool { forall k in from..to: is_space(text[k]) }
+
+/// `begin-array`, `begin-object`, `end-array`, `end-object`, `name-separator`, `value-separator`
+spec fn is_symbol(b: u8) -> bool { b == b'[' || b == b'{' || b == b']' || b == b'}' || b == b':' || b == b',' }
+
+// Section 3. `value = false / null / true / object / array / number / string`
+
+spec fn begins_value(t: Token) -> bool { t.kind == WORD || t.kind == b'{' || t.kind == b'[' || t.kind == NUMBER || t.kind == STRING && !t.name }
+
+spec fn is_word(text: [u8], from: u64, to: u64) -> bool {
+    to == from + 4 && text[from] == b'n' && text[from + 1] == b'u' && text[from + 2] == b'l' && text[from + 3] == b'l'
+        || to == from + 4 && text[from] == b't' && text[from + 1] == b'r' && text[from + 2] == b'u' && text[from + 3] == b'e'
+        || to == from + 5 && text[from] == b'f' && text[from + 1] == b'a' && text[from + 2] == b'l' && text[from + 3] == b's' && text[from + 4] == b'e'
+}
+
+// Section 6. `number = [ minus ] int [ frac ] [ exp ]`
+
+spec fn is_digit(b: u8) -> bool { b'0' <= b && b <= b'9' }
+/// `1*DIGIT`
+spec fn digits(text: [u8], from: u64, to: u64) -> bool { from < to && (forall k in from..to: is_digit(text[k])) }
+/// `int = zero / ( digit1-9 *DIGIT )`
+spec fn is_int(text: [u8], from: u64, to: u64) -> bool { digits(text, from, to) && (text[from] == b'0' ==> to == from + 1) }
+/// `frac = decimal-point 1*DIGIT`
+spec fn is_frac(text: [u8], from: u64, to: u64) -> bool { from < to && text[from] == b'.' && digits(text, from + 1, to) }
+/// `exp = e [ minus / plus ] 1*DIGIT`
+spec fn is_exp(text: [u8], from: u64, to: u64) -> bool {
+    from + 1 < to && (text[from] == b'e' || text[from] == b'E')
+        && (if text[from + 1] == b'-' || text[from + 1] == b'+' { digits(text, from + 2, to) } else { digits(text, from + 1, to) })
+}
+spec fn is_number(text: [u8], t: Token) -> bool {
+    t.from < t.int && t.int <= t.frac && t.frac <= t.to
+        && (if text[t.from] == b'-' { is_int(text, t.from + 1, t.int) } else { is_int(text, t.from, t.int) })
+        && (t.int == t.frac || is_frac(text, t.int, t.frac)) && (t.frac == t.to || is_exp(text, t.frac, t.to))
+}
+
+// Section 7. `string = quotation-mark *char quotation-mark`
+
+spec fn is_hex(b: u8) -> bool { is_digit(b) || b'a' <= b && b <= b'f' || b'A' <= b && b <= b'F' }
+/// What stands after `escape`, except `u`: `"`, `\`, `/`, `b`, `f`, `n`, `r` and `t`.
+spec fn is_escaped(b: u8) -> bool { b == b'"' || b == b'\\' || b == b'/' || b == b'b' || b == b'f' || b == b'n' || b == b'r' || b == b't' }
+/// `UTF8-tail = %x80-BF`, in RFC 3629
+spec fn is_tail(b: u8) -> bool { 0x80 <= b && b <= 0xbf }
+/// `UTF8-3` and `UTF8-4` there: what may come after the first byte `a` of three or four.
+spec fn is_second(a: u8, b: u8) -> bool {
+    is_tail(b) && (a == 0xe0 ==> 0xa0 <= b) && (a == 0xed ==> b <= 0x9f) && (a == 0xf0 ==> 0x90 <= b) && (a == 0xf4 ==> b <= 0x8f)
+}
+/// `char = unescaped / escape ( .. / %x75 4HEXDIG )`, and `unescaped = %x20-21 / %x23-5B / %x5D-10FFFF`, which are UTF-8 as section 8.1 demands.
+spec fn is_char(text: [u8], from: u64, to: u64) -> bool {
+    to == from + 1 && 0x20 <= text[from] && text[from] <= 0x7f && text[from] != b'"' && text[from] != b'\\'
+        || to == from + 2 && text[from] == b'\\' && is_escaped(text[from + 1])
+        || to == from + 6 && text[from] == b'\\' && text[from + 1] == b'u' && is_hex(text[from + 2]) && is_hex(text[from + 3]) && is_hex(text[from + 4]) && is_hex(text[from + 5])
+        || to == from + 2 && 0xc2 <= text[from] && text[from] <= 0xdf && is_tail(text[from + 1])
+        || to == from + 3 && 0xe0 <= text[from] && text[from] <= 0xef && is_second(text[from], text[from + 1]) && is_tail(text[from + 2])
+        || to == from + 4 && 0xf0 <= text[from] && text[from] <= 0xf4 && is_second(text[from], text[from + 1]) && is_tail(text[from + 2]) && is_tail(text[from + 3])
+}
+/// `*char`: a character starts at `from`, and one starts wherever one ends, up to `to`.
+spec fn chars(text: [u8], sizes: [u8], from: u64, to: u64) -> bool {
+    from <= to && (from < to ==> sizes[from] > 0)
+        && (forall k in from..to: sizes[k] > 0 ==>
+            k + sizes[k] <= to && is_char(text, k, k + sizes[k]) && (k + sizes[k] < to ==> sizes[k + sizes[k]] > 0))
+}
+spec fn is_string(text: [u8], sizes: [u8], from: u64, to: u64) -> bool {
+    from + 2 <= to && text[from] == b'"' && chars(text, sizes, from + 1, to - 1) && text[to - 1] == b'"'
+}
+
+spec fn is_kind(kind: u8) -> bool { kind == END || is_symbol(kind) || kind == WORD || kind == NUMBER || kind == STRING }
+/// The bytes of a token are what its kind says, and only a string can be a name.
+spec fn is_token(text: [u8], sizes: [u8], t: Token) -> bool {
+    is_kind(t.kind) && (t.name ==> t.kind == STRING) && t.from <= t.to && t.to <= text.len()
+        && (t.kind == END ==> t.from == text.len())
+        && (is_symbol(t.kind) ==> t.to == t.from + 1 && text[t.from] == t.kind)
+        && (t.kind == WORD ==> is_word(text, t.from, t.to))
+        && (t.kind == NUMBER ==> is_number(text, t))
+        && (t.kind == STRING ==> is_string(text, sizes, t.from, t.to))
+}
+
+// Sections 4 and 5. `object = begin-object [ member *( value-separator member ) ] end-object` with `member = string name-separator value`, and
+// `array = begin-array [ value *( value-separator value ) ] end-array`, as a list of what may come right after what.
+
+/// Directly in an array, `b` may come after `a`. If `a` is no `[` and no comma, a value has ended there, maybe with a bracket of its own.
+spec fn in_array(a: Token, b: Token) -> bool {
+    if a.kind == b'[' { begins_value(b) || b.kind == b']' } else if a.kind == b',' { begins_value(b) } else { b.kind == b',' || b.kind == b']' }
+}
+/// The same directly in an object.
+spec fn in_object(a: Token, b: Token) -> bool {
+    if a.kind == b'{' { b.name || b.kind == b'}' }
+    else if a.kind == b',' { b.name }
+    else if a.name { b.kind == b':' }
+    else if a.kind == b':' { begins_value(b) }
+    else { b.kind == b',' || b.kind == b'}' }
+}
+
+/// Token `i` may stand where it does. Outside of all brackets, there is one value, and then the end.
+spec fn fits(t: [Token], i: u64) -> bool {
+    if t[i].open == NONE { if i == 0 { begins_value(t[i]) } else { t[i].kind == END } }
+    else {
+        t[i].open < i && (if t[t[i].open].kind == b'[' { in_array(t[i - 1], t[i]) } else { t[t[i].open].kind == b'{' && in_object(t[i - 1], t[i]) })
+    }
+}
+/// Which bracket is open after token `i`: itself, or the one around the bracket that it closes, or the same as before it.
+spec fn opens(t: [Token], i: u64) -> bool {
+    if t[i].kind == b'[' || t[i].kind == b'{' { t[i + 1].open == i }
+    else if t[i].kind == b']' || t[i].kind == b'}' { t[i].open < i && t[i + 1].open == t[t[i].open].open }
+    else { t[i + 1].open == t[i].open }
+}
+
+/// Section 2, `JSON-text = ws value ws`
+spec fn is_json(text: [u8], j: Json) -> bool {
+    j.sizes.len() == text.len() && j.count < j.tokens.len()
+        && (forall i in 0..j.count + 1: is_token(text, j.sizes, j.tokens[i]) && fits(j.tokens, i))
+        && spaces(text, 0, j.tokens[0].from) && j.tokens[0].open == NONE
+        && (forall i in 0..j.count: j.tokens[i].to <= j.tokens[i + 1].from && spaces(text, j.tokens[i].to, j.tokens[i + 1].from) && opens(j.tokens, i))
+        && j.tokens[j.count].kind == END
+}
+
+// What the program writes
+
+/// The tokens one after the other, and a line feed. Token `i` begins at byte `at[i]`.
+spec fn is_compact(text: [u8], j: Json, at: [u64], out: [u8]) -> bool {
+    at.len() == j.count + 1 && at[0] == 0 && out.len() == at[j.count] + 1 && out[at[j.count]] == b'\n'
+        && (forall i in 0..j.count: at[i + 1] == at[i] + (j.tokens[i].to - j.tokens[i].from))
+        && (forall i in 0..j.count: is_copy(text, j.tokens[i], out, at[i], at[j.count]))
+}
+/// Token `t` stands in `out` from byte `at` on, and ends before byte `end`.
+spec fn is_copy(text: [u8], t: Token, out: [u8], at: u64, end: u64) -> bool {
+    at + (t.to - t.from) <= end && (forall k in 0..t.to - t.from: out[at + k] == text[t.from + k])
+}
+/// `not JSON: byte `, digits and a line feed
+spec fn is_refusal(out: [u8]) -> bool {
+    17 <= out.len() && out[0] == b'n' && out[1] == b'o' && out[2] == b't' && out[3] == b' ' && out[4] == b'J' && out[5] == b'S' && out[6] == b'O' && out[7] == b'N'
+        && out[8] == b':' && out[9] == b' ' && out[10] == b'b' && out[11] == b'y' && out[12] == b't' && out[13] == b'e' && out[14] == b' '
+        && digits(out, 15, out.len() - 1) && out[out.len() - 1] == b'\n'
+}
+/// `too long` and a line feed
+spec fn is_too_long(out: [u8]) -> bool {
+    out.len() == 9 && out[0] == b't' && out[1] == b'o' && out[2] == b'o' && out[3] == b' ' && out[4] == b'l' && out[5] == b'o' && out[6] == b'n' && out[7] == b'g' && out[8] == b'\n'
+}

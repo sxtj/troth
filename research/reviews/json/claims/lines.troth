@@ -1,0 +1,23 @@
+// What is written, for the small grammar of brackets.troth, which has no white space. The other files here use it.
+const LIMIT: u64 = 1_000_000_000_000;
+spec fn refuses(out: [u8]) -> bool {
+    out.len() >= 8 && out[0] == b'n' && out[1] == b'o' && out[2] == b't' && out[3] == b' ' && out[4] == b'J' && out[5] == b'S' && out[6] == b'O' && out[7] == b'N'
+}
+spec fn writes(text: [u8], out: [u8]) -> bool { out.len() == text.len() + 1 && (forall k in 0..text.len(): out[k] == text[k]) && out[text.len()] == b'\n' }
+spec fn joined(a: [u8], b: [u8], c: [u8]) -> bool {
+    c.len() == a.len() + b.len() && (forall k in 0..a.len(): c[k] == a[k]) && (forall k in 0..b.len(): c[a.len() + k] == b[k])
+}
+fn refusal() -> [u8] ensures { refuses(result) } { [b'n', b'o', b't', b' ', b'J', b'S', b'O', b'N', b'\n'] }
+fn join(a: [u8], b: [u8]) -> [u8]
+    requires { a.len() + b.len() <= LIMIT }
+    ensures { joined(a, b, result) }
+{
+    let mut c: [u8] = [0; a.len() + b.len()];
+    let mut i: u64 = 0;
+    while i < c.len()
+        invariant { i <= c.len(), c.len() == a.len() + b.len(), forall k in 0..i: c[k] == (if k < a.len() { a[k] } else { b[k - a.len()] }) }
+        decreases c.len() - i
+    { c[i] = if i < a.len() { a[i] } else { b[i - a.len()] }; i = i + 1; }
+    prove forall k in 0..b.len(): c[a.len() + k] == b[k];
+    c
+}

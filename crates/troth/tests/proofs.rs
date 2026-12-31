@@ -103,6 +103,17 @@ fn proves(files: &[&str]) {
     assert!(out.contains("  total  ") && !out.contains("  partial  "), "{out}");
 }
 
+/// "Accepted exactly if", in the way of examples/json, for a tiny grammar. If the rule allows `[1,]` too, the same parser doesn't accept all of it.
+#[test]
+fn brackets() {
+    let src = include_str!("../../../research/models/json/brackets.troth");
+    let (report, total) = verify(src);
+    assert!(report.accepted && total);
+    let rule = "if a == b',' { is_value(b) }";
+    assert_eq!(src.matches(rule).count(), 1);
+    assert!(!verify(&src.replace(rule, "if a == b',' { is_value(b) || b == b']' }")).0.accepted);
+}
+
 /// The contract of `write` in the matching engine allows only one text.
 #[test]
 fn matching_writes_one_text() {

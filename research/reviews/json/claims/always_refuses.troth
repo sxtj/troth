@@ -1,0 +1,16 @@
+// A wrong program that is verified: it answers `not JSON` to every text. `parse` is right, and accepts_all proves it, but nothing says that `step` listens to `parse`.
+//     troth prove ../../../models/json/brackets.troth lines.troth always_refuses.troth
+struct State { text: [u8], open: [u64] }
+fn start() -> State { State { text: [0; 0], open: [0; 0] } }
+fn step(s: State, input: [u8]) -> (State, [u8])
+    ensures {
+        // Number 4 of the design
+        input.len() > 0 && s.text.len() + input.len() < LIMIT ==> joined(s.text, input, result.0.text) && result.1.len() == 0,
+        // Numbers 1 and 3: what is written is a JSON text, all of it, or the answer is `not JSON`
+        input.len() == 0 ==> is_json(s.text, result.0.open) && writes(s.text, result.1) || refuses(result.1),
+    }
+{
+    if input.len() == 0 { return (s, refusal()); }
+    if input.len() >= LIMIT || s.text.len() >= LIMIT || s.text.len() + input.len() >= LIMIT { return (s, refusal()); }
+    (State { text: join(s.text, input), open: s.open }, [0; 0])
+}

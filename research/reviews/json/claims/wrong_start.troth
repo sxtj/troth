@@ -1,0 +1,4 @@
+// A wrong program that is verified: it reads `1]` as `[1]`, and refuses `[1]`. Everything in step.troth holds, and no claim is about `start`.
+//     troth prove ../../../models/json/brackets.troth lines.troth step.troth wrong_start.troth
+//     printf '1]' | troth serve ../../../models/json/brackets.troth lines.troth step.troth wrong_start.troth
+fn start() -> State { State { text: [b'['], long: false, p: Parsed { ok: false, n: 0, open: [0; 0] } } }
