@@ -202,8 +202,8 @@ language, and [the log](../research/LOG.md#16-what-does-a-program-with-a-state-t
 
 ### H. A larger language
 
-Modules, generics, strings and effects in signatures. Only the last one has a design. Each starts with one in `docs/design/`, with what
-[Rattle and Blood](../research/FEATURE_MATRIX.md) do and what it costs in `formal/`, and with the owner's yes.
+Modules, generics, strings and effects in signatures. [LARGER_LANGUAGE.md](design/LARGER_LANGUAGE.md) is a proposal for the first three, and [EFFECTS.md](design/EFFECTS.md) for the last. The first says that several files with one namespace are worth it now, and generics not yet.
+Nothing of it is built, and each part needs the owner's yes.
 
 **Arrays of structs: done**, except for what [the design](design/ARRAYS_OF_STRUCTS.md) rules out: arrays in elements, and one as a parameter of `main`. For whoever changes them:
 

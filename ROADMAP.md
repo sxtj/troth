@@ -44,6 +44,8 @@ is missing. In this order:
 
 What didn't hurt: mutable arguments for two sides of one struct, constants, `match` in contracts, and termination, where every measure was obvious. Moves would have changed nothing: `troth build` finds that no array has to be copied.
 
+Also open: **several files, text as a literal, and generics**. [The proposal](docs/design/LARGER_LANGUAGE.md) advises to build the first, the second with the next program about text, and generics when two functions differ only in a type, which none do today. The owner decides.
+
 Also open: a **type checker in Lean**. 2,500 lines of Rust would go out of what has to be trusted, and 1,500 to 2,500 lines of Lean definitions would come in, which somebody has to read. The lexer and the parser exist in [Troth](frontend/README.md) as a test of the
 language. [The comparison](docs/design/FRONT_END_IN_TROTH.md#the-decision-about-the-rest) advises against a type checker there. The owner decides.
 
