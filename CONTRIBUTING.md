@@ -14,6 +14,7 @@ Good places to start:
 
 - Read `formal/Troth/Source.lean`, which defines what a program means, and say where it differs from
   [LANGUAGE_SPEC.md](LANGUAGE_SPEC.md) or from what you would expect. Nobody independent has reviewed it yet.
+  [docs/READING_THE_LEAN.md](docs/READING_THE_LEAN.md) says what belongs to it, and what each definition should be.
 - Write a program with a contract, and report what was confusing or didn't verify.
 - Try `troth` on Linux or Windows.
 - Pick something from [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) or [ROADMAP.md](ROADMAP.md).

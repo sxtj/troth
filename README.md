@@ -157,8 +157,9 @@ trusted too. [SOUNDNESS.md](SOUNDNESS.md) has the exact statements and what they
 None of the ingredients is new. [RESEARCH.md](RESEARCH.md) names the related work.
 
 **How it was made.** AI agents (Claude) wrote most of the code, the proofs and the documents, directed by the owner of this
-repository. The reviews in [PROGRESS.md](PROGRESS.md#reviews) were done by agents too. Nobody independent has reviewed the
-definitions that the theorems rest on. If you know Lean, that is the most useful thing that you could do here.
+repository. The reviews in [PROGRESS.md](PROGRESS.md#reviews) were done by agents too. On 2026-12-31, the owner read the Lean text as it was then (5e9c974) and found nothing wrong.
+Later changes in `formal/` aren't covered by that. Nobody independent has reviewed the
+definitions that the theorems rest on. If you know Lean, that is the most useful thing that you could do here, and [this guide](docs/READING_THE_LEAN.md) says what to read.
 
 ## Contribute
 
@@ -176,6 +177,7 @@ definitions that the theorems rest on. If you know Lean, that is the most useful
 | [LANGUAGE_SPEC.md](LANGUAGE_SPEC.md) | The language |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | How the parts fit together |
 | [SOUNDNESS.md](SOUNDNESS.md), [THREAT_MODEL.md](THREAT_MODEL.md) | What is proved, what is trusted, and what could go wrong |
+| [docs/READING_THE_LEAN.md](docs/READING_THE_LEAN.md) | For people who know Lean: what to read to see whether the theorems say what this page says |
 | [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) | What doesn't work |
 | [PROGRESS.md](PROGRESS.md), [BENCHMARKS.md](BENCHMARKS.md) | Test results, reviews and measurements |
 | [docs/decisions](docs/decisions/README.md) | Why things are the way they are |

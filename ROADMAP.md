@@ -55,9 +55,9 @@ language. [The comparison](docs/design/FRONT_END_IN_TROTH.md#the-decision-about-
 
 **A step for contracts that compute**, such as a sum: `iter`. [SUMS.md](docs/design/SUMS.md) advises to wait, because an array of the values in between does it today.
 
-Still open, and needed before anyone relies on Troth: **a person who knows Lean should read the definitions** in `Source.lean` and the
-statements in `Statements.lean`. The owner has accepted the [rules behind them](PROGRESS.md#reviews) from a summary, so the work
-goes on, but only AI agents have reviewed the Lean text.
+Still open, and needed before anyone relies on Troth: **a person who knows Lean and is independent of the project should read the definitions** in `Source.lean` and the
+statements in `Statements.lean`. [A guide](docs/READING_THE_LEAN.md) says what to read, and what each definition should say. The owner has accepted the [rules behind them](PROGRESS.md#reviews) from a summary, so the work
+goes on. On 2026-12-31, the owner read the Lean text as it was then (5e9c974) and found nothing wrong. Later changes in `formal/` aren't covered by that.
 
 [docs/HANDOFF.md](docs/HANDOFF.md) has a work package for each of these, and says how to work on them.
 
