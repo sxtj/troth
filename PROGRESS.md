@@ -32,7 +32,7 @@ The step from the text of a program to its tree isn't proved. The next section i
 
 | Test | Result |
 |---|---|
-| `cargo test` | 134 tests pass, 1 is skipped because it only prints times |
+| `cargo test` | 135 tests pass, 1 is skipped because it only prints times |
 | Programs that must be rejected, with their error codes | 315 of 315 |
 | Runs with a known result (`// run:` lines) | 387 of 387 |
 | Examples with a wrong contract or a broken implementation | 43 of 43 rejected |
@@ -310,6 +310,10 @@ found no false contract that verifies, among 1,908 random false claims and about
 Nobody but the author has read these fixes. Of 60 mistakes that the author planted, half of them for this part, 26 broke the proof, three the examples in `Statements.lean`, and tests notice the others. Some got through until a test was added: three in the first part, five in this one.
 
 The prototype of the first part had a soundness bug: `(a[i], b[i]).0` lost the bounds check of `b[i]`. It was in a branch and never in a version of Troth. `tests/run/arrays_of_structs.troth` has the program (`dropped`).
+
+**The fixes to the check of indices** ([review](research/reviews/index_fixes/README.md), on 2026-12-31). The two commits that answered the review above had been read by nobody but their author. No contract is accepted that can need an index outside of an array, in 1.2 million runs of 1,840 random programs
+and in 3,360 random functions, and no right one is refused because of them. Six smaller problems, four of them about messages, and those are fixed: a note about indices was missing or came too often, `troth mutate` pointed into another function, and `troth run` blamed the body when
+`requires` used up the budget. Still open: a contract that uses two indices in turns can fill the memory, and expressions without an index can count twice against the limit for sizes. The [limitations](KNOWN_LIMITATIONS.md) said otherwise about the first, and are corrected. Nobody but the author has read these fixes.
 
 Each reviewer also fixed some of what they found, except for the last three reviews. Only the author of the rest has read those fixes. All have tests, except that
 obligations are read one at a time. What the author changed after the review of all of it together, a message, comments and documents, nobody else has read.

@@ -188,8 +188,10 @@ language, and [the log](../research/LOG.md#16-what-does-a-program-with-a-state-t
 
 ### F. Small starters
 
-1. **Review the fixes after the review of the index check.** Commits `9a5cdc5` and `32f8d81` have been tested, but nobody except
-   their author has read them. Start from the [report](../research/reviews/indices/README.md).
+All that were here are done. The [review of the index check](../research/reviews/index_fixes/README.md) left two small ones:
+
+1. An expression without an index in a `match`, or in the argument of a `spec fn`, counts twice against the limit of 1,000,000 (`spec_call` and `spec_match` in `tree.rs`), so a few right contracts are `spec-too-large`.
+2. The parser adds up the levels of both sides of an operator, instead of taking the higher one. So a chain of 67 parts like `a[0] > 0 || ..` is `nesting-too-deep`, although LANGUAGE_SPEC.md allows 200 levels. The parser in Troth has to change with it.
 
 ### G. Specifications that explode: better
 

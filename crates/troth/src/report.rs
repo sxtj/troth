@@ -123,7 +123,7 @@ impl Proof<'_> {
         }
         let claims = ["prove", "inv-entry", "inv-step", "postcondition"].contains(&c.ob.kind.as_str());
         if claims && self.compiled.indexed[c.ob.func as usize] && is_index(&c.ob.goal) {
-            out += "    note: this can come from an index in the contract, which must not be out of bounds\n";
+            out += "    note: if this is about an index in the contract, that must not be out of bounds\n";
         }
         let known: Vec<_> = related(&c.ob);
         let shown = &known[known.len().saturating_sub(SHOWN)..];
@@ -372,6 +372,8 @@ fn is_index(p: &Form) -> bool {
     match p {
         Form::Imp(_, q) | Form::Or(_, q) | Form::All(_, _, q) => is_index(q),
         Form::And(p, q) => is_index(p) && is_index(q),
+        // A side without an index.
+        Form::Lit(true) => true,
         Form::Cmp(Cmp::Lt, _, n) => matches!(n, Term::Len(_)),
         Form::Cmp(Cmp::Le, n, _) => *n == Term::Lit(0),
         _ => false,

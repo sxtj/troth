@@ -44,7 +44,7 @@ pub fn mutate(compiled: &Compiled, checker: &Checker) -> Result<Vec<Mutant>, Str
         let (nothing, muts) = (f.ret.leaves().is_empty(), f.vals < f.params.len());
         let change = if nothing { "return at once" } else { "return zeros at once" };
         let zeros = zero(&f.ret).filter(|_| muts || !nothing);
-        let zeros = zeros.map(|e| (first_label(&f.body), change.into(), e));
+        let zeros = zeros.map(|e| (first_label(&f.body).unwrap_or(0), change.into(), e));
         for (label, change, body) in changes(&f.body, 0, vars).into_iter().chain(zeros) {
             all.push((i, label, change, Fn { name: format!("{}-{}", f.name, all.len()), body, ..f.clone() }));
         }
@@ -188,12 +188,14 @@ fn is_value(c: &Exp) -> bool {
     }
 }
 
-fn first_label(e: &Exp) -> Label {
+fn first_label(e: &Exp) -> Option<Label> {
     match e {
         // Not a `prove`, which `tree.rs` also adds for `requires`.
         Exp::Seq(a, b) if matches!(&**a, Exp::At(_, p) if matches!(**p, Exp::Prove(_))) => first_label(b),
         Exp::Seq(a, _) => first_label(a),
-        Exp::At(l, a) if !matches!(**a, Exp::Seq(..)) => *l,
-        _ => e.parts().first().map_or(0, |a| first_label(a)),
+        Exp::At(l, a) if !matches!(**a, Exp::Seq(..)) => Some(*l),
+        // All of the function, if there is nothing else in it.
+        Exp::At(l, a) => first_label(a).or(Some(*l)),
+        _ => e.parts().first().and_then(|a| first_label(a)),
     }
 }

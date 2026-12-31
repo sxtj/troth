@@ -280,6 +280,8 @@ fn run_function(file: &str, args: &[&str]) -> Result<(), ExitCode> {
     }
     if result.requires == Ok(false) {
         eprintln!("note: these arguments don't satisfy `requires`");
+    } else if result.requires.is_err() {
+        eprintln!("note: couldn't check `requires` within the limits of the interpreter");
     } else if result.ensures == Some(Ok(false)) {
         eprintln!("note: `ensures` doesn't hold for this result, or has an index out of bounds");
     } else if matches!(result.ensures, Some(Err(_))) {

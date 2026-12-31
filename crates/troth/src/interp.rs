@@ -223,9 +223,10 @@ pub fn run(p: &Program, f: usize, args: Vec<Value>, fuel: u64, check_specs: bool
             // They are true, so this is about their indices.
             m.check(&f.requires, frame);
         }
+        // Contracts of the outermost call have their own budget.
+        m.fuel = fuel;
         let (outcome, ensures) = match m.body(f, frame) {
             Ok(v) => {
-                // Contracts of the outermost call have their own budget.
                 m.fuel = fuel;
                 let ensures = m.all(&f.ensures, frame, true);
                 (Outcome::Done(v, m.finals(f)), Some(ensures))

@@ -966,13 +966,33 @@ fn run_prints_final_values() {
     // Outside of an array it is 0, so the second is true, but nothing with such a `requires` verifies.
     std::fs::write(dir.join("a"), "fn f(a: [i64]) requires { a[1] >= 0 } { }").unwrap();
     let [inside, outside] = ["[1,2]", "[1]"].map(|a| troth(&dir, &["run", "a", "f", a]));
+    std::fs::write(dir.join("a"), "fn f(n: u64) -> u8 requires { forall i in 0..n: i < 5 } { 1 }").unwrap();
+    let requires = troth(&dir, &["run", "a", "f", "9000000000"]);
     std::fs::remove_dir_all(dir).unwrap();
+    assert!(requires.0 == 0 && requires.1.contains("couldn't check `requires`"), "{requires:?}");
     assert!(endless.0 == 0 && endless.1.contains("couldn't check `ensures`"), "{endless:?}");
     assert_eq!(inside, (0, "()\n".into()));
     assert!(outside.0 == 0 && outside.1.contains("`requires` has an index out of bounds"), "{outside:?}");
     assert_eq!(results[0], (0, "20\nfinal(a) = 21\nfinal(c) = 7\n".into()));
     assert!(results[1].0 == 2 && results[1].1.contains("`f` takes 3 arguments, not 2"), "{results:?}");
     assert_eq!(other, (0, "()\n".into()));
+}
+
+/// The note is there if one side of an `if` in the contract has no index.
+#[test]
+fn a_note_says_that_it_can_be_an_index() {
+    let dir = scratch("note");
+    let note = |contract: &str| {
+        let src = format!("fn f(a: [u8], i: u64, c: bool) ensures {{ {contract} }} {{ }}");
+        std::fs::write(dir.join("a"), src).unwrap();
+        let (code, text) = troth(&dir, &["prove", "a"]);
+        assert_eq!(code, 1, "{text}");
+        text.contains("if this is about an index in the contract")
+    };
+    let index = note("i > 5 || (if c { a[i] >= 0 } else { true })");
+    let none = note("i > 5");
+    std::fs::remove_dir_all(dir).unwrap();
+    assert!(index && !none);
 }
 
 /// Mutants of a function that breaks its contract say nothing about the contract.
@@ -987,7 +1007,8 @@ fn only_proved_functions_are_mutated() {
         fn get(a: [u8]) -> u8 requires { a.len() > 0, a[0] > 3 } ensures { result >= 0 } {
         a[0] }
         fn first(a: &mut [i32]) requires { a.len() > 1 } ensures { final(a).len() > 1 } {
-        set(&mut a[1]); }";
+        set(&mut a[1]); }
+        fn only(a: &mut [u8]) ensures { final(a).len() >= 0 } { prove a.len() >= 0; }";
     std::fs::write(dir.join("a"), two).unwrap();
     let (code, text) = troth(&dir, &["mutate", "a"]);
     std::fs::remove_dir_all(dir).unwrap();
@@ -1001,6 +1022,8 @@ fn only_proved_functions_are_mutated() {
     assert!(text.contains("remove this call"), "{text}");
     // The tree also assigns the index of `a[1]` to a variable, which nobody wrote. Without that, it would be 0.
     assert!(text.contains("a:9:20: 1 becomes 0") && !text.contains("remove this assignment"), "{text}");
+    // In `only`, although there is nothing but a `prove`, and not in the first function.
+    assert!(text.contains("a:10:12: return at once"), "{text}");
     // Not at the `requires`, for which the tree has a `prove`.
     assert!(text.contains("a:7:9: return zeros at once"), "{text}");
 }

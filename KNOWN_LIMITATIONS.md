@@ -43,7 +43,7 @@
 - An index out of bounds is an error in every contract except `decreases`, where it is 0. A function with such a measure
   still returns if it is verified.
 - Every use of an index in a contract is something to prove, and each of these lists the ones before it. The same use again counts
-  once, but `s(a, i) + s(a, i + 1)`, nested in 10 spec functions, makes 1,024 of them for each place that has to prove them. With 10, 2,048 obligations take 1.6 s, and
+  once if no other is between them. `a[i] + a[j] + a[i] + a[j]` counts as four, and `s(a, i) + s(a, i + 1)`, nested in 10 spec functions, makes 1,024 of them for each place that has to prove them. With 10, 2,048 obligations take 1.6 s, and
   each further one makes that four times as long.
 - That every index is inside is one claim for each clause. For a long chain of `&&` it takes much memory: 120 calls of a
   spec function with 26 parts take 0.5 GB, and 190 take 1.3 GB. More than about 200 are `nesting-too-deep`. As separate clauses, 120 take 0.1 GB.
