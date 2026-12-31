@@ -56,13 +56,15 @@ fn a_broken_checker_proves_nothing() {
         ("unknown-verdict", on_check(r#""$REAL" "$@" | sed s/ok/fine/; exit 0"#)),
         ("no-obligations", r#"if [ "$1" = vcgen ]; then exit 0; fi; exec "$REAL" "$@""#.into()),
         ("knows-too-much", r#""$REAL" "$@" | sed 's/same 0/same 9/'"#.into()),
-        ("in-full", r#"shift; shift; "$REAL" vcgen "$@""#.into()),
+        ("in-full", r#"if [ "$1" = vcgen ]; then shift 2; set -- vcgen "$@"; fi; exec "$REAL" "$@""#.into()),
+        ("unknown-function", r#""$REAL" "$@" | sed 's/^(ob 0/(ob 99/'"#.into()),
     ] {
-        assert_ne!(prove_with(name, &script), 0, "{name}");
+        // 101 is a panic.
+        assert!(![0, 101].contains(&prove_with(name, &script)), "{name}");
     }
 }
 
-/// `vcgen --short` leaves out what the obligation before has. What `troth` makes of it is what `vcgen` prints.
+/// `vcgen --short` leaves out what the obligation before has. What `troth` makes of it is what `vcgen` prints. Its name comes from that text too.
 #[test]
 fn short_obligations_are_the_same() {
     let checker = Checker::find().unwrap();
@@ -76,7 +78,15 @@ fn short_obligations_are_the_same() {
         let full = Command::new(&checker.path).arg("vcgen").arg(dir.join("tree")).output().unwrap().stdout;
         let full = String::from_utf8(full).unwrap();
         let full = full.lines().map(|l| Ob::read(&sexpr::parse(l).unwrap()[0]).unwrap());
-        assert!(checker.obligations(&tree).unwrap().into_iter().eq(full), "{src}");
+        let mut count = 0;
+        for (ob, full) in checker.vcgen(&tree).unwrap().iter().unwrap().zip(full.clone()) {
+            let ob = ob.unwrap();
+            let known: String = full.hyps.iter().chain([&full.goal]).map(|p| format!("{p}\n")).collect();
+            assert_eq!(ob.id, format!("{}-{}", full.kind, &troth::sha256::hex(known.as_bytes())[..12]));
+            assert!(ob.ob() == full);
+            count += 1;
+        }
+        assert_eq!(count, full.count(), "{src}");
     }
     std::fs::remove_dir_all(dir).unwrap();
 }

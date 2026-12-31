@@ -55,6 +55,8 @@ impl Drop for Scratch {
 /// everything else, so a line only has what the one before it doesn't have.
 pub struct Obligations {
     path: PathBuf,
+    /// How many the program has.
+    functions: usize,
     _dir: Scratch,
 }
 
@@ -62,8 +64,21 @@ impl Obligations {
     pub fn iter(&self) -> Result<impl Iterator<Item = Result<Shared, String>>, String> {
         let fail = |e: io::Error| format!("can't read {}: {e}", self.path.display());
         let file = File::open(&self.path).map_err(fail)?;
-        let mut known = vec![];
-        Ok(BufReader::new(file).lines().map(move |line| read_ob(&line.map_err(fail)?, &mut known)))
+        let (mut lines, mut known, mut failed) = (BufReader::new(file).lines(), vec![], false);
+        Ok(std::iter::from_fn(move || {
+            // The lines after one that can't be read count on what it has, so they would only hide the error.
+            if failed {
+                return None;
+            }
+            let ob = lines.next()?.map_err(fail).and_then(|line| match read_ob(&line, &mut known)? {
+                ob if ob.ob.func as usize >= self.functions => {
+                    Err(format!("no function {}: {line}", ob.ob.func))
+                }
+                ob => Ok(ob),
+            });
+            failed = ob.is_err();
+            Some(ob)
+        }))
     }
 }
 
@@ -213,6 +228,7 @@ impl Checker {
 
     pub fn vcgen(&self, tree: &Prog) -> Result<Obligations, String> {
         let dir = Scratch::new()?;
+        let functions = tree.len();
         let tree = dir.file("tree", &source::program(tree))?;
         let path = dir.file("obligations", "")?;
         let mut file = File::create(&path).map_err(|e| format!("can't write {}: {e}", path.display()))?;
@@ -232,7 +248,7 @@ impl Checker {
         if !out.status.success() {
             return Err(no_answer("vcgen", &out));
         }
-        Ok(Obligations { path, _dir: dir })
+        Ok(Obligations { path, functions, _dir: dir })
     }
 
     /// All of them at once.

@@ -572,7 +572,7 @@ def main (args : List String) : IO UInt32 := do
       let some cs := (← IO.ofExcept (readCerts (← IO.FS.readFile certs))).mapM id | throw (.userError "the program isn't proved")
       serve (← load file) cs (← IO.getStdin) out
     | _ =>
-      IO.eprintln "usage: trothck types|core|vcgen|run TREE\n       trothck check|serve TREE CERTS\n       trothck refute OBLIGATIONS CERTS"
+      IO.eprintln "usage: trothck types|core|vcgen|run TREE\n       trothck vcgen --short TREE\n       trothck check|serve TREE CERTS\n       trothck refute OBLIGATIONS CERTS"
       return 2
   catch e =>
     IO.eprintln s!"trothck: {e}"

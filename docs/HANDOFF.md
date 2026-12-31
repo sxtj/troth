@@ -195,7 +195,7 @@ All that were here are done. The [review of the index check](../research/reviews
 
 ### G. Specifications that explode: better
 
-`if`s inside of terms, and uses of different indices, multiply obligations. Two things help since 2026-12-30: a value that depends on the same condition several times has only the cases that can happen (`Cases.prune` in `Lower.lean`, with its proof), and
+`if`s inside of terms, and uses of different indices, multiply obligations. Two things help since 2026-12-30: a value that depends on the same condition several times has no cases where it is both true and false (`Cases.prune` in `Lower.lean`, with its proof), and
 `trothck vcgen --short` doesn't repeat what the obligation before knows. [The log](../research/LOG.md#22-what-makes-large-proofs-slow) has the numbers.
 
 - **Left:** ten different conditions still give 1,024 cases. The front end refuses more than its limit (`spec-too-large`) and counts as if all conditions were different.

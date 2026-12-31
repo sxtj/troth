@@ -341,7 +341,7 @@ entry says otherwise. "Commit" is where the change or the measurement can be rep
   | Six calls with 32 elements as `&mut` | 3,361 | 3.6 s | 1.8 s |
   | The matching engine | 1,332 | 2.4 s | 2.5 s |
 
-  Verdicts, and the names of obligations in the evidence, are the same as before, except for those that got shorter.
+  Verdicts, and the names of obligations in the output of `troth prove --json`, are the same as before, except for those that got shorter.
 - **What is left** is the search, which runs on all cores, and for the engine a few obligations that need long.
 - **Repeat.** `troth prove frontend/parser.troth`, `python3 research/reviews/merged/nested.py 10`, `cargo test -p troth --test checker short`.
 - **Long chains of `&&`** in one clause, such as 75 calls of a function with 26 parts, weren't too much work, as the message says. The search stopped after 5,000 facts, a number from the first version. With 20,000, chains

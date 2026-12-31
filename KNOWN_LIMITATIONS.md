@@ -63,8 +63,9 @@
   An element as `&mut` argument is as many values as it has fields, and so are a copy of one and an element of a literal. The limits for arguments and literals don't look at that. Ten calls with two elements of 56 fields each leave 442 of 2,306 obligations unproved, and one call with
   eight elements of 250 fields needs more than 2.5 GB.
 - Each `if` or `match` inside a term of a specification multiplies the formula around it by the number of its cases, also through
-  calls of `spec fn`s, and the time to search grows with the square of that. The same condition counts once: ten nested calls of a `spec fn` with one `if` have two cases if all get
-  the same argument for it, and 1,024 if each gets its own, which take 1.2 s. `if`s that aren't inside a term, as in `if c { x < y } else { x == y }`, don't multiply.
+  calls of `spec fn`s, and the time to search grows with the square of that. Cases with the same condition twice, once true and once false, are left out: ten nested calls of a `spec fn` with one `if` have two cases if all get
+  the same argument for it, and 1,024 if each gets its own, which take 1.2 s. The same means written the same, so `c` and `!c` are two conditions. The limit of the front end (`spec-too-large`) counts
+  them all, so 14 such calls are refused. `if`s that aren't inside a term, as in `if c { x < y } else { x == y }`, don't multiply.
 - Calls with many elements of arrays as `&mut` arguments are expensive together. The limit of 32 is for one call, but each obligation lists the earlier
   ones of the whole function: four calls with 32 elements of one array take 0.9 s, and six 1.8 s.
 - One such element in a call makes sample runs slow if there are many arguments by value, because each is copied to a variable first:

@@ -33,8 +33,8 @@ this in search results and didn't read their manuals.
 search takes 1.0 to 2.5 times as long ([measurements](../../BENCHMARKS.md#from-d-to-e)). The first version added a condition for every use of an
 index, so that a contract which uses one index 4096 times took more than 4 GB. A [review](../../research/reviews/indices/README.md) found
 that. Now the same condition isn't added twice in a row, and what a chain of `&&` or `||` adds grows with its length. Thousands of
-different uses, which nested spec functions can make, still take long ([limitations](../../KNOWN_LIMITATIONS.md)). If they take too long, there is no answer, so nothing
-wrong is accepted.
+different uses, which nested spec functions can make, still take long ([limitations](../../KNOWN_LIMITATIONS.md)). If they need too much memory, there is no answer, so nothing
+wrong is accepted. Nothing limits the time of the search.
 
 **Not covered.** `decreases`, because a condition can't be added to a number. That a verified function with a measure
 returns doesn't depend on what the measure reads.

@@ -104,6 +104,13 @@ mod tests {
         let mut parts = super::Sha256::default();
         [&b"ab"[..], b"", b"c"].iter().for_each(|part| parts.add(part));
         assert_eq!(parts.hex(), hex(b"abc"));
+        // Parts that end before, at and after the end of a block.
+        let text: Vec<u8> = (0..200).collect();
+        for n in 0..200 {
+            let mut parts = super::Sha256::default();
+            [&text[..n], &text[n..]].iter().for_each(|part| parts.add(part));
+            assert_eq!(parts.hex(), hex(&text), "{n}");
+        }
         // Lengths around the block boundary, compared with `shasum -a 256`.
         assert_eq!(hex(&[b'a'; 55]), "9f4390f8d30c2dd92ec9f095b65e2b9ae9b0a925a5258e241c9f1e910f734318");
         assert_eq!(hex(&[b'a'; 56]), "b35439a4ac6f0948b6d6f9e3c6af0f5f590ce20f1bde7090ef7970686ec6738a");
