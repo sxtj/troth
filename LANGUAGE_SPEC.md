@@ -266,7 +266,7 @@ steps as it has elements. These limits aren't part of the semantics, and what `t
 depend on them.
 
 `troth build` makes a program that has none of these limits, but stops with exit code 3 when it is out of memory or stack.
-Its `main` can't have `requires` (`native-requires`). With `--no-copies` it also refuses a program that has to copy a whole array somewhere (`array-copied`).
+Its `main` can't have `requires` (`native-requires`). With `--no-copies` it also refuses a program in which an array gets a second owner somewhere, and so may be copied (`array-copied`).
 
 ## Programs that read and write
 

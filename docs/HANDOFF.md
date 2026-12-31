@@ -119,7 +119,7 @@ people who come from outside.
 
 A, B, C and E are done. **If the owner hasn't said otherwise, go on in this order:**
 
-1. **What the three designs of 2026-12-30 recommend**: [approved contracts](design/CONTRACT_LOCK.md) (D), [permutations](design/PERMUTATIONS.md), and [notes about copies](design/MOVES.md), whose first step is built. Each says what to build and what not.
+1. **What the three designs of 2026-12-30 recommend**: [approved contracts](design/CONTRACT_LOCK.md) (D), [permutations](design/PERMUTATIONS.md), and [notes about copies](design/MOVES.md), whose first step is built and [reviewed](../research/reviews/copies/README.md). Each says what to build and what not.
 2. **Samples that satisfy `requires`** (at the end of E). It needs no yes.
 3. **F**, in any order.
 

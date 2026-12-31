@@ -547,12 +547,17 @@ impl Printer<'_> {
             }
             ("while", [_, b, _, .., body]) => {
                 let after = self.live.clone();
-                self.kept.retain(|x| after.contains(x));
-                let kept_after = self.kept.clone();
+                let kept_after = std::mem::take(&mut self.kept);
                 needs(s, &mut self.live);
                 let head = self.live.clone();
                 let drops = self.drops(head.difference(&after).copied());
                 self.works |= works(body);
+                // What the loop reads, the next round reads again. What it only changes, nobody reads.
+                let mut read = HashSet::new();
+                looks(body, &mut read);
+                reads(b, &mut read);
+                let only = |x: &&Var| !read.contains(x) && (!after.contains(x) || kept_after.contains(x));
+                self.kept = head.iter().filter(only).copied().collect();
                 let body = self.block(body)?;
                 let body = self.start(&head, &self.live, &body);
                 let start = std::mem::replace(&mut self.live, head);
@@ -641,10 +646,27 @@ fn kept(ways: &[(HashSet<Var>, HashSet<Var>)]) -> HashSet<Var> {
 }
 
 /// Adds the variables that an expression reads.
-pub(crate) fn reads(e: &Sexpr, out: &mut HashSet<Var>) {
+fn reads(e: &Sexpr, out: &mut HashSet<Var>) {
     match e.node() {
         Ok(("var", [x])) => out.extend(x.num::<Var>()),
         _ => e.list().into_iter().flatten().for_each(|e| reads(e, out)),
+    }
+}
+
+/// Adds the variables that a statement reads, except those that it only returns. Proofs don't run.
+fn looks(s: &Sexpr, out: &mut HashSet<Var>) {
+    match s.node() {
+        Ok(("prove", _)) => {}
+        Ok(("ret", [_, es])) => {
+            let es = es.list().into_iter().flatten().filter(|e| !matches!(e.node(), Ok(("var", _))));
+            es.for_each(|e| reads(e, out));
+        }
+        Ok(("while", [_, b, _, .., body])) => {
+            reads(b, out);
+            looks(body, out);
+        }
+        Ok(("seq" | "ite", parts)) => parts.iter().for_each(|s| looks(s, out)),
+        _ => reads(s, out),
     }
 }
 

@@ -1,6 +1,6 @@
 # Moves: seeing where an array is copied
 
-Status: 2026-12-30. **Step 1 is built**, with `--no-copies`, and step 2 isn't. The owner left it to the author whether to go on. Only their authors have read the design and the code so far. The counts come from a changed copy of the compiler that printed each copy, before step 1.
+Status: 2026-12-31. **Step 1 is built**, with `--no-copies`, and step 2 isn't. The owner left it to the author whether to go on. A [reviewer](../../research/reviews/copies/README.md) tried to break the code. Only its author has read the design. The counts come from a changed copy of the compiler that printed each copy, before step 1.
 [What came out differently](#what-came-out-differently) says where the design was wrong.
 **Inference** marks a conclusion of mine that no source and no proof backs.
 
@@ -46,7 +46,7 @@ There is a known case that isn't left out: `p = q; q = a;` in a loop ([limitatio
   | "this copies an array, because it is ..." | When |
   |---|---|
   | `read again later` | A later statement, a later argument or the next round of a loop reads it, maybe under another name or only on some way |
-  | `changed or returned later` | Nothing else happens to it later. A `&mut` parameter always goes back to the caller |
+  | `changed or returned later` | Whatever comes after the statement doesn't read it, but changes or returns it. A `&mut` parameter always goes back to the caller |
   | `needed twice here` | `(a, a)`, `f(a, &mut a)`, or returning `a` from a function with `a: &mut [T]` |
 
 - **One note for one place**, also if several arrays are copied there: a struct with two arrays, or an array of structs, which is one array for each field.
@@ -59,11 +59,13 @@ There is a known case that isn't left out: `p = q; q = a;` in a loop ([limitatio
 ### What came out differently
 
 - **The copy in `fletcher` was one of many.** The compiler also copied `a` in `(a, sum(a))`, `S { items: a, n: sum(a) }`, `a = set(a, sum(a))` and `add(a, &mut c[0])`, whenever something after the first value was a call or an element. In these, the variable isn't only looked at, so what this page proposed wouldn't have been enough.
-  Now `x = y` for arrays is made as late as possible, and until then whoever wants `x` reads `y` ([sink.rs](../../crates/troth/src/sink.rs)). It goes no further than the first statement that changes `x` or `y`. So `f(a, g(&mut a))` still copies `a`, and has to.
+  Now `x = y` for arrays is made as late as possible, and until then whoever wants `x` reads `y` ([sink.rs](../../crates/troth/src/sink.rs)). It goes no further than the end of the block, or the first statement that changes `x` or `y`, also if it changes them only inside of a branch or a loop. So `f(a, g(&mut a))` still copies `a`, and has to.
 - **A copy that is left can be noted at another place than one expects.** In `let b = a; let c = sort(a);`, with `b` read later, the note is at `sort(a)` and not at `let b = a`.
 - **"It is read again later" isn't always true.** An array can be copied because it is only changed later, or because it goes back to the caller. These have words of their own.
 - **Functions that nobody calls** were in the native program too, and could make arrays slower that they never see. They are empty now, and there are no notes about them.
-- **One copy of the compiler's own is left.** A function that calls itself with a new array for each level gets its arrays for good, also if it only looks at them, because otherwise each level would keep one ([decision 15](../decisions/0015-native-code-through-rust.md)). If its first caller reads the array later, that is a copy. No element is copied for it, but the array has the slower type.
+- **A note can be about an array of which no element is ever copied.** Two owners that only read their array share it: `(a, a)` where both parts are only looked at, or an assignment `b = a` in a branch. The note is true in that the array has two owners and the slower type, but a program with notes may copy nothing.
+- **A program can need more memory at once.** If the variable that got the array is gone, the function only borrows it, and its caller keeps it until the end. In the worst case that we know, a program needs twice as much as before, because it makes another array of that size in between.
+- **One copy of the compiler's own is left that we know of.** A function that calls itself with a new array for each level gets its arrays for good, also if it only looks at them, because otherwise each level would keep one ([decision 15](../decisions/0015-native-code-through-rust.md)). If its first caller reads the array later, that is a copy. No element is copied for it, but the array has the slower type.
 
 ## Step 2, if the notes show a need: `copy`
 

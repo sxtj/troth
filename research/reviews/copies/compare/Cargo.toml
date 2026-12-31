@@ -1,0 +1,19 @@
+[package]
+name = "compare"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "compare"
+path = "main.rs"
+
+[dependencies]
+troth = { path = "../../../../crates/troth" }
+troth-core = { path = "../../../../crates/core" }
+# The version before, in a folder `before` next to the repository: `git archive COMMIT | tar -x -C ../before`, and then another `version` in its
+# Cargo.toml, because Cargo.lock can't hold two packages with the same name and version.
+base = { package = "troth", path = "../../../../../before/crates/troth" }
+
+# Not a part of the compiler's workspace.
+[workspace]

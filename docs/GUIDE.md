@@ -126,7 +126,7 @@ $ troth build examples/array_ops.troth array_ops
 examples/array_ops.troth:125:16: note: this copies an array, because it is read again later
 ```
 
-`reverse(a)` changes its parameter, and `a` is read again after it. One such place makes the array up to ten times slower wherever it goes ([times](../BENCHMARKS.md#native-code)), so it can be worth it to read what you need before the call. A `&mut` parameter copies nothing. With `--no-copies`, each such
+`reverse(a)` changes its parameter, and `a` is read again after it. One such place makes the array up to ten times slower wherever it goes ([times](../BENCHMARKS.md#native-code)), so it can be worth it to read what you need before the call. Passing `&mut a` copies nothing. With `--no-copies`, each such
 place is the error `array-copied`, and there is no program. [MOVES.md](design/MOVES.md#step-1-notes) has the other two reasons, and what isn't noted.
 
 ## Programs that read and write
