@@ -41,7 +41,7 @@ are three ways on. Numbers are estimates from that ratio, or from the size of wh
 |---|---|---|---|
 | Size | 7,000 to 9,000 lines of Troth | 1,500 to 2,500 lines of Lean, Rust +200 to print the syntax tree | |
 | What has to be trusted | As today: the compiler still uses the one in Rust | 2,500 lines of Rust go. **1,500 to 2,500 lines of Lean come**, as part of the definition of the language, and the 200 lines that print the syntax tree. The gain is one definition of the types, next to that of the meaning and in the language of the proofs, and theorems about it become possible. It isn't a small number of lines to trust. The lexer and the parser in Rust stay trusted, 800 lines | As today |
-| What a contract can say | Each node has the type that its rule gives. Not that the tree means what the text says | Nothing has to be proved, but somebody has to read it, and no person who knows Lean has read the definitions that exist | |
+| What a contract can say | Each node has the type that its rule gives. Not that the tree means what the text says | Nothing has to be proved, but somebody has to read it, and nobody independent has reviewed the definitions that exist | |
 | `troth prove` | Perhaps 1 to 2 minutes and 2 GB for it alone (inference) | Slower by little: the same steps in Lean (inference) | |
 | Risk | Scopes, types from the context and literals without a type haven't been tried in a contract | Messages and positions have to come out of Lean, or the Rust stays for them | |
 | Good for | A language that compiles itself, one day | The gap that [KNOWN_LIMITATIONS](../../KNOWN_LIMITATIONS.md) names first: the front end isn't proved | The [matching engine](../HANDOFF.md), sooner |

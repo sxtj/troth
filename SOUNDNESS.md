@@ -7,10 +7,11 @@ says. It also refuses imports from outside `formal/`, commands such as `#eval`, 
 metaprogramming needs, and compares `trothck` with what the sources give.
 `formal/audit_test.sh` plants thirteen such faults and checks that the audit finds them. The audit is a guard against
 mistakes. A change to `formal/` still needs a reader, above all one to the definitions that the theorems use.
+[docs/READING_THE_LEAN.md](docs/READING_THE_LEAN.md) says which these are, and what each should say.
 
 ## The theorems
 
-All are in `formal/Troth/`. The first seven are about the **source tree** that `trothck` read
+All are in `formal/Troth/`. The first nine are about the **source tree** that `trothck` read
 ([SOURCE.md](docs/specification/SOURCE.md)), and about the meaning that `Source.lean` gives it.
 
 - **`Src.source_sound`** (`LowerSound.lean`). If `S.check certs = true`, `f` is a function of `S`, and the arguments have

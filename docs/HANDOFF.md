@@ -15,6 +15,7 @@ If this file and the code disagree, the code is right. Fix the file in the same 
 - Only their author has read the changes that followed the [review of the matching engine](../research/reviews/matching/README.md): the contract of `apply`, `write`, and the tests against the second engine. The same is true of the fixes after the two [reviews of arrays of structs](../research/reviews/arrays_of_structs/README.md).
 - Nobody independent has reviewed Troth. The owner has accepted the [seven rules](../PROGRESS.md#reviews) that say what a verified
   program means, from a summary. That lets the work go on. It isn't a review.
+  On 2026-12-31, the owner read the Lean text as it was then (5e9c974) and found nothing wrong. Later changes in `formal/` aren't covered by that.
 
 ## Before you change anything
 
@@ -232,7 +233,7 @@ Until there is an answer, do what the last column says.
 |---|---|
 | The lexer and the parser exist in [Troth](../frontend/README.md) now. Should a type checker follow, in Troth or in Lean? [The design](design/FRONT_END_IN_TROTH.md#the-decision-about-the-rest) compares them | Neither |
 | May `troth build` stay dependent on `rustc`? | Yes, as an experiment with a label |
-| Who that knows Lean, and isn't an AI, can read `Source.lean` and `Statements.lean`? | The documents say that nobody has |
+| Who that knows Lean, and is independent of the project, can read `Source.lean` and `Statements.lean`? [The guide](READING_THE_LEAN.md) says what else, and how | The documents say that nobody independent has reviewed them |
 | Is Troth the final name? | It is provisional |
 
 ## When you stop
