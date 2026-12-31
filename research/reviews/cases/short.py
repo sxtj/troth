@@ -73,9 +73,9 @@ def one(file):
     if os.environ.get("VERDICTS") and tree != file:
         both = []
         for d in (NEW, OLD):
-            start = time.time()
+            start = time.monotonic()
             out = subprocess.run([d + TROTH, "prove", file, "--json"], capture_output=True, text=True, env={**os.environ, "TROTHCK": d + CK})
-            both.append((out.returncode, json.loads(out.stdout), time.time() - start))
+            both.append((out.returncode, json.loads(out.stdout), time.monotonic() - start))
         (c, new, s), (d, old, t) = both
         got = [o["id"] for f in new.get("functions", []) for o in f["obligations"]]
         if [i.split("-")[-1] for i in ids] != [i.split("-")[-1] for i in got]: bad.append(f"{file}: other names than hashlib")
