@@ -111,7 +111,7 @@ the core program, computes the obligations and checks the certificates.
 2. `formal/Main.lean`: reading source trees, and the exit code. For `troth serve` also the loop that reads each input and writes each output.
 3. `formal/Troth/Source.lean`: that it defines what a Troth program is meant to do.
 4. `crates/troth`: lexer, parser, type checker, the step to the source tree (`tree.rs`), and the way results are
-   reported. For `--approved` also `approved.rs`. For `troth serve` also the two functions in `checker.rs` that pass bytes on. What native programs need in addition is in
+   reported. Also that a program in several files is read completely, and that the list of files in the answer is right ([decision 21](docs/decisions/0021-several-files-are-one-program.md)). For `--approved` also `approved.rs`. For `troth serve` also the two functions in `checker.rs` that pass bytes on. What native programs need in addition is in
    [decision 15](docs/decisions/0015-native-code-through-rust.md) and [decision 16](docs/decisions/0016-programs-that-run-in-a-loop.md).
 5. `crates/core/src/source.rs` and `sexpr.rs`: printing source trees, and reading what `trothck` answers. A mistake in the
    reading can't turn a refusal into a yes, because the exit code must agree.

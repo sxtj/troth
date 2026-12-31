@@ -11,7 +11,7 @@ If this file and the code disagree, the code is right. Fix the file in the same 
   small [examples](../examples) verify, 668 obligations, and so do a [matching engine](design/MATCHING_ENGINE.md), 2,208, and a [lexer and a parser](../frontend/README.md) of Troth, 15,317. [PROGRESS.md](../PROGRESS.md) has the tests, reviews and known gaps.
 - The last things that were added: programs that read and write ([decision 16](decisions/0016-programs-that-run-in-a-loop.md)), named constants and byte literals, a search that needs
   fewer lemmas ([log](../research/LOG.md#14-can-the-search-do-without-lemmas)), the parser in Troth, the matching engine, and arrays of structs ([decision 17](decisions/0017-arrays-of-structs-are-columns.md)). Then enums in elements, literals of structs, `&mut a[i].x`, and `permutation` of structs, which changed core and four rules of the checker ([decision 18](decisions/0018-core-compares-tables.md)). Then approved contracts ([decision 19](decisions/0019-approved-contracts-are-proved-again.md)), and a rule with which a merge is a permutation ([decision 20](decisions/0020-permutations-by-positions.md)). Run `git fetch`, and `gh pr list` if there is `gh`, to see what is on `main`.
-- Native code is an experiment that is tested and not proved. There are no modules, generics or strings.
+- Native code is an experiment that is tested and not proved. A program can be in several files ([decision 21](decisions/0021-several-files-are-one-program.md)). There are no generics or strings.
 - Only their author has read the changes that followed the [review of the matching engine](../research/reviews/matching/README.md): the contract of `apply`, `write`, and the tests against the second engine. The same is true of the fixes after the two [reviews of arrays of structs](../research/reviews/arrays_of_structs/README.md).
 - Nobody independent has reviewed Troth. The owner has accepted the [seven rules](../PROGRESS.md#reviews) that say what a verified
   program means, from a summary. That lets the work go on. It isn't a review.
@@ -205,8 +205,14 @@ so a few right contracts are `spec-too-large`.
 
 ### H. A larger language
 
-Modules, generics, strings and effects in signatures. [LARGER_LANGUAGE.md](design/LARGER_LANGUAGE.md) is a proposal for the first three, and [EFFECTS.md](design/EFFECTS.md) for the last. The first says that several files with one namespace are worth it now, and generics not yet.
-Nothing of it is built, and each part needs the owner's yes.
+Modules, generics, strings and effects in signatures. [LARGER_LANGUAGE.md](design/LARGER_LANGUAGE.md) is about the first three, and [EFFECTS.md](design/EFFECTS.md) about the last. Several files with one set of names are built. The rest is a proposal, and each part needs the owner's yes.
+
+**Several files: done** ([decision 21](decisions/0021-several-files-are-one-program.md)). For whoever changes them:
+
+- **Files:** `Sources` in `diag.rs`, `parse_files` in `parser.rs`, `compile_files` in `lib.rs`, the arguments in `main` in `main.rs`, `text`, `json` and `manifest` in `report.rs`, and `tests/files.rs`.
+- **Trap:** a `Span` is a position in the text of all files. Whoever prints one, or slices the text of one file with it, has to ask `Sources` first. The approved file has a text of its own, and its spans aren't in `Sources`.
+- **Trap:** tests and tools that take every `.troth` file that they find as a whole program don't know which files belong together.
+- **Left out:** `use` in a program, names that are private to a file, checking a file alone, and `--approved` with several files.
 
 **Arrays of structs: done**, except for what [the design](design/ARRAYS_OF_STRUCTS.md) rules out: arrays in elements, and one as a parameter of `main`. For whoever changes them:
 

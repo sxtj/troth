@@ -9,7 +9,7 @@ check again. One rule stays the same throughout: anything may propose, and only 
 | Phase | State |
 |---|---|
 | 0 Research and decisions | Done for the first milestone: pinned references, analyses, decisions, threat model |
-| 1 Minimal executable core | Done without recursive types, modules and generics |
+| 1 Minimal executable core | Done without recursive types and generics. A program can be in several files, which share one set of names |
 | 2 Ownership and effects | Started: `&mut` parameters, defined as copy in, copy out. No ownership, moves or effects |
 | 3 Verification | Contracts, obligations, certificates and termination measures work. No abstract interpretation and no solver |
 | 4 Incremental | Measured, and not worth it yet. Every run checks everything again |
@@ -48,7 +48,7 @@ What didn't hurt: mutable arguments for two sides of one struct, constants, `mat
 
 ### For the owner to decide
 
-**Several files, text as a literal, and generics.** [The proposal](docs/design/LARGER_LANGUAGE.md) advises to build the first, the second with the next program about text, and generics when two functions differ only in a type, which none do today.
+**Text as a literal, and generics.** [The proposal](docs/design/LARGER_LANGUAGE.md) advises to build the first with the next program about text, and generics when two functions differ only in a type, which none do today. Its first part, several files, is built ([decision 21](docs/decisions/0021-several-files-are-one-program.md)).
 
 **A type checker in Lean.** 2,500 lines of Rust would go out of what has to be trusted, and 1,500 to 2,500 lines of Lean definitions would come in, which somebody has to read. The lexer and the parser exist in [Troth](frontend/README.md) as a test of the
 language. [The comparison](docs/design/FRONT_END_IN_TROTH.md#the-decision-about-the-rest) advises against a type checker there.

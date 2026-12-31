@@ -3,7 +3,7 @@
 One rule shapes everything: **anything may propose, only a small proved checker decides.**
 
 ```
- source.troth
+ source.troth, one file or several
      │  crates/troth: lexer, parser, types, tree               trusted, tested against interp
      ▼
  source tree (S-expressions)                                   docs/specification/SOURCE.md

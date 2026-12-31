@@ -12,7 +12,7 @@ A small systems language with contracts, and a checker for those contracts that 
 You, a search procedure or a language model may propose programs, invariants and proofs. Only `trothck`, a small
 checker with a machine-checked soundness theorem, decides what counts as verified.
 
-> **Status: a research prototype.** Don't use it for anything that matters yet. A program is one file, and everything in it is a
+> **Status: a research prototype.** Don't use it for anything that matters yet. A program is one or more files with one set of names, and everything in it is a
 > value: no references except `&mut` parameters, no generics, no strings and no effects. Native code is an experiment. The syntax will
 > change, and "Troth" is a working name. See [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md).
 
@@ -115,6 +115,8 @@ troth build FILE PROGRAM              # an experiment: prove it, then compile it
 troth build FILE PROGRAM --no-copies  # the same, but refuse a program that copies an array
 trothck check DIR/program.tree DIR/program.certs     # check exported evidence again
 ```
+
+In place of FILE there can be several, as in `troth prove a.troth b.troth`. Together they are one program ([more](docs/GUIDE.md#a-program-in-several-files)).
 
 [The guide](docs/GUIDE.md) verifies a first program step by step, and says
 [what to do when a proof fails](docs/GUIDE.md#when-a-proof-fails). [LANGUAGE_SPEC.md](LANGUAGE_SPEC.md) is the

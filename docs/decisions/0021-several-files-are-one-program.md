@@ -1,0 +1,25 @@
+# 21. Several files are one program with one set of names
+
+**Decision.** Every command that takes FILE takes several: `troth prove a.troth b.troth`. Together they are one program. Their order doesn't matter, every name can be used in every file, and a name that is defined twice is an error, wherever the two are. `trothck` gets one tree, as before. Nothing in `formal/`,
+`crates/core` or `crates/prover` changed. [The design](../design/LARGER_LANGUAGE.md#1-several-files) has the reasons in full.
+
+**Why.** Three proofs about the matching engine were in files of their own, and tests had to glue them behind its text. And a larger program is easier to read in parts.
+
+**How.**
+
+- **Which arguments are files.** The first one, whatever its name is, and after it every one up to the first that doesn't end in `.troth`. "Ends in" is the file name extension, in small or large letters, which is also how `troth build` finds out that it would overwrite a source file. A name that is only `.troth` has none, so it is still
+  a possible name for a native program. A name of a source file anywhere else is a usage error, or the value of an option.
+- **One text.** The files are put behind each other, with a line break in between, and each one is parsed on its own. So half a function or a comment never goes on in the next file, and a position is still one number. The end of a file has a position that no other file has, because of the line break. Only `Sources` in `diag.rs` turns a
+  position into a file, a line and a column.
+- **What was read is listed.** The text output of `troth prove` has a line for each file, the JSON has `files`, and the manifest has `sources`, with the SHA-256 of each. For one file, all of this is as it was, with `file` and `source`. In JSON, each diagnostic and each obligation has a `file` if there are several.
+- **The approved file stays one file**, and no part of the program ([decision 19](0019-approved-contracts-are-proved-again.md)).
+
+**Trusted in addition.** That every file is read, and once, and that a message names the right place. A file that is missing can't make a false claim pass: `trothck` checks the program that is left. But then the answer is about less than somebody may think, and only the list shows it.
+
+**Alternatives.** `use "text.troth";` in the program: then a program decides which files a tool opens. A namespace for each file: nothing here needs two functions with the same name. Checking a file alone: the theorem is about a whole program. All of these can come later, on top.
+
+**Changed for one file.** The usage text. And an argument for `troth run` can have a comment in it, as in `5//x.troth`, which was the number 5. Right after the source files, it is a file name now.
+
+**Costs.** None that we measured for one file. A mistake in the first file hides those in the others, because the parser stops at the first one, as before.
+
+**Revisit** if two parts of a program need the same name for different things, or if a program gets so many files that nobody wants to list them.
