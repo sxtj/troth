@@ -99,7 +99,7 @@ reference.
 | [orders](examples/orders.troth) | 88 | 69 | 83 ms |
 | [ring_buffer](examples/ring_buffer.troth) | 81 | 66 | 197 ms |
 
-These programs are small. There are three larger ones: a [matching engine](examples/loops/matching.troth) with 601 lines takes 2.5 s, and a [lexer and a parser of Troth](frontend/README.md) take 1.4 and 7 s. Some things grow badly: a claim about all
+These programs are small. There are three larger ones: a [matching engine](examples/loops/matching.troth) with 783 lines takes 5 s, and a [lexer and a parser of Troth](frontend/README.md) take 1.4 and 7 s. Some things grow badly: a claim about all
 elements of an array after nine `if`s that each change one needs a `prove` in between. Native code takes 1 to 1.5 times as long as
 Rust by hand in four small programs. There is no comparison with other verifiers. [BENCHMARKS.md](BENCHMARKS.md) has the details and how to repeat them.
 

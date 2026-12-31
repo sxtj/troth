@@ -7,8 +7,8 @@ State with first native code, programs that read and write, named constants, a p
 `troth` parses and type checks a program, runs it, prints its typed source tree, searches for proofs of its
 contracts, and has `trothck` check them. `trothck` lowers the tree to core and checks it there. It is compiled from the
 Lean code that the soundness theorems are about. All nine programs in [examples/](examples) verify, with termination: 557 obligations.
-So do the lexer and the parser of Troth, in Troth ([frontend/](frontend/README.md)), with 3,616 and 11,701. The compiler doesn't use them. The largest example is a [matching engine](docs/design/MATCHING_ENGINE.md), with 1,332: what a line does to the book is proved
-completely, so that only one result is allowed. How bytes become a line, and what is written, is only tested.
+So do the lexer and the parser of Troth, in Troth ([frontend/](frontend/README.md)), with 3,616 and 11,701. The compiler doesn't use them. The largest example is a [matching engine](docs/design/MATCHING_ENGINE.md), with 2,208: what a line does to the book is proved
+completely, so that only one result is allowed, and so is what is written for it, and which lines are orders. That `step` does this for every line, and nothing else, is only tested.
 
 - **Language**: integers of 8 to 64 bits, `bool`, named constants, byte literals, structs, enums and `match`, tuples, arrays of integers, of booleans, and of structs, enums and tuples of these, with creation and update, also of one field as in `a[i].x = 1`,
   functions with `&mut` parameters, also for elements and their fields as in `swap(&mut a[i].x, &mut a[j].x)`, loops, recursion, early return, `assert`.

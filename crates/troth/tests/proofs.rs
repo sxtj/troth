@@ -72,6 +72,32 @@ fn matching_has_one_result() {
     }
 }
 
+/// The matching engine takes a line for an order exactly if it has the form of one.
+#[test]
+fn matching_reads_what_a_line_says() {
+    let engine = include_str!("../../../examples/loops/matching.troth");
+    let proof = include_str!("../../../research/models/sums/what_a_line_says.troth");
+    let (report, total) = verify(&format!("{engine}\n{proof}"));
+    assert!(report.accepted && total);
+}
+
+/// The contract of `write` in the matching engine allows only one text.
+#[test]
+fn matching_writes_one_text() {
+    let engine = include_str!("../../../examples/loops/matching.troth");
+    let one_text = include_str!("../../../research/models/sums/one_text.troth");
+    let (report, total) = verify(&format!("{engine}\n{one_text}"));
+    assert!(report.accepted && total);
+    // Without the clause against zeros in front, a number has many texts.
+    let part = |text: &str, from: &str, to: &str| {
+        text.split_once(from).and_then(|t| t.1.split_once(to)).expect("has both").0.to_string()
+    };
+    let numbers = part(engine, "// Text to write\n", "/// From `from` to `to` is the line `E`.")
+        + one_text.split("fn one_line(").next().unwrap();
+    let zeros = "\n        && (from + 2 < to ==> o.bytes[from + 1] != b'0')";
+    holds_and_fails("", &[(&numbers.replace(zeros, "HERE"), zeros, "")]);
+}
+
 #[test]
 fn bounded() {
     let rounds_up = ("result == (a + b) / 2", "result == (a + b + 1) / 2");
@@ -603,6 +629,24 @@ fn shifted_elements_are_a_permutation() {
         (&*rotate, "a[j] = a[j + 1];", "a[j] = a[j];"),
     ];
     holds_and_fails("", &cases);
+}
+
+/// A contract can speak of a sum, or of the number that a text says, with an array of the values in between. SUMS.md says so.
+#[test]
+fn sums_with_an_array_of_the_values_in_between() {
+    let digits = include_str!("../../../research/models/sums/digits.troth");
+    let total = include_str!("../../../research/models/sums/total.troth");
+    for (src, right, wrong) in [
+        (digits, "(rest[len] % 10)", "(rest[len] % 9)"),
+        (digits, "text[i] = back[len - 1 - i];", "text[i] = back[i];"),
+        (digits, "n * 10 + (text[i] as i64 - 48)", "n * 10 + (text[i] as i64 - 47)"),
+        (digits, "    only_one(text, at, again);", ""),
+        (digits, "requires { says(text, a), says(text, b) }", "requires { says(text, a) }"),
+        (total, "sums[j] = sums[j] - n;", ""),
+    ] {
+        assert_eq!(src.matches(right).count(), 1, "{right}");
+        holds_and_fails("", &[(&src.replace(right, "HERE"), right, wrong)]);
+    }
 }
 
 #[test]
