@@ -7,8 +7,8 @@
 // much is left and waits, `F QUANTITY` if so much is left and there is no room, `C QUANTITY` for so much that is cancelled, and `E`
 // if a line makes no sense or there is no such order. docs/design/MATCHING_ENGINE.md says it exactly.
 //
-// What a line does with the book is proved: see `apply`, `order` and `cancel`. How text becomes a `Line`, and what is written, is
-// only tested.
+// What a line does with the book is proved: see `apply`, `order` and `cancel`. So is which lines are orders, and what is written
+// for a line: see `read` and `write`. That `step` does all of this for every line, and nothing else, is only tested.
 
 /// How many orders can wait on each side.
 const PLACES: u64 = 100;

@@ -232,7 +232,7 @@ spec fn are_sums(sums: [i64], a: [i64]) -> bool {
 }
 ```
 
-Such an array is part of the result, or a local variable. [digits.troth](../research/models/sums/digits.troth) proves in this way that a text is a number in decimal digits, and that it is only one number.
+Such an array is part of the result, or a local variable. It exists only if every value in between fits into its type. So with `are_sums` in a `requires`, nothing is proved about an `a` whose sums don't fit, and nothing warns about that. [digits.troth](../research/models/sums/digits.troth) proves in this way that a text is a number in decimal digits, and that it is only one number.
 [SUMS.md](design/SUMS.md) says what that costs, and what the alternatives are.
 
 ## Evidence

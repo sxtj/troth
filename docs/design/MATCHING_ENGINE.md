@@ -64,10 +64,10 @@ result**: two books, lists of trades and answers that meet it for the same line 
 
 Since 2026-12-31, the contract of `write` says **what is written** for a line, byte for byte: the letter, the spaces, the numbers in decimal digits without zeros in front, and the line feed, for the answer and for every trade. It allows only one text, which
 the test `matching_writes_one_text` proves. The contract of `read` says what each byte does to the line so far, and [a proof](../../research/models/sums/what_a_line_says.troth) shows that this
-understands exactly the orders described above: a line that is taken for one has that form and these numbers, and what has the form is taken for it. The contract of `step` says that an input without a line feed writes nothing and leaves the book as it is.
+understands exactly the orders described above: a line that is taken for one has that form and these numbers, and what has the form is taken for it. Only an empty line gives no answer. This holds for lines of up to 10^9 bytes. The contract of `step` says that an input without a line feed writes nothing and leaves the book as it is, up to 10^9 bytes. A longer input in one piece gives one `E`, and neither runner makes one.
 
 **Not proved**, only tested against [a second engine](../../crates/troth/tests/engine/mod.rs), which an agent wrote from this description without seeing the program: that `step` calls `read` for each byte, `apply` and `write` once for each line, and does nothing else to the book. A `step` that empties the book after each line would have
-the same contract. To say more, `step` would need an array with the book after each line, and a book has arrays in it, which an element of an array can't. A contract can only speak of the sum over an array with [a second array](SUMS.md), so number 5 speaks about what is left after each trade, as reports of real exchanges do.
+the same contract, and so would one that never answers. To say more, `step` would need an array with the book after each line, and a book has arrays in it, which an element of an array can't. A contract can only speak of the sum over an array with [a second array](SUMS.md), so number 5 speaks about what is left after each trade, as reports of real exchanges do.
 
 The input comes in pieces that are cut anywhere, so the state has the part of a line that was read. The same input has to give the same output however it is cut, which is tested with pieces of 1, 1,024 and
 65,536 bytes. The answer to a line comes before more input is read.

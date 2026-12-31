@@ -311,6 +311,9 @@ Nobody but the author has read these fixes. Of 60 mistakes that the author plant
 
 The prototype of the first part had a soundness bug: `(a[i], b[i]).0` lost the bounds check of `b[i]`. It was in a branch and never in a version of Troth. `tests/run/arrays_of_structs.troth` has the program (`dropped`).
 
+**The text of the matching engine** ([review](research/reviews/text/README.md), on 2026-12-31). The contract of `write` allows one text only. No wrong behaviour in 14,809 lines against a second version of the rules. But the proof about reading said nothing about lines with a number above 2^63 - 1, although the documents said "exactly", and the reviewer wrote an
+engine that takes such a line for an order and passed it. That wasn't a soundness bug: the proof asked for an array that doesn't exist for such a line. It is closed for all lines of up to 10^9 bytes, and that engine is refused. The proof about writing covers all answers now, and not only those to new orders. Nobody but the author has read these fixes.
+
 Each reviewer also fixed some of what they found, except for the last three reviews. Only the author of the rest has read those fixes. All have tests, except that
 obligations are read one at a time. What the author changed after the review of all of it together, a message, comments and documents, nobody else has read.
 

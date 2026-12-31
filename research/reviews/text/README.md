@@ -13,6 +13,9 @@ number above 2^63 - 1. An engine that takes `B 99999999999999999999 5` for an or
 | 4 | Low | `one_text.troth` leaves out the lines `C` and `E`, and doesn't use the contract of `write` | Closed here, proved |
 | 5 | Low | Two files still say that nothing about the text is proved, and there are other old words | Observed |
 
+**Since then** (by the author of the reviewed commit, and read by nobody else): 1, 3 and 4 are closed with `capped`, `silent` and `twice`, which are now in `what_a_line_says.troth` and `one_text.troth`. `capped-long-number` and `weak-write-twice` were tried against the new files, and are refused. The documents are corrected as 1, 2, 3 and 5 say.
+`wrong.py` is for commit 2d64dc5.
+
 ## 1. Medium: nothing is proved about lines with a very large number
 
 `read_all` needs `is_out(o)`: an array of `i64` that has the number so far after each byte. The numbers in a contract have no limit, but the elements of an array do. So **for a line with a number above 2^63 - 1 there is no such array**, and `read_all` promises nothing.

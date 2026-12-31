@@ -1,5 +1,36 @@
 // The test `matching_reads_what_a_line_says` puts this behind examples/loops/matching.troth. It proves that `read` understands exactly the orders that
-// docs/design/MATCHING_ENGINE.md describes, for a line of any length.
+// docs/design/MATCHING_ENGINE.md describes, for every line of up to `LONGEST` bytes, and that only an empty line gives no answer.
+
+/// `at[k]` is the number that the digits right before byte `k` say, or `LARGEST + 1` if that is less. With the numbers themselves, as in `is_out`, a line with
+/// a number above 2^63 - 1 would have no such array, and nothing would be proved about it.
+spec fn is_text(o: Out) -> bool {
+    o.len <= o.bytes.len() && o.at.len() == o.bytes.len() + 1 && o.at[0] == 0
+        && (forall k in 0..o.len: o.at[k + 1] == capped(if is_digit(o.bytes[k]) { o.at[k] * 10 + (o.bytes[k] - 48) } else { 0 }))
+}
+spec fn capped(n: i64) -> i64 { if n > LARGEST { LARGEST + 1 } else { n } }
+
+/// Every line has these values.
+fn text(line: [u8]) -> Out
+    requires { line.len() <= LONGEST }
+    ensures { is_text(result), result.bytes == line, result.len == line.len() }
+{
+    let mut at: [i64] = [0; line.len() + 1];
+    let mut n: i64 = 0;
+    let mut i: u64 = 0;
+    while i < line.len()
+        invariant {
+            i <= line.len(), at.len() == line.len() + 1, at[0] == 0, n == at[i], 0 <= n, n <= LARGEST + 1,
+            forall k in 0..i: at[k + 1] == capped(if is_digit(line[k]) { at[k] * 10 + (line[k] - 48) } else { 0 }),
+        }
+        decreases line.len() - i
+    {
+        if b'0' <= line[i] && line[i] <= b'9' { n = n * 10 + (line[i] - b'0') as i64; } else { n = 0; }
+        if n > LARGEST { n = LARGEST + 1; }
+        i = i + 1;
+        at[i] = n;
+    }
+    Out { bytes: line, at: at, len: line.len() }
+}
 
 /// From `from` to `to` are a space and at least one digit, which say `n`. Zeros in front are allowed.
 spec fn typed(o: Out, from: u64, to: u64, n: i64) -> bool {
@@ -20,10 +51,11 @@ spec fn ends(o: Out, to: u64) -> bool { to == o.len || to + 1 == o.len && o.byte
 
 /// Reads the bytes of a line up to its line feed, as `step` does. `p` is where the second number starts, and `to` where the line ends without its carriage return.
 fn read_all(o: Out) -> (Line, u64, u64)
-    requires { is_out(o), forall k in 0..o.len: o.bytes[k] != b'\n' }
+    requires { is_text(o), forall k in 0..o.len: o.bytes[k] != b'\n' }
     ensures {
         is_order(result.0) ==> ends(o, result.2) && is_new(o, result.2, result.0.kind, result.0.a, result.0.b, result.1),
         result.0.kind == b'C' && result.0.a > 0 ==> ends(o, result.2) && is_cancel(o, result.2, result.0.a),
+        result.0.kind == 0 ==> result.2 == 0 && ends(o, 0),
     }
 {
     let mut l = no_line();
@@ -55,7 +87,7 @@ fn read_all(o: Out) -> (Line, u64, u64)
 
 /// The first digits of a number are at most the number.
 fn at_most(o: Out, from: u64, to: u64, n: i64)
-    requires { is_out(o), to <= o.len, typed(o, from, to, n) }
+    requires { is_text(o), to <= o.len, typed(o, from, to, n) }
     ensures { forall k in from + 1..to + 1: 0 <= o.at[k] && o.at[k] <= n }
 {
     let mut i = from + 1;
@@ -71,7 +103,7 @@ fn at_most(o: Out, from: u64, to: u64, n: i64)
 
 /// The other way round: what has the form of an order is understood.
 fn understands_new(o: Out, to: u64, kind: u8, a: i64, b: i64, p: u64) -> Line
-    requires { is_out(o), ends(o, to), is_new(o, to, kind, a, b, p) }
+    requires { is_text(o), ends(o, to), is_new(o, to, kind, a, b, p) }
     ensures { is_order(result), result.kind == kind, result.a == a, result.b == b }
 {
     at_most(o, 1, p, a);
@@ -93,7 +125,7 @@ fn understands_new(o: Out, to: u64, kind: u8, a: i64, b: i64, p: u64) -> Line
 }
 
 fn understands_cancel(o: Out, to: u64, a: i64) -> Line
-    requires { is_out(o), ends(o, to), is_cancel(o, to, a) }
+    requires { is_text(o), ends(o, to), is_cancel(o, to, a) }
     ensures { result.kind == b'C', result.a == a }
 {
     at_most(o, 1, to, a);
