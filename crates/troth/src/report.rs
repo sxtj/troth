@@ -488,7 +488,7 @@ fn lengths(show: &Show, p: &Form) -> Option<String> {
     match p {
         Form::Cmp(Cmp::Eq, Term::Len(a), Term::Len(b)) => {
             let [a, b] = [a, b].map(|a| show.term(a, 0));
-            let array = |a: &str| a.split_once("[].").map(|(array, _)| array.to_string());
+            let array = |a: &str| a.split_once("[]").map(|(array, _)| array.to_string());
             array(&a).filter(|_| a != b && array(&a) == array(&b))
         }
         _ => None,
@@ -537,14 +537,29 @@ impl Show<'_> {
                 };
                 format!("{} {op} {}", operand(a), operand(b))
             }
-            // The fields `x` of the structs in `a` are `a[].x`, and `a[i].x` is one of them.
-            Term::Len(a) => format!("{}.len()", go(a).split("[].").next().expect("has a first part")),
-            Term::Sel(a, i) if matches!(**a, Term::Var(_)) && go(a).contains("[].") => {
+            // The fields `x` of the structs in `a` are `a[].x`, and `a[i].x` is one of them. For enums, there is also `a[] is A`.
+            Term::Len(a) => format!("{}.len()", go(a).split("[]").next().expect("has a first part")),
+            Term::Sel(a, i) if matches!(**a, Term::Var(_)) && go(a).contains("[]") => {
                 go(a).replacen("[]", &format!("[{}]", go(i)), 1)
             }
             Term::Sel(a, i) => format!("{}[{}]", go(a), go(i)),
             Term::Upd(a, i, v) => format!("{}{{[{}] = {}}}", go(a), go(i), go(v)),
         }
+    }
+
+    /// The array of structs that has these fields, if all of them are variables.
+    fn table(&self, columns: &[Term], depth: u32) -> String {
+        let all: Vec<String> = columns.iter().map(|a| self.term(a, depth)).collect();
+        if let [a] = &all[..]
+            && !a.contains("[]")
+        {
+            return a.clone();
+        }
+        let array = all.first().and_then(|a| a.split_once("[]")).map_or("", |(array, _)| array);
+        let field = |(a, name): (&Term, &String)| {
+            matches!(a, Term::Var(_)) && name.split_once("[]").is_some_and(|(of, _)| of == array)
+        };
+        if columns.iter().zip(&all).all(field) { array.into() } else { format!("({})", all.join(", ")) }
     }
 
     fn form(&self, p: &Form, depth: u32) -> String {
@@ -564,7 +579,10 @@ impl Show<'_> {
             p if tag(p).is_some() => tag(p).expect("just checked"),
             // Otherwise this would look like `a.len() == a.len()`.
             Form::Cmp(Cmp::Eq, Term::Len(a), Term::Len(b)) if lengths(self, p).is_some() => {
-                format!("{}.len() == {}.len()", term(a), term(b))
+                let [a, b] = [a, b]
+                    .map(|t| term(t))
+                    .map(|name| if name.contains(" is ") { format!("({name})") } else { name });
+                format!("{a}.len() == {b}.len()")
             }
             Form::Lit(b) => b.to_string(),
             Form::Cmp(c, a, b) => {
@@ -576,7 +594,7 @@ impl Show<'_> {
                 format!("{} {c} {}", term(a), term(b))
             }
             Form::AEq(a, b) => format!("{} == {}", term(a), term(b)),
-            Form::Perm(a, b) => format!("permutation({}, {})", term(a), term(b)),
+            Form::Perm(a, b) => format!("permutation({}, {})", self.table(a, depth), self.table(b, depth)),
             Form::HasTy(t, Ty::Int(lo, hi)) => format!("{}: {}", term(t), range(*lo, *hi)),
             Form::HasTy(t, Ty::Arr(lo, hi)) => format!("{}: [{}]", term(t), range(*lo, *hi)),
             Form::Not(p) => match &**p {
@@ -618,18 +636,22 @@ mod tests {
     /// It takes a function with over a hundred branches to see one of these fail.
     #[test]
     fn claims_about_equal_lengths_are_recognized() {
-        let names = ["s.orders[].key", "s.orders[].id", "t[].key", "b", "c"].map(String::from);
+        let names =
+            ["s.orders[].key", "s.orders[].id", "t[].key", "b", "c", "e[] is A", "e[].B.0"].map(String::from);
         let show = Show { names: &names, params: names.len(), now: &[] };
         let len = |x| Term::Len(Term::Var(x).into());
         let same = |a, b| Form::Cmp(Cmp::Eq, len(a), len(b));
         assert_eq!(lengths(&show, &same(1, 0)), Some("s.orders".into()));
         assert_eq!(show.form(&same(1, 0), 0), "s.orders[].id.len() == s.orders[].key.len()");
+        assert_eq!(lengths(&show, &same(6, 5)), Some("e".into()));
+        assert_eq!(show.form(&same(6, 5), 0), "e[].B.0.len() == (e[] is A).len()");
         // These can be written in a program.
         for (a, b, text) in [
             (0, 0, "s.orders.len() == s.orders.len()"),
             (0, 2, "s.orders.len() == t.len()"),
             (3, 4, "b.len() == c.len()"),
             (0, 3, "s.orders.len() == b.len()"),
+            (5, 0, "e.len() == s.orders.len()"),
         ] {
             assert_eq!(lengths(&show, &same(a, b)), None);
             assert_eq!(show.form(&same(a, b), 0), text);

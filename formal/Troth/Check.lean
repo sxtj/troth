@@ -105,11 +105,15 @@ inductive Lemma where
   | selOut (a i : Term)
   | aeqTrans (a b c : Term)
   | aeqExt (a b : Term)
-  | permEq (a b : Term)
-  | permTrans (a b c : Term)
-  | permLen (a b : Term)
-  | permSwap (a i j : Term)
+  /-- These are about tables, which are lists of columns, as in `Form.perm`. -/
+  | permEq (as bs : List Term)
+  | permTrans (as bs cs : List Term)
+  | permLen (as bs : List Term)
+  | permSwap (as : List Term) (i j : Term)
   deriving Repr, Inhabited
+
+/-- All of them. -/
+def Form.ands (p : Form) (qs : List Form) : Form := qs.foldl .and p
 
 def Lemma.form : Lemma → Option Form
   | .selUpd a i v j =>
@@ -152,13 +156,20 @@ def Lemma.form : Lemma → Option Form
       some (.imp (.and (.cmp .eq (.len a) (.len b))
         (.all (.lit 0) (.len a) (.cmp .eq (.sel a (.bvar 0)) (.sel b (.bvar 0))))) (.aeq a b))
     else none
-  | .permEq a b => some (.imp (.aeq a b) (.perm a b))
-  | .permTrans a b c => some (.imp (.and (.perm a b) (.perm c b)) (.perm a c))
-  | .permLen a b => some (.imp (.perm a b) (.cmp .eq (.len a) (.len b)))
-  | .permSwap a i j =>
-    some (.imp (.and (.and (.cmp .le (.lit 0) i) (.cmp .lt i (.len a)))
+  | .permEq (a :: as) (b :: bs) =>
+    if as.length = bs.length then
+      some (.imp (.ands (.aeq a b) (List.zipWith .aeq as bs)) (.perm (a :: as) (b :: bs)))
+    else none
+  | .permTrans as bs cs => some (.imp (.and (.perm as bs) (.perm cs bs)) (.perm as cs))
+  -- Only the first columns say how many rows there are.
+  | .permLen (a :: as) (b :: bs) => some (.imp (.perm (a :: as) (b :: bs)) (.cmp .eq (.len a) (.len b)))
+  -- Every column has to have both rows: one that is shorter would lose or keep a value where the others swap.
+  | .permSwap (a :: as) i j =>
+    some (.imp (.ands (.and (.and (.cmp .le (.lit 0) i) (.cmp .lt i (.len a)))
         (.and (.cmp .le (.lit 0) j) (.cmp .lt j (.len a))))
-      (.perm (.upd (.upd a i (.sel a j)) j (.sel a i)) a))
+        (as.map fun a => .and (.cmp .lt i (.len a)) (.cmp .lt j (.len a))))
+      (.perm ((a :: as).map fun a => .upd (.upd a i (.sel a j)) j (.sel a i)) (a :: as)))
+  | .permEq _ _ | .permLen _ _ | .permSwap _ _ _ => none
 
 inductive Cert where
   | lin (cs : List (Nat × Int))
@@ -205,7 +216,7 @@ def Form.inst (t : Term) (d : Nat) : Form → Form
   | .lit b => .lit b
   | .cmp c a b => .cmp c (Term.inst t d a) (Term.inst t d b)
   | .aeq a b => .aeq (Term.inst t d a) (Term.inst t d b)
-  | .perm a b => .perm (Term.inst t d a) (Term.inst t d b)
+  | .perm as bs => .perm (as.map (Term.inst t d)) (bs.map (Term.inst t d))
   | .hasTy u ty => .hasTy (Term.inst t d u) ty
   | .not p => .not (Form.inst t d p)
   | .and p q => .and (Form.inst t d p) (Form.inst t d q)
@@ -228,7 +239,8 @@ def Term.sorted : Term → Bool
 def Form.sorted : Form → Bool
   | .lit _ => true
   | .cmp _ a b => a.sorted && b.sorted
-  | .aeq a b | .perm a b => !a.isBvar && !b.isBvar && a.sorted && b.sorted
+  | .aeq a b => !a.isBvar && !b.isBvar && a.sorted && b.sorted
+  | .perm as bs => as.all (fun a => !a.isBvar && a.sorted) && bs.all (fun b => !b.isBvar && b.sorted)
   | .hasTy t _ => !t.isBvar && t.sorted
   | .not p => p.sorted
   | .and p q | .or p q | .imp p q => p.sorted && q.sorted
@@ -565,10 +577,22 @@ theorem Form.inst_eval {α : Var → Val} {t : Term} (ht : t.closed 0 = true) :
     intro ρ hc hs
     simp only [Form.closed, Form.sorted, Bool.and_eq_true] at hc hs
     simp only [Form.inst, Form.eval, (hT _ ρ hc.1 hs.1).1, (hT _ ρ hc.2 hs.2).1]
-  | aeq a b | perm a b =>
+  | aeq a b =>
     intro ρ hc hs
     simp only [Form.closed, Form.sorted, Bool.and_eq_true, Bool.not_eq_true'] at hc hs
     simp only [Form.inst, Form.eval, (hT _ ρ hc.1 hs.1.2).2 hs.1.1.1, (hT _ ρ hc.2 hs.2).2 hs.1.1.2]
+  | perm as bs =>
+    intro ρ hc hs
+    have same : ∀ {ts : List Term}, ts.all (·.closed (ρ.length + 1)) = true → ts.all (fun a => !a.isBvar && a.sorted) = true →
+        ts.map (fun u => ((Term.inst t ρ.length u).eval α ρ).toArr) =
+          ts.map fun u => (u.eval α (ρ ++ [(t.eval α []).toInt])).toArr := by
+      intro ts h1 h2
+      refine List.map_congr_left fun u hu => ?_
+      have h2 := List.all_eq_true.mp h2 u hu
+      simp only [Bool.and_eq_true, Bool.not_eq_true'] at h2
+      exact congrArg Val.toArr ((hT u ρ (List.all_eq_true.mp h1 u hu) h2.2).2 h2.1)
+    simp only [Form.closed, Form.sorted, Bool.and_eq_true] at hc hs
+    simp only [Form.inst, Form.eval, List.map_map, Function.comp_def, same hc.1 hs.1, same hc.2 hs.2]
   | hasTy u ty =>
     intro ρ hc hs
     simp only [Form.closed, Form.sorted, Bool.and_eq_true, Bool.not_eq_true'] at hc hs
@@ -637,13 +661,40 @@ theorem getI_setI {xs : List Int} {i j v : Int} :
       · have : i.toNat ≠ j.toNat := by omega
         simp [this, e]
 
-theorem swap_perm {xs : List Int} {x y : Int} (h1 : 0 ≤ x) (h2 : x < xs.length) (h3 : 0 ≤ y)
-    (h4 : y < xs.length) : (setI (setI xs x (getI xs y)) y (getI xs x)).Perm xs := by
-  have hx : x.toNat < xs.length := by omega
-  have hy : y.toNat < xs.length := by omega
-  have h5 : ¬ x < 0 := by omega
-  have h6 : ¬ y < 0 := by omega
-  simpa [setI, getI, h5, h6, hx, hy] using List.set_set_perm hx hy
+/-- Swapping two rows in every column swaps the rows. -/
+theorem swap_rows {cs : List (List Int)} {x y : Int} (h : ∀ c ∈ cs, (0 ≤ x ∧ x < c.length) ∧ 0 ≤ y ∧ y < c.length) :
+    (columnRows (cs.map fun c => setI (setI c x (getI c y)) y (getI c x))).Perm (columnRows cs) := by
+  cases cs with
+  | nil => exact .refl _
+  | cons c cs =>
+    obtain ⟨⟨h1, h2⟩, h3, h4⟩ := h c (.head _)
+    have len : (columnRows (c :: cs)).length = c.length := by simp [columnRows]
+    have hx : x.toNat < (columnRows (c :: cs)).length := by omega
+    have hy : y.toNat < (columnRows (c :: cs)).length := by omega
+    refine List.Perm.trans (.of_eq ?_) (List.set_set_perm hx hy)
+    refine List.ext_getElem (by simp [columnRows, setI_length]) fun k k1 k2 => ?_
+    have hk : k < c.length := by simpa [columnRows, setI_length] using k1
+    simp only [List.getElem_set, columnRows, List.getElem_map, List.getElem_range, List.map_map]
+    -- What a column has at `k` after the swap.
+    have one : ∀ d ∈ c :: cs, (setI (setI d x (getI d y)) y (getI d x)).getD k 0 =
+        if y.toNat = k then d.getD x.toNat 0 else if x.toNat = k then d.getD y.toNat 0 else d.getD k 0 := by
+      intro d hd
+      obtain ⟨⟨h1, h2⟩, h3, h4⟩ := h d hd
+      have := getI_setI (xs := setI d x (getI d y)) (i := y) (j := k) (v := getI d x)
+      rw [getI_setI (xs := d) (i := x) (v := getI d y), setI_length] at this
+      have hx' : ¬ x < 0 := by omega
+      have hy' : ¬ y < 0 := by omega
+      have hk' : ¬ (k : Int) < 0 := by omega
+      simp only [getI, hk', hx', hy', ite_false, Int.toNat_natCast] at this ⊢
+      have ex : x.toNat = k ↔ x = k := by omega
+      have ey : y.toNat = k ↔ y = k := by omega
+      simp only [this, ex, ey, h1, h2, h3, h4, and_true]
+    split
+    · next e => exact List.map_congr_left fun d hd => (one d hd).trans (ite_eq_left e)
+    · next e =>
+      split
+      · next e' => exact List.map_congr_left fun d hd => (one d hd).trans ((ite_eq_right e).trans (ite_eq_left e'))
+      · next e' => exact List.map_congr_left fun d hd => (one d hd).trans ((ite_eq_right e).trans (ite_eq_right e'))
 
 theorem Val.toInt_int {n : Int} : (Val.int n).toInt = n := rfl
 theorem Val.toArr_arr {xs : List Int} : (Val.arr xs).toArr = xs := rfl
@@ -656,6 +707,15 @@ theorem Form.eval_imp {α : Var → Val} {ρ : List Int} {p q : Form} :
 theorem Form.eval_and {α : Var → Val} {ρ : List Int} {p q : Form} :
     (Form.and p q).eval α ρ = true ↔ p.eval α ρ = true ∧ q.eval α ρ = true := by
   simp only [Form.eval, Bool.and_eq_true]
+
+theorem Form.eval_ands {α : Var → Val} {ρ : List Int} {qs : List Form} : ∀ {p : Form},
+    (Form.ands p qs).eval α ρ = true ↔ p.eval α ρ = true ∧ ∀ q ∈ qs, q.eval α ρ = true := by
+  induction qs with
+  | nil => intro p; simp [ands]
+  | cons q qs ih =>
+    intro p
+    show (Form.ands (p.and q) qs).eval α ρ = true ↔ _
+    rw [ih, eval_and, List.forall_mem_cons, and_assoc]
 
 theorem Form.eval_not {α : Var → Val} {ρ : List Int} {p : Form} :
     (Form.not p).eval α ρ = true ↔ ¬ p.eval α ρ = true := by
@@ -760,30 +820,68 @@ theorem Lemma.form_sound {α : Var → Val} {l : Lemma} {p : Form} (h : l.form =
       have h0 : ¬ ((i : Int) < 0) := by omega
       simpa [getI, h0, h1, h2] using this
     · simp at h
-  | permEq a b =>
-    simp only [Lemma.form, Option.some.injEq] at h
-    subst h
-    rw [Form.eval_imp]
-    simp only [Form.eval, decide_eq_true_eq]
-    exact fun h => h ▸ List.Perm.refl _
-  | permTrans a b c =>
+  | permEq as bs =>
+    cases as with
+    | nil => simp [Lemma.form] at h
+    | cons a as =>
+    cases bs with
+    | nil => simp [Lemma.form] at h
+    | cons b bs =>
+    simp only [Lemma.form, Option.ite_none_right_eq_some, Option.some.injEq] at h
+    obtain ⟨hl, rfl⟩ := h
+    rw [Form.eval_imp, Form.eval_ands]
+    simp only [Form.eval, decide_eq_true_eq, List.map_cons]
+    intro ⟨h1, h2⟩
+    have : ∀ {as bs : List Term}, as.length = bs.length → (∀ q ∈ List.zipWith Form.aeq as bs, q.eval α [] = true) →
+        as.map (fun a => (a.eval α []).toArr) = bs.map fun b => (b.eval α []).toArr := by
+      intro as
+      induction as with
+      | nil => intro bs hl _; cases bs <;> simp_all
+      | cons a as ih =>
+        intro bs hl h
+        cases bs with
+        | nil => simp at hl
+        | cons b bs =>
+          rw [List.zipWith_cons_cons, List.forall_mem_cons] at h
+          simp only [Form.eval, decide_eq_true_eq] at h
+          rw [List.map_cons, List.map_cons, h.1, ih (by simpa using hl) h.2]
+    rw [h1, this hl h2]
+  | permTrans as bs cs =>
     simp only [Lemma.form, Option.some.injEq] at h
     subst h
     rw [Form.eval_imp, Form.eval_and]
     simp only [Form.eval, decide_eq_true_eq]
     exact fun h => h.1.trans h.2.symm
-  | permLen a b =>
+  | permLen as bs =>
+    cases as with
+    | nil => simp [Lemma.form] at h
+    | cons a as =>
+    cases bs with
+    | nil => simp [Lemma.form] at h
+    | cons b bs =>
     simp only [Lemma.form, Option.some.injEq] at h
     subst h
     rw [Form.eval_imp]
     simp only [Form.eval_cmp, Term.eval, Val.toInt_int]
     simp only [Form.eval, decide_eq_true_eq]
-    exact fun h => by rw [h.length_eq]
-  | permSwap a i j =>
+    exact fun h => congrArg Int.ofNat (by simpa [columnRows] using h.length_eq)
+  | permSwap as i j =>
+    cases as with
+    | nil => simp [Lemma.form] at h
+    | cons a as =>
     simp only [Lemma.form, Option.some.injEq] at h
     subst h
-    simp only [Form.eval_imp, Form.eval_and, Form.eval_cmp, Term.eval, Val.toInt_int]
-    exact fun h => decide_eq_true (swap_perm h.1.1 h.1.2 h.2.1 h.2.2)
+    rw [Form.eval_imp, Form.eval_ands]
+    simp only [Form.eval_and, Form.eval_cmp, Term.eval, Val.toInt_int, List.forall_mem_map]
+    intro ⟨h1, h2⟩
+    have := swap_rows (cs := (a :: as).map fun a => (a.eval α []).toArr) (x := (i.eval α []).toInt) (y := (j.eval α []).toInt) (by
+      intro c hc
+      obtain ⟨b, hb, rfl⟩ := List.mem_map.mp hc
+      rcases List.mem_cons.mp hb with rfl | hb
+      · exact h1
+      · exact ⟨⟨h1.1.1, (h2 b hb).1⟩, h1.2.1, (h2 b hb).2⟩)
+    simp only [Form.eval, decide_eq_true_eq]
+    simpa only [List.map_map, Function.comp_def, Term.eval, Val.toArr_arr, Val.toInt_int] using this
 
 theorem holdAll_one {α : Var → Val} {Γ : List Form} (h : holdAll α Γ) {p : Form}
     (hp : p.eval α [] = true) : holdAll α (Γ ++ [p]) :=

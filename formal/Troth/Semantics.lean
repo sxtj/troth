@@ -256,11 +256,16 @@ def Term.eval (α : Var → Val) (ρ : List Int) : Term → Val
 def allInRange (lo hi : Int) (f : Int → Bool) : Bool :=
   (List.range (hi - lo).toNat).all fun (k : Nat) => f (lo + k)
 
+/-- The rows of a table with these columns. The first column says how many there are. Where another one is shorter, there is 0. -/
+def columnRows (cs : List (List Int)) : List (List Int) :=
+  (List.range (cs.headD []).length).map fun i => cs.map (·.getD i 0)
+
 def Form.eval (α : Var → Val) (ρ : List Int) : Form → Bool
   | .lit b => b
   | .cmp c a b => c.eval (a.eval α ρ).toInt (b.eval α ρ).toInt
   | .aeq a b => decide ((a.eval α ρ).toArr = (b.eval α ρ).toArr)
-  | .perm a b => decide ((a.eval α ρ).toArr.Perm (b.eval α ρ).toArr)
+  | .perm as bs =>
+    decide ((columnRows (as.map fun a => (a.eval α ρ).toArr)).Perm (columnRows (bs.map fun b => (b.eval α ρ).toArr)))
   | .hasTy t ty => (t.eval α ρ).hasTy ty
   | .not p => !p.eval α ρ
   | .and p q => p.eval α ρ && q.eval α ρ

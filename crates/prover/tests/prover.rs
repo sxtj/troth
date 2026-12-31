@@ -346,6 +346,28 @@ fn valid() -> Vec<(&'static str, Ob)> {
             "perm gives the length",
             ob("(perm (var 0) (var 1)) (lt (var 2) (len (var 0)))", "(lt (var 2) (len (var 1)))"),
         ),
+        // Tables with the columns 0 and 1, and 5 and 6.
+        ("swap of rows", ob(&format!("{INSIDE} {INSIDE_1}"), &format!("(perm {} (cols (var 0) (var 1)))", swap_rows()))),
+        ("perm of tables is reflexive", ob("", "(perm (cols (var 0) (var 1)) (cols (var 0) (var 1)))")),
+        (
+            "swap of rows after a call",
+            ob(
+                &format!("{INSIDE} {INSIDE_1} (perm (cols (var 5) (var 6)) {})", swap_rows()),
+                "(perm (cols (var 0) (var 1)) (cols (var 5) (var 6)))",
+            ),
+        ),
+        (
+            "perm of equal tables",
+            ob("(aeq (var 0) (var 5)) (aeq (var 6) (var 1))", "(perm (cols (var 0) (var 1)) (cols (var 5) (var 6)))"),
+        ),
+        (
+            "perm of tables with a write of the same value to one column",
+            ob("", "(perm (cols (var 0) (upd (var 1) (var 2) (sel (var 1) (var 2)))) (cols (var 0) (var 1)))"),
+        ),
+        (
+            "perm of tables gives the length of the first columns",
+            ob("(perm (cols (var 0) (var 1)) (cols (var 5) (var 6)))", "(eq (len (var 0)) (len (var 5)))"),
+        ),
     ]
 }
 
@@ -354,6 +376,13 @@ const CELL: &str = "(le 0 (var 0)) (lt (var 0) (var 1)) (le 0 (var 2)) (lt (var 
 const SIGNED: &str = "(hasty (var 0) (int -100 100)) (hasty (var 1) (int -100 100))";
 /// 2 and 3 are positions in 0.
 const INSIDE: &str = "(le 0 (var 2)) (lt (var 2) (len (var 0))) (le 0 (var 3)) (lt (var 3) (len (var 0)))";
+
+const INSIDE_1: &str = "(lt (var 2) (len (var 1))) (lt (var 3) (len (var 1)))";
+
+/// The table of 0 and 1 with rows 2 and 3 exchanged.
+fn swap_rows() -> String {
+    format!("(cols {} {})", swap(0), swap(1))
+}
 
 /// An array with elements 2 and 3 exchanged.
 fn swap(a: Var) -> String {
@@ -548,6 +577,43 @@ fn invalid() -> Vec<(&'static str, Ob)> {
         ),
         ("perm of one write", ob(INSIDE, "(perm (upd (var 0) (var 2) (var 3)) (var 0))")),
         ("perm is transitive", ob("(perm (var 0) (var 1)) (perm (var 2) (var 3))", "(perm (var 0) (var 3))")),
+        // Row 3 of the second column would get a 0 instead of the value of row 2.
+        (
+            "swap of rows outside of the second column",
+            ob(
+                &format!("{INSIDE} (lt (var 2) (len (var 1)))"),
+                &format!("(perm {} (cols (var 0) (var 1)))", swap_rows()),
+            ),
+        ),
+        (
+            "swap of rows outside of the first column",
+            ob(
+                &format!("(le 0 (var 2)) (le 0 (var 3)) {INSIDE_1}"),
+                &format!("(perm {} (cols (var 0) (var 1)))", swap_rows()),
+            ),
+        ),
+        (
+            "swap in one column",
+            ob(
+                &format!("{INSIDE} {INSIDE_1}"),
+                &format!("(perm (cols {} (var 1)) (cols (var 0) (var 1)))", swap(0)),
+            ),
+        ),
+        (
+            "every column rearranged on its own",
+            ob(
+                "(perm (var 0) (var 5)) (perm (var 1) (var 6))",
+                "(perm (cols (var 0) (var 1)) (cols (var 5) (var 6)))",
+            ),
+        ),
+        (
+            "perm of tables with columns in another order",
+            ob("", "(perm (cols (var 0) (var 1)) (cols (var 1) (var 0)))"),
+        ),
+        (
+            "perm of tables says nothing about the length of the second columns",
+            ob("(perm (cols (var 0) (var 1)) (cols (var 5) (var 6)))", "(eq (len (var 1)) (len (var 6)))"),
+        ),
         ("perm isn't equality", ob("(perm (var 0) (var 1))", "(aeq (var 0) (var 1))")),
         ("equal lengths aren't enough", ob("(eq (len (var 0)) (len (var 1)))", "(perm (var 0) (var 1))")),
     ]
@@ -694,10 +760,16 @@ fn form(p: &Form, env: &Env, bound: &mut Vec<Int>) -> bool {
         }
         Form::AEq(a, b) => arr(term(a, env, bound)) == arr(term(b, env, bound)),
         Form::Perm(a, b) => {
-            let (mut a, mut b) = (arr(term(a, env, bound)), arr(term(b, env, bound)));
-            a.sort();
-            b.sort();
-            a == b
+            let rows = |table: &[Term]| {
+                let columns: Vec<_> = table.iter().map(|a| arr(term(a, env, bound))).collect();
+                let row = |i: usize| -> Vec<Int> {
+                    columns.iter().map(|c| c.get(i).copied().unwrap_or(0)).collect()
+                };
+                let mut rows: Vec<_> = (0..columns.first().map_or(0, Vec::len)).map(row).collect();
+                rows.sort();
+                rows
+            };
+            rows(a) == rows(b)
         }
         Form::HasTy(t, ty) => match (term(t, env, bound), ty) {
             (Val::Int(n), Ty::Int(lo, hi)) => (*lo..=*hi).contains(&n),
@@ -766,11 +838,13 @@ enum Kind {
     Arrays,
     /// Arrays with `perm`.
     Perms,
+    /// The same with tables of two columns.
+    Tables,
 }
 
 impl Kind {
     fn has_arrays(self) -> bool {
-        matches!(self, Kind::Arrays | Kind::Perms)
+        matches!(self, Kind::Arrays | Kind::Perms | Kind::Tables)
     }
 }
 
@@ -810,7 +884,7 @@ impl Gen {
     }
 
     fn array(&mut self, depth: u32, bound: u32) -> String {
-        if depth > 0 && self.kind == Kind::Perms && self.rng.below(3) == 0 {
+        if depth > 0 && matches!(self.kind, Kind::Perms | Kind::Tables) && self.rng.below(3) == 0 {
             let a = self.array(depth - 1, bound);
             let (i, j) = (self.term(0, bound), self.term(0, bound));
             return format!("(upd (upd {a} {i} (sel {a} {j})) {j} (sel {a} {i}))");
@@ -822,6 +896,19 @@ impl Gen {
         format!("(var {})", 3 + self.rng.below(2))
     }
 
+    /// A table. Often a swap of the rows in the other one, if there is one.
+    fn table(&mut self, other: Option<&[String; 2]>, bound: u32) -> [String; 2] {
+        let [a, b] = match other {
+            Some(other) if self.rng.below(3) != 0 => other.clone(),
+            _ => [self.array(1, bound), self.array(1, bound)],
+        };
+        if other.is_none() || self.rng.below(4) == 0 {
+            return [a, b];
+        }
+        let (i, j) = (self.term(0, bound), self.term(0, bound));
+        [a, b].map(|a| format!("(upd (upd {a} {i} (sel {a} {j})) {j} (sel {a} {i}))"))
+    }
+
     fn form(&mut self, depth: u32, bound: u32) -> String {
         if depth == 0 || self.rng.below(3) == 0 {
             if self.kind.has_arrays() && self.rng.below(5) == 0 {
@@ -829,6 +916,11 @@ impl Gen {
             }
             if self.kind == Kind::Perms && self.rng.below(2) == 0 {
                 return format!("(perm {} {})", self.array(1, bound), self.array(1, bound));
+            }
+            if self.kind == Kind::Tables && self.rng.below(2) == 0 {
+                let b = self.table(None, bound);
+                let a = self.table(Some(&b), bound);
+                return format!("(perm (cols {} {}) (cols {} {}))", a[0], a[1], b[0], b[1]);
             }
             let c = *self.rng.pick(&["le", "lt", "eq"]);
             return format!("({c} {} {})", self.term(2, bound), self.term(2, bound));
@@ -982,6 +1074,12 @@ fn arrays_are_sound() {
 }
 
 #[test]
+fn permutations_of_tables_are_sound() {
+    let (missed, proofs) = fuzz(10, 1500, Kind::Tables);
+    assert!(missed * 10 <= proofs.len());
+}
+
+#[test]
 fn permutations_are_sound() {
     // Some goals need more than swaps, such as counting the elements, or that both sides are equal
     // although no known fact or write connects them.
@@ -998,6 +1096,15 @@ fn perturb_term(t: &mut Term, rng: &mut Rng) {
         2 => Term::BVar(0),
         _ => Term::Bin(Op::Add, Box::new(t.clone()), Box::new(Term::Lit(1))),
     };
+}
+
+fn perturb_table(table: &mut Table, rng: &mut Rng) {
+    let n = rng.below(table.len() as u64 + 1) as usize;
+    match table.get_mut(n) {
+        Some(a) if rng.below(3) != 0 => perturb_term(a, rng),
+        Some(_) => drop(table.remove(n)),
+        None => table.push(Term::Var(3 + rng.below(2) as Var)),
+    }
 }
 
 fn perturb(cert: &mut Cert, rng: &mut Rng) {
@@ -1065,22 +1172,21 @@ fn perturb(cert: &mut Cert, rng: &mut Rng) {
                 | Lemma::CongArr(a, b, d)
                 | Lemma::MulMono(a, b, d)
                 | Lemma::MulCong(a, b, d)
-                | Lemma::AEqTrans(a, b, d)
-                | Lemma::PermTrans(a, b, d)
-                | Lemma::PermSwap(a, b, d),
+                | Lemma::AEqTrans(a, b, d),
             ) => {
                 perturb_term([a, b, d][rng.below(3) as usize], rng);
             }
-            (
-                true,
-                Lemma::DivVar(a, b)
-                | Lemma::SelOut(a, b)
-                | Lemma::AEqExt(a, b)
-                | Lemma::PermEq(a, b)
-                | Lemma::PermLen(a, b),
-            ) => {
+            (true, Lemma::DivVar(a, b) | Lemma::SelOut(a, b) | Lemma::AEqExt(a, b)) => {
                 perturb_term([a, b][rng.below(2) as usize], rng);
             }
+            (true, Lemma::PermEq(a, b) | Lemma::PermLen(a, b)) => {
+                perturb_table([a, b][rng.below(2) as usize], rng);
+            }
+            (true, Lemma::PermTrans(a, b, d)) => perturb_table([a, b, d][rng.below(3) as usize], rng),
+            (true, Lemma::PermSwap(a, i, j)) => match rng.below(3) {
+                0 => perturb_table(a, rng),
+                n => perturb_term([i, j][n as usize - 1], rng),
+            },
             (true, Lemma::Div(_, d)) => *d -= 1,
             (true, Lemma::AEqRefl(a)) => perturb_term(a, rng),
             _ => perturb(c, rng),
@@ -1176,6 +1282,11 @@ fn forged_certificates_for_products() {
 #[test]
 fn forged_certificates_for_arrays() {
     forge(Kind::Arrays);
+}
+
+#[test]
+fn forged_certificates_for_permutations_of_tables() {
+    forge(Kind::Tables);
 }
 
 #[test]
@@ -1299,7 +1410,7 @@ fn garbage_form(rng: &mut Rng, depth: u32) -> Form {
     let (a, b) = (garbage_term(rng, 2), garbage_term(rng, 2));
     match rng.below(if depth == 0 { 6 } else { 12 }) {
         0..=2 => Form::Cmp(rng.pick(&Cmp::ALL).0, a, b),
-        3 if rng.below(2) == 0 => Form::Perm(a, b),
+        3 if rng.below(2) == 0 => Form::Perm((0..rng.below(3)).map(|_| a.clone()).collect(), vec![b]),
         3 => Form::AEq(a, b),
         4 => Form::HasTy(a, Ty::Int(Int::MIN, Int::MAX)),
         5 => Form::HasTy(a, Ty::Arr(-5, Int::MAX)),
@@ -1433,7 +1544,7 @@ fn agrees_with_trothck() {
     let table = valid().into_iter().chain(invalid()).map(|(_, ob)| ob);
     let (by_hand, aeqtrans) = proof_with_aeqtrans();
     let mut obs: Vec<Ob> = products.iter().cloned().chain([by_hand]).chain(table).collect();
-    for kind in [Kind::Linear, Kind::Products, Kind::Arrays, Kind::Perms] {
+    for kind in [Kind::Linear, Kind::Products, Kind::Arrays, Kind::Perms, Kind::Tables] {
         obs.extend(fuzz(9, 300, kind).1.into_iter().map(|(ob, _)| ob));
     }
     // Each is followed by one that is slightly different.

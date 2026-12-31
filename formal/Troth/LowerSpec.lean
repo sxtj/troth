@@ -38,6 +38,7 @@ theorem Form.eval_shift {α : Var → Val} {ys zs : List Int} : ∀ (p : Form) (
     congr 1
     funext k
     exact ih (k :: xs)
+  | perm as bs => intro xs; simp only [Form.shift, Form.eval, List.map_map, Function.comp_def, Term.eval_shift]
   | _ => intro xs; simp_all only [Form.shift, Form.eval, Term.eval_shift]
 
 namespace Src
@@ -453,7 +454,29 @@ theorem Spec.lower_is : ∀ (s : Spec) {K : Scope} {ρ : List Int} {V : View} {c
     simp only [List.map_map, Function.comp_def] at this
     rw [ex, rowsOf_cols hx, cols_row hl hf hx.1, ← this]
     simp only [List.map_map, Function.comp_def, Term.eval, coreInt]
-  | cmp op a b iha ihb | perm a b iha ihb =>
+  | perm a b iha ihb =>
+    intro K ρ V c h M
+    obtain ⟨c1, c2, e, h1, h2, h3, e3⟩ := both_eval (α := α) (ρ := ρ) h
+    obtain ⟨a1, a2⟩ := iha h1 M
+    obtain ⟨b1, b2⟩ := ihb h2 M
+    rw [e3, Spec.eval, ← a1, ← b1]
+    generalize c1.pick α ρ = v at h3 a2
+    generalize c2.pick α ρ = w at h3 b2
+    split at h3 <;> try simp only [reduceCtorEq] at h3
+    · obtain ⟨q, h4, e4⟩ := formula_eval (α := α) (ρ := ρ) h3
+      simp only [Option.some.injEq] at h4
+      subst h4
+      rw [e4]
+      exact ⟨congrArg ofBool (decide_eq_decide.mpr columnRows_one), trivial⟩
+    · obtain ⟨q, h4, e4⟩ := formula_eval (α := α) (ρ := ρ) h3
+      simp only [Option.ite_none_right_eq_some, Option.some.injEq] at h4
+      obtain ⟨hl, rfl⟩ := h4
+      rw [e4]
+      obtain ⟨xs, hx, ex⟩ := a2
+      obtain ⟨ys, hy, ey⟩ := b2
+      simp only [LVal.eval, ex, ey, rowsOf_cols hx, rowsOf_cols hy]
+      exact ⟨congrArg ofBool (decide_eq_decide.mpr (by rw [ex, ey]; exact cols_perm hl hx hy)), trivial⟩
+  | cmp op a b iha ihb =>
     intro K ρ V c h M
     obtain ⟨c1, c2, e, h1, h2, h3, e3⟩ := both_eval (α := α) (ρ := ρ) h
     rw [e3, Spec.eval, ← (iha h1 M).1, ← (ihb h2 M).1]

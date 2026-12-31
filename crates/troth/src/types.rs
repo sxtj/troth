@@ -1251,10 +1251,6 @@ impl Checker<'_> {
                     let message = format!("expected an array, found {}", self.env.show(&x.ty));
                     return err("not-an-array", x.span, message);
                 }
-                if !matches!(&x.ty, Ty::Arr(elem) if matches!(**elem, Ty::Bool | Ty::Int(..))) {
-                    let message = "`permutation` only works for arrays of integers or booleans";
-                    return err("permutation-element", span, message);
-                }
                 Ok((x, y, Ty::Bool))
             }
             BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {

@@ -29,8 +29,9 @@ OP    ::= add | sub | mul | div | mod                 the two I are the inclusiv
 bexp  ::= true | false | (var N) | (CMP aexp aexp) | (not bexp) | (and bexp bexp) | (or bexp bexp)
 CMP   ::= le | lt | eq
 term  ::= I | (var N) | (bvar N) | (OP term term) | (len term) | (sel term term) | (upd term term term)
-form  ::= true | false | (CMP term term) | (aeq term term) | (perm term term)
+form  ::= true | false | (CMP term term) | (aeq term term) | (perm table table)
         | (hasty term ty) | (not form) | (and form form) | (or form form) | (imp form form) | (all term term form)
+table ::= term | (cols term*)                       a term is the table with this one column
 stmt  ::= (skip) | (assign N N aexp) | (assignb N N bexp) | (store N N aexp aexp) | (fill N N aexp aexp)
         | (seq stmt stmt) | (ite N bexp stmt stmt) | (while N bexp form (dec term)? stmt)
         | (assert N bexp) | (prove N form) | (call N (N*) N (aexp*)) | (ret N (aexp*))
@@ -50,7 +51,10 @@ the function's position in the program, and the arguments.
   quantifiers are `(bvar 1)`, and so on. `lo` and `hi` are outside the binder.
 - Terms are total: `sel` outside the array is 0, `upd` outside it changes nothing, `(div a 0)` is 0 and
   `(mod a 0)` is `a`. Integers in terms and formulas are unbounded.
-- `(aeq a b)`: the arrays have the same length and elements. `(perm a b)`: one is a rearrangement of the other.
+- `(aeq a b)`: the arrays have the same length and elements. `(perm A B)`: the rows of one table are a rearrangement of
+  the rows of the other. A table is a list of arrays, its columns. The first one says how many rows there are, and row `i` consists of element `i` of each
+  column, where 0 stands for what a shorter column doesn't have. An array alone is a table with one column. So `(perm a b)` says that array `b` has the elements of `a` in any order, and
+  `(perm (cols a b) (cols c d))` says more than `(perm a c)` and `(perm b d)`: the pairs have to be the same.
 - Functions are identified by position. Names are only for messages, and may repeat.
 - `div` and `mod` truncate toward zero, in expressions and in terms.
 
@@ -186,12 +190,13 @@ grouping of its factors. Anything else is an atom as written, and atoms are equa
 | `(selout a i)` | `(imp (or (lt i 0) (le (len a) i)) (eq (sel a i) 0))` |
 | `(aeqtrans a b c)` | `(imp (and (aeq a b) (aeq c b)) (aeq a c))` |
 | `(aeqext a b)`, both without `bvar` | `(imp (and (eq (len a) (len b)) (all 0 (len a) (eq (sel a (bvar 0)) (sel b (bvar 0))))) (aeq a b))` |
-| `(permeq a b)` | `(imp (aeq a b) (perm a b))` |
-| `(permtrans a b c)` | `(imp (and (perm a b) (perm c b)) (perm a c))` |
-| `(permlen a b)` | `(imp (perm a b) (eq (len a) (len b)))` |
-| `(permswap a i j)` | `(imp (and (and (le 0 i) (lt i (len a))) (and (le 0 j) (lt j (len a)))) (perm (upd (upd a i (sel a j)) j (sel a i)) a))` |
+| `(permeq A B)`, tables with equally many columns, at least one | `(imp E (perm A B))`, where `E` is `(aeq a b)` for the first columns, and `(and E (aeq a b))` for each after them |
+| `(permtrans A B C)`, any tables | `(imp (and (perm A B) (perm C B)) (perm A C))` |
+| `(permlen A B)`, with first columns `a` and `b` | `(imp (perm A B) (eq (len a) (len b)))` |
+| `(permswap A i j)`, with first column `a` | `(imp E (perm S A))`. `E` is `(and (and (le 0 i) (lt i (len a))) (and (le 0 j) (lt j (len a))))`, and `(and E (and (lt i (len c)) (lt j (len c))))` for each other column `c`. `S` has `(upd (upd c i (sel c j)) j (sel c i))` for every column `c` |
 
-Lemma arguments may contain any terms.
+Lemma arguments may contain any terms. In `permswap`, every column has to have both rows. A shorter one would lose a value: with the columns `1 2` and `5`, a swap
+of rows 0 and 1 would turn `(1, 5), (2, 0)` into `(2, 0), (1, 0)`.
 
 ## Obligations for a function
 

@@ -1,6 +1,6 @@
 # Progress
 
-State with first native code, programs that read and write, named constants, a parser of Troth in Troth, a matching engine, and arrays of structs, 2026-12-30. What is next: [ROADMAP.md](ROADMAP.md). Times: [BENCHMARKS.md](BENCHMARKS.md).
+State with first native code, programs that read and write, named constants, a parser of Troth in Troth, a matching engine, and arrays of structs, enums and tuples, 2026-12-30. What is next: [ROADMAP.md](ROADMAP.md). Times: [BENCHMARKS.md](BENCHMARKS.md).
 
 ## What runs
 
@@ -10,10 +10,10 @@ Lean code that the soundness theorems are about. All nine programs in [examples/
 So do the lexer and the parser of Troth, in Troth ([frontend/](frontend/README.md)), with 3,616 and 11,701. The compiler doesn't use them. The largest example is a [matching engine](docs/design/MATCHING_ENGINE.md), with 1,332: what a line does to the book is proved
 completely, so that only one result is allowed. How bytes become a line, and what is written, is only tested.
 
-- **Language**: integers of 8 to 64 bits, `bool`, named constants, byte literals, structs, enums and `match`, tuples, arrays of integers, of booleans, and of structs and tuples of these, with creation and update, also of one field as in `a[i].x = 1`,
-  functions with `&mut` parameters, also for elements as in `swap(&mut a[i], &mut a[j])`, loops, recursion, early return, `assert`.
+- **Language**: integers of 8 to 64 bits, `bool`, named constants, byte literals, structs, enums and `match`, tuples, arrays of integers, of booleans, and of structs, enums and tuples of these, with creation and update, also of one field as in `a[i].x = 1`,
+  functions with `&mut` parameters, also for elements and their fields as in `swap(&mut a[i].x, &mut a[j].x)`, loops, recursion, early return, `assert`.
 - **Contracts**: `requires`, `ensures`, `invariant`, `decreases`, `prove`, `spec fn`, `old`, `final`, bounded `forall`
-  and `exists`, `permutation`.
+  and `exists`, `permutation`, also of structs.
 - **Commands**: `check`, `tree`, `core`, `run`, `prove` (with JSON and exported evidence), `mutate`, `serve`, which runs a
   function `step` on standard input and output, and as an experiment `build`, which makes a native program through `rustc`. That is tested, not proved.
 
@@ -32,15 +32,16 @@ The step from the text of a program to its tree isn't proved. The next section i
 
 | Test | Result |
 |---|---|
-| `cargo test` | 123 tests pass, 1 is skipped because it only prints times |
-| Programs that must be rejected, with their error codes | 312 of 312 |
-| Runs with a known result (`// run:` lines) | 345 of 345 |
+| `cargo test` | 129 tests pass, 1 is skipped because it only prints times |
+| Programs that must be rejected, with their error codes | 315 of 315 |
+| Runs with a known result (`// run:` lines) | 387 of 387 |
 | Examples with a wrong contract or a broken implementation | 43 of 43 rejected |
 | Source interpreter against the Lean semantics of the source tree, 60,000 random programs with enums and `&mut` parameters: 541,000 runs, 700,000 values of contracts, 29,819 calls with `&mut` arguments inside of runs that returned | no difference |
 | The same since contracts demand that no index is out of bounds, 12,000 random programs: 104,615 runs that ended, 139,968 values of contracts | no difference |
 | The same since elements can be `&mut` arguments, 20,000 random programs: 174,589 runs that ended, 233,355 values of contracts. In runs that returned, 8,735 calls with `&mut` arguments, 1,553 of them with an element. 396 runs faulted because an element was there twice | no difference |
 | The same since arrays can hold structs, 30,000 random programs: 260,955 runs that ended, 348,337 values of contracts. 29,664 runs that returned were in programs that read a struct from an array, 10,759 in programs that store one | no difference |
-| Native programs against the Lean semantics, 2,500 random programs: 7,297 runs that returned and 14,637 that faulted. 1,500 others since arrays can hold structs: 8,862 and 8,447 | no difference |
+| The same since these arrays can hold enums, and elements and their fields can be `&mut` arguments, 30,000 random programs: 261,550 runs that ended, 349,706 values of contracts. In runs that returned, 2,474 calls with an element as `&mut` argument, 812 of them one of an array of structs or a field of one. 8,339 runs that returned were in programs with a `permutation` of structs | no difference |
+| Native programs against the Lean semantics, 2,500 random programs: 7,297 runs that returned and 14,637 that faulted. 1,500 others since arrays can hold structs: 8,862 and 8,447. 1,500 more since they can hold enums, and their elements can be `&mut` arguments: 8,396 and 8,808 | no difference |
 | Lexer and parser in Troth, built natively, against the ones in Rust: 47,114 texts, 9,119 of them without an error, the others with 12 kinds of errors | no difference |
 | 28 bugs planted in the lexer and the parser in Troth ([table](research/reviews/frontend/README.md)) | 21 noticed by that comparison, the other 7 by the proof |
 | Matching engine, built natively, against a second one that an agent wrote from the description alone: 200 inputs of 1,000 lines, one of 20,000, one in single bytes, and one with `troth serve` | no difference |
@@ -299,9 +300,18 @@ Of 34 bugs planted in the final version, the regression test noticed 32, and all
 or in a loop made a function unprovable, because `trothck` added a claim about a variable that doesn't exist on the other way. That is fixed, and so are two wrong estimates of sizes and five errors in documents and messages. Nobody but the author has read the fixes. The scripts of the reviewer ran on them
 again: no difference in 6,320 other calls, and none of 1,299 false claims verifies. Of 33 mistakes that the author planted, 13 broke the proof, and tests noticed the others, three of them only after a test was added.
 
-The prototype of this had a soundness bug: `(a[i], b[i]).0` lost the bounds check of `b[i]`. It was in a branch and never in a version of Troth. `tests/run/arrays_of_structs.troth` has the program (`dropped`).
+**Enums in arrays, elements as `&mut` arguments, and `permutation` of structs** ([review](research/reviews/arrays_of_structs/README.md#steps-2-and-3), on 2026-12-30). This changed core and four rules of the checker, with their proof ([decision 18](docs/decisions/0018-core-compares-tables.md)). Another reviewer than for the first part
+found no false contract that verifies, among 1,908 random false claims and about 500 other programs, and no difference in about 44,600 calls of 3,541 random programs. What was wrong:
 
-Each reviewer also fixed some of what they found, except for the last two reviews. Only the author of the rest has read those fixes. All have tests, except that
+- Open: after `swap(&mut a[i], &mut a[j])`, `permutation(a, old(a))` isn't found for elements with most enums, or with 15 or more fields. In place it is ([limitations](KNOWN_LIMITATIONS.md)).
+- Open: the limits for arguments and literals count elements and not their fields, so a short program can need too much memory. `trothck` is stopped then.
+- Messages about arrays of enums had goals that nobody could have written, and once another code than the documents say. Fixed. LANGUAGE_SPEC.md and SOURCE.md had wrong sentences, one of them about the type of a literal such as `[(1, 2), (3, x)]`. Corrected.
+
+Nobody but the author has read these fixes. Of 60 mistakes that the author planted, half of them for this part, 26 broke the proof, three the examples in `Statements.lean`, and tests notice the others. Some got through until a test was added: three in the first part, five in this one.
+
+The prototype of the first part had a soundness bug: `(a[i], b[i]).0` lost the bounds check of `b[i]`. It was in a branch and never in a version of Troth. `tests/run/arrays_of_structs.troth` has the program (`dropped`).
+
+Each reviewer also fixed some of what they found, except for the last three reviews. Only the author of the rest has read those fixes. All have tests, except that
 obligations are read one at a time. What the author changed after the review of all of it together, a message, comments and documents, nobody else has read.
 
 ## Known bugs and gaps

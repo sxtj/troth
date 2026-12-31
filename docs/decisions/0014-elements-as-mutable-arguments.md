@@ -35,7 +35,7 @@ in native code another meaning than the copies. `swap_at(&mut a, i, j)`, an ordi
   (`list-too-long`). With 200, there would be 19,900 obligations, each with all earlier ones as hypotheses.
 - `if i != j { .. }` around the call is often needed, as in `examples/array_ops.troth`.
 
-**Not covered.** Slices, such as `&mut a[1..5]`, and elements of arrays of structs, which came later ([decision 17](0017-arrays-of-structs-are-columns.md)). That passing a
+**Not covered.** Slices, such as `&mut a[1..5]`, and elements of arrays of structs, which came later ([decision 18](0018-core-compares-tables.md)). That passing a
 pointer to the element does the same as copying is tested and not proved, as for other places.
 
 **Revisit** with slices, where two ranges have to be apart, or if arrays of structs come, where a path can go on after the index.

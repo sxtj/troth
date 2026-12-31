@@ -22,6 +22,8 @@ struct Counts {
     /// Runs that returned, in programs that read, and that store, elements of arrays of structs.
     row_reads: usize,
     row_stores: usize,
+    /// The same for programs with a `permutation` of these.
+    row_perms: usize,
     /// Lean refused to create an array, because it is too large.
     limits: usize,
     /// At least one side ran out of fuel.
@@ -109,6 +111,11 @@ fn check_seed(lean: &Checker, seed: u64, n: &mut Counts) {
     }
     n.row_reads += if tree.contains("(row (pair") { n.done - done } else { 0 };
     n.row_stores += if tree.contains("(storerow") { n.done - done } else { 0 };
+    let perms = tree.contains("(perm ") && tree.contains("(rows ");
+    // Only core shows what is compared.
+    if perms && lean.core(&compiled.tree).unwrap().contains("(perm (cols") {
+        n.row_perms += n.done - done;
+    }
 }
 
 #[test]
@@ -143,13 +150,14 @@ fn interpreter_agrees_with_lean() {
          one twice"
     );
     let (row_reads, row_stores) = (sum(|n| n.row_reads), sum(|n| n.row_stores));
+    let row_perms = sum(|n| n.row_perms);
     println!(
-        "{row_reads} returned in programs that read structs in arrays, {row_stores} where they store them"
+        "{row_reads} returned in programs that read structs in arrays, {row_stores} where they store them, {row_perms} with a permutation of them"
     );
     println!("{contracts} contracts, {too_large} programs too large");
     // Otherwise the generator has stopped testing anything.
     assert!(done > 1000 && faults > 1000 && limits > 10 && inconclusive < (done + faults) / 10);
     assert!(borrows > 300 && elements > 80 && rows > 20 && same > 15);
-    assert!(row_reads > 500 && row_stores > 300);
+    assert!(row_reads > 500 && row_stores > 300 && row_perms > 100);
     assert!((too_large as u64) < programs / 100);
 }

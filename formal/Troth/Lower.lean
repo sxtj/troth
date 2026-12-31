@@ -57,7 +57,7 @@ def Form.shift (c k : Nat) : Form → Form
   | .lit b => .lit b
   | .cmp o a b => .cmp o (a.shift c k) (b.shift c k)
   | .aeq a b => .aeq (a.shift c k) (b.shift c k)
-  | .perm a b => .perm (a.shift c k) (b.shift c k)
+  | .perm as bs => .perm (as.map (·.shift c k)) (bs.map (·.shift c k))
   | .hasTy t ty => .hasTy (t.shift c k) ty
   | .not p => .not (p.shift c k)
   | .and p q => .and (p.shift c k) (q.shift c k)
@@ -304,7 +304,9 @@ def Spec.lower : Spec → Scope → Option Cases
     | _, _ => none
   | .same a b, K => both (a.lower K) (b.lower K) fun v w => formula (v.same w)
   | .perm a b, K => both (a.lower K) (b.lower K) fun
-    | .arr s, .arr t => formula (some (.perm s t))
+    | .arr s, .arr t => formula (some (.perm [s] [t]))
+    -- The rows of the columns are the elements.
+    | .rows t cs, .rows u ds => formula (if t.like u then some (.perm cs ds) else none)
     | _, _ => none
   | .not p, K => formula do some (.not (← (← p.lower K).form))
   | .and p q, K => formula do some (.and (← (← p.lower K).form) (← (← q.lower K).form))

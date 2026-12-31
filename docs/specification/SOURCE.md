@@ -52,8 +52,8 @@ prog  ::= (program fn*)
   literals that give the fields in another order.
 - **Arrays of structs** have operations of their own. `a[i]` is `(row (pair a i))`, and `a[i].x` takes a part of that with `fst` and `snd`. `[e; n]` is
   `(fillrows T (pair e n))`, and `[a, b]` is `(collectrows T (pair a (pair b unit)))`, with at least one element. `a[i].x = v` is `(storerow a W (pair i v))`, where `W` is the way from the struct to the field: 0 goes to the first part of a pair
-  and 1 to the second, so the second field is `(1 0)`. `a[i] = v` has the way `()`. The part there needs at least one integer or `sum`. A way can't go into a `sum`. `len`, `same`, `assign`, `(elem p N)`
-  and calls take both kinds of arrays. `perm` only takes arrays of integers.
+  and 1 to the second, so the second field is `(1 0)`. `a[i] = v` has the way `()`. The part there needs at least one integer or `sum`. A way can't go into a `sum`. `len`, `same`, `perm`, `assign`, `(elem p N)`
+  and calls take both kinds of arrays.
 - **Variables** are numbered in each function: first the parameters by value (`params`), then the `&mut` parameters
   (`muts`), then the others (`locals`). The variable of a quantifier has a number too, with
   the type `unit`.
@@ -83,6 +83,7 @@ prog  ::= (program fn*)
   outside of its own cases. It sees nothing else from outside, not even quantifiers.
 - `(dec N spec)` in a function is a rank and a measure, as in core.
 
+- **`(perm a b)`** is true if `b` has the elements of `a`, each equally often, in any order. For `(rows T)`, these are whole elements. Both arrays have the same `T`, but the ranges in it can differ.
 - **`(idx a i)`** in a specification is 0 if `i` is out of bounds, and `(row T a i)` is a `T` in which every integer is 0 and every `sum` a left value. The compiler doesn't let a contract depend on that. It
   adds the condition that every index is inside to each clause of `ens`, of an invariant and of a `prove`, and for `req` it
   puts a `prove` with that condition at the start of the body. `trothck` doesn't ask for these: a tree without them means
@@ -109,7 +110,7 @@ faults come before those.
 An array of structs becomes one core array for each integer in a struct, its columns, with the range of that integer. An enum in an element has a column for
 each tag and those of all variants, in which the variants that an element isn't have zeros. So equal elements have equal integers in all columns. A read of an element reads
 the same index of each column that is needed, a store stores to each column of the part, and a fill fills each. A literal is a fill with the first element
-and then stores of the others. Two of these arrays are equal if all columns are.
+and then stores of the others. Two of these arrays are equal if all columns are. `perm` of two of them is `perm` of the two lists of columns, which core compares row by row.
 
 The columns of one array are always equally long, but core doesn't know that. So the lowering adds this claim, `len` of each
 column equals `len` of the first, to `req` for the parameters, to `ens` for the results, to the invariant of a loop for the arrays that the loop

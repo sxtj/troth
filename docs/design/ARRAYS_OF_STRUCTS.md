@@ -1,6 +1,6 @@
 # Arrays of structs
 
-Status: **step 1 is built, 2026-12-30** ([decision 17](../decisions/0017-arrays-of-structs-are-columns.md)). Steps 2 and 3 are proposals, and each needs its own yes from the owner. What follows is the text from before step 1 was built. [What came out differently](#what-came-out-differently) is at the end. Numbers are from
+Status: **all three steps are built, 2026-12-30** ([decision 17](../decisions/0017-arrays-of-structs-are-columns.md) for step 1, and [decision 18](../decisions/0018-core-compares-tables.md) for steps 2 and 3). What follows is the text from before step 1 was built. [What came out differently](#what-came-out-differently) is at the end. Numbers are from
 one Apple M3 Pro. The files that they come from are in [research/models/arrays_of_structs](../../research/models/arrays_of_structs).
 
 ## Recommendation
@@ -259,3 +259,10 @@ Step 1 was built on the same day. What the text above got wrong or left open:
   first `match` on an enum with an array of structs in it. All programs that I had measured declare their arrays before the branches.
 - **The engine** has 1,332 obligations, 13 fewer than before and 20 more than when it was lowered by hand. It verified at the first try, without a lemma or a `prove`. The proof that its contract allows only one result does too, so what `taken` no longer says about places behind the last order can't be seen.
 - **Names.** Messages show core's arrays as `a[].x`, which isn't syntax of the language, and an element of one as `a[i].x`.
+
+Steps 2 and 3, on the same day:
+
+- **`&mut a[i].x` needed less than whole elements would have.** Copying the whole element to variables and back would lose a change if two fields of one element are arguments of the same call. Copying only the columns of the part avoids that.
+- **A `match` on an element** reads the tag, and then the fields of a variant. Each is a read that can fault. The lowering now puts everything that is read from an array in variables before the `match` (`Exp.faults`), so the proof about `match` didn't have to change.
+- **`permutation` changed one definition, four rules and the search.** Certificates and trees of programs without arrays of structs are the same as before. In core, a table can have columns of different lengths, which no run has. The rule for a swap has to ask for both rows in every column because of that.
+- **Not everything about enums is found.** That all elements of two arrays are equal isn't enough to prove that the arrays are, because core doesn't know that the columns of the other variants are 0 ([limitations](../../KNOWN_LIMITATIONS.md)).

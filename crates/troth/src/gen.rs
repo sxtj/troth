@@ -987,8 +987,7 @@ impl Gen {
                     }
                 }
                 9 => {
-                    let arrays: Vec<_> =
-                        vars.iter().filter(|p| matches!(&p.ty, Ty::Arr(t) if is_scalar(t))).collect();
+                    let arrays: Vec<_> = vars.iter().filter(|p| matches!(p.ty, Ty::Arr(_))).collect();
                     if let Some(a) = self.pick(&arrays) {
                         // Preferably another one.
                         let same: Vec<_> =

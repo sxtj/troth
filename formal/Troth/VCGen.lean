@@ -24,7 +24,7 @@ def Form.subst (δ : Var → Term) : Form → Form
   | .lit b => .lit b
   | .cmp c a b => .cmp c (a.subst δ) (b.subst δ)
   | .aeq a b => .aeq (a.subst δ) (b.subst δ)
-  | .perm a b => .perm (a.subst δ) (b.subst δ)
+  | .perm as bs => .perm (as.map (·.subst δ)) (bs.map (·.subst δ))
   | .hasTy t ty => .hasTy (t.subst δ) ty
   | .not p => .not (p.subst δ)
   | .and p q => .and (p.subst δ) (q.subst δ)
@@ -75,6 +75,10 @@ theorem Term.eval_subst {S : Var → Bool} {δ : Var → Term} {α β : Var → 
     simp only [Term.vars, Bool.and_eq_true] at hx
     simp only [Term.subst, Term.eval, iha ρ hx.1.1, ihi ρ hx.1.2, ihv ρ hx.2]
 
+theorem map_congr_all {β : Type} {f g : Term → β} {ts : List Term} {S : Term → Bool} (hs : ts.all S = true)
+    (h : ∀ t, S t = true → f t = g t) : ts.map f = ts.map g :=
+  List.map_congr_left fun t ht => h t (List.all_eq_true.mp hs t ht)
+
 theorem Form.eval_subst {S : Var → Bool} {δ : Var → Term} {α β : Var → Val}
     (h : ∀ x, S x = true → (δ x).closed 0 = true ∧ β x = (δ x).eval α []) :
     ∀ (p : Form) (ρ : List Int), p.vars S = true → (p.subst δ).eval α ρ = p.eval β ρ := by
@@ -82,10 +86,15 @@ theorem Form.eval_subst {S : Var → Bool} {δ : Var → Term} {α β : Var → 
   intro p
   induction p with
   | lit => intros; rfl
-  | cmp c a b | aeq a b | perm a b =>
+  | cmp c a b | aeq a b =>
     intro ρ hx
     simp only [Form.vars, Bool.and_eq_true] at hx
     simp only [Form.subst, Form.eval, ht _ ρ hx.1, ht _ ρ hx.2]
+  | perm as bs =>
+    intro ρ hx
+    simp only [Form.vars, Bool.and_eq_true] at hx
+    have same := fun t h => congrArg Val.toArr (ht t ρ h)
+    simp only [Form.subst, Form.eval, List.map_map, Function.comp_def, map_congr_all hx.1 same, map_congr_all hx.2 same]
   | hasTy t ty => intro ρ hx; simp only [Form.subst, Form.eval, ht _ ρ hx]
   | not p ih => intro ρ hx; simp only [Form.subst, Form.eval, ih ρ hx]
   | and p q ihp ihq | or p q ihp ihq | imp p q ihp ihq =>
@@ -124,10 +133,15 @@ theorem Form.eval_congr {S : Var → Bool} {α β : Var → Val} (h : ∀ x, S x
   intro p
   induction p with
   | lit => intros; rfl
-  | cmp c a b | aeq a b | perm a b =>
+  | cmp c a b | aeq a b =>
     intro ρ hx
     simp only [Form.vars, Bool.and_eq_true] at hx
     simp only [Form.eval, ht _ ρ hx.1, ht _ ρ hx.2]
+  | perm as bs =>
+    intro ρ hx
+    simp only [Form.vars, Bool.and_eq_true] at hx
+    have same := fun t h => congrArg Val.toArr (ht t ρ h)
+    simp only [Form.eval, map_congr_all hx.1 same, map_congr_all hx.2 same]
   | hasTy t ty => intro ρ hx; simp only [Form.eval, ht _ ρ hx]
   | not p ih => intro ρ hx; simp only [Form.eval, ih ρ hx]
   | and p q ihp ihq | or p q ihp ihq | imp p q ihp ihq =>
@@ -150,9 +164,12 @@ def Term.bound : Term → Nat
   | .sel a i => max a.bound i.bound
   | .upd a i v => max (max a.bound i.bound) v.bound
 
+def Term.bounds (ts : List Term) : Nat := ts.foldr (fun t n => max t.bound n) 0
+
 def Form.bound : Form → Nat
   | .lit _ => 0
-  | .cmp _ a b | .aeq a b | .perm a b => max a.bound b.bound
+  | .cmp _ a b | .aeq a b => max a.bound b.bound
+  | .perm as bs => max (Term.bounds as) (Term.bounds bs)
   | .hasTy t _ => t.bound
   | .not p => p.bound
   | .and p q | .or p q | .imp p q => max p.bound q.bound
@@ -164,9 +181,15 @@ theorem Term.vars_of_bound {n : Nat} : ∀ (t : Term), t.bound ≤ n → t.vars 
   intro t
   induction t <;> simp_all [Term.bound, Term.vars, Nat.max_le, below, Nat.succ_le_iff]
 
+theorem Term.vars_of_bounds {n : Nat} : ∀ (ts : List Term), Term.bounds ts ≤ n → ts.all (·.vars (below n)) = true
+  | [], _ => rfl
+  | t :: ts, h => by
+    simp only [bounds, List.foldr_cons, Nat.max_le] at h
+    rw [List.all_cons, vars_of_bound t h.1, vars_of_bounds ts h.2, Bool.and_self]
+
 theorem Form.vars_of_bound {n : Nat} : ∀ (p : Form), p.bound ≤ n → p.vars (below n) = true := by
   intro p
-  induction p <;> simp_all [Form.bound, Form.vars, Nat.max_le, Term.vars_of_bound]
+  induction p <;> simp_all [Form.bound, Form.vars, Nat.max_le, Term.vars_of_bound, Term.vars_of_bounds, -List.all_eq_true]
 
 def boundAll (Φ : List Form) : Nat := Φ.foldr (fun p n => max p.bound n) 0
 

@@ -1,0 +1,5 @@
+// error: type-mismatch
+// The columns would fit.
+struct P { x: i64, y: i64 }
+struct Q { x: i64, y: i64 }
+fn f(a: [P], b: [Q]) requires { permutation(a, b) } { }

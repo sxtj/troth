@@ -97,11 +97,16 @@ partial def readTerm : Sexpr → Read Term
   | .atom a => return .lit (← int (.atom a))
   | s => bad "term" s
 
+/-- The columns of a table, or an array, which is a table with one column. -/
+def readTable : Sexpr → Read (List Term)
+  | .list (.atom "cols" :: ts) => ts.mapM readTerm
+  | t => return [← readTerm t]
+
 partial def readForm : Sexpr → Read Form
   | .atom "true" => return .lit true
   | .atom "false" => return .lit false
   | .list [.atom "aeq", a, b] => return .aeq (← readTerm a) (← readTerm b)
-  | .list [.atom "perm", a, b] => return .perm (← readTerm a) (← readTerm b)
+  | .list [.atom "perm", a, b] => return .perm (← readTable a) (← readTable b)
   | .list [.atom "hasty", t, ty] => return .hasTy (← readTerm t) (← readTy ty)
   | .list [.atom "not", p] => return .not (← readForm p)
   | .list [.atom "and", p, q] => return .and (← readForm p) (← readForm q)
@@ -254,10 +259,10 @@ def readLemma : Sexpr → Read Lemma
   | .list [.atom "selout", a, i] => return .selOut (← readTerm a) (← readTerm i)
   | .list [.atom "aeqtrans", a, b, c] => return .aeqTrans (← readTerm a) (← readTerm b) (← readTerm c)
   | .list [.atom "aeqext", a, b] => return .aeqExt (← readTerm a) (← readTerm b)
-  | .list [.atom "permeq", a, b] => return .permEq (← readTerm a) (← readTerm b)
-  | .list [.atom "permtrans", a, b, c] => return .permTrans (← readTerm a) (← readTerm b) (← readTerm c)
-  | .list [.atom "permlen", a, b] => return .permLen (← readTerm a) (← readTerm b)
-  | .list [.atom "permswap", a, i, j] => return .permSwap (← readTerm a) (← readTerm i) (← readTerm j)
+  | .list [.atom "permeq", a, b] => return .permEq (← readTable a) (← readTable b)
+  | .list [.atom "permtrans", a, b, c] => return .permTrans (← readTable a) (← readTable b) (← readTable c)
+  | .list [.atom "permlen", a, b] => return .permLen (← readTable a) (← readTable b)
+  | .list [.atom "permswap", a, i, j] => return .permSwap (← readTable a) (← readTerm i) (← readTerm j)
   | s => bad "lemma" s
 
 partial def readCert : Sexpr → Read Cert
@@ -314,11 +319,15 @@ def Troth.Term.text : Term → String
   | .sel a i => s!"(sel {a.text} {i.text})"
   | .upd a i v => s!"(upd {a.text} {i.text} {v.text})"
 
+def tableText : List Term → String
+  | [t] => t.text
+  | ts => s!"(cols {" ".intercalate (ts.map Term.text)})"
+
 def Troth.Form.text : Form → String
   | .lit b => toString b
   | .cmp c a b => s!"({c.text} {a.text} {b.text})"
   | .aeq a b => s!"(aeq {a.text} {b.text})"
-  | .perm a b => s!"(perm {a.text} {b.text})"
+  | .perm as bs => s!"(perm {tableText as} {tableText bs})"
   | .hasTy t ty => s!"(hasty {t.text} {ty.text})"
   | .not p => s!"(not {p.text})"
   | .and p q => s!"(and {p.text} {q.text})"

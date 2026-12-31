@@ -208,6 +208,42 @@ example : let s : Place := .var 0
       apart [.elem s.fst 1, s] = false ∧ apart [s, .elem s.fst 1] = false ∧ apart [.elem s.fst 1, .var 2, .var 1] = false ∧
       apart [s.fst, s.snd, .var 1] = true ∧ apart [.elem s.fst 1, .elem s.fst 2, .elem s.snd 1, .var 3] = true := by decide +kernel
 
+/-- The same for an array of structs with two fields, for elements of type `t`, or for parts of that type. -/
+private def swapIn (t : Src.Ty) (p q : Place) : Src.Prog :=
+  let array := .rows (.pair byte (.pair byte .unit))
+  (swap p q).zipWith (fun f (params, locals) => { f with params, locals }) [([byte, byte, array], []), ([t, t], [t])]
+private def two (a b c d : Int) : Src.Val := .rows [.pair (.int a) (.pair (.int b) .unit), .pair (.int c) (.pair (.int d) .unit)]
+
+/-- Two elements, two different fields, which can be of the same element, and the same field of two elements. An element and its own
+field in either order have to be of different elements, and a part has to have an integer. -/
+example : let pair : Src.Ty := .pair byte (.pair byte .unit)
+    let run t (v w : List Bool) i j := runFn (swapIn t (.elem (.var 2) 0 v) (.elem (.var 2) 1 w)) 9 0 [.int i, .int j, two 1 2 3 4]
+    let accepted t (v w : List Bool) := (swapIn t (.elem (.var 2) 0 v) (.elem (.var 2) 1 w)).lower.isSome
+    let x := [false]; let y := [true, false]
+    run pair [] [] 0 1 = .done (.int 0) [two 3 4 1 2] ∧ run pair [] [] 1 1 = .fault .assert ∧
+      run byte x y 1 1 = .done (.int 0) [two 1 2 4 3] ∧ run byte x y 0 1 = .done (.int 0) [two 4 2 3 1] ∧
+      run byte y y 0 1 = .done (.int 0) [two 1 4 3 2] ∧ run byte y y 0 0 = .fault .assert ∧ run byte x y 1 2 = .fault .bounds ∧
+      run byte [] x 1 1 = .fault .assert ∧ run byte y [] 1 1 = .fault .assert ∧
+      accepted pair [] [] = true ∧ accepted byte x y = true ∧ accepted byte [] x = false ∧ accepted .unit [true, true] [true, true] = false := by
+  decide +kernel
+
+/-! ## Permutations of tables -/
+
+private def columns : Var → Troth.Val
+  | 0 | 1 => .arr [1, 2]
+  | 2 => .arr [2, 1]
+  | 3 => .arr [5]
+  | _ => .int 0
+
+/-- (1, 1), (2, 2) are a rearrangement of (2, 2), (1, 1), and not of (1, 2), (2, 1), although each column is one. -/
+example : let perm (as bs : List Nat) := (Form.perm (as.map .var) (bs.map .var)).eval columns []
+    perm [0] [2] = true ∧ perm [0, 1] [2, 2] = true ∧ perm [0, 1] [0, 2] = false ∧ perm [0, 1] [0] = false := by decide +kernel
+
+/-- A swap of the rows of (1, 5), (2, 0), whose second column has only one element, is none. The lemma doesn't say so either. -/
+example : (match (Lemma.permSwap [.var 0, .var 3] (.lit 0) (.lit 1)).form with
+    | some (.imp c p) => (c.eval columns [], p.eval columns [])
+    | _ => (true, true)) = (false, false) := by decide +kernel
+
 /-! ## Loops
 
 `step(s, x)` returns `(s + x, s + x)`, so the outputs are the sums so far. -/

@@ -64,6 +64,9 @@ long. In `ensures`, invariants and `prove`, that is one more thing to prove for 
 false contracts pass. So it is proved: `Fn.pre_core` (`LowerSound.lean`, with `evens_hold`) says that whenever the arguments have their types and satisfy the `requires` of
 the source, they satisfy that of core, with these claims in it. `source_sound` rests on that.
 
+A `permutation` of two such arrays is about whole structs in `Source.lean`, and in core about the rows of two lists of columns (`columnRows` in `Semantics.lean`). `cols_perm` (`Columns.lean`) proves that these are the same. An enum in an element has zeros in the columns of the variants
+that it isn't, also in every array that a run makes (`LVal.Good`). Without that, two equal arrays could have different columns.
+
 `S.check` is the function that `trothck check` calls, and its result decides the exit code. It lowers `S`, type checks
 the core program, computes the obligations and checks the certificates.
 

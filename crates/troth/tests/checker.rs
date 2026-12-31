@@ -408,6 +408,134 @@ fn ill_typed_code_is_rejected() {
     }
 }
 
+/// The same for arrays of structs. `R` is a struct with two integers and an empty struct, and `S` an enum.
+#[test]
+fn ill_typed_elements_are_rejected() {
+    let types = [
+        ("R", "(pair (int 0 9) (pair (int 0 9) (pair unit unit)))"),
+        ("S", "(sum (int 0 9) (pair (int 0 9) unit))"),
+        ("I", "(int 0 9)"),
+    ];
+    let check_fn = |name: &str, req: &str, body: &str| {
+        let muts = ["R R", "I I", "R I", "(pair unit unit)", "(rows R) I", "S"];
+        let functions = muts
+            .map(|muts| format!("(fn g (params I) (muts {muts}) (locals) (ret unit) (req 1) (ens 1) unit)"));
+        let tree = format!(
+            "(program (fn f (params (rows R) I (rows S) (arr 0 9) (rows R)) (muts) (locals R I S) (ret unit)
+                (req {req}) (ens 1) (dec 0 0) (seq {body} unit)) {})",
+            functions.concat()
+        );
+        check(name, &types.iter().fold(tree, |tree, (name, ty)| tree.replace(name, ty)), "(certs)")
+    };
+    let mut wrong = vec![];
+    let mut n = 0;
+    let mut expect = |accepted: bool, req: &str, body: &str| {
+        n += 1;
+        if (check_fn(&format!("elements-{n}"), req, body) != 2) != accepted {
+            wrong.push(format!("{req} {body}: accepted should be {accepted}"));
+        }
+    };
+    for req in [
+        "(perm (var 0) (old 4))",
+        "(perm (var 2) (var 2))",
+        "(perm (var 3) (var 3))",
+        "(same (var 0) (var 4))",
+    ] {
+        expect(true, req, "unit");
+    }
+    for req in [
+        // Tables with two columns, and with three.
+        "(perm (var 0) (var 2))",
+        "(perm (var 0) (var 3))",
+        "(perm (var 3) (var 0))",
+        "(perm (var 0) (var 1))",
+        "(perm (row R (var 0) 0) (row R (var 0) 0))",
+        "(same (var 0) (var 2))",
+        "(row S (var 0) 0)",
+    ] {
+        expect(false, req, "unit");
+    }
+    let call = |f: usize, places: &[&str]| {
+        format!(
+            "(call {f} (pair 5 unit) {}unit{})",
+            places.iter().map(|p| format!("(pair {p} ")).collect::<String>(),
+            ")".repeat(places.len())
+        )
+    };
+    for (f, places) in [
+        (1, &["(elem (var 0) 1)", "(var 5)"][..]),
+        (1, &["(elem (var 0) 1)", "(elem (var 0) 6)"]),
+        (1, &["(elem (var 0) 1)", "(elem (var 0) 1)"]),
+        // Different parts of the same element.
+        (2, &["(elem (var 0) 1 (0))", "(elem (var 0) 1 (1 0))"]),
+        (3, &["(elem (var 0) 1)", "(elem (var 0) 6 (0))"]),
+        (3, &["(elem (var 0) 1)", "(elem (var 3) 1)"]),
+        (3, &["(elem (var 0) 1)", "(elem (var 3) 1 ())"]),
+        (5, &["(var 0)", "(elem (var 4) 1 (0))"]),
+        (6, &["(elem (var 2) 1)"]),
+    ] {
+        expect(true, "1", &call(f, places));
+    }
+    for (f, places) in [
+        // Parts of another type, and parts that don't exist.
+        (1, &["(elem (var 0) 1 (0))", "(var 5)"][..]),
+        (1, &["(elem (var 2) 1)", "(var 5)"]),
+        (2, &["(elem (var 0) 1)", "(var 6)"]),
+        (2, &["(elem (var 0) 1 (1))", "(var 6)"]),
+        (2, &["(elem (var 0) 1 (0 0))", "(var 6)"]),
+        (2, &["(elem (var 0) 1 (1 1 0))", "(var 6)"]),
+        (2, &["(elem (var 3) 1 (0))", "(var 6)"]),
+        (2, &["(elem (var 0) 1 (2))", "(var 6)"]),
+        // The payload of an enum.
+        (2, &["(elem (var 2) 1 (0))", "(var 6)"]),
+        // Nothing would check the index.
+        (4, &["(elem (var 0) 1 (1 1))"]),
+        // The array itself, its index, and other things as index or array.
+        (5, &["(var 0)", "(elem (var 0) 1 (0))"]),
+        (3, &["(elem (var 0) 6)", "(var 6)"]),
+        (3, &["(elem (var 0) 0)", "(var 6)"]),
+        (3, &["(elem (var 0) 5)", "(var 6)"]),
+        (3, &["(elem (var 5) 1)", "(var 6)"]),
+        (3, &["(elem (var 9) 1)", "(var 6)"]),
+        (3, &["(elem (elem (var 0) 1) 1)", "(var 6)"]),
+        (2, &["(fst (elem (var 0) 1))", "(var 6)"]),
+    ] {
+        expect(false, "1", &call(f, places));
+    }
+    for body in [
+        "(assign (var 0) (collectrows R (pair (var 5) (pair (row (pair (var 0) 0)) unit))))",
+        "(assign (var 2) (collectrows S (pair (inl (pair (int 0 9) unit) 3) (pair (var 7) unit))))",
+        // Another kind of array of integers, which the compiler doesn't use.
+        "(collectrows I (pair 1 unit))",
+        "(assign (var 0) (fillrows R (pair (var 5) 3)))",
+        "(storerow (var 0) () (pair 0 (var 5)))",
+        "(storerow (var 0) (1 0) (pair 0 9))",
+        "(storerow (var 2) () (pair 0 (var 7)))",
+    ] {
+        expect(true, "1", body);
+    }
+    for body in [
+        "(collectrows S (pair (var 5) unit))",
+        "(collectrows R (pair (var 5) (pair 1 unit)))",
+        "(collectrows R (var 5))",
+        "(collectrows R unit)",
+        "(collectrows unit (pair unit unit))",
+        "(collectrows (rows R) (pair (var 0) unit))",
+        "(collectrows (pair I (arr 0 9)) (pair (pair 1 (var 3)) unit))",
+        "(assign (var 2) (collectrows R (pair (var 5) unit)))",
+        "(fillrows S (pair (var 5) 3))",
+        "(storerow (var 0) (1 1) (pair 0 (pair unit unit)))",
+        "(storerow (var 0) (0) (pair 0 (var 5)))",
+        "(storerow (var 2) (0) (pair 0 5))",
+        "(storerow (var 2) () (pair 0 (var 5)))",
+        "(assign (elem (var 0) 1) (var 5))",
+        "(assign (elem (var 0) 1 (0)) 5)",
+    ] {
+        expect(false, "1", body);
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// Samples that are too large to run are left out, rather than counted as if `requires` were false. They also
 /// must not take long: this once took a minute.
 #[test]
@@ -682,6 +810,31 @@ fn messages_name_the_values_of_the_source() {
                 )]); two(&mut a[i], &mut a[j + 1]); }",
             &["to prove: index(g(i)) != index(g(j ))\n", "a:4:44: error[overflow]"],
             &["?"],
+        ),
+        // Arrays of structs and enums have their names, as long as all of their columns are the same as in the source.
+        (
+            "enum E { A, B(i64) }
+             fn f(mut a: [P], i: u64) requires { i < a.len() } { a[i].x = 3; prove permutation(a, old(a)); }
+             fn g(a: [P], b: [P]) { prove permutation(a, b); } fn h(a: [E], b: [E]) { prove permutation(b, a); }",
+            &[
+                "to prove: permutation((old(a)[].x{[i] = 3}, a[].on), (old(a)[].x, a[].on))\n",
+                "to prove: permutation(a, b)\n",
+                "to prove: permutation(b, a)\n",
+            ],
+            &["?"],
+        ),
+        // An enum in an array.
+        (
+            "enum E { A, B(i64) }
+             fn f(a: [E], i: u64) requires { i < a.len(), a[i] == E::B(4) } { prove a.len() == 4; prove a[i] == E::A; }",
+            &[
+                "to prove: a[i] is A\n",
+                "to prove: a.len() == 4\n",
+                "known: a[i] isn't A\n",
+                "known: a[i].B.0 == 4\n",
+                "known: a[].B.0.len() == (a[] is A).len()\n",
+            ],
+            &["?", "] is A.len", "A[i]"],
         ),
         // About an index that the contract doesn't guard.
         (

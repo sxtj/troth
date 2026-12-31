@@ -285,6 +285,40 @@ theorem cols_inj {t u : Ty} {xs ys : List Elem} (hl : t.like u = true) (hx : Row
   · rintro rfl
     exact cols_like hl
 
+/-- An array with one column is rearranged if the column is. -/
+theorem columnRows_one {xs ys : List Int} : (columnRows [xs]).Perm (columnRows [ys]) ↔ xs.Perm ys := by
+  have one : ∀ xs : List Int, columnRows [xs] = xs.map ([·]) := by
+    intro xs
+    refine List.ext_getElem (by simp [columnRows]) fun i h1 h2 => ?_
+    have h : i < xs.length := by simpa using h2
+    simp [columnRows, h]
+  rw [one, one]
+  refine ⟨fun h => ?_, fun h => h.map _⟩
+  simpa [Function.comp_def] using h.map (·.headD 0)
+
+/-- Rearranging the rows of the columns rearranges the elements. -/
+theorem cols_perm {t u : Ty} {xs ys : List Elem} (hl : t.like u = true) (hx : Rows t xs) (hy : Rows u ys) :
+    (columnRows (cols t xs)).Perm (columnRows (cols u ys)) ↔ xs.Perm ys := by
+  have put : ∀ {t : Ty} {cs : List (List Int)}, rowsOf t cs = (columnRows cs).map (Elem.ofInts t) := by
+    intro t cs; simp only [rowsOf, columnRows, List.map_map, Function.comp_def]
+  have take : ∀ {t : Ty} {xs : List Elem}, Rows t xs → columnRows (cols t xs) = xs.map (Elem.ints t) := by
+    intro t xs h
+    have hn : ((cols t xs).headD []).length = xs.length := by
+      rw [← rowsOf_length (t := t), rowsOf_cols h]
+    refine List.ext_getElem (by rw [columnRows, List.length_map, List.length_range, hn, List.length_map]) fun i h1 h2 => ?_
+    have hi : i < xs.length := by simpa using h2
+    simp only [columnRows, List.getElem_map, List.getElem_range]
+    exact cols_at (List.getElem?_eq_getElem hi)
+  constructor
+  · intro h
+    have h := h.map (Elem.ofInts t)
+    rwa [← put, ← put, rowsOf_cols hx, show rowsOf t (cols u ys) = rowsOf u (cols u ys) by simp only [rowsOf, Elem.ofInts_like hl],
+      rowsOf_cols hy] at h
+  · intro h
+    have hx' : Rows t ys := ⟨fun y hy => hx.1 y (h.mem_iff.mpr hy), hx.2.imp id fun e => by subst e; exact h.nil_eq.symm⟩
+    rw [← cols_like (xs := ys) hl, take hx, take hx']
+    exact h.map _
+
 /-- An element in a specification, also outside the array. -/
 theorem cols_row {t u : Ty} {xs : List Elem} {k : Int} (hl : t.like u = true) (hf : t.flat = true) (hx : ∀ x ∈ xs, x.like u = true) :
     (rowAt xs k).getD t.zero = .ofInts t ((cols u xs).map (getI · k)) := by

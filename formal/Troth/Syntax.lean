@@ -61,8 +61,9 @@ inductive Form where
   | cmp (c : Cmp) (a b : Term)
   /-- Equality of arrays. -/
   | aeq (a b : Term)
-  /-- One array is a rearrangement of the other. -/
-  | perm (a b : Term)
+  /-- One table is a rearrangement of the rows of the other. A table is a list of arrays, its columns. An array is a table with one
+  column. See `columnRows`. -/
+  | perm (as bs : List Term)
   | hasTy (t : Term) (ty : Ty)
   | not (p : Form)
   | and (p q : Form)

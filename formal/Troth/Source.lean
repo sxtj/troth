@@ -404,7 +404,10 @@ def Spec.eval (V : View) : Spec → Val
   | .row t a i => ((rowAt (a.eval V).toRows (i.eval V).toInt).getD t.zero).val
   | .cmp c a b => ofBool (c.eval (a.eval V).toInt (b.eval V).toInt)
   | .same a b => ofBool (decide (a.eval V = b.eval V))
-  | .perm a b => ofBool (decide ((a.eval V).toArr.Perm (b.eval V).toArr))
+  | .perm a b =>
+    match a.eval V, b.eval V with
+    | .rows xs, .rows ys => ofBool (decide (xs.Perm ys))
+    | v, w => ofBool (decide (v.toArr.Perm w.toArr))
   | .not p => ofBool (!(p.eval V).truth)
   | .and p q => ofBool ((p.eval V).truth && (q.eval V).truth)
   | .or p q => ofBool ((p.eval V).truth || (q.eval V).truth)

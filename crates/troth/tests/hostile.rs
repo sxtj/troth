@@ -202,6 +202,48 @@ fn large_programs() {
     }
     assert_eq!(codes(&claims(2000, "a[i] == b[i]")), ["spec-too-large"]);
     assert_eq!(codes(&claims(2000, "a == b")), ["spec-too-large"]);
+    // A field that is a struct has as many as that struct.
+    let nested = claims(2000, "a[i].s == b[i].s")
+        .replace("fn f(a: [S], b: [S]", "struct T { n: u8, s: S } fn f(a: [T], b: [T]");
+    assert_eq!(codes(&nested), ["spec-too-large"]);
+    // A permutation is about all columns of both arrays.
+    let c = troth::compile(&claims(200, "permutation(a, b)")).unwrap_or_else(|d| panic!("{d:?}"));
+    assert_eq!(Checker::find().unwrap().well_typed(&c.tree), Ok(true));
+    assert_eq!(codes(&claims(6000, "permutation(a, b)")), ["spec-too-large"]);
+    // The limit for elements of a literal is one for the integers in them. An enum has those of all variants.
+    let literal = |fields: usize, elements: usize| {
+        let fields: String = (0..fields).map(|i| format!("x{i}: u8, ")).collect();
+        let elements = "s, ".repeat(elements);
+        format!("struct S {{ {fields} }} fn f(s: S) -> u64 {{ [{elements}].len() }}")
+    };
+    for (fields, elements) in [(1, 200), (10, 20), (199, 1)] {
+        let c = troth::compile(&literal(fields, elements)).unwrap_or_else(|d| panic!("{d:?}"));
+        assert_eq!(Checker::find().unwrap().well_typed(&c.tree), Ok(true));
+    }
+    for (fields, elements) in [(1, 201), (10, 21), (201, 1), (200, 200_000)] {
+        assert_eq!(codes(&literal(fields, elements)), ["list-too-long"]);
+    }
+    let variants = "enum E { A(i64, i64, i64), B(i64, i64, i64), C(i64, i64, i64) } fn f() -> u64";
+    assert_eq!(codes(&format!("{variants} {{ [{}].len() }}", "E::A(1, 2, 3), ".repeat(18))), [""; 0]);
+    assert_eq!(
+        codes(&format!("{variants} {{ [{}].len() }}", "E::A(1, 2, 3), ".repeat(19))),
+        ["list-too-long"]
+    );
+    // Elements with many fields as arguments, and many fields of one element.
+    let arguments = |n: usize, ty: &str, arg: &dyn Fn(usize) -> String| {
+        let fields: String = (0..200).map(|i| format!("x{i}: u8, ")).collect();
+        let params: String = (0..n).map(|i| format!("p{i}: &mut {ty}, ")).collect();
+        let args: String = (0..n).map(arg).collect();
+        format!(
+            "struct S {{ {fields} }} fn f({params}) {{ }} fn g(mut a: [S]) requires {{ a.len() > 40 }} {{ f({args}); }}"
+        )
+    };
+    let elements = arguments(8, "S", &|i| format!("&mut a[{i}], "));
+    let parts = arguments(32, "u8", &|i| format!("&mut a[7].x{i}, "));
+    for src in [elements, parts] {
+        let c = troth::compile(&src).unwrap_or_else(|d| panic!("{d:?}"));
+        assert_eq!(Checker::find().unwrap().well_typed(&c.tree), Ok(true));
+    }
     // An element that goes through a spec function keeps its size, and the tree has the type of an element at each read.
     let program = |fields: usize, claim: &str| {
         let fields: String = (0..fields).map(|i| format!("x{i}: u8, ")).collect();
