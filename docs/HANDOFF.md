@@ -117,7 +117,7 @@ people who come from outside.
 
 ## Work packages
 
-A, B, C and E are done. **If the owner hasn't said otherwise, go on in this order:**
+A to E and G are done, except for what each entry lists as left. **If the owner hasn't said otherwise, go on in this order:**
 
 1. **What each entry below lists as left**, first of all in D: a test with an agent that has to get past an approved contract.
 2. **F**, two small ones.
