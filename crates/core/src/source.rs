@@ -33,6 +33,7 @@ pub enum Prim {
     Row,
     /// An array of structs of this type.
     FillRows(Ty),
+    CollectRows(Ty),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,8 +43,9 @@ pub enum Place {
     Fst(Box<Place>),
     Snd(Box<Place>),
     Pair(Box<Place>, Box<Place>),
-    /// The element of an array whose index is in this variable. Only in a call.
-    Elem(Box<Place>, usize),
+    /// The element of an array whose index is in this variable, or the part of it at the end of this path, where `true` is
+    /// the second part of a pair. Only in a call.
+    Elem(Box<Place>, usize, Vec<bool>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -204,6 +206,11 @@ fn node(f: &mut Formatter, head: &dyn Display, parts: &[&dyn Display]) -> fmt::R
     f.write_str(")")
 }
 
+/// A path in pairs: 0 for the first part, 1 for the second.
+fn sides(way: &[bool]) -> String {
+    format!("({})", words(&way.iter().map(|&snd| snd as usize).collect::<Vec<_>>()))
+}
+
 impl Display for Ty {
     fn fmt(&self, f: &mut Formatter) -> fmt::Result {
         match self {
@@ -225,7 +232,8 @@ impl Display for Place {
             Place::Fst(p) => node(f, &"fst", &[p]),
             Place::Snd(p) => node(f, &"snd", &[p]),
             Place::Pair(p, q) => node(f, &"pair", &[p, q]),
-            Place::Elem(p, i) => node(f, &"elem", &[p, i]),
+            Place::Elem(p, i, way) if way.is_empty() => node(f, &"elem", &[p, i]),
+            Place::Elem(p, i, way) => node(f, &"elem", &[p, i, &sides(way)]),
         }
     }
 }
@@ -288,6 +296,7 @@ impl Display for Exp {
                 Prim::Pick(is) => node(f, &"pick", &[&format!("({})", words(is)), a]),
                 Prim::Row => node(f, &"row", &[a]),
                 Prim::FillRows(t) => node(f, &"fillrows", &[t, a]),
+                Prim::CollectRows(t) => node(f, &"collectrows", &[t, a]),
             },
             Exp::And(a, b) => node(f, &"and", &[a, b]),
             Exp::Or(a, b) => node(f, &"or", &[a, b]),
@@ -295,10 +304,7 @@ impl Display for Exp {
             Exp::Seq(a, b) => write!(f, "(seq {a}\n{b})"),
             Exp::Assign(p, a) => node(f, &"assign", &[p, a]),
             Exp::Store(p, a) => node(f, &"store", &[p, a]),
-            Exp::StoreRow(p, way, a) => {
-                let way: Vec<usize> = way.iter().map(|&snd| snd as usize).collect();
-                node(f, &"storerow", &[p, &format!("({})", words(&way)), a])
-            }
+            Exp::StoreRow(p, way, a) => node(f, &"storerow", &[p, &sides(way), a]),
             Exp::Loop(c, inv, None, a) => write!(f, "(loop {c}\n{inv}\n{a})"),
             Exp::Loop(c, inv, Some(d), a) => write!(f, "(loop {c}\n{inv}\n(dec {d})\n{a})"),
             Exp::Ret(t, a) => node(f, &"ret", &[t, a]),

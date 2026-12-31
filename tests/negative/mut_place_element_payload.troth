@@ -1,0 +1,4 @@
+// error: mut-place
+// Like `&mut t.0`.
+fn g(x: &mut i64) { }
+fn f(mut a: [(i64, i64)]) requires { a.len() > 0 } { g(&mut a[0].1); }

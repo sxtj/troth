@@ -16,10 +16,27 @@ def Lent.value (u : Lent) (σ : Store) : Troth.Val := .int (getI (σ.get u.arr).
 
 def Lent.inside (u : Lent) (σ : Store) : Bool := inBounds (σ.get u.arr).toArr (σ.get u.idx).toInt
 
+/-- One for each column in `as`. -/
+def lents (x : Var) (as ys : List Var) : List Lent := List.zipWith (fun a y => ⟨a, x, y⟩) as ys
+
+theorem mem_lents {x : Var} {u : Lent} : ∀ {as ys : List Var}, u ∈ lents x as ys → u.arr ∈ as ∧ u.idx = x ∧ u.tmp ∈ ys
+  | [], _, h | _ :: _, [], h => by simp [lents] at h
+  | a :: as, y :: ys, h => by
+    simp only [lents, List.zipWith_cons_cons, List.mem_cons] at h
+    rcases h with rfl | h
+    · exact ⟨.head _, rfl, .head _⟩
+    · obtain ⟨h1, h2, h3⟩ := mem_lents (as := as) (ys := ys) h
+      exact ⟨.tail _ h1, h2, .tail _ h3⟩
+
+theorem lents_tmp {x : Var} : ∀ {as ys : List Var}, as.length = ys.length → (lents x as ys).map Lent.tmp = ys
+  | [], [], _ => rfl
+  | a :: as, y :: ys, h => congrArg (y :: ·) (lents_tmp (as := as) (ys := ys) (by simpa using h))
+  | [], _ :: _, h | _ :: _, [], h => by simp at h
+
 /-- What `Place.lend` gives, if the source variables are in the store `σ`. -/
 structure Lends (C : Ctx) (p : Place) (m m' : Nat) (ys : List Var) (t : Ty) (us : List Lent) (env : Env) (σ : Store) :
     Prop where
-  like : (p.read env).like t = true
+  like : us.all (·.inside σ) = true → (p.read env).like t = true
   length : ys.length = t.width
   vars : ∀ y : Nat, y ∈ ys → y < C.limit ∨ m ≤ y ∧ y < m'
   lent : ∀ u ∈ us, (u.arr < C.limit ∧ u.idx < C.limit ∧ m ≤ u.tmp ∧ u.tmp < m') ∧
@@ -27,7 +44,7 @@ structure Lends (C : Ctx) (p : Place) (m m' : Nat) (ys : List Var) (t : Ty) (us 
   new : distinct (us.map Lent.tmp) = true
   inside : p.parts.all (·.inside env) = us.all (·.inside σ)
   /-- After the elements were copied. -/
-  reads : ∀ σ' : Store, (∀ y : Nat, y < C.limit → σ'.get y = σ.get y) → (∀ u ∈ us, σ'.get u.tmp = u.value σ) →
+  reads : us.all (·.inside σ) = true → ∀ σ' : Store, (∀ y : Nat, y < C.limit → σ'.get y = σ.get y) → (∀ u ∈ us, σ'.get u.tmp = u.value σ) →
     reads σ' ys = (p.read env).leaves t
 
 theorem Place.lend_slots {p : Place} {m m' : Temps} {ys : List Var} {t : Ty} {us : List Lent}
@@ -37,15 +54,25 @@ theorem Place.lend_slots {p : Place} {m m' : Temps} {ys : List Var} {t : Ty} {us
   obtain ⟨⟨xs, u⟩, h, rfl, rfl, rfl, rfl⟩ := h
   exact ⟨h, rfl, rfl⟩
 
-theorem Place.lend_elem {p : Place} {i : Nat} {m m' : Temps} {ys : List Var} {t : Ty} {us : List Lent}
-    (h : (Place.elem p i).lend C m = some (ys, t, us, m')) : ∃ a x lo hi lo' hi', p.slots C = some ([a], .arr lo hi) ∧
-      (Place.var i).slots C = some ([x], .int lo' hi') ∧ ys = [m.next] ∧ t = .int lo hi ∧ us = [⟨a, x, m.next⟩] ∧
-      m'.next = m.next + 1 := by
+/-- An element of an array of integers, or the part of an element of an array of structs, whose columns are `as`. -/
+theorem Place.lend_elem {p : Place} {i : Nat} {way : List Bool} {m m' : Temps} {ys : List Var} {t : Ty} {us : List Lent}
+    (h : (Place.elem p i way).lend C m = some (ys, t, us, m')) :
+    (∃ a x lo hi lo' hi', p.slots C = some ([a], .arr lo hi) ∧ (Place.var i).slots C = some ([x], .int lo' hi') ∧ ys = [m.next] ∧
+      t = .int lo hi ∧ us = [⟨a, x, m.next⟩] ∧ m'.next = m.next + 1) ∨
+    ∃ all u as x lo hi, p.slots C = some (all, .rows u) ∧ (Place.var i).slots C = some ([x], .int lo hi) ∧
+      u.way way all = some (as, t) ∧ t.flat = true ∧ t.width ≠ 0 ∧ distinct all = true ∧ ys = List.range' m.next t.width ∧
+      us = lents x as ys ∧ m'.next = m.next + t.width := by
   simp only [Place.lend] at h
-  split at h <;> simp only [Option.some.injEq, Prod.mk.injEq, reduceCtorEq] at h
-  next a lo hi x lo' hi' h1 h2 =>
-  obtain ⟨rfl, rfl, rfl, rfl⟩ := h
-  exact ⟨a, x, lo, hi, lo', hi', h1, h2, rfl, rfl, rfl, rfl⟩
+  split at h <;> try simp only [reduceCtorEq] at h
+  · next a lo hi x lo' hi' h1 h2 =>
+    simp only [Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨_, rfl, rfl, rfl, rfl⟩ := h
+    exact .inl ⟨a, x, lo, hi, lo', hi', h1, h2, rfl, rfl, rfl, rfl⟩
+  · next all u x lo hi h1 h2 =>
+    simp only [bind, Option.bind_eq_some_iff, Option.ite_none_right_eq_some, Bool.and_eq_true, Ty.row, bne_iff_ne, Option.some.injEq,
+      Prod.mk.injEq] at h
+    obtain ⟨⟨as, t⟩, h3, ⟨⟨h4, h5⟩, h6⟩, rfl, rfl, rfl, rfl⟩ := h
+    exact .inr ⟨all, u, as, x, lo, hi, h1, h2, h3, h4, h5, h6, rfl, rfl, rfl⟩
 
 theorem Place.lend_pair {p q : Place} {m m' : Temps} {ys : List Var} {t : Ty} {us : List Lent}
     (h : (Place.pair p q).lend C m = some (ys, t, us, m')) : ∃ xs a us₁ m₁ zs b us₂, p.lend C m = some (xs, a, us₁, m₁) ∧
@@ -62,10 +89,9 @@ theorem Place.lend_next : ∀ {p : Place} {m m' : Temps} {ys : List Var} {t : Ty
     intro m m' ys t us h
     obtain ⟨_, _, _, _, _, _, _, h1, h2, _⟩ := Place.lend_pair h
     exact Nat.le_trans (ihp h1) (ihq h2)
-  | elem p i =>
+  | elem p i way =>
     intro m m' ys t us h
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, h⟩ := Place.lend_elem h
-    omega
+    rcases Place.lend_elem h with ⟨_, _, _, _, _, _, _, _, _, _, _, h⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, h⟩ <;> omega
   | _ =>
     intro m m' ys t us h
     obtain ⟨_, _, rfl⟩ := Place.lend_slots h
@@ -95,6 +121,40 @@ theorem elem_read {env : Env} {σ : Store} (R : C.Rel E env σ) {p : Place} {i :
   simp only [h4, Src.reads, List.map_cons, List.map_nil, Val.leaves, List.cons.injEq, and_true] at h5
   exact ⟨ns, k, h1, h2, h4, h5, (h3 a (.head _)).2, (h6 x (.head _)).2⟩
 
+/-- The columns and the index of the part of an element. -/
+theorem row_read {env : Env} {σ : Store} (R : C.Rel E env σ) {p : Place} {i : Nat} {way : List Bool} {all as : List Var} {u t : Ty} {x : Var}
+    {lo hi : Int} (ha : p.slots C = some (all, .rows u)) (hx : (Place.var i).slots C = some ([x], .int lo hi))
+    (hw : u.way way all = some (as, t)) (hd : distinct all = true) :
+    ∃ (xs : List Elem) (k : Int) (cs : List (List Int)), p.read env = .rows xs ∧ (Val.rows xs).like (.rows u) = true ∧ (∀ y ∈ xs, y.like u = true) ∧
+      reads σ all = (cols u xs).map .arr ∧ env.get i = .int k ∧ σ.get x = .int k ∧ x < C.limit ∧ (∀ a ∈ as, a < C.limit) ∧
+      as.length = t.width ∧ distinct as = true ∧ reads σ as = cs.map .arr ∧ (∀ c ∈ cs, c.length = xs.length) ∧
+      ∀ k y, xs[k]? = some y → y.like u = true → (y.part way).like t = true ∧ cs.map (·.getD k 0) = (y.part way).ints t := by
+  obtain ⟨h1, h2, h3⟩ := Place.slots_read R ha
+  obtain ⟨h4, h5, h6⟩ := Place.slots_read R hx
+  obtain ⟨xs, h7, _, h8⟩ := Val.like_rows h1
+  obtain ⟨k, h4⟩ := Val.like_int h4
+  rw [h7, Val.leaves] at h2
+  simp only [Place.read] at h4 h5
+  simp only [h4, Src.reads, List.map_cons, List.map_nil, Val.leaves, List.cons.injEq, and_true] at h5
+  obtain ⟨w1, w2, cs, w3, w4, w5⟩ := way_reads hw hd h2
+  have hl : all.length = u.width := by
+    have := congrArg List.length h2
+    simpa only [Src.reads, List.length_map, cols_count] using this
+  obtain ⟨pre, post, he, _⟩ := Ty.way_spec hw hl
+  exact ⟨xs, k, cs, h7, h7 ▸ h1, h8, h2, h4, h5, (h6 x (.head _)).2, fun a h => (h3 a (by rw [he]; simp [h])).2, w1, w2, w3, w4, w5⟩
+
+/-- The new variables of a part have the integers from its columns. -/
+theorem lents_reads {σ σ' : Store} {x : Var} : ∀ {as ys : List Var}, as.length = ys.length →
+    (∀ u ∈ lents x as ys, σ'.get u.tmp = u.value σ) → reads σ' ys = (reads σ as).map fun v => .int (getI v.toArr (σ.get x).toInt)
+  | [], [], _, _ => rfl
+  | a :: as, y :: ys, hl, h => by
+    have h1 := h ⟨a, x, y⟩ (.head _)
+    have h2 := lents_reads (σ := σ) (σ' := σ') (x := x) (as := as) (ys := ys) (by simpa using hl) fun u hu => h u (.tail _ hu)
+    simp only [Src.reads, List.map_cons] at h2 ⊢
+    rw [h1, h2]
+    rfl
+  | [], _ :: _, h, _ | _ :: _, [], h, _ => by simp at h
+
 theorem Place.lend_spec {env : Env} {σ : Store} (R : C.Rel E env σ) : ∀ {p : Place} {m m' : Temps} {ys : List Var} {t : Ty}
     {us : List Lent}, p.lend C m = some (ys, t, us, m') → C.limit ≤ m.next →
       Lends C p m.next m'.next ys t us env σ := by
@@ -102,7 +162,7 @@ theorem Place.lend_spec {env : Env} {σ : Store} (R : C.Rel E env σ) : ∀ {p :
       p.slots C = some (ys, t) → C.limit ≤ m → Lends C p m m ys t [] env σ := by
     intro p m ys t hp h hm
     obtain ⟨h1, h2, h3⟩ := Place.slots_read R h
-    refine ⟨h1, ?_, fun y hy => .inl (h3 y hy).2, by simp, rfl, hp, fun σ' h4 _ => ?_⟩
+    refine ⟨fun _ => h1, ?_, fun y hy => .inl (h3 y hy).2, by simp, rfl, hp, fun _ σ' h4 _ => ?_⟩
     · have := congrArg List.length h2
       rwa [Src.reads, List.length_map, Val.width h1] at this
     · rw [← h2]
@@ -117,7 +177,9 @@ theorem Place.lend_spec {env : Env} {σ : Store} (R : C.Rel E env σ) : ∀ {p :
     have L := ihp h1 hm
     have M := ihq h2 (Nat.le_trans hm g1)
     refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-    · simp only [Place.read, Val.like, L.like, M.like, Bool.and_self]
+    · intro h
+      rw [List.all_append, Bool.and_eq_true] at h
+      simp only [Place.read, Val.like, L.like h.1, M.like h.2, Bool.and_self]
     · rw [List.length_append, L.length, M.length, Ty.width]
     · intro y hy
       rcases List.mem_append.mp hy with hy | hy
@@ -138,15 +200,77 @@ theorem Place.lend_spec {env : Env} {σ : Store} (R : C.Rel E env σ) : ∀ {p :
       rw [he] at h2
       exact absurd h1 (Nat.not_lt_of_le h2)
     · rw [Place.parts, List.all_append, L.inside, M.inside, List.all_append]
-    · intro σ' h3 h4
-      rw [reads_append, L.reads σ' h3 fun u hu => h4 u (List.mem_append_left _ hu),
-        M.reads σ' h3 fun u hu => h4 u (List.mem_append_right _ hu)]
+    · intro h σ' h3 h4
+      rw [List.all_append, Bool.and_eq_true] at h
+      rw [reads_append, L.reads h.1 σ' h3 fun u hu => h4 u (List.mem_append_left _ hu),
+        M.reads h.2 σ' h3 fun u hu => h4 u (List.mem_append_right _ hu)]
       rfl
-  | elem p i =>
+  | elem p i way =>
     intro m m' ys t us h hm
-    obtain ⟨a, x, lo, hi, lo', hi', h1, h2, rfl, rfl, rfl, h3⟩ := Place.lend_elem h
+    rcases Place.lend_elem h with ⟨a, x, lo, hi, lo', hi', h1, h2, rfl, rfl, rfl, h3⟩ |
+      ⟨all, u, as, x, lo, hi, h1, h2, hway, hf, hw, hd, hys, rfl, h3⟩
+    case inr =>
+      obtain ⟨xs, k, cs, e1, _, e2, _, e3, e4, e5, e6, e7, e8, e9, e10, e11⟩ := row_read R h1 h2 hway hd
+      have hl : as.length = ys.length := by rw [e7, hys, List.length_range']
+      -- The columns of the part are in the store.
+      have col : ∀ a ∈ as, ∃ c ∈ cs, σ.get a = .arr c := by
+        intro a ha
+        have : σ.get a ∈ reads σ as := List.mem_map_of_mem ha
+        rw [e9] at this
+        obtain ⟨c, hc, h⟩ := List.mem_map.mp this
+        exact ⟨c, hc, h.symm⟩
+      have one : ∀ w ∈ lents x as ys, ∃ c : List Int, c.length = xs.length ∧ σ.get w.arr = .arr c ∧ w.inside σ = inBounds c k := by
+        intro w hw
+        obtain ⟨w1, w2, _⟩ := mem_lents hw
+        obtain ⟨c, hc, h⟩ := col w.arr w1
+        exact ⟨c, e10 c hc, h, by simp only [Lent.inside, h, w2, e4, Troth.Val.toArr, Troth.Val.toInt]⟩
+      have some : (lents x as ys).all (·.inside σ) = true → ∃ y, rowAt xs k = some y ∧ ¬ k < 0 ∧ xs[k.toNat]? = some y := by
+        intro h
+        rcases rowAt_cases xs k with ⟨y, r1, r2, r3, _⟩ | ⟨_, r2⟩
+        · exact ⟨y, r1, r2, r3⟩
+        · cases as with
+          | nil => exact absurd e7.symm hw
+          | cons a as =>
+            cases ys with
+            | nil => simp at hl
+            | cons y ys =>
+              obtain ⟨c, h1, _, h2⟩ := one ⟨a, x, y⟩ (.head _)
+              have := List.all_eq_true.mp h ⟨a, x, y⟩ (.head _)
+              rw [h2, r2 c h1] at this
+              simp at this
+      refine ⟨fun h => ?_, by rw [hys, List.length_range'], ?_, ?_, ?_, ?_, ?_⟩
+      · obtain ⟨y, r1, _, r3⟩ := some h
+        simp only [Place.read, e1, e3, Val.toInt, r1, Option.getD_some]
+        exact (Elem.val_like (e11 _ y r3 (e2 y (List.mem_of_getElem? r3))).1 hf).1
+      · intro y hy
+        rw [hys, List.mem_range'_1] at hy
+        exact .inr (by rw [h3]; exact hy)
+      · intro w hw
+        obtain ⟨w1, w2, w3⟩ := mem_lents hw
+        obtain ⟨c, _, h, _⟩ := one w hw
+        rw [hys, List.mem_range'_1] at w3
+        exact ⟨⟨e6 _ w1, w2 ▸ e5, by rw [h3]; exact w3⟩, c, k, h, w2 ▸ e4⟩
+      · rw [lents_tmp hl, hys]
+        exact distinct_range' _ _
+      · simp only [Place.parts, List.all_cons, List.all_nil, Bool.and_true, Place.inside, e1, e3, Val.toInt]
+        rcases rowAt_cases xs k with ⟨y, r1, _, _, r4⟩ | ⟨r1, _⟩
+        · rw [r1, Option.isSome_some, eq_comm, List.all_eq_true]
+          intro w hw
+          obtain ⟨c, h1, _, h2⟩ := one w hw
+          rw [h2, r4 c h1]
+        · rw [r1, Option.isSome_none, eq_comm, Bool.eq_false_iff]
+          intro h
+          obtain ⟨y, h, _⟩ := some h
+          rw [r1] at h
+          simp at h
+      · intro h σ' _ h4
+        obtain ⟨y, r1, r2, r3⟩ := some h
+        obtain ⟨l1, l2⟩ := e11 _ y r3 (e2 y (List.mem_of_getElem? r3))
+        rw [lents_reads hl h4, e9, e4]
+        simp only [Place.read, e1, e3, Val.toInt, r1, Option.getD_some, (Elem.val_like l1 hf).2, ← l2, List.map_map]
+        exact List.map_congr_left fun c _ => by simp [Troth.Val.toArr, Troth.Val.toInt, getI, r2]
     obtain ⟨ns, k, e1, e2, e3, e4, e5, e6⟩ := elem_read R h1 h2
-    refine ⟨rfl, rfl, ?_, ?_, rfl, ?_, ?_⟩
+    refine ⟨fun _ => by simp [Place.read, e1, Val.like], rfl, ?_, ?_, rfl, ?_, ?_⟩
     · intro y hy
       simp only [List.mem_singleton] at hy
       exact .inr ⟨Nat.le_of_eq hy.symm, by rw [hy, h3]; exact Nat.lt_succ_self _⟩
@@ -155,7 +279,7 @@ theorem Place.lend_spec {env : Env} {σ : Store} (R : C.Rel E env σ) : ∀ {p :
       subst hu
       exact ⟨⟨e5, e6, Nat.le_refl _, by rw [h3]; exact Nat.lt_succ_self _⟩, ns, k, e2, e4⟩
     · simp [Place.parts, Place.inside, Lent.inside, e1, e2, e3, e4, Val.toArr, Val.toInt, Troth.Val.toArr, Troth.Val.toInt]
-    · intro σ' _ h4
+    · intro _ σ' _ h4
       simp [Src.reads, h4 _ (.head _), Lent.value, Place.read, Val.leaves, e1, e2, e3, e4, Val.toArr, Val.toInt,
         Troth.Val.toArr, Troth.Val.toInt]
   | _ =>
@@ -336,6 +460,32 @@ theorem back_setMany : ∀ {us : List Lent} {ys : List Var} {vs : List Troth.Val
       Store.get_setMany_of_not_mem h3]
     exact (Same.back (setMany_set h1)).trans (back_setMany fun w hw => h w (.tail _ hw))
 
+/-- Copying a part back stores in each of its columns. -/
+theorem back_lents {x : Var} {k : Int} : ∀ {as ys : List Var} {cs : List (List Int)} {ns : List Int} {σ : Store},
+    reads σ as = cs.map .arr → reads σ ys = ns.map .int → σ.get x = .int k → distinct as = true → (∀ a ∈ as, a ∉ ys ∧ a ≠ x) →
+    as.length = ys.length → back σ (lents x as ys) = σ.setMany as ((List.zipWith (fun c n => setI c k n) cs ns).map .arr)
+  | [], [], _, _, _, _, _, _, _, _, _ => rfl
+  | a :: as, y :: ys, c :: cs, n :: ns, σ, hc, hn, hx, hd, ha, hl => by
+    simp only [Src.reads, List.map_cons, List.cons.injEq] at hc hn
+    simp only [distinct, Bool.and_eq_true, Bool.not_eq_true', List.contains_eq_mem, decide_eq_false_iff_not] at hd
+    obtain ⟨a1, a2⟩ := ha a (.head _)
+    simp only [List.mem_cons, not_or] at a1
+    have rest := back_lents (x := x) (k := k) (as := as) (ys := ys) (cs := cs) (ns := ns) (σ := σ.set a (.arr (setI c k n)))
+      ((reads_set hd.1).trans hc.2) ((reads_set a1.2).trans hn.2) (by rw [Store.get_set, ite_eq_right (Ne.symm a2), hx]) hd.2
+      (fun b hb => ⟨fun h => (ha b (.tail _ hb)).1 (.tail _ h), (ha b (.tail _ hb)).2⟩) (by simpa using hl)
+    simp only [lents, List.zipWith_cons_cons, back, List.foldl_cons, hc.1, hn.1, hx, Troth.Val.toArr, Troth.Val.toInt]
+    exact rest
+  | _ :: _, _ :: _, [], _, _, hc, _, _, _, _, _ => by simp [Src.reads] at hc
+  | _ :: _, _ :: _, _ :: _, [], _, _, hn, _, _, _, _ => by simp [Src.reads] at hn
+  | [], _ :: _, _, _, _, _, _, _, _, _, h | _ :: _, [], _, _, _, _, _, _, _, _, h => by simp at h
+
+theorem zipWith_first {α β : Type} {f : α → β → α} : ∀ {xs : List α} {ys : List β}, xs.length = ys.length →
+    (∀ x ∈ xs, ∀ y, f x y = x) → List.zipWith f xs ys = xs
+  | [], [], _, _ => rfl
+  | x :: xs, y :: ys, hl, h => by
+    rw [List.zipWith_cons_cons, h x (.head _), zipWith_first (by simpa using hl) fun x hx => h x (.tail _ hx)]
+  | [], _ :: _, h, _ | _ :: _, [], h, _ => by simp at h
+
 /-- Writing to the places of a call is writing to its variables and copying the elements back. -/
 theorem Place.lend_write : ∀ {p : Place} {m m' : Temps} {ys : List Var} {t : Ty} {us : List Lent} {env : Env} {σ : Store}
     {v : Val}, C.Rel E env σ → p.lend C m = some (ys, t, us, m') → C.limit ≤ m.next → v.like t = true →
@@ -365,9 +515,52 @@ theorem Place.lend_write : ∀ {p : Place} {m m' : Temps} {ys : List Var} {t : T
     rcases M.vars u.tmp h' with h5 | h5
     · exact absurd (Nat.lt_of_lt_of_le h5 (Nat.le_trans hm h3)) (Nat.lt_irrefl _)
     · exact absurd h4 (Nat.not_lt_of_le h5.1)
-  | elem p i =>
+  | elem p i way =>
     intro m m' ys t us env σ v R h hm hv _
-    obtain ⟨a, x, lo, hi, lo', hi', h1, h2, rfl, rfl, rfl, _⟩ := Place.lend_elem h
+    rcases Place.lend_elem h with ⟨a, x, lo, hi, lo', hi', h1, h2, rfl, rfl, rfl, _⟩ |
+      ⟨all, u, as, x, lo, hi, h1, h2, hway, hf, hw, hd, hys, rfl, _⟩
+    case inr =>
+      have new : ∀ y ∈ ys, C.limit ≤ y := fun y hy => by
+        rw [hys, List.mem_range'_1] at hy
+        exact Nat.le_trans hm hy.1
+      have R₁ : C.Rel E env (σ.setMany ys (v.leaves t)) := Rel.setMany new R
+      obtain ⟨xs, k, cs, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, _⟩ := row_read R₁ h1 h2 hway hd
+      obtain ⟨l1, l2⟩ := Val.elem_like hv hf
+      have hl : ys.length = t.width := by rw [hys, List.length_range']
+      have hc : cs.length = t.width := by
+        have := congrArg List.length e11
+        simpa only [Src.reads, List.length_map, e9, eq_comm] using this
+      rw [back_lents e11 (ns := v.elem.ints t) (k := k)
+        ((reads_setMany (hys ▸ distinct_range' _ _) (by rw [hl, Val.width hv])).trans l2) e6 e10
+        (fun a ha => ⟨fun h => absurd (e8 a ha) (Nat.not_lt_of_le (new a h)), ?_⟩) (e9.trans hl.symm)]
+      · simp only [Place.write, e1, e5, Val.toInt]
+        rcases rowAt_cases xs k with ⟨y, r1, r2, r3, _⟩ | ⟨r1, r2⟩ <;> simp only [r1]
+        · obtain ⟨ds, d1, _, d3, d4⟩ := storeRow_same hway hd e4 e3 r3 l1
+          have : ds = cs := List.map_inj_right (fun _ _ h => by simpa using h) |>.mp (d1.symm.trans e11)
+          subst this
+          refine (Place.slots_write R₁ h1 (Val.rows_like ?_ fun z hz => ?_)).same fun y => ?_
+          · obtain ⟨_, he, hw, _⟩ := Val.like_rows e2
+            cases he
+            exact hw.imp id fun h => by simp [h]
+          · exact (List.mem_or_eq_of_mem_set hz).elim (e3 z) fun h => h ▸ d3
+          · rw [Val.leaves, ← d4 y]
+            have : (fun (c : List Int) n => setI c k n) = fun c n => c.set k.toNat n := by
+              funext c n; simp only [setI, r2, ite_false]
+            rw [this]
+            rfl
+        · rw [zipWith_first (by rw [hc, Elem.ints_length]) fun c hc n => ?_, ← e11]
+          · exact R₁.same fun y => (setMany_reads y).symm
+          · have := r2 c (e12 c hc)
+            simp only [inBounds, Bool.and_eq_false_iff, decide_eq_false_iff_not] at this
+            unfold setI
+            split
+            · rfl
+            · exact List.set_eq_of_length_le (by omega)
+      · -- An integer isn't in the variable of an array.
+        rintro rfl
+        have : (σ.setMany ys (v.leaves t)).get a ∈ reads (σ.setMany ys (v.leaves t)) as := List.mem_map_of_mem ha
+        rw [e11, e6] at this
+        simp at this
     obtain ⟨ns, k, e1, e2, e3, e4, e5, e6⟩ := elem_read R h1 h2
     obtain ⟨e, rfl⟩ := Val.like_int hv
     have R₁ : C.Rel E env (σ.set m.next (.int e)) :=
@@ -405,9 +598,16 @@ theorem Place.lend_tmp {env : Env} {σ : Store} (R : C.Rel E env σ) : ∀ {p : 
         · exact absurd (Nat.lt_of_lt_of_le h5 (Nat.le_trans hm h3)) (Nat.lt_irrefl _)
         · exact absurd h4 (Nat.not_lt_of_le h5.1)
     · exact ihq h2 hm₁ hy u hu
-  | elem p i =>
+  | elem p i way =>
     intro m m' ys t us h hm v σ' hv u hu
-    obtain ⟨a, x, lo, hi, lo', hi', _, _, rfl, rfl, rfl, _⟩ := Place.lend_elem h
+    rcases Place.lend_elem h with ⟨a, x, lo, hi, lo', hi', _, _, rfl, rfl, rfl, _⟩ |
+      ⟨all, _, as, x, lo, hi, _, _, _, hf, _, _, hys, rfl, _⟩
+    case inr =>
+      have : (σ'.setMany ys (v.leaves t)).get u.tmp ∈ reads (σ'.setMany ys (v.leaves t)) ys := List.mem_map_of_mem (mem_lents hu).2.2
+      rw [reads_setMany (hys ▸ distinct_range' _ _) (by rw [hys, List.length_range', Val.width hv])] at this
+      rw [(Val.elem_like hv hf).2] at this ⊢
+      obtain ⟨e, _, h⟩ := List.mem_map.mp this
+      exact ⟨e, h.symm⟩
     obtain ⟨e, rfl⟩ := Val.like_int hv
     simp only [List.mem_singleton] at hu
     subst hu
@@ -417,57 +617,69 @@ theorem Place.lend_tmp {env : Env} {σ : Store} (R : C.Rel E env σ) : ∀ {p : 
     obtain ⟨_, rfl, _⟩ := Place.lend_slots h
     simp at hu
 
-theorem Place.lend_none : ∀ {p : Place} {m m' : Temps} {ys : List Var} {t : Ty}, p.lend C m = some (ys, t, [], m') →
-    ∀ q i, Place.elem q i ∉ p.parts := by
+theorem Place.lend_none {env : Env} {σ : Store} (R : C.Rel E env σ) : ∀ {p : Place} {m m' : Temps} {ys : List Var} {t : Ty}, p.lend C m = some (ys, t, [], m') →
+    ∀ q i way, Place.elem q i way ∉ p.parts := by
   intro p
   induction p with
   | pair p q ihp ihq =>
-    intro m m' ys t h r i hi
+    intro m m' ys t h r i way hi
     obtain ⟨_, _, _, _, _, _, _, h1, h2, _, _, h3⟩ := Place.lend_pair h
     obtain ⟨rfl, rfl⟩ := List.append_eq_nil_iff.mp h3.symm
-    exact (List.mem_append.mp hi).elim (ihp h1 r i) (ihq h2 r i)
-  | elem p i =>
+    exact (List.mem_append.mp hi).elim (ihp h1 r i way) (ihq h2 r i way)
+  | elem p i way =>
     intro m m' ys t h
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, h, _⟩ := Place.lend_elem h
-    simp at h
-  | _ => intro m m' ys t _ r i hi; simp [Place.parts] at hi
+    rcases Place.lend_elem h with ⟨_, _, _, _, _, _, _, _, _, _, h, _⟩ | ⟨all, u, as, x, _, _, h1, h2, hway, _, hw, hd, hys, h, _⟩
+    · simp at h
+    · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, hl, _⟩ := row_read R h1 h2 hway hd
+      cases as with
+      | nil => exact absurd hl.symm hw
+      | cons a as =>
+        rw [hys] at h
+        cases hn : t.width with
+        | zero => exact absurd hn hw
+        | succ n => rw [hn, List.range'_succ] at h; simp [lents] at h
+  | _ => intro m m' ys t _ r i way hi; simp [Place.parts] at hi
 
 /-- The indices that `clashes` compares are integers. -/
 theorem Place.lend_idx {env : Env} {σ : Store} (R : C.Rel E env σ) : ∀ {p : Place} {m m' : Temps} {ys : List Var} {t : Ty}
-    {us : List Lent}, p.lend C m = some (ys, t, us, m') → ∀ q i, Place.elem q i ∈ p.parts →
+    {us : List Lent}, p.lend C m = some (ys, t, us, m') → ∀ q i way, Place.elem q i way ∈ p.parts →
       ∃ k, env.get i = .int k ∧ σ.get (C.base + widths (C.Γ.take i)) = .int k := by
   intro p
   induction p with
   | pair p q ihp ihq =>
-    intro m m' ys t us h r i hi
+    intro m m' ys t us h r i way hi
     obtain ⟨_, _, _, _, _, _, _, h1, h2, _⟩ := Place.lend_pair h
     rcases List.mem_append.mp hi with hi | hi
-    · exact ihp h1 r i hi
-    · exact ihq h2 r i hi
-  | elem p j =>
-    intro m m' ys t us h r i hi
+    · exact ihp h1 r i way hi
+    · exact ihq h2 r i way hi
+  | elem p j way =>
+    intro m m' ys t us h r i way hi
     simp only [Place.parts, List.mem_singleton, Place.elem.injEq] at hi
-    obtain ⟨rfl, rfl⟩ := hi
-    obtain ⟨a, x, lo, hi, lo', hi', h1, h2, _⟩ := Place.lend_elem h
-    obtain ⟨ns, k, _, _, e3, e4, _⟩ := elem_read R h1 h2
+    obtain ⟨rfl, rfl, rfl⟩ := hi
+    obtain ⟨x, lo', hi', h2⟩ : ∃ x lo hi, (Place.var i).slots C = some ([x], .int lo hi) := by
+      rcases Place.lend_elem h with ⟨_, x, _, _, lo, hi, _, h2, _⟩ | ⟨_, _, _, x, lo, hi, _, h2, _⟩ <;> exact ⟨x, lo, hi, h2⟩
+    obtain ⟨e3, e4, _⟩ := Place.slots_read R h2
+    simp only [Place.read] at e3 e4
+    obtain ⟨k, e3⟩ := Val.like_int e3
+    simp only [e3, Src.reads, List.map_cons, List.map_nil, Val.leaves, List.cons.injEq, and_true] at e4
     refine ⟨k, e3, ?_⟩
     simp only [Place.slots, bind, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at h2
     obtain ⟨u, _, h2, rfl⟩ := h2
     simp only [Ctx.slots, Ty.width, List.range'_one, List.cons.injEq, and_true] at h2
     rw [h2, e4]
-  | _ => intro m m' ys t us _ r i hi; simp [Place.parts] at hi
+  | _ => intro m m' ys t us _ r i way hi; simp [Place.parts] at hi
 
 theorem mem_clashes : ∀ {ps : List Place} {i j : Nat}, (i, j) ∈ clashes ps →
-    ∃ p, Place.elem p i ∈ ps ∧ Place.elem p j ∈ ps
+    ∃ p s t, Place.elem p i s ∈ ps ∧ Place.elem p j t ∈ ps
   | [], _, _, h => by simp [clashes] at h
   | p :: ps, i, j, h => by
     rcases List.mem_append.mp h with h | h
     · obtain ⟨q, hq, h⟩ := List.mem_filterMap.mp h
-      split at h <;> simp only [Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq, beq_iff_eq, reduceCtorEq] at h
-      obtain ⟨rfl, rfl, rfl⟩ := h
-      exact ⟨_, .head _, .tail _ hq⟩
-    · obtain ⟨q, h1, h2⟩ := mem_clashes h
-      exact ⟨q, .tail _ h1, .tail _ h2⟩
+      split at h <;> simp only [Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq, Bool.and_eq_true, beq_iff_eq, reduceCtorEq] at h
+      obtain ⟨⟨rfl, _⟩, rfl, rfl⟩ := h
+      exact ⟨_, _, _, .head _, .tail _ hq⟩
+    · obtain ⟨q, s, t, h1, h2⟩ := mem_clashes h
+      exact ⟨q, s, t, .tail _ h1, .tail _ h2⟩
 
 theorem evalArgs_before {σ σ' : Store} {m : Nat} (h : ∀ y : Nat, y < m → σ'.get y = σ.get y) : ∀ {es : List AExp},
     es.all (·.before m) = true → evalArgs σ' es = evalArgs σ es ∧ ∃ vs, evalArgs σ es = .ok vs

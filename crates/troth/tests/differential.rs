@@ -14,7 +14,9 @@ struct Counts {
     borrows: usize,
     /// Those of them with an element of an array.
     elements: usize,
-    /// Two of those elements were the same.
+    /// Those of them with an element of an array of structs, or a part of one.
+    rows: usize,
+    /// Two elements were the same.
     same: usize,
     faults: usize,
     /// Runs that returned, in programs that read, and that store, elements of arrays of structs.
@@ -65,6 +67,7 @@ fn compare(
             n.done += 1;
             n.borrows += ours.borrows;
             n.elements += ours.elements;
+            n.rows += ours.rows;
             same(ours.ensures.expect("it returned"), *ens, n)
         }
         (Outcome::Fault(fault, span), checker::Outcome::Fault(name)) if fault.to_string() == *name => {
@@ -84,7 +87,9 @@ fn check_seed(lean: &Checker, seed: u64, n: &mut Counts) {
     let (src, calls) = troth::r#gen::generate(seed);
     let compiled = match troth::compile(&src) {
         // Several calls, enums or large structs inside each other can be too much.
-        Err(d) if ["spec-too-large", "type-too-large"].contains(&d[0].code) => return n.too_large += 1,
+        Err(d) if ["spec-too-large", "type-too-large", "list-too-long"].contains(&d[0].code) => {
+            return n.too_large += 1;
+        }
         compiled => compiled.unwrap_or_else(|d| panic!("seed {seed}: {d:?}\n{src}")),
     };
     assert_eq!(lean.well_typed(&compiled.tree), Ok(true), "seed {seed}\n{src}");
@@ -128,12 +133,14 @@ fn interpreter_agrees_with_lean() {
     let (inconclusive, contracts) = (sum(|n| n.inconclusive), sum(|n| n.contracts));
     let limits = sum(|n| n.limits);
     let (borrows, elements, same) = (sum(|n| n.borrows), sum(|n| n.elements), sum(|n| n.same));
+    let rows = sum(|n| n.rows);
     println!(
         "{done} returned, with {borrows} calls with `&mut` arguments inside, {faults} faulted, {limits} too large, {inconclusive} inconclusive"
     );
     let too_large = sum(|n| n.too_large);
     println!(
-        "{elements} of these calls had an element there, and {same} faults come from the same one twice"
+        "{elements} of these calls had an element there, {rows} one of an array of structs, and {same} faults come from the same \
+         one twice"
     );
     let (row_reads, row_stores) = (sum(|n| n.row_reads), sum(|n| n.row_stores));
     println!(
@@ -142,7 +149,7 @@ fn interpreter_agrees_with_lean() {
     println!("{contracts} contracts, {too_large} programs too large");
     // Otherwise the generator has stopped testing anything.
     assert!(done > 1000 && faults > 1000 && limits > 10 && inconclusive < (done + faults) / 10);
-    assert!(borrows > 300 && elements > 80 && same > 15);
+    assert!(borrows > 300 && elements > 80 && rows > 20 && same > 15);
     assert!(row_reads > 500 && row_stores > 300);
     assert!((too_large as u64) < programs / 100);
 }

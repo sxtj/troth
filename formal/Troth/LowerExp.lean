@@ -124,16 +124,6 @@ theorem Ty.like_zeros {s : Ty} : ∀ {t : Ty}, s.like t = true → s.zeros = t.z
     rw [zeros_rows, zeros_rows, Ty.like_width h]
   | _ => intro t h; cases t <;> simp_all [Ty.like, Ty.zeros, Ty.leaves, Troth.Ty.default]
 
-theorem cols_like : ∀ {s t : Ty} {xs : List Elem}, s.like t = true → cols s xs = cols t xs := by
-  intro s
-  induction s with
-  | pair a b iha ihb | sum a b iha ihb =>
-    intro t xs h
-    cases t <;> simp only [Ty.like, Bool.and_eq_true, Bool.false_eq_true] at h
-    simp only [cols, iha h.1, ihb h.2]
-  | rows a ih => intro t xs h; cases t <;> simp only [Ty.like, Bool.false_eq_true] at h; simp only [cols]; exact ih h
-  | _ => intro t xs h; cases t <;> simp_all [Ty.like, cols]
-
 theorem Val.leaves_like {v : Val} : ∀ {s t : Ty}, v.like s = true → s.like t = true → v.leaves s = v.leaves t := by
   induction v with
   | pair a b iha ihb =>
@@ -158,23 +148,57 @@ theorem Val.leaves_like {v : Val} : ∀ {s t : Ty}, v.like s = true → s.like t
 theorem Ty.default_like : ∀ t : Ty, t.default.like t = true := by
   intro t; induction t <;> simp_all [Ty.default, Val.like]
 
-theorem Elem.val_like {x : Elem} : ∀ {t : Ty}, x.like t = true → x.val.like t = true ∧ x.val.leaves t = x.ints.map .int := by
+/-- The side of a sum that isn't there has the same integers in an element and outside of arrays. -/
+theorem ints_unit : ∀ {t : Ty}, t.flat = true → (Elem.unit.ints t).map .int = t.zeros := by
+  intro t
+  induction t with
+  | pair a b iha ihb | sum a b iha ihb =>
+    intro h
+    simp only [Ty.flat, Bool.and_eq_true] at h
+    simp only [Ty.zeros] at iha ihb
+    simp only [Elem.ints, Elem.fst, Elem.snd, Elem.toInt, List.map_cons, List.map_append, iha h.1, ihb h.2, Ty.zeros, Ty.leaves,
+      Troth.Ty.default]
+  | _ => intro h; simp_all [Ty.flat, Elem.ints, Elem.toInt, Ty.zeros, Ty.leaves, Troth.Ty.default]
+
+theorem Elem.val_like {x : Elem} : ∀ {t : Ty}, x.like t = true → t.flat = true →
+    x.val.like t = true ∧ x.val.leaves t = (x.ints t).map .int := by
   induction x with
   | pair a b iha ihb =>
-    intro t h
+    intro t h hf
     cases t <;> simp only [Elem.like, Bool.and_eq_true, Bool.false_eq_true] at h
-    simp only [Elem.val, Val.like, Val.leaves, iha h.1, ihb h.2, Elem.ints, List.map_append, Bool.and_self, and_self]
-  | _ => intro t h; cases t <;> simp_all [Elem.like, Elem.val, Val.like, Val.leaves, Elem.ints]
+    simp only [Ty.flat, Bool.and_eq_true] at hf
+    simp only [Elem.val, Val.like, Val.leaves, iha h.1 hf.1, ihb h.2 hf.2, Elem.ints, Elem.fst, Elem.snd, List.map_append,
+      Bool.and_self, and_self]
+  | inl a ih | inr a ih =>
+    intro t h hf
+    cases t <;> simp only [Elem.like, Bool.false_eq_true] at h
+    simp only [Ty.flat, Bool.and_eq_true] at hf
+    first
+    | simp only [Elem.val, Val.like, Val.leaves, ih h hf.1, Elem.ints, Elem.fst, Elem.snd, Elem.toInt, List.map_cons,
+        List.map_append, ints_unit hf.2, and_self]
+    | simp only [Elem.val, Val.like, Val.leaves, ih h hf.2, Elem.ints, Elem.fst, Elem.snd, Elem.toInt, List.map_cons,
+        List.map_append, ints_unit hf.1, and_self]
+  | _ => intro t h _; cases t <;> simp_all [Elem.like, Elem.val, Val.like, Val.leaves, Elem.ints, Elem.toInt]
 
 theorem Val.elem_like {v : Val} : ∀ {t : Ty}, v.like t = true → t.flat = true →
-    v.elem.like t = true ∧ v.leaves t = v.elem.ints.map .int := by
+    v.elem.like t = true ∧ v.leaves t = (v.elem.ints t).map .int := by
   induction v with
   | pair a b iha ihb =>
     intro t h hf
     cases t <;> simp only [Val.like, Bool.and_eq_true, Bool.false_eq_true] at h
     simp only [Ty.flat, Bool.and_eq_true] at hf
-    simp only [Val.elem, Elem.like, Val.leaves, iha h.1 hf.1, ihb h.2 hf.2, Elem.ints, List.map_append, Bool.and_self, and_self]
-  | _ => intro t h hf; cases t <;> simp_all [Val.like, Ty.flat, Val.elem, Elem.like, Val.leaves, Elem.ints]
+    simp only [Val.elem, Elem.like, Val.leaves, iha h.1 hf.1, ihb h.2 hf.2, Elem.ints, Elem.fst, Elem.snd, List.map_append,
+      Bool.and_self, and_self]
+  | inl a ih | inr a ih =>
+    intro t h hf
+    cases t <;> simp only [Val.like, Bool.false_eq_true] at h
+    simp only [Ty.flat, Bool.and_eq_true] at hf
+    first
+    | simp only [Val.elem, Elem.like, Val.leaves, ih h hf.1, Elem.ints, Elem.fst, Elem.snd, Elem.toInt, List.map_cons,
+        List.map_append, ints_unit hf.2, and_self]
+    | simp only [Val.elem, Elem.like, Val.leaves, ih h hf.2, Elem.ints, Elem.fst, Elem.snd, Elem.toInt, List.map_cons,
+        List.map_append, ints_unit hf.1, and_self]
+  | _ => intro t h hf; cases t <;> simp_all [Val.like, Ty.flat, Val.elem, Elem.like, Val.leaves, Elem.ints, Elem.toInt]
 
 /-! ## Lists of core expressions -/
 
@@ -484,9 +508,9 @@ theorem rowAt_cases (xs : List Elem) (k : Int) :
     · exact .inr ⟨by simp [hk]; omega, fun c hc => by simp [inBounds]; omega⟩
 
 /-- Element `k` of each column. -/
-theorem cols_getI {t : Ty} {xs : List Elem} {k : Int} {x : Elem} (h : ∀ y ∈ xs, y.like t = true) (hk : ¬ k < 0)
-    (hx : xs[k.toNat]? = some x) : (cols t xs).map (getI · k) = x.ints := by
-  rw [← cols_at h hx]
+theorem cols_getI {t : Ty} {xs : List Elem} {k : Int} {x : Elem} (hk : ¬ k < 0) (hx : xs[k.toNat]? = some x) :
+    (cols t xs).map (getI · k) = x.ints t := by
+  rw [← cols_at hx]
   exact List.map_congr_left fun c _ => by simp only [getI, hk, ite_false]
 
 theorem idxs_eval {σ : Store} {i : AExp} {k : Int} (hi : i.eval σ = .ok (.int k)) : ∀ {es : List AExp} {cs : List (List Int)},
@@ -535,6 +559,12 @@ theorem Ty.flat_leaves : ∀ {t : Ty}, t.flat = true → ∀ l ∈ t.leaves, ∃
     intro h l hl
     simp only [Ty.flat, Bool.and_eq_true] at h
     exact (List.mem_append.mp hl).elim (iha h.1 l) (ihb h.2 l)
+  | sum a b iha ihb =>
+    intro h l hl
+    simp only [Ty.flat, Bool.and_eq_true] at h
+    rcases List.mem_cons.mp hl with rfl | hl
+    · exact ⟨0, 1, rfl⟩
+    · exact (List.mem_append.mp hl).elim (iha h.1 l) (ihb h.2 l)
   | _ => simp [Ty.flat, Ty.leaves]
 
 theorem idxs_kinds {σ : Store} {i : AExp} : ∀ {es : List AExp} {ts : List Troth.Ty}, es.length = ts.length →
@@ -601,8 +631,8 @@ theorem Prim.row_run {σ : Store} {es : List AExp} {t u : Ty} {c : Code} (h : Pr
     obtain ⟨h3, h4⟩ := idxs_eval (eval_one h2) h1
     simp only [Prim.eval]
     rcases rowAt_cases xs k with ⟨x, r1, r2, r3, r4⟩ | ⟨r1, r2⟩ <;> rw [r1]
-    · obtain ⟨l1, l2⟩ := Elem.val_like (hx x (List.mem_of_getElem? r3))
-      exact .inl ⟨_, rfl, l1, by rw [Code.eval, h3 fun c hc => r4 c (cols_length hc), cols_getI hx r2 r3, l2]⟩
+    · obtain ⟨l1, l2⟩ := Elem.val_like (hx x (List.mem_of_getElem? r3)) hf
+      exact .inl ⟨_, rfl, l1, by rw [Code.eval, h3 fun c hc => r4 c (cols_length hc), cols_getI r2 r3, l2]⟩
     · refine .inr ⟨_, rfl, hc, fun e h => ?_⟩
       obtain ⟨d, hd, rfl⟩ := List.mem_map.mp h
       exact h4 (fun c hc => r2 c (cols_length hc)) d hd
@@ -755,7 +785,7 @@ theorem Prim.code_ok {σ : Store} {p : Prim} {es : List AExp} {t u : Ty} {c : Co
     simp only [Option.some.injEq] at h1
     subst h1
     exact ⟨h4, .inl ⟨_, rfl, h2, h3⟩⟩
-  | fill | collect | fillRows => simp [Prim.code] at h
+  | fill | collect | fillRows | collectRows => simp [Prim.code] at h
 
 /-- A fault of the operand is the fault of the whole. -/
 theorem Prim.code_error {σ : Store} {p : Prim} {es : List AExp} {t u : Ty} {c : Code} {f : Fault}
@@ -843,7 +873,7 @@ theorem Prim.code_error {σ : Store} {p : Prim} {es : List AExp} {t u : Ty} {c :
     obtain ⟨vs, hs⟩ := evalArgs_simple (σ := σ) h.1
     rw [hs] at he
     simp at he
-  | fill | collect | fillRows => simp [Prim.code] at h
+  | fill | collect | fillRows | collectRows => simp [Prim.code] at h
 
 /-! ## Expressions -/
 

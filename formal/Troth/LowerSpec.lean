@@ -4,7 +4,8 @@ import Troth.Columns
 # Lowered specifications mean the same
 
 `Spec.lower_is` says that the formula or term of a specification has the value that `Spec.eval` gives. That needs the
-columns of arrays of structs to be equally long, so the proof carries this along, as `LVal.Even`.
+columns of an array of structs to be equally long, and to have 0 for the side of a sum that isn't there. So the proof carries
+along that they are the columns of some array, as `LVal.Good`.
 -/
 
 namespace Troth
@@ -52,12 +53,12 @@ def LVal.eval (α : Var → Troth.Val) (ρ : List Int) : LVal → Val
   | .sum p a b => if p.eval α ρ then .inl (a.eval α ρ) else .inr (b.eval α ρ)
   | .rows t cs => .rows (rowsOf t (cs.map fun c => (c.eval α ρ).toArr))
 
-/-- The arrays of structs in it have a column for each integer, and those are equally long. -/
-def LVal.Even (α : Var → Troth.Val) (ρ : List Int) : LVal → Prop
-  | .pair a b => a.Even α ρ ∧ b.Even α ρ
-  | .inl a | .inr a => a.Even α ρ
-  | .sum p a b => if p.eval α ρ then a.Even α ρ else b.Even α ρ
-  | .rows t cs => cs.length = t.width ∧ Src.Even (cs.map fun c => (c.eval α ρ).toArr)
+/-- What stands for an array of structs in it are the columns of an array. -/
+def LVal.Good (α : Var → Troth.Val) (ρ : List Int) : LVal → Prop
+  | .pair a b => a.Good α ρ ∧ b.Good α ρ
+  | .inl a | .inr a => a.Good α ρ
+  | .sum p a b => if p.eval α ρ then a.Good α ρ else b.Good α ρ
+  | .rows t cs => ∃ xs, Rows t xs ∧ cs.map (fun c => (c.eval α ρ).toArr) = cols t xs
   | _ => True
 
 /-- The case that holds. -/
@@ -67,7 +68,7 @@ def Cases.pick (α : Var → Troth.Val) (ρ : List Int) : Cases → LVal
 
 def Cases.eval (α : Var → Troth.Val) (ρ : List Int) (c : Cases) : Val := (c.pick α ρ).eval α ρ
 
-def Cases.Even (α : Var → Troth.Val) (ρ : List Int) (c : Cases) : Prop := (c.pick α ρ).Even α ρ
+def Cases.Good (α : Var → Troth.Val) (ρ : List Int) (c : Cases) : Prop := (c.pick α ρ).Good α ρ
 
 @[simp] theorem truth_ofBool (b : Bool) : (ofBool b).truth = b := by cases b <;> rfl
 @[simp] theorem coreInt (n : Int) : (Troth.Val.int n).toInt = n := rfl
@@ -79,23 +80,23 @@ theorem ofBool_inj {a b : Bool} : ofBool a = ofBool b ↔ a = b := by cases a <;
 variable {α : Var → Troth.Val} {ρ : List Int}
 
 theorem LVal.eval_shift {ys zs : List Int} : ∀ v : LVal, (v.shift ys.length).eval α (ys ++ zs) = v.eval α zs ∧
-    ((v.shift ys.length).Even α (ys ++ zs) ↔ v.Even α zs) := by
+    ((v.shift ys.length).Good α (ys ++ zs) ↔ v.Good α zs) := by
   have term : ∀ t : Term, (t.shift 0 ys.length).eval α (ys ++ zs) = t.eval α zs := fun t => by
     simpa using Term.eval_shift (α := α) (xs := []) t
   have form : ∀ p : Form, (p.shift 0 ys.length).eval α (ys ++ zs) = p.eval α zs := fun p => by
     simpa using Form.eval_shift (α := α) p []
   intro v
   induction v with
-  | int t | arr t => simp only [LVal.shift, LVal.eval, LVal.Even, term, and_self]
-  | bool p => simp only [LVal.shift, LVal.eval, LVal.Even, form, and_self]
+  | int t | arr t => simp only [LVal.shift, LVal.eval, LVal.Good, term, and_self]
+  | bool p => simp only [LVal.shift, LVal.eval, LVal.Good, form, and_self]
   | sum p a b iha ihb =>
-    simp only [LVal.shift, LVal.eval, LVal.Even, form, iha.1, ihb.1, true_and]
+    simp only [LVal.shift, LVal.eval, LVal.Good, form, iha.1, ihb.1, true_and]
     split
     · exact iha.2
     · exact ihb.2
   | rows t cs =>
-    simp only [LVal.shift, LVal.eval, LVal.Even, List.map_map, Function.comp_def, term, List.length_map, and_self]
-  | _ => simp_all [LVal.shift, LVal.eval, LVal.Even]
+    simp only [LVal.shift, LVal.eval, LVal.Good, List.map_map, Function.comp_def, term, and_self]
+  | _ => simp_all [LVal.shift, LVal.eval, LVal.Good]
 
 theorem Cases.bind_eval {k : LVal → Option Cases} : ∀ {c d : Cases}, c.bind k = some d →
     ∃ e, k (c.pick α ρ) = some e ∧ d.pick α ρ = e.pick α ρ := by
@@ -179,8 +180,8 @@ theorem sameColumns_eval : ∀ {cs ds : List Term} {p : Form}, sameColumns cs ds
     simp [Form.eval]
   | [a], b :: b' :: bs, _, h => by simp [sameColumns] at h
 
-/-- For arrays of structs, this needs the columns of each to be equally long. -/
-theorem LVal.same_eval : ∀ {v w : LVal} {p : Form}, v.same w = some p → v.Even α ρ → w.Even α ρ →
+/-- For arrays of structs, this needs the columns of each to be those of an array. -/
+theorem LVal.same_eval : ∀ {v w : LVal} {p : Form}, v.same w = some p → v.Good α ρ → w.Good α ρ →
     p.eval α ρ = decide (v.eval α ρ = w.eval α ρ) := by
   intro v
   induction v with
@@ -240,7 +241,7 @@ theorem LVal.same_eval : ∀ {v w : LVal} {p : Form}, v.same w = some p → v.Ev
     case inr c => subst h; simp [Form.eval, LVal.eval]
     case sum q c d =>
       obtain ⟨p', ha, rfl⟩ := h
-      by_cases hq : q.eval α ρ = true <;> simp only [LVal.Even, hq, ite_true, Bool.false_eq_true, ite_false] at ev ew
+      by_cases hq : q.eval α ρ = true <;> simp only [LVal.Good, hq, ite_true, Bool.false_eq_true, ite_false] at ev ew
       · simp [Form.eval, LVal.eval, hq, iha ha ev ew]
       · simp [Form.eval, LVal.eval, hq]
   | inr b ihb =>
@@ -250,7 +251,7 @@ theorem LVal.same_eval : ∀ {v w : LVal} {p : Form}, v.same w = some p → v.Ev
     case inl c => subst h; simp [Form.eval, LVal.eval]
     case sum q c d =>
       obtain ⟨p', hb, rfl⟩ := h
-      by_cases hq : q.eval α ρ = true <;> simp only [LVal.Even, hq, ite_true, Bool.false_eq_true, ite_false] at ev ew
+      by_cases hq : q.eval α ρ = true <;> simp only [LVal.Good, hq, ite_true, Bool.false_eq_true, ite_false] at ev ew
       · simp [Form.eval, LVal.eval, hq]
       · simp [Form.eval, LVal.eval, hq, ihb hb ev ew]
   | sum q a b iha ihb =>
@@ -258,18 +259,18 @@ theorem LVal.same_eval : ∀ {v w : LVal} {p : Form}, v.same w = some p → v.Ev
     cases w <;> simp only [LVal.same, bind, pure, Option.bind_eq_some_iff, Option.some.injEq, reduceCtorEq] at h
     case inl c =>
       obtain ⟨p', ha, rfl⟩ := h
-      by_cases hq : q.eval α ρ = true <;> simp only [LVal.Even, hq, ite_true, Bool.false_eq_true, ite_false] at ev ew
+      by_cases hq : q.eval α ρ = true <;> simp only [LVal.Good, hq, ite_true, Bool.false_eq_true, ite_false] at ev ew
       · simp [Form.eval, LVal.eval, hq, iha ha ev ew]
       · simp [Form.eval, LVal.eval, hq]
     case inr d =>
       obtain ⟨p', hb, rfl⟩ := h
-      by_cases hq : q.eval α ρ = true <;> simp only [LVal.Even, hq, ite_true, Bool.false_eq_true, ite_false] at ev ew
+      by_cases hq : q.eval α ρ = true <;> simp only [LVal.Good, hq, ite_true, Bool.false_eq_true, ite_false] at ev ew
       · simp [Form.eval, LVal.eval, hq]
       · simp [Form.eval, LVal.eval, hq, ihb hb ev ew]
     case sum r c d =>
       obtain ⟨p', ha, q', hb, rfl⟩ := h
       by_cases hq : q.eval α ρ = true <;> by_cases hr : r.eval α ρ = true <;>
-        simp only [LVal.Even, hq, hr, ite_true, Bool.false_eq_true, ite_false] at ev ew
+        simp only [LVal.Good, hq, hr, ite_true, Bool.false_eq_true, ite_false] at ev ew
       · simp [Form.eval, LVal.eval, hq, hr, iha ha ev ew]
       · simp [Form.eval, LVal.eval, hq, hr]
       · simp [Form.eval, LVal.eval, hq, hr]
@@ -280,22 +281,31 @@ theorem LVal.same_eval : ∀ {v w : LVal} {p : Form}, v.same w = some p → v.Ev
     | rows u ds =>
       simp only [LVal.same, Option.ite_none_right_eq_some, Bool.and_eq_true] at h
       rw [sameColumns_eval h.2]
-      simp only [LVal.eval, Val.rows.injEq,
-        rowsOf_inj h.1.1 h.1.2 (by simpa using ev.1) (by simpa using ew.1) ev.2 ew.2]
+      obtain ⟨xs, hx, ex⟩ := ev
+      obtain ⟨ys, hy, ey⟩ := ew
+      simp only [LVal.eval, Val.rows.injEq, ex, ey, rowsOf_cols hx, rowsOf_cols hy, cols_inj h.1.1 hx hy]
     | _ => simp [LVal.same] at h
 
-theorem LVal.ofTerms_eval : ∀ {t : Ty} {ts : List Term}, (LVal.ofTerms t ts).Even α ρ ∧
+theorem LVal.ofTerms_eval : ∀ {t : Ty} {ts : List Term}, (LVal.ofTerms t ts).Good α ρ ∧
     (LVal.ofTerms t ts).eval α ρ = (Elem.ofInts t (ts.map fun s => (s.eval α ρ).toInt)).val := by
   intro t
   induction t with
   | int lo hi => intro ts; cases ts <;> exact ⟨trivial, rfl⟩
   | pair a b iha ihb =>
     intro ts
-    simp only [LVal.ofTerms, LVal.Even, LVal.eval, iha, ihb, Elem.ofInts, Elem.val, List.map_take, List.map_drop, and_self]
+    simp only [LVal.ofTerms, LVal.Good, LVal.eval, iha, ihb, Elem.ofInts, Elem.val, List.map_take, List.map_drop, and_self]
+  | sum a b iha ihb =>
+    intro ts
+    cases ts with
+    | nil => exact ⟨trivial, rfl⟩
+    | cons s ts =>
+      simp only [LVal.ofTerms, LVal.Good, LVal.eval, iha, ihb, Elem.ofInts, List.map_cons, Form.eval, Cmp.eval, Term.eval,
+        coreInt, List.map_take, List.map_drop]
+      by_cases hs : (s.eval α ρ).toInt = 0 <;> simp [hs, Elem.val]
   | _ => intro ts; exact ⟨trivial, rfl⟩
 
 /-- `v` stands for the value `w`. -/
-def LVal.Is (α : Var → Troth.Val) (ρ : List Int) (v : LVal) (w : Val) : Prop := v.eval α ρ = w ∧ v.Even α ρ
+def LVal.Is (α : Var → Troth.Val) (ρ : List Int) (v : LVal) (w : Val) : Prop := v.eval α ρ = w ∧ v.Good α ρ
 
 /-- `K` describes the view `V`. -/
 structure Scope.Models (K : Scope) (α : Var → Troth.Val) (ρ : List Int) (V : View) : Prop where
@@ -381,7 +391,7 @@ theorem Spec.lower_is : ∀ (s : Spec) {K : Scope} {ρ : List Int} {V : View} {c
     · next r v w =>
       simp only [Option.bind_eq_some_iff, Option.some.injEq] at h3
       obtain ⟨left, h4, right, h5, rfl⟩ := h3
-      simp only [LVal.Even] at a2
+      simp only [LVal.Good] at a2
       simp only [Cases.pick, LVal.eval]
       by_cases hr : r.eval α ρ = true <;> simp only [hr, ite_true, Bool.false_eq_true, ite_false] at a2 ⊢
       · exact ihp h4 (M.bind ⟨rfl, a2⟩)
@@ -438,7 +448,10 @@ theorem Spec.lower_is : ∀ (s : Spec) {K : Scope} {ρ : List Int} {V : View} {c
     obtain ⟨⟨hl, hf⟩, rfl⟩ := h3
     refine ⟨?_, LVal.ofTerms_eval.1⟩
     simp only [Cases.pick, LVal.ofTerms_eval, LVal.eval, Val.toRows, toInt_int]
-    rw [rowsOf_at hl hf (by simpa using a2.1) a2.2]
+    obtain ⟨xs, hx, ex⟩ := a2
+    have := congrArg (List.map (getI · (Term.eval α ρ ‹Term›).toInt)) ex
+    simp only [List.map_map, Function.comp_def] at this
+    rw [ex, rowsOf_cols hx, cols_row hl hf hx.1, ← this]
     simp only [List.map_map, Function.comp_def, Term.eval, coreInt]
   | cmp op a b iha ihb | perm a b iha ihb =>
     intro K ρ V c h M

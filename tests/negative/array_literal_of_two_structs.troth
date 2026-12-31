@@ -1,0 +1,4 @@
+// error: type-mismatch
+struct P { x: i64 }
+struct Q { x: i64 }
+fn f(p: P, q: Q) { let a = [p, q]; }

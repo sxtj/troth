@@ -1,2 +1,0 @@
-// error: array-element
-fn f() { let a = [(1, 2), (3, 4)]; }

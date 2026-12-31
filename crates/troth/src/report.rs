@@ -438,7 +438,9 @@ fn value(p: &Program, ty: &types::Ty, parts: &mut dyn Iterator<Item = &Value>) -
         }
         types::Ty::Tuple(tys) => values(p, tys, parts),
         types::Ty::Enum(e) => variant(p, *e, 0..p.enums[*e].variants.len(), parts),
-        types::Ty::Arr(elem) if matches!(**elem, types::Ty::Struct(_) | types::Ty::Tuple(_)) => {
+        types::Ty::Arr(elem)
+            if matches!(**elem, types::Ty::Struct(_) | types::Ty::Tuple(_) | types::Ty::Enum(_)) =>
+        {
             let columns = tree::ty(p, elem).leaves().len();
             let columns: Vec<&[i128]> = parts.take(columns).map(numbers).collect();
             let element = |k: usize| {

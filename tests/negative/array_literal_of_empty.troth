@@ -1,0 +1,4 @@
+// error: array-element
+// It would have no column in core, and so no length.
+struct E { }
+fn f() -> u64 { let a = [E { }, E { }]; a.len() }

@@ -1,0 +1,6 @@
+// error: mut-place
+// Nothing would check the index.
+struct E { }
+struct P { e: E, x: i64 }
+fn g(e: &mut E) { }
+fn f(mut a: [P]) requires { a.len() > 0 } { g(&mut a[0].e); }

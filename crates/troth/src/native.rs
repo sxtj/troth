@@ -898,8 +898,10 @@ fn show(p: &Program, ty: &types::Ty, at: &str, next: &mut usize, rust: &mut Stri
             let tys: Vec<_> = p.structs[*s].fields.iter().map(|f| f.1.clone()).collect();
             return show_all(p, "", &tys, at, next, rust);
         }
-        types::Ty::Enum(e) => return show_variant(p, *e, 0..p.enums[*e].variants.len(), next, rust),
-        types::Ty::Arr(t) if matches!(**t, types::Ty::Struct(_) | types::Ty::Tuple(_)) => {
+        types::Ty::Enum(e) => return show_variant(p, *e, 0..p.enums[*e].variants.len(), at, next, rust),
+        types::Ty::Arr(t)
+            if matches!(**t, types::Ty::Struct(_) | types::Ty::Tuple(_) | types::Ty::Enum(_)) =>
+        {
             say("[", rust);
             writeln!(rust, "for i in 0..r[{next}].ints().len() {{\nif i > 0 {{").unwrap();
             say(", ", rust);
@@ -931,18 +933,25 @@ fn show_all(p: &Program, name: &str, tys: &[types::Ty], at: &str, next: &mut usi
 }
 
 /// The parts of a value that is one of these variants of enum `e`: which half, and then both halves.
-fn show_variant(p: &Program, e: usize, variants: Range<usize>, next: &mut usize, rust: &mut String) {
+fn show_variant(
+    p: &Program,
+    e: usize,
+    variants: Range<usize>,
+    at: &str,
+    next: &mut usize,
+    rust: &mut String,
+) {
     if variants.len() == 1 {
         let (name, tys) = &p.enums[e].variants[variants.start];
         let name = format!("{}::{name}", p.enums[e].name);
-        return if tys.is_empty() { say(&name, rust) } else { show_all(p, &name, tys, "", next, rust) };
+        return if tys.is_empty() { say(&name, rust) } else { show_all(p, &name, tys, at, next, rust) };
     }
     let [a, b] = halves(variants);
-    writeln!(rust, "if r[{next}].int() == 0 {{").unwrap();
+    writeln!(rust, "if r[{next}]{at}.int() == 0 {{").unwrap();
     *next += 1;
-    show_variant(p, e, a, next, rust);
+    show_variant(p, e, a, at, next, rust);
     rust.push_str("} else {\n");
-    show_variant(p, e, b, next, rust);
+    show_variant(p, e, b, at, next, rust);
     rust.push_str("}\n");
 }
 

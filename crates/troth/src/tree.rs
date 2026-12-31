@@ -295,6 +295,12 @@ fn integers(p: &Program, t: &types::Ty) -> usize {
     }
 }
 
+/// From the element of an array to the part of it that the place means.
+fn way(place: &types::Place) -> Vec<bool> {
+    // Component `i` is the first part of what is left after `i` components.
+    place.part.iter().flat_map(|&i| std::iter::repeat_n(true, i).chain([false])).collect()
+}
+
 /// Without the index, and what comes after it.
 fn part_of(place: &types::Place) -> Place {
     place.path.iter().fold(Place::Var(place.var), |to, &i| component(to, i, Place::Fst, Place::Snd))
@@ -341,7 +347,9 @@ fn names(p: &Program, t: &types::Ty, name: String, out: &mut Vec<String>) {
             ts.iter().enumerate().for_each(|(i, t)| names(p, t, format!("{name}.{i}"), out));
         }
         types::Ty::Math => {}
-        types::Ty::Arr(elem) if matches!(**elem, types::Ty::Struct(_) | types::Ty::Tuple(_)) => {
+        types::Ty::Arr(elem)
+            if matches!(**elem, types::Ty::Struct(_) | types::Ty::Tuple(_) | types::Ty::Enum(_)) =>
+        {
             names(p, elem, format!("{name}[]"), out);
         }
         _ => out.push(name),
@@ -381,7 +389,7 @@ fn code(e: &Exp) -> Option<Code> {
         // All parts of an element have the same bounds check, so leaving some of them out loses no fault.
         Exp::Fst(a) | Exp::Snd(a) if is_row(a) => value(a),
         Exp::Fst(a) | Exp::Snd(a) | Exp::Prim(Prim::Pick(_), a) => code(a).filter(|c| *c == Code::Simple),
-        Exp::Prim(Prim::Fill(..) | Prim::FillRows(_) | Prim::Collect(..), _) => None,
+        Exp::Prim(Prim::Fill(..) | Prim::FillRows(_) | Prim::Collect(..) | Prim::CollectRows(_), _) => None,
         Exp::Prim(Prim::Not, a) => code(a).map(|_| Code::Condition),
         Exp::Prim(Prim::Cmp(_), a) => value(a).map(|_| Code::Condition),
         Exp::Prim(_, a) => value(a).map(|_| Code::Value),
@@ -514,13 +522,11 @@ impl<'p> Maker<'p> {
                 let to = part_of(place);
                 match &place.index {
                     Some(i) => {
-                        let is_struct = matches!(ty(self.p, &e.ty), Ty::Pair(..));
+                        let is_struct = !matches!(ty(self.p, &e.ty), Ty::Int(..));
                         let (i, e) = (self.value(i)?, self.value(e)?);
                         let pair = Exp::Pair(i.into(), e.into()).into();
                         let store = if is_struct || !place.part.is_empty() {
-                            // Component `i` is the first part of what is left after `i` components.
-                            let way = |&i: &usize| std::iter::repeat_n(true, i).chain([false]);
-                            Exp::StoreRow(to, place.part.iter().flat_map(way).collect(), pair)
+                            Exp::StoreRow(to, way(place), pair)
                         } else {
                             Exp::Store(to, pair)
                         };
@@ -620,9 +626,14 @@ impl<'p> Maker<'p> {
                 prim(read, pair(self.value(a)?, self.value(i)?))
             }
             Kind::Array(es) => {
-                types::few(es.len(), e.span)?;
-                let (lo, hi) = range(&e.ty);
-                prim(Prim::Collect(lo, hi), self.values(es)?)
+                let elem = self.carried(ty(self.p, &es[0].ty), e.span)?;
+                // Each integer becomes a variable.
+                types::few(es.len() * elem.leaves().len(), e.span)?;
+                let collect = match elem {
+                    Ty::Int(lo, hi) => Prim::Collect(lo, hi),
+                    t => Prim::CollectRows(t),
+                };
+                prim(collect, self.values(es)?)
             }
             Kind::Fill(x, n) => {
                 let fill = match self.carried(ty(self.p, &x.ty), e.span)? {
@@ -679,7 +690,7 @@ impl<'p> Maker<'p> {
                         self.hidden.push(format!("{INDEX}{text})"));
                         let assign = Exp::Assign(Place::Var(x), value.into());
                         parts.push((true, self.at(i.span, assign)));
-                        Place::Elem(part_of(place).into(), x)
+                        Place::Elem(part_of(place).into(), x, way(place))
                     }
                 }),
             }

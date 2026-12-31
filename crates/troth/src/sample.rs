@@ -99,7 +99,20 @@ fn settle<'a>(ty: &source::Ty, is_there: bool, values: &mut impl Iterator<Item =
     match ty {
         source::Ty::Unit => {}
         source::Ty::Int(..) | source::Ty::Arr(..) => _ = next(),
-        source::Ty::Rows(_) => ty.leaves().iter().for_each(|_| _ = next()),
+        source::Ty::Rows(elem) => {
+            // One array for each integer of an element.
+            let mut columns: Vec<&mut Value> = elem.leaves().iter().map(|_| next()).collect();
+            let len = columns.first_mut().map_or(0, |c| numbers(c).len());
+            for i in 0..len {
+                let mut row: Vec<Value> = columns.iter_mut().map(|c| Value::Int(numbers(c)[i])).collect();
+                settle(elem, true, &mut row.iter_mut());
+                for (column, v) in columns.iter_mut().zip(row) {
+                    if let Value::Int(n) = v {
+                        numbers(column)[i] = n;
+                    }
+                }
+            }
+        }
         source::Ty::Pair(a, b) => {
             settle(a, is_there, values);
             settle(b, is_there, values);
@@ -110,6 +123,11 @@ fn settle<'a>(ty: &source::Ty, is_there: bool, values: &mut impl Iterator<Item =
             settle(b, is_there && !left, values);
         }
     }
+}
+
+fn numbers(v: &mut Value) -> &mut Vec<i128> {
+    let Value::Arr(xs) = v else { unreachable!("a column") };
+    xs
 }
 
 /// xorshift64.

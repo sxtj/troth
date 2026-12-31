@@ -1,3 +1,0 @@
-// error: array-element
-enum E { A, B(i64), C(bool, i64) }
-fn f() { let a = [E::A]; }

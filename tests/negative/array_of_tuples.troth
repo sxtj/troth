@@ -1,3 +1,0 @@
-// error: array-element
-enum E { A, B }
-fn f(a: [(i64, E)]) -> u64 { a.len() }
