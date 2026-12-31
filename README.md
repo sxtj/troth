@@ -82,6 +82,7 @@ These programs verify, among others:
 | [Merge sort](examples/merge_sort.troth) | The result is sorted, and has the same elements |
 | [Ring buffer](examples/ring_buffer.troth) | A queue that wraps around returns its elements in order |
 | [Matching engine](examples/loops/matching.troth), 783 lines | What each order to buy or sell does to the book, and what is written for it. That this happens for every line is only tested |
+| [JSON parser](docs/design/JSON.md), 1,071 lines in five files | It accepts a text exactly if its [specification of RFC 8259](examples/json/grammar.troth) calls it JSON, and writes the same without white space |
 | [Parser of Troth](frontend/parser.troth), 2,250 lines | If it returns a tree, that derives the whole text by the rules of the grammar. That it refuses only wrong texts is tested |
 
 [All examples](examples/README.md)
@@ -139,7 +140,7 @@ reference.
 | [ring_buffer](examples/ring_buffer.troth) | 81 | 66 | 113 ms |
 | [merge_sort](examples/merge_sort.troth) | 84 | 111 | 277 ms |
 
-These programs are small. There are three larger ones: a [matching engine](examples/loops/matching.troth) with 783 lines takes 5.6 s, and a [lexer and a parser of Troth](frontend/README.md) take 1.5 and 8.0 s (medians of 3 runs). Some things grow badly: a claim about all
+These programs are small. There are four larger ones: a [matching engine](examples/loops/matching.troth) with 783 lines takes 5.6 s, a [lexer and a parser of Troth](frontend/README.md) take 1.5 and 8.0 s, and a [JSON parser](docs/design/JSON.md) with 1,071 lines 25 s (medians of 3 runs). Some things grow badly: a claim about all
 elements of an array after nine `if`s that each change one needs a `prove` in between. Native code takes 1 to 1.5 times as long as
 Rust by hand in four small programs. There is no comparison with other verifiers. [BENCHMARKS.md](BENCHMARKS.md) has the details and how to repeat them.
 

@@ -12,7 +12,7 @@ check again. One rule stays the same throughout: anything may propose, and only 
 | 1 Minimal executable core | Done without recursive types and generics. A program can be in several files, which share one set of names |
 | 2 Ownership and effects | Started: `&mut` parameters, defined as copy in, copy out. No ownership, moves or effects |
 | 3 Verification | Contracts, obligations, certificates and termination measures work. No abstract interpretation and no solver |
-| 4 Incremental | Measured, and not worth it yet. Every run checks everything again |
+| 4 Incremental | Measured. Not worth it for the examples, but for [the JSON parser](#what-the-json-parser-said) it would be. Every run searches and checks everything again |
 | 5 Native code | Started: `troth build` prints core as Rust for `rustc`. Tested, not proved |
 | 6 Specification validation | Started: vacuity warnings, sample runs, mutation tests, no index out of bounds in contracts, approved contracts |
 | 7 Simulation, 8 Applications, 9 Advanced guarantees, 10 Ecosystem | Not started, except termination from phase 9 |
@@ -46,9 +46,35 @@ is missing. In this order:
 
 What didn't hurt: mutable arguments for two sides of one struct, constants, `match` in contracts, and termination, where every measure was obvious. Moves would have changed nothing: `troth build --no-copies` accepts it.
 
+### What the JSON parser said
+
+[The JSON parser](docs/design/JSON.md) is the second larger program that isn't a compiler, and the first in several files: 872 lines of code in five files, 2,514 obligations. It accepts a text exactly if its specification of RFC 8259 calls it JSON, and that is proved.
+About 280 lines run, 105 are the specification, and about 490 are there for the proof. The matching engine needed no lemma and no `prove`. This one needed 15 functions that are nothing but proof, and 57 `prove`s, because of "exactly", and because a number and a string are found by searching for where they end.
+
+It was written to find out what is missing. In this order, with counts from the program as it is:
+
+1. **A proof that isn't made again.** `troth prove` takes 25 seconds and 160 of processor time, `troth build` 50, because it proves the program a second time for the loop around `step`, and `troth serve` 25 before it reads a byte. Checking the certificates takes 1.3. The search takes about 80 % of the time, and ten obligations half of that.
+   For most of the small examples, it was 3 to 15 %, and [the advice](docs/design/PROOF_CACHE.md) was to wait until larger programs change the picture. This one does. Keeping certificates between runs changes nothing about what has to be trusted. It would have saved most of the waiting in this work: a change in one function meant half a minute, or a copy in which the others are left out, which needed a script of its own.
+2. **A definition that stays closed.** Every `spec fn` is expanded wherever it is used. The first version read tokens and brackets in one loop, which had 250 facts at each step, and the search gave up on 19 of 212 obligations after 353 seconds of processor time. So the program makes two passes now, and that is for the proof alone. It still takes four times as long as the parser of Troth, with a fifth of the obligations. 35 of the 87 `spec fn`s, 61 lines, only cut a claim into parts that the search can use one at a time,
+   and there are five kinds of bad tokens where one would do. Today only the contract of a function hides anything.
+3. **Code that calls a `spec fn`.** Ten predicates are written twice, once for the contract and once to run, such as "is this a hexadecimal digit" and "may this token stand here". That is about 40 lines, and five of them need a function of their own whose `ensures` says that both are the same. None of the ten has a `forall`, so they could run as they are.
+4. **Data that only the proof needs.** `sizes`, one byte for each byte of the text, and two numbers of 8 bytes in each token are computed, stored and never read again. That is 16 of the 42 bytes of a token. The state of the program keeps the tokens and the places of the last answer, only because a contract can't speak of anything but arguments and results.
+   The native program needs 20 to 24 bytes of memory for each byte of its input.
+5. **A bound on the length of an array.** 27 times, a contract says that something is at most `LONGEST`, so that a sum of two positions fits in `u64`. So does the third answer, `too long`, with its flag and its claims, for texts of more than 10^12 bytes. If a contract could rely on "no array is longer than 2^60", all of it could go. In Lean a list can have any length, so this would have to be a rule for creating arrays.
+6. **A claim about every element, with another predicate each time.** 12 functions say "for every token: `p(..)`". The lexer and the parser of Troth have 60 such lines. That was [counted before](docs/design/LARGER_LANGUAGE.md#what-the-programs-say), and is so again.
+
+**The three that were asked about before:**
+
+- **Text literals would have saved about 10 lines** of 872. `null`, `true`, `false` and the two messages are spelled out byte by byte, in 3 definitions and in 5 places in the code: 74 of the 234 byte literals. What cost more time than the spelling is that `[b'x']` is an array of `i64` if nothing says otherwise, and the error is reported where it is used, not where it is written. That happened three times.
+- **Generics would have saved one loop**, about 8 lines. No function exists for two types. `push` for tokens and `resized` for bytes both make an array longer.
+- **A sum in contracts**, `iter`, would have saved nothing. There is no sum. The places of the tokens in the output are an array of the values in between, which the program needs anyway.
+
+**What didn't hurt:** several files. The 127 functions in five files share one set of names, and none was wanted twice. Neither did early `return`, which the proof even needed instead of joining four branches, nor `&mut` arguments, nor termination, where every measure was again obvious. `step` and what it calls to keep its input were proved at the first attempt, and so was the induction that every JSON text is accepted, with 377 obligations.
+A bug in the search did: it didn't see that all other structs in an array stay as they are. It is fixed, with [a test](crates/troth/tests/proofs.rs).
+
 ### For the owner to decide
 
-**Text as a literal, and generics.** [The proposal](docs/design/LARGER_LANGUAGE.md) advises to build the first with the next program about text, and generics when two functions differ only in a type, which none do today. Its first part, several files, is built ([decision 21](docs/decisions/0021-several-files-are-one-program.md)).
+**Text as a literal, and generics.** [The proposal](docs/design/LARGER_LANGUAGE.md) advised to build the first with the next program about text, and generics when two functions differ only in a type. That program is written, and [would have saved about 10 lines by the first and one loop by the second](#what-the-json-parser-said). So neither is urgent. Its first part, several files, is built ([decision 21](docs/decisions/0021-several-files-are-one-program.md)).
 
 **A type checker in Lean.** 2,500 lines of Rust would go out of what has to be trusted, and 1,500 to 2,500 lines of Lean definitions would come in, which somebody has to read. The lexer and the parser exist in [Troth](frontend/README.md) as a test of the
 language. [The comparison](docs/design/FRONT_END_IN_TROTH.md#the-decision-about-the-rest) advises against a type checker there.
@@ -61,8 +87,7 @@ goes on. On 2026-12-31, the owner read the Lean text as it was then (5e9c974) an
 
 [docs/HANDOFF.md](docs/HANDOFF.md) has a work package for each of these, and says how to work on them.
 
-**No proof cache for now.** The search takes 3 to 15 % of the time of 7 of 8 examples, and checking always has to run
-([measurements](docs/design/PROOF_CACHE.md)).
+**A proof cache.** For the small examples, the search takes 3 to 15 % of the time, and [the advice](docs/design/PROOF_CACHE.md) was not to build one. For the JSON parser it takes about 80 %, so this is open again. The design keeps certificates and never verdicts, and `trothck` checks all of them each time.
 
 ## Later
 

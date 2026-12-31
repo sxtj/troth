@@ -15,13 +15,14 @@ All of these verify, and every function in them is proved to return. Times are i
 | [buffer.troth](buffer.troth) | `&mut` parameters, `final(b)` | What is written to a buffer arrives, what was there stays, and it never holds more than fits |
 | [ring_buffer.troth](ring_buffer.troth) | A struct with an invariant that all functions keep | A queue that wraps around returns its elements in order |
 
-Larger programs are the [lexer and the parser of Troth, in Troth](../frontend/README.md), and three that read and write in [loops/](loops):
+Larger programs are the [lexer and the parser of Troth, in Troth](../frontend/README.md), and four that read and write, three in [loops/](loops) and one in five files in [json/](json):
 
 | Program | What it does | What is proved, besides no faults |
 |---|---|---|
 | [upper.troth](loops/upper.troth) | Makes small letters large | Every byte of the output |
 | [count.troth](loops/count.troth) | Counts lines and bytes | The number of bytes |
 | [matching.troth](loops/matching.troth) | A [matching engine](../docs/design/MATCHING_ENGINE.md): orders to buy and sell come in, and trades go out | What a line does to the book: the best price goes first and then the oldest order, nothing gets lost, nobody trades beyond their limit, and nobody waits who could trade. Which lines are orders, and what is written for each. Not that this happens for every line |
+| [json/](json) | A [JSON parser](../docs/design/JSON.md): writes JSON without white space, or says that it is none | It accepts a text exactly if its [specification of RFC 8259](json/grammar.troth) calls it JSON, and writes its tokens byte for byte. That the native program does the same is tested |
 
 ```sh
 troth prove examples/sort.troth

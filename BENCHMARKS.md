@@ -248,6 +248,32 @@ Most lines were orders near the same price, and 3 of 10 were cancellations, most
 `troth build` takes 0.37 to 0.55 s for seven examples, and `troth prove` 0.03 to 0.20 s of that. A program has 0.4 MB. `bounded` and `ledger` are
 refused, because their `main` has `requires`.
 
+## The JSON parser
+
+[examples/json](docs/design/JSON.md), five files, 2,514 obligations. Release build, Apple M3 Pro, 2026-12-31, medians of 3 runs, with other programs open. To repeat it: `python3 tools/limit.py --seconds 590 5 python3 benchmarks/json_parser.py`.
+
+| | Seconds | Processor seconds | Memory of the largest process |
+|---|---|---|---|
+| `troth prove` | 25.2 | 160 | 713 MB |
+| `trothck check` alone, with the certificates | 1.3 | 1.2 | 236 MB |
+| `troth build` | 50.1 | 319 | 839 MB |
+
+It is the slowest program here, by far: the [parser of Troth](frontend/parser.troth) has 11,701 obligations and took 6.7 s in the same hour. The search takes about 80 % of the time, and ten obligations half of that ([more](docs/design/PROOF_CACHE.md)). `troth build` proves the program twice, the second time for the loop around `step`.
+
+The native program, on texts that [the script](benchmarks/json_parser.py) makes. Python's `json` and `jq` are there for the order of magnitude only. They make values, and it doesn't.
+
+| Text | Program | Seconds | MB a second | Memory |
+|---|---|---|---|---|
+| Records, 8.8 MB | native | 0.13 | 70 | 212 MB |
+| | Python's `json` | 0.33 | 27 | 64 MB |
+| | `jq -c .` | 0.31 | 28 | 91 MB |
+| Records, 44.3 MB | native | 0.52 | 85 | 878 MB |
+| | Python's `json` | 1.61 | 27 | 267 MB |
+| | `jq -c .` | 1.46 | 30 | 447 MB |
+| 1,000,000 brackets, 1 MB | native | 0.07 | 14 | 93 MB |
+
+It needs 20 to 24 bytes of memory for each byte of such a text, because it keeps all tokens. `troth serve` needs 27.0 s for 4.5 kB, 30.1 s for 8.8 kB and 47.5 s for 17.6 kB (one run each). 25 s of that are the proof, so the rest is 2, 5 and 22 s: with twice the text, it grows more than four times in the last step. Arrays are lists there.
+
 ## Growth
 
 Each family grows until a step takes over 5 s or 1 GB, the compiler rejects it, or two sizes in a row don't verify. "Time"

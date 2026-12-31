@@ -3,7 +3,8 @@
 Status: built, 2026-12-31, on macOS on ARM. No human has read it yet, and nobody independent has reviewed it.
 
 A program that reads JSON and writes the same JSON without white space, or says that it is none. It is the second larger program that isn't a compiler, after the
-[matching engine](MATCHING_ENGINE.md), and the first one in several files. It is there for two reasons: to learn what the language lacks, and to have a proof about something that others have defined,
+[matching engine](MATCHING_ENGINE.md), and the first one in several files. It is there for two reasons: to learn what the language lacks
+([what it said](../../ROADMAP.md#what-the-json-parser-said)), and to have a proof about something that others have defined,
 [RFC 8259](https://www.rfc-editor.org/rfc/rfc8259), and that others have tests for.
 
 ## What it does
@@ -46,7 +47,7 @@ They don't compile alone. Programs that go through all `.troth` files in a folde
 and about any state in which all of the input so far is `text`:
 
 1. **`only_json`**: at the end of the input, `step` writes a JSON text without white space, or a line `not JSON: byte `, digits. In the first case `text` is JSON, and what is written is its tokens,
-   all of them, byte for byte, in the same order, with nothing between them, and a line feed.
+   all of them, byte for byte, in the same order, with nothing between them, and a line feed. For the same tokens, [only one text](../../research/models/json/one_text.troth) is that.
 2. **`every_json`**: if there is a `j` with `is_json(text, j)`, it is the first case.
 
 So the program writes JSON exactly if the text is JSON. The contracts of `start` and `step` in `minify.troth` say what stands before that:
@@ -127,6 +128,7 @@ one that forgets a piece when the text gets too long, and a proof that never ret
 
 - [Own cases](../../crates/troth/tests/json.rs) for each rule, right and wrong, natively, and two of them in the Lean semantics in pieces of one byte. 100,000 brackets natively, because the interpreters stop at 10,000 elements in an array.
 - That `every_json` isn't about nothing: its `requires` is true for every right case, and false for every wrong one.
-- [JSONTestSuite](https://github.com/nst/JSONTestSuite) and Python's `json`, only on a computer that has them. Neither runs in CI.
-- Mistakes planted in the program and in the specification.
+- [JSONTestSuite](https://github.com/nst/JSONTestSuite): all 95 texts that have to be accepted are, all 188 that have to be refused are, and of 35 that may be either, 21 are accepted. Python's `json` accepts the same of 100,000 random texts, and reads the same from the output. Neither runs in CI.
+- 68 planted mistakes: 63 are refused by the proof, 3 noticed by the own cases, and 2 by [a proof](../../research/models/json/one_text.troth) that the specification allows one output only.
 
+[The report](../../research/reviews/json/README.md) has the details, and what isn't noticed by what.

@@ -1,0 +1,21 @@
+// `is_compact` in examples/json/grammar.troth allows only one text for the same tokens. So it says all there is to say about what is written, and a promise that says
+// less would be noticed here. Not a part of the program.
+//     troth prove examples/json/grammar.troth research/models/json/one_text.troth
+
+fn one_text(text: [u8], j: Json, at: [u64], out: [u8], other_at: [u64], other: [u8])
+    requires { is_json(text, j), text.len() <= LONGEST, is_compact(text, j, at, out), is_compact(text, j, other_at, other) }
+    ensures { out == other }
+{
+    let mut n: u64 = 0;
+    while n < j.count
+        invariant { n <= j.count, at[n] == other_at[n], at[n] <= out.len(), at[n] <= other.len(), forall k in 0..at[n]: out[k] == other[k] }
+        decreases j.count - n
+    {
+        let t = j.tokens[n];
+        prove is_copy(text, t, out, at[n], at[j.count]);
+        prove is_copy(text, t, other, other_at[n], other_at[j.count]);
+        prove forall k in at[n]..at[n + 1]: out[at[n] + (k - at[n])] == text[t.from + (k - at[n])];
+        prove forall k in at[n]..at[n + 1]: other[at[n] + (k - at[n])] == text[t.from + (k - at[n])];
+        n = n + 1;
+    }
+}

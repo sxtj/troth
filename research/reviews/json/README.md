@@ -32,3 +32,32 @@ one went unnoticed at first: without `!t.name`, `{"":"":""}` is JSON. The specif
 
 To repeat it, with `troth` built, `python3 compare.py` takes two minutes, `python3 compare.py mutants` two more, and
 `python3 translation.py ../../../target/debug/troth ../../../examples/json/grammar.troth` a few seconds. The programs in `claims/` say at their top how to run them.
+
+## 2. What the author did with the finished program
+
+2026-12-31, on macOS on ARM. This isn't a review, because it is by the agent that wrote the program.
+
+**[JSONTestSuite](https://github.com/nst/JSONTestSuite)**, at the commit in [PINS.md](../../PINS.md), with [`others.py`](others.py) and the native program:
+
+| Texts that | Accepted | Refused |
+|---|---|---|
+| have to be accepted, 95 | 95 | 0 |
+| have to be refused, 188 | 0 | 188 |
+| may be either, 35 | 21 | 14 |
+
+So nothing is different from what it asks for. Of the 14, 13 aren't UTF-8 as RFC 3629 defines it: Latin-1, three in UTF-16, cut off, too long, a surrogate or above U+10FFFF. The other one begins with a byte order mark. The 21 are numbers that are too large or too exact for a machine, halves of surrogate pairs written with `\u`,
+and 500 nested arrays. Of the 22 texts in its other folder, 19 are accepted, and 3 aren't UTF-8.
+
+**Python's `json`**, with strict UTF-8 and without `NaN` and the two infinities that it adds: 100,000 random texts with up to two damages, 40,986 of them accepted by both, and the texts of JSONTestSuite. No difference in what is accepted, and Python reads the same from the output as from the input, numbers as text and all members in order.
+Two texts are too deep for Python. Written again, every output stays as it is.
+
+**68 mistakes**, one at a time, with [`planted.py`](planted.py). 50 are in the program and 18 in the specification.
+
+| Noticed by | Program | Specification |
+|---|---|---|
+| The proof | 47 | 16 |
+| [The tests](../../../crates/troth/tests/json.rs) only | 3 | 0 |
+| [`one_text.troth`](../../models/json/one_text.troth) only | 0 | 2 |
+
+The three that the proof doesn't notice are about which byte is named in `not JSON: byte 3`, which is only tested. The last two are promises about the output that say less, such as nothing about the line feed at the end. They were noticed by nothing at first, because the program keeps a weaker promise too. Now there is a proof that the
+specification allows one output only, and a test that it is refused if the specification says less.
