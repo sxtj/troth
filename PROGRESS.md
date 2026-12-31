@@ -49,7 +49,8 @@ The step from the text of a program to its tree isn't proved. The next section i
 | Programs whose contracts, types or functions changed, against approved contracts, about 60 | refused with the right error, or accepted if the approved contract still follows |
 | All 12 examples, the lexer and the parser in Troth, each against all of its own contracts | accepted. 3,134 obligations instead of 2,208 for the matching engine (measured again since it has contracts about text), 13,606 instead of 11,701 for the parser |
 | Programs of the repository cut into a file for each item, 200 random programs too, and 315 wrong ones between other files | the same trees, errors and places |
-| Every command for one file, against the version before there could be several: 432 programs, 4,744 pairs of runs, and 4,007 short command lines | the same, except for the usage text. All 139 command lines that worked before do the same |
+| One file, against the version before there could be several. `check`, `tree`, `core`, `contracts`, `run`, `mutate` and `prove` for 432 programs, 4,744 pairs of runs. These and `--evidence`, `--approved`, `serve` and `build` for 500 programs, most of them damaged, 6,785 pairs, and for 26 others, 104 pairs | the same, except for the usage text |
+| 4,007 short command lines, 139 of which worked before | these 139 do the same |
 | Search against brute force on small values | proved nothing invalid |
 | Rust certificate check against the one in Lean, about 105,000 certificates | they agree, except for one harmless case below |
 | Broken, missing, lying or too hungry `trothck`, 20 kinds | never reported as verified |
@@ -362,7 +363,8 @@ Still so: 20,000 nested `not`s from a broken `trothck` crash `troth`, and a mill
 
 **Programs in several files** ([decision 21](docs/decisions/0021-several-files-are-one-program.md), [review](research/reviews/several_files/README.md), on 2026-12-31). A reviewer who wrote none of it found one command that said "verified" for a wrong contract: `troth prove --evidence` read each file twice, a pipe is empty the second time, and so the
 proof was about the other files. It is fixed, and `tests/files.rs` has a test that failed before. No version on `main` had it. Nothing else changed a verdict: every command says the same for several files as for their text in one, in 2,029 pairs of runs, and for one file as before, in 9,693. Smaller problems were a name printed with its control
-characters, four gaps in the tests, and sentences that promised too much. All but one are fixed: one file whose name has a ` + ` in it can look like two in a message. The tests notice all of 39 planted mistakes, seven of which are from this review. Nobody but the author has read these fixes.
+characters, four gaps in the tests, and sentences that promised too much. These are fixed. Others are only written down in the decision or the review: one file whose name has a ` + ` in it looks like two in some messages, two names in the list can look the same, a link to `/dev/stdin` is listed and read as empty, `troth build a.troth .troth` overwrites
+a file with that name, as it always has, and in `troth run a.troth id 5//b.troth` the last argument is still the number 5. The tests notice all of 39 planted mistakes, seven of which are from this review. Nobody but the author has read these fixes.
 
 Each reviewer also fixed some of what they found, except for the last ten reviews. Only the author of the rest has read those fixes. All have tests, except that
 obligations are read one at a time. What the author changed after the review of all of it together, a message, comments and documents, nobody else has read.
