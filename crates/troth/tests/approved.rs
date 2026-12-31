@@ -645,8 +645,10 @@ fn command_line() {
         &["--approved", "c"],
     ] {
         let (code, out, err) = troth(&dir, args);
+        let failed = if args.contains(&"--json") { "{\"status\":\"failed\"," } else { "" };
+        let quiet = out.is_empty() == failed.is_empty() && out.starts_with(failed);
         assert!(
-            code == 2 && out.is_empty() && !err.is_empty() && !err.contains("panicked"),
+            code == 2 && quiet && !err.is_empty() && !err.contains("panicked"),
             "{args:?}: {code} {out} {err}"
         );
     }
