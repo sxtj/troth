@@ -189,9 +189,22 @@ inductive Cases where
   | ite (p : Form) (a b : Cases)
   deriving Inhabited
 
-def Cases.bind (k : LVal → Option Cases) : Cases → Option Cases
+/-- Without cases that can't happen, because a condition around them is `p` or its opposite. `gs` are the conditions around
+it, with whether they are true there. Otherwise, `n` values that depend on one condition would have 2^n cases together. -/
+def Cases.prune (gs : List (Form × Bool)) : Cases → Cases
+  | .one v => .one v
+  | .ite p a b =>
+    match gs.lookup p with
+    | some true => a.prune gs
+    | some false => b.prune gs
+    | none => .ite p (a.prune ((p, true) :: gs)) (b.prune ((p, false) :: gs))
+
+/-- `k` for the value in each case. -/
+def Cases.each (k : LVal → Option Cases) : Cases → Option Cases
   | .one v => k v
-  | .ite p a b => return .ite p (← a.bind k) (← b.bind k)
+  | .ite p a b => return .ite p (← a.each k) (← b.each k)
+
+def Cases.bind (c : Cases) (k : LVal → Option Cases) : Option Cases := (c.each k).map (·.prune [])
 
 def LVal.form : LVal → Option Form
   | .bool p => some p
@@ -204,7 +217,7 @@ def Cases.under (gs : List Form) : Cases → Option Form
   | .one v => v.form.map fun p => gs.foldl (fun q g => .imp g q) p
   | .ite p a b => return .and (← a.under (p :: gs)) (← b.under (.not p :: gs))
 
-def Cases.form (c : Cases) : Option Form := c.under []
+def Cases.form (c : Cases) : Option Form := (c.prune []).under []
 
 def LVal.shift (k : Nat) : LVal → LVal
   | .unit => .unit

@@ -1,7 +1,6 @@
 //! `troth prove`: obligations from the checker, certificates from the search, verdicts from the checker.
 
-use crate::checker::{Checker, Obligations, Verdict, read_ob};
-use crate::sha256;
+use crate::checker::{Checker, Obligations, Shared, Verdict};
 use std::sync::{Mutex, PoisonError};
 use troth_core::source::{Exp, Fn, Prog, Spec, Ty};
 use troth_core::{Cert, Form, Ob};
@@ -39,12 +38,13 @@ pub fn prove(tree: &Prog, checker: &Checker, limits: &Limits) -> Result<Report, 
         return Err("the program has no functions".into());
     }
     let vcgen = checker.vcgen(tree)?;
-    let searched = search(&vcgen, |ob| {
+    let searched = search(&vcgen, |shared| {
+        let id = shared.id.clone();
+        let ob = shared.ob();
         let (cert, reason) = match troth_prover::prove(&ob, limits) {
             Outcome::Proved(cert) => (Some(cert), None),
             Outcome::Failed { reason, .. } => (None, Some(reason)),
         };
-        let id = id(&ob);
         // What is known at every place takes many times as much memory as the rest.
         let ob = Ob { hyps: vec![], goal: Form::Lit(true), vars: vec![], ..ob };
         (Checked { ob, id, verdict: Verdict::Missing, reason }, cert)
@@ -66,8 +66,8 @@ pub fn prove(tree: &Prog, checker: &Checker, limits: &Limits) -> Result<Report, 
             return Err("trothck rejects the proved functions on their own".into());
         }
         // For the report.
-        for (c, line) in obs.iter_mut().zip(vcgen.lines()?).filter(|(c, _)| c.verdict != Verdict::Ok) {
-            c.ob = read_ob(&line?)?;
+        for (c, ob) in obs.iter_mut().zip(vcgen.iter()?).filter(|(c, _)| c.verdict != Verdict::Ok) {
+            c.ob = ob?.ob();
         }
     }
     Ok(Report { obs, status, accepted, certs })
@@ -89,27 +89,22 @@ pub fn vacuous(tree: &Prog, checker: &Checker, limits: &Limits) -> Result<Vec<bo
     let limits = Limits { steps: limits.steps / 10 };
     let mut proved = vec![false; tree.len()];
     let is_proved = |ob: &Ob| matches!(troth_prover::prove(ob, &limits), Outcome::Proved(_));
-    for (f, contradiction) in search(&vcgen, |ob| (ob.func as usize, ob.kind == "prove" && is_proved(&ob)))? {
+    let contradicts = |ob: Ob| (ob.func as usize, ob.kind == "prove" && is_proved(&ob));
+    for (f, contradiction) in search(&vcgen, |shared| contradicts(shared.ob()))? {
         proved[f] |= contradiction;
     }
     Ok(proved)
 }
 
-/// Depends only on the formulas, so edits elsewhere don't change it.
-fn id(ob: &Ob) -> String {
-    let text: String = ob.hyps.iter().chain([&ob.goal]).map(|p| format!("{p}\n")).collect();
-    format!("{}-{}", ob.kind, &sha256::hex(text.as_bytes())[..12])
-}
-
 /// Applies `each` to every obligation, with only one for each thread in memory. The results are in the order of the obligations,
 /// whatever order the threads finish in.
-fn search<T: Send>(obs: &Obligations, each: impl std::ops::Fn(Ob) -> T + Sync) -> Result<Vec<T>, String> {
-    let lines = Mutex::new(obs.lines()?.enumerate());
+fn search<T: Send>(obs: &Obligations, each: impl std::ops::Fn(Shared) -> T + Sync) -> Result<Vec<T>, String> {
+    let obs = Mutex::new(obs.iter()?.enumerate());
     let work = || {
-        let next = || lines.lock().unwrap_or_else(PoisonError::into_inner).next();
+        let next = || obs.lock().unwrap_or_else(PoisonError::into_inner).next();
         let mut out = vec![];
-        while let Some((i, line)) = next() {
-            out.push((i, each(read_ob(&line?)?)));
+        while let Some((i, ob)) = next() {
+            out.push((i, each(ob?)));
         }
         Ok(out)
     };

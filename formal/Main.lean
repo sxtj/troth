@@ -458,12 +458,20 @@ def lowered (S : Src.Prog) : IO Prog := do
   unless P.ok do throw (.userError "the program doesn't type check")
   return P
 
+/-- `n`, and how many formulas the lists have in common at their start. Those of the same program are mostly the same objects. -/
+def common : List Form → List Form → Nat → Nat
+  | p :: ps, q :: qs, n => if withPtrEq p q (fun _ => p == q) (by simp) then common ps qs (n + 1) else n
+  | _, _, n => n
+
 /-- `(X N)` if the current value of program variable `X` is the logical variable `N`. -/
 def current (vars : List (Var × Term)) : List String :=
   (dedup (vars.map (·.1))).filterMap fun x =>
     match vars.find? (·.1 == x) with
     | some (_, .var n) => some s!"({x} {n})"
     | _ => none
+
+def obText (i : Nat) (o : Ob) (hyps : List String) : String :=
+  s!"(ob {i} {o.lbl} {o.kind} ({" ".intercalate hyps}) {o.goal.text} ({" ".intercalate (current o.vars)}))"
 
 /-! ## A step function in a loop -/
 
@@ -519,8 +527,14 @@ def main (args : List String) : IO UInt32 := do
       out.putStrLn s!"(program {"\n".intercalate (P.map Fn.text)})"
       return 0
     | ["vcgen", file] =>
+      for (i, o) in numbered (← lowered (← load file)) do out.putStrLn (obText i o (o.hyps.map Form.text))
+      return 0
+    | ["vcgen", "--short", file] =>
+      let mut known := []
       for (i, o) in numbered (← lowered (← load file)) do
-        out.putStrLn s!"(ob {i} {o.lbl} {o.kind} ({" ".intercalate (o.hyps.map Form.text)}) {o.goal.text} ({" ".intercalate (current o.vars)}))"
+        let same := common known o.hyps 0
+        out.putStrLn (obText i o (s!"same {same}" :: (o.hyps.drop same).map Form.text))
+        known := o.hyps ++ [o.goal]
       return 0
     | ["check", file, certs] =>
       let S ← load file

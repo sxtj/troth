@@ -43,8 +43,8 @@
 - An index out of bounds is an error in every contract except `decreases`, where it is 0. A function with such a measure
   still returns if it is verified.
 - Every use of an index in a contract is something to prove, and each of these lists the ones before it. The same use again counts
-  once, but `s(a, i) + s(a, i + 1)`, nested in 10 spec functions, makes 1024 of them, which take 9 s. With 11, `trothck` needs more than 1.5 GB
-  and there is no answer. Without the check that indices are inside, both took under 0.3 s.
+  once, but `s(a, i) + s(a, i + 1)`, nested in 10 spec functions, makes 1,024 of them for each place that has to prove them. With 10, 2,048 obligations take 1.6 s, and
+  each further one makes that four times as long.
 - That every index is inside is one claim for each clause. For a long chain of `&&` it can be too much for the search: 60 calls of a
   spec function with 26 parts work, 120 don't. As separate clauses they do.
 - Arithmetic proofs are linear after products are multiplied out. Something like `2*a*b <= a*a + b*b` isn't found.
@@ -63,10 +63,10 @@
   An element as `&mut` argument is as many values as it has fields, and so are a copy of one and an element of a literal. The limits for arguments and literals don't look at that. Ten calls with two elements of 56 fields each leave 442 of 2,306 obligations unproved, and one call with
   eight elements of 250 fields needs more than 2.5 GB.
 - Each `if` or `match` inside a term of a specification multiplies the formula around it by the number of its cases, also through
-  calls of `spec fn`s, and memory grows with the square of that. Ten nested calls of a `spec fn` with one `if` give 1,024 obligations
-  and take 2 GB, and one more is too much. `if`s that aren't inside a term, as in `if c { x < y } else { x == y }`, don't multiply.
+  calls of `spec fn`s, and the time to search grows with the square of that. The same condition counts once: ten nested calls of a `spec fn` with one `if` have two cases if all get
+  the same argument for it, and 1,024 if each gets its own, which take 1.2 s. `if`s that aren't inside a term, as in `if c { x < y } else { x == y }`, don't multiply.
 - Calls with many elements of arrays as `&mut` arguments are expensive together. The limit of 32 is for one call, but each obligation lists the earlier
-  ones of the whole function: four calls with 32 elements of one array take 0.6 GB, and six 1.3 GB. 200 calls with two elements take 3 s.
+  ones of the whole function: four calls with 32 elements of one array take 0.9 s, and six 1.8 s.
 - One such element in a call makes sample runs slow if there are many arguments by value, because each is copied to a variable first:
   20 calls with 100 values take 16 s instead of 1 s. `trothck check` itself takes 0.1 s for them.
 - Obligations of `n` stores in a row, such as those of an array literal, grow with the square of `n`. A claim about

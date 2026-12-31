@@ -121,7 +121,6 @@ A, B, C and E are done. **If the owner hasn't said otherwise, go on in this orde
 
 1. **What the three designs of 2026-12-30 recommend**: [approved contracts](design/CONTRACT_LOCK.md) (D), [permutations](design/PERMUTATIONS.md), and [notes about copies](design/MOVES.md). Each says what to build and what not.
 2. **F**, in any order.
-3. **G**.
 
 F needs nobody and is a good way to get to know the code. Two packages that both change `formal/` shouldn't run at the same time.
 
@@ -193,11 +192,13 @@ language, and [the log](../research/LOG.md#16-what-does-a-program-with-a-state-t
    their author has read them. Start from the [report](../research/reviews/indices/README.md).
 2. A long chain of `&&` in one clause can be too much for the search: 60 calls of a `spec fn` with 26 parts work, 120 don't. The search was changed since, which didn't help here.
 
-### G. Specifications that explode
+### G. Specifications that explode: better
 
-`if`s inside of terms, and uses of different indices, multiply obligations: ten nested calls of a `spec fn` with one `if` take 2 GB. Obligations for the
-conjuncts of one formula should share what they have in common. This changes `obsOf` in `formal/Troth/SymExec.lean` and its proof. The
-[review](../research/reviews/merged/README.md) has the measurements, and KNOWN_LIMITATIONS.md the cases that have to get better.
+`if`s inside of terms, and uses of different indices, multiply obligations. Two things help since 2026-12-30: a value that depends on the same condition several times has only the cases that can happen (`Cases.prune` in `Lower.lean`, with its proof), and
+`trothck vcgen --short` doesn't repeat what the obligation before knows. [The log](../research/LOG.md#22-what-makes-large-proofs-slow) has the numbers.
+
+- **Left:** ten different conditions still give 1,024 cases. The front end refuses more than its limit (`spec-too-large`) and counts as if all conditions were different.
+- **If that matters to somebody:** a name for the value inside of a formula would do. That is a new kind of formula in core, so it changes the semantics, the checker and the search.
 
 ### H. A larger language
 

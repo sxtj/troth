@@ -1175,6 +1175,23 @@ fn obligations_of_stores_in_a_row_stay_small() {
     assert!(size(100) < 5 * size(50));
 }
 
+/// Values that depend on the same condition have two cases together, not one for each combination.
+#[test]
+fn the_same_condition_is_decided_once() {
+    let calls = |f: &str, n: usize| (0..n).fold("n".to_string(), |x, _| format!("{f}(c, {x})"));
+    let functions = "enum E { A, B(i64), C }
+        spec fn w(c: bool, n: i64) -> i64 { if c { n } else { n + 1 } }
+        spec fn v(c: E, n: i64) -> i64 { match c { E::A => n, E::B(k) => if k < 0 { n } else { n + k }, E::C => n + 2 } }";
+    let programs = [("bool", calls("w", 10), 2), ("E", calls("v", 5), 4)].map(|(ty, sum, cases)| {
+        let src = format!("fn f(c: {ty}, n: i64) ensures {{ n HERE {sum} }} {{ }}");
+        let compiled = troth::compile(&format!("{functions} {}", src.replace("HERE", "<="))).unwrap();
+        let obs = Checker::find().unwrap().obligations(&compiled.tree).unwrap();
+        assert_eq!(obs.len(), cases, "{ty}");
+        src
+    });
+    holds_and_fails(functions, &programs.each_ref().map(|src| (&src[..], "<=", "<")));
+}
+
 /// Programs that verified before branches were joined, and then didn't for a while.
 #[test]
 fn proofs_that_joins_lost() {

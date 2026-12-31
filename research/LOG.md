@@ -322,3 +322,25 @@ entry says otherwise. "Commit" is where the change or the measurement can be rep
 - **What didn't help.** Changing one number in half of the values gave more different inputs for small programs, but killed only 198, because fewer trades happened. Numbers from the source text, tried for the lexer, found one input for one of its two functions. Both are left out.
 - **What this doesn't show.** Samples come from what the program does. A case that satisfies `requires` and that the program never reaches doesn't come up.
 - **Repeat.** `cargo test -p troth --test checker samples`, `troth mutate examples/loops/matching.troth`.
+
+## 22. What makes large proofs slow?
+
+- **Question.** `if`s in terms multiply obligations, and each obligation lists all that is known. The [review](reviews/merged/README.md) measured 2 GB for ten nested calls. What is left of that, and where does the time go?
+- **It was better than the documents said.** The same ten calls take 137 MB and 2.9 s now, because obligations are read one at a time and nothing is kept of those that are proved.
+- **The same condition, again and again.** `w(c, w(c, n))` had four cases, and in two of them `c` is both true and false. The lowering leaves those out now. The proof is 30 lines, since both have the same value for every `c`. Ten calls: 1,024 obligations before, 2 now. In the examples, no number of
+  obligations changes. In the parser, 2,806 of 11,701 got shorter.
+- **Text.** `trothck` printed 697 MB for the parser, most of it what the line before said too, and `troth` read and hashed all of it. With `--short`, a line says how much it shares with the one before. That is 18 MB, printed in 0.3 s instead of 3.7. The checker makes the obligations again anyway, so nothing depends on this text
+  but the search. A test compares both forms.
+
+  | Program | Obligations | Before | Now |
+  |---|---|---|---|
+  | The parser | 11,701 | 13.3 s | 7.1 s |
+  | The lexer | 3,616 | 2.8 s | 1.4 s |
+  | Ten nested sums over two indices | 2,048 | 7.8 s | 1.6 s |
+  | Eleven | 4,096 | 34.9 s | 7.1 s |
+  | Six calls with 32 elements as `&mut` | 3,361 | 3.6 s | 1.8 s |
+  | The matching engine | 1,332 | 2.4 s | 2.5 s |
+
+  Verdicts, and the names of obligations in the evidence, are the same as before, except for those that got shorter.
+- **What is left** is the search, which runs on all cores, and for the engine a few obligations that need long.
+- **Repeat.** `troth prove frontend/parser.troth`, `python3 research/reviews/merged/nested.py 10`, `cargo test -p troth --test checker short`.

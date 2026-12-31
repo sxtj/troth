@@ -6,8 +6,8 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use troth::checker::{Checker, certs_text};
 use troth::limits::Limits;
-use troth_core::Cert;
 use troth_core::source::{self, Spec};
+use troth_core::{Cert, Ob, sexpr};
 use troth_prover::{Outcome, prove};
 
 const GOOD: &str = "fn inc(x: i32) -> i32 requires { x < 10 } ensures { result == x + 1 } { x + 1 }";
@@ -55,9 +55,30 @@ fn a_broken_checker_proves_nothing() {
         ("too-few-verdicts", on_check(r#""$REAL" "$@" | tail -1; exit 0"#)),
         ("unknown-verdict", on_check(r#""$REAL" "$@" | sed s/ok/fine/; exit 0"#)),
         ("no-obligations", r#"if [ "$1" = vcgen ]; then exit 0; fi; exec "$REAL" "$@""#.into()),
+        ("knows-too-much", r#""$REAL" "$@" | sed 's/same 0/same 9/'"#.into()),
+        ("in-full", r#"shift; shift; "$REAL" vcgen "$@""#.into()),
     ] {
         assert_ne!(prove_with(name, &script), 0, "{name}");
     }
+}
+
+/// `vcgen --short` leaves out what the obligation before has. What `troth` makes of it is what `vcgen` prints.
+#[test]
+fn short_obligations_are_the_same() {
+    let checker = Checker::find().unwrap();
+    let dir = scratch("short");
+    let long = "fn f(a: [i64]) -> i64 requires { a.len() > 3, a[0] < 9 } ensures { result < 10, result < 9 }
+        { if a[1] > a[2] { a[1 / a[2]] } else { a[0] } } fn g() { } fn h(x: u8) -> u8 { x + 1 }";
+    let matching = include_str!("../../../examples/loops/matching.troth");
+    for src in [GOOD, long, matching, include_str!("../../../examples/sort.troth")] {
+        let tree = troth::compile(src).unwrap().tree;
+        std::fs::write(dir.join("tree"), source::program(&tree)).unwrap();
+        let full = Command::new(&checker.path).arg("vcgen").arg(dir.join("tree")).output().unwrap().stdout;
+        let full = String::from_utf8(full).unwrap();
+        let full = full.lines().map(|l| Ob::read(&sexpr::parse(l).unwrap()[0]).unwrap());
+        assert!(checker.obligations(&tree).unwrap().into_iter().eq(full), "{src}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 /// A checker that writes its process number to the file `pid` and then sleeps.

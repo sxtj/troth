@@ -1,17 +1,19 @@
 //! Talks to `trothck`, the checker that is proved sound in Lean.
 
 use crate::limits::{self, Limits};
+use crate::sha256::Sha256;
 use crate::step::CHUNK;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
 use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
 use std::process::{ChildStdin, ChildStdout, Command, Output};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 use troth_core::sexpr::{self, Sexpr};
 use troth_core::source::{self, Prog};
-use troth_core::{Cert, Ob};
+use troth_core::{Cert, Form, Ob};
 
 pub struct Checker {
     pub path: PathBuf,
@@ -49,26 +51,63 @@ impl Drop for Scratch {
     }
 }
 
-/// What `trothck vcgen` printed, with one obligation on each line. It stays in a file, because every obligation has all that is known
-/// at its place, so together they can be larger than everything else.
+/// What `trothck vcgen --short` printed, with one obligation on each line. All that is known at each place would be larger than
+/// everything else, so a line only has what the one before it doesn't have.
 pub struct Obligations {
     path: PathBuf,
     _dir: Scratch,
 }
 
 impl Obligations {
-    pub fn lines(&self) -> Result<impl Iterator<Item = Result<String, String>>, String> {
+    pub fn iter(&self) -> Result<impl Iterator<Item = Result<Shared, String>>, String> {
         let fail = |e: io::Error| format!("can't read {}: {e}", self.path.display());
         let file = File::open(&self.path).map_err(fail)?;
-        Ok(BufReader::new(file).lines().map(move |line| line.map_err(fail)))
+        let mut known = vec![];
+        Ok(BufReader::new(file).lines().map(move |line| read_ob(&line.map_err(fail)?, &mut known)))
     }
 }
 
-pub fn read_ob(line: &str) -> Result<Ob, String> {
-    match &sexpr::parse(line)?[..] {
-        [ob] => Ob::read(ob),
-        _ => Err(format!("bad obligation {line}")),
+/// An obligation that shares what is known with others.
+pub struct Shared {
+    /// Without `hyps`.
+    ob: Ob,
+    hyps: Vec<Arc<Form>>,
+    /// Depends only on the formulas, so edits elsewhere don't change it.
+    pub id: String,
+}
+
+impl Shared {
+    pub fn ob(self) -> Ob {
+        Ob { hyps: self.hyps.iter().map(|p| (**p).clone()).collect(), ..self.ob }
     }
+}
+
+/// `known` is what the line before knew, and its goal, each with the hash of the text up to there.
+fn read_ob(line: &str, known: &mut Vec<(Arc<Form>, Sha256)>) -> Result<Shared, String> {
+    let bad = || format!("bad obligation {line}");
+    let mut parsed = sexpr::parse(line)?;
+    let [Sexpr::List(parts)] = &mut parsed[..] else { return Err(bad()) };
+    let Some(Sexpr::List(hyps)) = parts.get_mut(4) else { return Err(bad()) };
+    if hyps.len() < 2 || hyps[0].atom() != Ok("same") {
+        return Err(bad());
+    }
+    let same: usize = hyps[1].num()?;
+    hyps.drain(..2);
+    let mut ob = Ob::read(&parsed[0])?;
+    if same > known.len() {
+        return Err(bad());
+    }
+    known.truncate(same);
+    let mut add = |p: Form| {
+        let mut hash = known.last().map_or(Sha256::default(), |k| k.1.clone());
+        hash.add(format!("{p}\n").as_bytes());
+        known.push((Arc::new(p), hash));
+    };
+    std::mem::take(&mut ob.hyps).into_iter().for_each(&mut add);
+    add(ob.goal.clone());
+    let (hash, hyps) = (&known[known.len() - 1].1, &known[..known.len() - 1]);
+    let id = format!("{}-{}", ob.kind, &hash.clone().hex()[..12]);
+    Ok(Shared { hyps: hyps.iter().map(|k| k.0.clone()).collect(), id, ob })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -183,7 +222,13 @@ impl Checker {
             _ => Ok(vec![]),
         };
         let mut command = Command::new(&self.path);
-        let out = limits::connect(command.arg("vcgen").arg(tree), "trothck vcgen", drop, save, self.limits)?;
+        let out = limits::connect(
+            command.args(["vcgen", "--short"]).arg(tree),
+            "trothck vcgen",
+            drop,
+            save,
+            self.limits,
+        )?;
         if !out.status.success() {
             return Err(no_answer("vcgen", &out));
         }
@@ -192,7 +237,7 @@ impl Checker {
 
     /// All of them at once.
     pub fn obligations(&self, tree: &Prog) -> Result<Vec<Ob>, String> {
-        self.vcgen(tree)?.lines()?.map(|line| read_ob(&line?)).collect()
+        self.vcgen(tree)?.iter()?.map(|ob| Ok(ob?.ob())).collect()
     }
 
     /// A verdict per obligation, and whether the checker accepts the program as a whole.

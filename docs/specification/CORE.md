@@ -88,7 +88,7 @@ then the range of the quotient, then the range of the result.
 ```
 trothck types  TREE              exit 0 if every function can be lowered and type checks; prints the ones that don't
 trothck core   TREE              prints the core program
-trothck vcgen  TREE              prints obligations, in order
+trothck vcgen  TREE              prints obligations, in order. `vcgen --short TREE` leaves out what the one before has
 trothck check  TREE CERTS        prints a verdict per obligation; exit 0 only if all hold
 trothck run    TREE              reads runs from stdin, prints one result per line
 trothck serve  TREE CERTS        checks the program, then runs `start` and `step` on stdin
@@ -102,6 +102,9 @@ Exit code 2 means that there is no answer, for example because the tree can't be
 functions are in program order, and each one's obligations are in a fixed order. `KIND` is one of
 `overflow`, `div-zero`, `bounds`, `assert`, `prove`, `inv-entry`, `inv-step`, `precondition`,
 `postcondition`, `no-return`, `decreases`, `unknown-function`.
+
+With `--short`, the hypotheses start with `same N`: the first `N` are those of the obligation on the line before, where its goal
+comes after its hypotheses, and only the others follow. Otherwise the text grows with the square of the number of obligations.
 
 `check` reads `(certs ITEM*)`, with one `ITEM` per obligation, in the order of `vcgen`: a certificate
 or the atom `none`. It prints `(verdict FN LABEL KIND ok|missing|rejected)` for each.

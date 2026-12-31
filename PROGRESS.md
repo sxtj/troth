@@ -32,7 +32,7 @@ The step from the text of a program to its tree isn't proved. The next section i
 
 | Test | Result |
 |---|---|
-| `cargo test` | 131 tests pass, 1 is skipped because it only prints times |
+| `cargo test` | 133 tests pass, 1 is skipped because it only prints times |
 | Programs that must be rejected, with their error codes | 315 of 315 |
 | Runs with a known result (`// run:` lines) | 387 of 387 |
 | Examples with a wrong contract or a broken implementation | 43 of 43 rejected |
@@ -47,7 +47,7 @@ The step from the text of a program to its tree isn't proved. The next section i
 | Matching engine, built natively, against a second one that an agent wrote from the description alone: 200 inputs of 1,000 lines, one of 20,000, one in single bytes, and one with `troth serve` | no difference |
 | Search against brute force on small values | proved nothing invalid |
 | Rust certificate check against the one in Lean, about 105,000 certificates | they agree, except for one harmless case below |
-| Broken, missing, lying or too hungry `trothck`, 11 kinds | never reported as verified |
+| Broken, missing, lying or too hungry `trothck`, 13 kinds | never reported as verified |
 
 The random programs run with 1,500 seeds in `cargo test`. The larger numbers are from single longer runs.
 
@@ -57,7 +57,7 @@ The random programs run with 1,500 seeds in `cargo test`. The larger numbers are
 |---|---|---|---|
 | 318 | 247 | 33 | 38 |
 
-That is without the programs in `examples/loops`. The matching engine has 673: 83 killed by a run, 203 that still meet the contract, and 387 unknown, because random arguments are never a book, and the search gets fewer steps there. Of the 203, all but two
+That is without the programs in `examples/loops`. The matching engine has 655: 271 killed by a run, 203 that still meet the contract, and 181 unknown. Before samples also came from [runs of the program](research/LOG.md#21-where-do-samples-come-from-that-satisfy-a-special-contract), 79 were killed and 373 unknown. Of the 203, all but two
 are in the part that reads and writes text. The test against the second engine notices 167 of them, and the other 36 do the same as the original ([log](research/LOG.md#16-what-does-a-program-with-a-state-that-has-to-stay-valid-cost)).
 
 The first milestone had 306, without `orders` and `buffer`. Mutants are now made from the source tree, so statements that the lowering adds, such as
