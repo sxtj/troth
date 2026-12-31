@@ -85,12 +85,12 @@ The checker has taken down the owner's computer by filling its memory. So every 
 
 - B: the emitter and `rustc`, as an experiment that says "tested, not proved".
 - C: the small loop, as a command of its own that the documents call trusted (done).
-- E and F, and the design document of D.
+- E and F, and D as [its design](design/CONTRACT_LOCK.md) says.
 - G, if the meaning of programs stays the same. It is under "Later" in the roadmap, so A to E come first.
 
 **Ask first** for anything else of this kind:
 
-- Building D or anything from H. Show the design first.
+- Building anything from H, or more than the [designs](design) recommend. Show the design first.
 - Changing one of the seven rules, or what a program that verifies today means.
 - Trusting anything that isn't trusted today, beyond the emitter and the runner above.
 - Adding a dependency.
@@ -119,8 +119,8 @@ people who come from outside.
 
 A, B, C and E are done. **If the owner hasn't said otherwise, go on in this order:**
 
-1. **Samples that satisfy `requires`** (at the end of E). It needs no yes.
-2. **The design document of D.** Build nothing of it.
+1. **What the three designs of 2026-12-30 recommend**: [approved contracts](design/CONTRACT_LOCK.md) (D), [permutations](design/PERMUTATIONS.md), and [notes about copies](design/MOVES.md). Each says what to build and what not.
+2. **Samples that satisfy `requires`** (at the end of E). It needs no yes.
 3. **F**, in any order.
 
 F needs nobody and is a good way to get to know the code. Two packages that both change `formal/` shouldn't run at the same time.
@@ -136,7 +136,7 @@ F needs nobody and is a good way to get to know the code. Two packages that both
 - The typed tree kept the values and the places of a call apart, and so lost their order. Now it keeps the arguments as written.
 - `mutate.rs`, `report.rs` and `Expr::leaves` in `types.rs` also look at the arguments of a call.
 
-**After it:** moves, so that arrays aren't copied. That has no design yet. Write one first, and ask the owner before building it.
+**After it:** moves, so that arrays aren't copied. [MOVES.md](design/MOVES.md) is the design. It advises to show where an array is copied, and not to change the language.
 
 ### B. Native code: built as an experiment
 
@@ -170,12 +170,9 @@ semantics. `troth build` makes a native program of them. [Decision 16](decisions
 
 - **Read first:** number 13 in [OPEN_PROBLEMS.md](../research/OPEN_PROBLEMS.md) and the two works that it cites. `Proof::manifest` in
   `crates/troth/src/report.rs` shows which hashes there are already.
-- **Do:** write `docs/design/CONTRACT_LOCK.md` first and let the owner read it. **There is no design yet.** It has to answer: what belongs
-  to a contract (`requires`, `ensures`, types, every `spec fn` they use, whether the function is total)? Is the text compared or the tree?
-  Where is the approved copy, so that whoever edits the program can't edit it too? What does `prove` say about a stronger contract, a new function, or a deleted one?
-- **Done when:** for each way to weaken a contract there is a test: a stronger `requires`, a weaker `ensures`, a changed `spec fn`,
-  a narrower type, a lost measure, a renamed function.
-- **Traps:** this compares and proves nothing, so say so. It doesn't help against a contract that was wrong when it was approved.
+- **Do:** build what [CONTRACT_LOCK.md](design/CONTRACT_LOCK.md) recommends. For each approved function, `trothck` checks one more that has the approved contract and only calls the new function.
+- **Done when:** the list at the end of the design is true.
+- **Traps:** a lost measure, a function that is gone, and two fields that changed places all pass the proof. Each needs a check of its own. It doesn't help against a contract that was wrong when it was approved, or if the agent can edit the approved file.
 
 ### E. The matching engine: done
 

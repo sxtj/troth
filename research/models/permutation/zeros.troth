@@ -1,0 +1,15 @@
+struct R { t: bool, v: i64 }
+fn swap(p: &mut R, q: &mut R)
+  ensures { final(p).t == old(q).t, old(q).t ==> final(p).v == old(q).v, final(q).t == old(p).t, old(p).t ==> final(q).v == old(p).v }
+{ let t = p; p = q; q = t; }
+fn f(a: &mut [R], i: u64, j: u64)
+  requires { i < a.len(), j < a.len(), i != j, forall k in 0..a.len(): !a[k].t ==> a[k].v == 0 }
+  ensures { permutation(final(a), old(a)), forall k in 0..old(a).len(): !final(a)[k].t ==> final(a)[k].v == 0 }
+{
+  let mut x = a[i]; let mut y = a[j];
+  swap(&mut x, &mut y);
+  let xv = if x.t { x.v } else { 0 };
+  let yv = if y.t { y.v } else { 0 };
+  a[i] = R { t: x.t, v: xv };
+  a[j] = R { t: y.t, v: yv };
+}

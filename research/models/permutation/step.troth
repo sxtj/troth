@@ -1,0 +1,22 @@
+struct P { k: i64, v: i64 }
+// One step of an insertion, as claims about "a with x at j", written with variables. No loop.
+fn step(a: [i64], b: [i64], j: u64, k: u64, x: i64)
+  requires { j < a.len(), k < a.len(), j != k }
+{
+  let mut t = a; t[j] = x;
+  let mut s = t; s[j] = t[k]; s[k] = t[j];
+  let mut g = a; g[j] = a[k]; g[k] = x;
+  prove permutation(s, t);
+  prove s == g;
+  prove permutation(t, b) ==> permutation(g, b);
+}
+fn table(a: [P], b: [P], j: u64, k: u64, x: P)
+  requires { j < a.len(), k < a.len(), j != k }
+{
+  let mut t = a; t[j] = x;
+  let mut s = t; s[j] = t[k]; s[k] = t[j];
+  let mut g = a; g[j] = a[k]; g[k] = x;
+  prove permutation(s, t);
+  prove s == g;
+  prove permutation(t, b) ==> permutation(g, b);
+}

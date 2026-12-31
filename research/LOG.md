@@ -290,3 +290,15 @@ entry says otherwise. "Commit" is where the change or the measurement can be rep
   also finds one from [section 18](#18-does-an-array-of-structs-behave-in-the-proofs-like-its-columns), about `false` outside of an array, that random programs had found before the generator changed.
 - **What isn't found.** `a == b` for arrays of enums, from the equality of all elements. The columns of the other variants are 0 in every run, and core doesn't know it. So `permutation` isn't found either after two enums were swapped by a function of which only the contract is known, and not for structs with 15 or more fields, where it takes too much work. [The reviewer](reviews/arrays_of_structs/README.md#steps-2-and-3) found that, the author hadn't tried it.
 - **Repeat.** `cargo test -p troth --test proofs`, `cargo test -p troth-prover tables`, `cargo test -p troth --test corpus`, [planted.py](reviews/arrays_of_structs/planted.py).
+
+## 20. Does a shift need a new rule, and what would locked contracts and moves cost?
+
+- **Question.** The roadmap had three open points without a design. Before writing one, I tried what works today.
+- **Shifts.** Section 19, decision 18 and the roadmap said or implied that a rotation can't be proved to be a permutation without another rule. **Nobody had tried it with a second array.** It works: [shift.troth](models/permutation/shift.troth), 95 obligations. A merge doesn't,
+  but every fact that a rule about positions would need can be proved already ([merge.troth](models/permutation/merge.troth)), and the reason behind the rule is a proof of 43 lines for lists ([Index.lean](models/permutation/Index.lean)).
+- **Wide structs.** With ten times the steps, a swap through a call is found for 15 and 20 fields and not for 30. So a higher limit alone isn't the answer. The same swap in place is found with 250.
+- **Locked contracts.** Functions with the old contract that only call the new function find a stronger `requires`, a weaker `ensures`, and a changed `spec fn` or constant, and accept other words for the same. They miss a lost measure, a function that is gone, and fields that changed places
+  ([cases.py](models/contract_lock/cases.py)). Locking everything takes the engine from 1,332 to 1,888 obligations, and from 2.4 to 2.7 s.
+- **Copies.** 2 of 19 programs copy an array, in one place each, and one of these is a variable of the compiler's own.
+- **Designs.** [CONTRACT_LOCK.md](../docs/design/CONTRACT_LOCK.md), [PERMUTATIONS.md](../docs/design/PERMUTATIONS.md), [MOVES.md](../docs/design/MOVES.md).
+- **Repeat.** `cargo test -p troth --test proofs shifted`, `cases.py`, and `lake env lean` on `Index.lean` in `formal/`.

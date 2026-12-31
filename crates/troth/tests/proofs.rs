@@ -586,6 +586,25 @@ fn parts_of_elements() {
     );
 }
 
+/// Elements that move by one, with a second array for the proof. PERMUTATIONS.md says that this works.
+#[test]
+fn shifted_elements_are_a_permutation() {
+    let file = include_str!("../../../research/models/permutation/shift.troth");
+    let (insert, rotate) = file.split_once("fn rotate").expect("has both");
+    let hole = |src: &str, line: &str| {
+        assert_eq!(src.matches(line).count(), 1, "{line}");
+        src.replace(line, "HERE")
+    };
+    let insert = hole(insert, "  a[j] = x;");
+    let rotate = hole(&format!("fn rotate{rotate}"), "    a[j] = a[j + 1];");
+    let cases = [
+        (&*insert, "a[j] = x;", "a[j] = 0;"),
+        (&*insert, "a[j] = x;", ""),
+        (&*rotate, "a[j] = a[j + 1];", "a[j] = a[j];"),
+    ];
+    holds_and_fails("", &cases);
+}
+
 #[test]
 fn permutations_of_structs() {
     let functions = "struct P { x: i64, y: i64 } struct Q { p: P, b: bool } enum E { A, B(i64), C(bool, P) }

@@ -20,12 +20,12 @@ check again. One rule stays the same throughout: anything may propose, and only 
 ## Next, in this order
 
 1. **Samples that satisfy `requires`**, so that `troth prove` and `troth mutate` can say something about functions like those of [the matching engine](#what-the-matching-engine-said). This changes nothing that has to be trusted.
-2. **More in `permutation`.** A swap is found to be one, also of structs ([decision 18](docs/decisions/0018-core-compares-tables.md)). A rotation or an insertion isn't, for integers either, so a sort that shifts elements can't prove it. That needs another rule in the checker, and has no design yet.
+2. **More in `permutation`.** A swap is found to be one, also of structs ([decision 18](docs/decisions/0018-core-compares-tables.md)), and elements that are shifted are with a second array that only the proof reads. A merge into a new array isn't. That needs another rule in the checker ([design](docs/design/PERMUTATIONS.md)). Until 2026-12-30, this page said that a shift needs one too, which was wrong.
 3. **Input and output**: a verified function `step(state, input) -> (state, output)` runs in a small trusted loop, in `trothck` or natively
    ([decision 16](docs/decisions/0016-programs-that-run-in-a-loop.md)). It reads and writes bytes and nothing else. Effects in signatures come after that, if at all ([design](docs/design/EFFECTS.md)).
-4. **A held-out copy of approved contracts** that `prove` compares with, because agents tend to weaken a
-   contract that they can't prove.
-5. **Moves** in the language, so that it is an error or at least visible where an array is copied. This has no design yet. Native code already moves
+4. **A held-out copy of approved contracts** that a new version still has to meet, because agents tend to weaken a
+   contract that they can't prove ([design](docs/design/CONTRACT_LOCK.md)).
+5. **Moves** in the language, so that it is an error or at least visible where an array is copied. [The design](docs/design/MOVES.md) advises to show the copies and to leave the language as it is. Native code already moves
    an array that nothing reads later ([decision 15](docs/decisions/0015-native-code-through-rust.md)). `&mut` arguments work for variables, fields and elements of arrays, as in
    `swap(&mut a[i], &mut a[j])`, where `i != j` is an obligation ([decision 14](docs/decisions/0014-elements-as-mutable-arguments.md)).
 

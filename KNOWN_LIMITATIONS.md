@@ -51,7 +51,7 @@
 - Arithmetic proofs are linear after products are multiplied out. Something like `2*a*b <= a*a + b*b` isn't found.
   Specifications can divide only by a literal above zero.
 - Specifications have no sequences, sets, multisets or recursive definitions. `permutation(a, b)` is built in,
-  and proved for swaps. A sort that shifts elements, or a rotation, isn't proved to be one.
+  and proved for swaps. A sort that shifts elements, or a rotation, needs [a second array](docs/design/PERMUTATIONS.md#what-works-today) for the proof. A merge isn't proved to be one.
 - A goal that can't be proved may take several seconds before the search gives up. In a program with many arrays and quantified facts, a few of them together take a minute.
 - Obligations grow with the program and not with its paths, but the search for one proof can still need a case for
   every path. It finds bounds for integers and array lengths across `if`s in a row by itself, but not across long

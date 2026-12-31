@@ -1,0 +1,27 @@
+/// Merges the sorted halves of `a`. `p` only says where each element came from.
+fn merge(a: [i64], mid: u64) -> [i64]
+  requires { mid <= a.len(), a.len() > 0, a.len() <= 1000000, forall x in 0..mid: forall y in x..mid: a[x] <= a[y],
+             forall x in mid..a.len(): forall y in x..a.len(): a[x] <= a[y] }
+  ensures { result.len() == a.len(), forall x in 0..a.len(): forall y in x..a.len(): result[x] <= result[y] }
+{
+  let mut b = [0; a.len()];
+  let mut p: [u64] = [0; a.len()];
+  let mut i: u64 = 0;
+  let mut j = mid;
+  let mut k: u64 = 0;
+  while k < a.len()
+    invariant { i <= mid, mid <= j, j <= a.len(), k == i + (j - mid), b.len() == a.len(), p.len() == a.len(),
+      forall t in 0..k: (p[t] < i || mid <= p[t] && p[t] < j) && b[t] == a[p[t]],
+      forall t in 0..k: forall s in 0..t: p[s] != p[t],
+      forall x in 0..k: forall y in x..k: b[x] <= b[y],
+      forall x in 0..k: (i < mid ==> b[x] <= a[i]) && (j < a.len() ==> b[x] <= a[j]) }
+    decreases a.len() - k
+  {
+    if i < mid && (j == a.len() || a[i] <= a[j]) { b[k] = a[i]; p[k] = i; i = i + 1; }
+    else { b[k] = a[j]; p[k] = j; j = j + 1; }
+    k = k + 1;
+  }
+  prove forall t in 0..a.len(): p[t] < a.len() && b[t] == a[p[t]];
+  prove forall t in 0..a.len(): forall s in 0..t: p[s] != p[t];
+  b
+}

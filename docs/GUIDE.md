@@ -184,6 +184,8 @@ holds also helps the search, as an intermediate step.
 - `swap(&mut a[i], &mut a[j])` needs `i != j`, or the error is `mut-overlap`. If they can be equal, write
   `if i != j { swap(&mut a[i], &mut a[j]); }`. `swap(&mut a[i].x, &mut a[j].y)` doesn't need it: different fields are apart.
 - To swap two structs, move whole elements, as in `let t = a[i]; a[i] = a[j]; a[j] = t;`. Then `permutation(a, old(a))` is found. After `swap(&mut a[i], &mut a[j])`, it isn't for elements with most enums or with many fields ([limitations](../KNOWN_LIMITATIONS.md#language)).
+- If a loop shifts elements, one of them is missing from the array until the end. Keep a second array in which that element moves along by swaps, say how the two differ, and end with `prove a == g;`
+  ([example](design/PERMUTATIONS.md#what-works-today)). Native code leaves that array out.
 - Integers in contracts have no limit, so `a + b` can't overflow there. In code, it can.
 - An index in a contract must not be out of bounds either. If nothing else rules it out, the contract has to:
   `result < a.len(), a[result] == 0`, or `result < a.len() ==> a[result] == 0`. An error whose goal looks like

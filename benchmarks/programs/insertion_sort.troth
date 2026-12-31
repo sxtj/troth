@@ -7,7 +7,7 @@ spec fn sorted(a: [i64], n: u64) -> bool {
 }
 
 /// Insertion sort by swaps of neighbours. The contract is the whole specification of sorting, except stability,
-/// which integers don't show. Swaps matter: `permutation` isn't proved for elements that are shifted.
+/// which integers don't show. With swaps, `permutation` needs no second array for the proof.
 fn sort(mut a: [i64]) -> [i64]
     ensures {
         result.len() == old(a).len(),
