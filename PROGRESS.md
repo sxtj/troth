@@ -1,6 +1,6 @@
 # Progress
 
-State with first native code, programs that read and write, named constants, a parser of Troth in Troth, a matching engine, arrays of structs, enums and tuples, approved contracts, and programs in several files, 2026-12-31. What is next: [ROADMAP.md](ROADMAP.md). Times: [BENCHMARKS.md](BENCHMARKS.md).
+State with first native code, programs that read and write, named constants, a parser of Troth in Troth, a matching engine, arrays of structs, enums and tuples, approved contracts, programs in several files, and a JSON parser, 2026-12-31. What is next: [ROADMAP.md](ROADMAP.md). Times: [BENCHMARKS.md](BENCHMARKS.md).
 
 ## What runs
 
@@ -8,7 +8,8 @@ State with first native code, programs that read and write, named constants, a p
 contracts, and has `trothck` check them. `trothck` lowers the tree to core and checks it there. It is compiled from the
 Lean code that the soundness theorems are about. All ten programs in [examples/](examples) verify, with termination: 668 obligations.
 So do the lexer and the parser of Troth, in Troth ([frontend/](frontend/README.md)), with 3,616 and 11,701. The compiler doesn't use them. The largest example is a [matching engine](docs/design/MATCHING_ENGINE.md), with 2,208: what a line does to the book is proved
-completely, so that only one result is allowed, and so is what is written for it, and which lines are orders. That `step` does this for every line, and nothing else, is only tested.
+completely, so that only one result is allowed, and so is what is written for it, and which lines are orders. That `step` does this for every line, and nothing else, is only tested. A [JSON parser](docs/design/JSON.md) in five files has 2,514 obligations: it accepts a text exactly if [its specification of RFC 8259](examples/json/grammar.troth) calls it JSON, and writes the
+same without white space. Both are proved about `step`.
 
 - **Language**: integers of 8 to 64 bits, `bool`, named constants, byte literals, structs, enums and `match`, tuples, arrays of integers, of booleans, and of structs, enums and tuples of these, with creation and update, also of one field as in `a[i].x = 1`,
   functions with `&mut` parameters, also for elements and their fields as in `swap(&mut a[i].x, &mut a[j].x)`, loops, recursion, early return, `assert`.
@@ -33,7 +34,7 @@ The step from the text of a program to its tree isn't proved. The next section i
 
 | Test | Result |
 |---|---|
-| `cargo test` | 171 tests pass, 1 is skipped because it only prints times |
+| `cargo test` | 177 tests pass, 1 is skipped because it only prints times |
 | Programs that must be rejected, with their error codes | 315 of 315 |
 | Runs with a known result (`// run:` lines) | 390 of 390 |
 | Examples with a wrong contract or a broken implementation | 48 of 48 rejected |
@@ -46,6 +47,10 @@ The step from the text of a program to its tree isn't proved. The next section i
 | Lexer and parser in Troth, built natively, against the ones in Rust: 47,114 texts, 9,119 of them without an error, the others with 12 kinds of errors | no difference |
 | 28 bugs planted in the lexer and the parser in Troth ([table](research/reviews/frontend/README.md)) | 21 noticed by that comparison, the other 7 by the proof |
 | Matching engine, built natively, against a second one that an agent wrote from the description alone: 200 inputs of 1,000 lines, one of 20,000, one in single bytes, and one with `troth serve` | no difference |
+| JSON parser, built natively, on [JSONTestSuite](research/reviews/json/README.md): 95 texts that have to be accepted, 188 that have to be refused, and 35 that may be either | as asked. 21 of the 35 are accepted, 13 aren't UTF-8, and one begins with a byte order mark |
+| JSON parser, built natively, against Python's `json`: 100,000 random and damaged texts, 40,986 of them accepted | no difference in what is accepted, or in what Python reads from the output |
+| The specification of JSON against the rules as they stand in RFC 8259 and RFC 3629: 428,825 texts, 27,131 of them JSON | no difference |
+| 68 mistakes planted in the JSON parser and its specification ([table](research/reviews/json/README.md)) | 63 noticed by the proof, 3 by the tests, and 2 by a proof that the specification allows one output only |
 | Programs whose contracts, types or functions changed, against approved contracts, about 60 | refused with the right error, or accepted if the approved contract still follows |
 | All 12 examples, the lexer and the parser in Troth, each against all of its own contracts | accepted. 3,134 obligations instead of 2,208 for the matching engine (measured again since it has contracts about text), 13,606 instead of 11,701 for the parser |
 | Programs of the repository cut into a file for each item, 200 random programs too, and 315 wrong ones between other files | the same trees, errors and places |
