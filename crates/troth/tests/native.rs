@@ -671,8 +671,13 @@ fn copies_in_the_repository() {
         }
     }
     assert_eq!(built, 20);
-    let note = "examples/array_ops.troth:125: this copies an array, because it is read again later";
-    assert_eq!(found, [note]);
+    found.sort();
+    let notes = [
+        "examples/array_ops.troth:125: this copies an array, because it is read again later",
+        // A merge reads the old elements while it writes the new ones.
+        "examples/merge_sort.troth:20: this copies an array, because it is changed or returned later",
+    ];
+    assert_eq!(found, notes);
 
     // Two functions with an array that only the proof needs.
     let src = std::fs::read_to_string(root.join("research/models/permutation/shift.troth")).unwrap();

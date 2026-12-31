@@ -99,7 +99,7 @@ The second one is what other languages do. In Hylo, copies are explicit by defau
 ## Done when
 
 - A test for each way to copy: `let`, a field, a component of a result, an argument, a result, in a loop, and the two that aren't copies, a last use and an array only for a proof. Each has the line of the note.
-- The only note for a program in the repository is the one in `array_ops`.
+- The only note for a program in the repository is the one in `array_ops`. (Since then, `examples/merge_sort.troth` has the second: a merge reads the old elements while it writes the new ones.)
 - `--no-copies` refuses that one, and the engine is built with it in its test.
 - A mistake planted in `value` that forgets a copy in the list is noticed.
 
