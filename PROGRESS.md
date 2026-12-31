@@ -49,7 +49,7 @@ The step from the text of a program to its tree isn't proved. The next section i
 | All 12 examples, the lexer and the parser in Troth, each against all of its own contracts | accepted. 3,134 obligations instead of 2,208 for the matching engine (measured again since it has contracts about text), 13,606 instead of 11,701 for the parser |
 | Search against brute force on small values | proved nothing invalid |
 | Rust certificate check against the one in Lean, about 105,000 certificates | they agree, except for one harmless case below |
-| Broken, missing, lying or too hungry `trothck`, 14 kinds | never reported as verified |
+| Broken, missing, lying or too hungry `trothck`, 20 kinds | never reported as verified |
 
 The random programs run with 1,500 seeds in `cargo test`. The larger numbers are from single longer runs.
 
