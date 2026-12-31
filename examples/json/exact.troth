@@ -1,0 +1,235 @@
+// The proof that the program accepts JSON and nothing else. Nothing here is for running: a function is a theorem, and a loop is an induction. The two claims are
+// at the end. In the others, `theirs` is what somebody says that the text is, and `ours` is what we read.
+
+/// No character is a quotation mark, and none has two sizes.
+fn one_size(text: [u8], k: u64, theirs: u8, ours: u8)
+    requires {
+        text.len() <= LONGEST, k + theirs <= text.len(), k + ours <= text.len(), theirs > 0, ours > 0,
+        is_char(text, k, k + theirs), is_char(text, k, k + ours),
+    }
+    ensures { theirs == ours, theirs < 7, text[k] != b'"' }
+{
+    let size = char_size(text, k);
+    prove theirs < 7;
+    prove ours < 7;
+    prove theirs == size;
+}
+
+/// Two ways to read the same string are the same way.
+fn same_string(text: [u8], theirs: [u8], ours: [u8], from: u64, to: u64, t: Token)
+    requires {
+        text.len() <= LONGEST, theirs.len() == text.len(), ours.len() == text.len(), from < to, to <= text.len(),
+        is_string(text, theirs, from, to), t.from == from, t.to <= text.len(), t.kind == STRING || t.kind == BAD_STRING,
+        t.kind == STRING ==> is_string(text, ours, from, t.to), t.kind == BAD_STRING ==> no_string(text, ours, t),
+    }
+    ensures { t.kind == STRING, t.to == to }
+{
+    let mut k = from + 1;
+    // Where our characters end.
+    let end = if t.kind == BAD_STRING { t.to } else { t.to - 1 };
+    while k < to - 1 && k < end
+        invariant {
+            from < k, k <= to - 1, k <= end, end <= text.len(), k < to - 1 ==> theirs[k] > 0, k < end ==> ours[k] > 0,
+        }
+        decreases to - k
+    {
+        one_size(text, k, theirs[k], ours[k]);
+        k = k + ours[k] as u64;
+    }
+    if k < to - 1 { one_size(text, k, theirs[k], theirs[k]); }
+    if k < end { one_size(text, k, ours[k], ours[k]); }
+}
+
+/// Digits end where no digit follows.
+fn same_digits(text: [u8], from: u64, theirs: u64, ours: u64)
+    requires { theirs <= text.len(), digits(text, from, theirs), theirs < text.len() ==> !is_digit(text[theirs]) }
+    ensures { is_digit(text[from]), all_digits(text, from, ours) ==> theirs == ours }
+{
+    prove from < ours && all_digits(text, from, ours) && theirs < ours ==> is_digit(text[theirs]);
+    prove ours < theirs ==> ours < from || is_digit(text[ours]);
+}
+
+/// Nothing that could belong to a number.
+spec fn is_after(text: [u8], to: u64) -> bool { to < text.len() ==> is_space(text[to]) || text[to] == b',' || text[to] == b']' || text[to] == b'}' }
+
+/// Two ways to read the same number are the same way, if nothing that could belong to it comes after it.
+fn same_number(text: [u8], theirs: Token, ours: Token)
+    requires {
+        text.len() <= LONGEST, theirs.to <= text.len(), is_number(text, theirs), is_after(text, theirs.to), ours.from == theirs.from, number_kind(ours.kind),
+        long_ok(text, ours), no_int_ok(text, ours), no_frac_ok(text, ours), no_exp_ok(text, ours),
+    }
+    ensures { ours.kind == NUMBER, ours.to == theirs.to }
+{
+    let start = if text[theirs.from] == b'-' { theirs.from + 1 } else { theirs.from };
+    prove is_int(text, start, theirs.int);
+    prove theirs.int < text.len() ==> !is_digit(text[theirs.int]);
+    same_digits(text, start, theirs.int, ours.int);
+    prove ours.kind != BAD_INT;
+    prove long_int(text, ours);
+    prove ours.int == theirs.int;
+    prove theirs.frac < text.len() ==> !is_digit(text[theirs.frac]);
+    if theirs.int < theirs.frac { same_digits(text, theirs.int + 1, theirs.frac, ours.frac); }
+    prove ours.kind != BAD_FRAC;
+    prove long_frac(text, ours);
+    prove ours.frac == theirs.frac;
+    if theirs.frac < theirs.to {
+        let sign = text[theirs.frac + 1] == b'-' || text[theirs.frac + 1] == b'+';
+        same_digits(text, if sign { theirs.frac + 2 } else { theirs.frac + 1 }, theirs.to, ours.to);
+    }
+}
+
+/// What `are_right` says about one token, also if it is bad.
+spec fn is_read(text: [u8], sizes: [u8], t: Token) -> bool {
+    t.from <= t.to && t.to <= text.len() && kind_ok(t) && symbol_ok(text, t) && word_ok(text, t) && long_ok(text, t) && string_ok(text, sizes, t, text.len()) && end_ok(text, t)
+        && first_ok(text, t) && no_word_ok(text, t) && no_int_ok(text, t) && no_frac_ok(text, t) && no_exp_ok(text, t) && no_string_ok(text, sizes, t, text.len())
+}
+
+/// Tokens that begin at the same byte are the same.
+fn same_token(text: [u8], theirs: [u8], ours: [u8], t: Token, u: Token)
+    requires {
+        text.len() <= LONGEST, theirs.len() == text.len(), ours.len() == text.len(), u.from == t.from,
+        is_token(text, theirs, t), is_read(text, ours, u), t.kind == NUMBER ==> is_after(text, t.to),
+    }
+    ensures { u.to == t.to, u.kind == t.kind }
+{
+    if t.kind == NUMBER {
+        prove number_kind(u.kind);
+        same_number(text, t, u);
+        return;
+    }
+    if t.kind == STRING {
+        prove u.kind == STRING || u.kind == BAD_STRING;
+        same_string(text, theirs, ours, t.from, t.to, u);
+        return;
+    }
+    if t.kind == WORD { prove u.kind == WORD; }
+}
+
+/// White space ends at the same byte.
+fn same_start(text: [u8], from: u64, theirs: u64, ours: u64)
+    requires {
+        from <= theirs, from <= ours, theirs <= text.len(), ours <= text.len(), spaces(text, from, theirs), spaces(text, from, ours),
+        starts_ok(text, theirs), starts_ok(text, ours),
+    }
+    ensures { theirs == ours }
+{
+    prove theirs < ours ==> is_space(text[theirs]);
+    prove ours < theirs ==> is_space(text[ours]);
+}
+
+/// No token starts with white space.
+fn starts(text: [u8], sizes: [u8], t: Token)
+    requires { sizes.len() == text.len(), is_token(text, sizes, t) }
+    ensures { starts_ok(text, t.from) }
+{ }
+
+/// After a number comes nothing that could belong to it.
+fn after_number(text: [u8], j: Json, n: u64)
+    requires { is_json(text, j), n < j.count, j.tokens[n].kind == NUMBER }
+    ensures { is_after(text, j.tokens[n].to) }
+{
+    prove is_token(text, j.sizes, j.tokens[n + 1]);
+    prove fits(j.tokens, n + 1);
+    prove opens(j.tokens, n);
+    prove spaces(text, j.tokens[n].to, j.tokens[n + 1].from);
+}
+
+/// The first `n` tokens are the same.
+spec fn same_until(a: [Token], b: [Token], n: u64) -> bool {
+    n <= a.len() && n <= b.len() && (forall i in 0..n: a[i].kind == b[i].kind && a[i].name == b[i].name && a[i].open == b[i].open && a[i].to == b[i].to)
+}
+
+/// Where the tokens before are the same, the same can stand.
+fn same_place(text: [u8], sizes: [u8], theirs: [Token], ours: [Token], n: u64)
+    requires {
+        sizes.len() == text.len(), n < theirs.len(), n < ours.len(), same_until(theirs, ours, n), theirs[n].open == ours[n].open, theirs[n].kind == ours[n].kind,
+        fits(theirs, n), is_token(text, sizes, theirs[n]), are_named(ours, n + 1),
+    }
+    ensures { ours[n].name == theirs[n].name, fits(ours, n) }
+{
+    prove n > 0 ==> theirs[n - 1].kind == ours[n - 1].kind && theirs[n - 1].name == ours[n - 1].name;
+    prove theirs[n].open < n ==> theirs[theirs[n].open].kind == ours[theirs[n].open].kind;
+    prove is_named(ours, n) == is_named(theirs, n);
+    prove ours[n].name == (ours[n].kind == STRING && is_named(ours, n));
+    prove theirs[n].name == (theirs[n].kind == STRING && is_named(theirs, n));
+}
+
+/// One more token is the same, and the next one begins at the same byte, with the same bracket around it.
+fn one_more(text: [u8], theirs: Json, ours: Json, n: u64)
+    requires {
+        text.len() <= LONGEST, is_json(text, theirs), are_right(text, ours.sizes, ours.tokens, ours.count), n <= theirs.count, n <= ours.count,
+        same_until(theirs.tokens, ours.tokens, n), ours.tokens[n].from == theirs.tokens[n].from, ours.tokens[n].open == theirs.tokens[n].open,
+    }
+    ensures {
+        !is_bad(ours.tokens[n].kind), fits(ours.tokens, n), same_until(theirs.tokens, ours.tokens, n + 1), n < ours.count ==> n < theirs.count,
+        n < ours.count ==> ours.tokens[n + 1].from == theirs.tokens[n + 1].from && ours.tokens[n + 1].open == theirs.tokens[n + 1].open,
+    }
+{
+    let t = theirs.tokens[n];
+    let u = ours.tokens[n];
+    prove is_token(text, theirs.sizes, t);
+    if t.kind == NUMBER { after_number(text, theirs, n); }
+    same_token(text, theirs.sizes, ours.sizes, t, u);
+    same_place(text, theirs.sizes, theirs.tokens, ours.tokens, n);
+    if n == ours.count { return; }
+    prove n < theirs.count;
+    starts(text, theirs.sizes, theirs.tokens[n + 1]);
+    same_start(text, t.to, theirs.tokens[n + 1].from, ours.tokens[n + 1].from);
+    prove opens(theirs.tokens, n);
+    prove opens(ours.tokens, n);
+}
+
+/// Every JSON text is accepted.
+fn accepts(text: [u8], theirs: Json, p: Parsed)
+    requires { text.len() <= LONGEST, is_json(text, theirs), is_parsed(text, p) }
+    ensures { p.ok }
+{
+    starts(text, theirs.sizes, theirs.tokens[0]);
+    same_start(text, 0, theirs.tokens[0].from, p.json.tokens[0].from);
+    let mut n: u64 = 0;
+    while n < p.json.count
+        invariant {
+            n <= p.json.count, n <= theirs.count, same_until(theirs.tokens, p.json.tokens, n),
+            p.json.tokens[n].from == theirs.tokens[n].from, p.json.tokens[n].open == theirs.tokens[n].open,
+        }
+        decreases p.json.count - n
+    {
+        one_more(text, theirs, p.json, n);
+        n = n + 1;
+    }
+    one_more(text, theirs, p.json, n);
+}
+
+/// Being JSON depends on the bytes only, and not on the array that they are in.
+fn same_text(text: [u8], copy: [u8], j: Json)
+    requires { copy == text, is_json(text, j) }
+    ensures { is_json(copy, j) }
+{ }
+
+/// The text so far is `text`, and it isn't too long.
+spec fn has_read(s: State, text: [u8]) -> bool { !s.long && s.len == text.len() && (forall k in 0..text.len(): s.bytes[k] == text[k]) }
+
+// The two claims. An empty input is the end of the input.
+
+/// What is written at the end is a JSON text without its white space, or a refusal.
+fn only_json(text: [u8], s: State) -> (State, [u8])
+    requires { is_state(s), has_read(s, text) }
+    ensures {
+        result.0.bytes == text,
+        is_json(result.0.bytes, result.0.parsed.json) && is_compact(result.0.bytes, result.0.parsed.json, result.0.at, result.1) || is_refusal(result.1),
+    }
+{ step(s, [0; 0]) }
+
+/// Every JSON text is written, and not refused.
+fn every_json(text: [u8], theirs: Json, s: State) -> (State, [u8])
+    requires { is_state(s), has_read(s, text), is_json(text, theirs) }
+    ensures {
+        result.0.bytes == text,
+        is_json(result.0.bytes, result.0.parsed.json), is_compact(result.0.bytes, result.0.parsed.json, result.0.at, result.1),
+    }
+{
+    let (new, out) = step(s, [0; 0]);
+    same_text(text, new.bytes, theirs);
+    accepts(new.bytes, theirs, new.parsed);
+    (new, out)
+}

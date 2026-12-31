@@ -1,0 +1,145 @@
+// From tokens to a tree: which bracket is open before each token, and whether the token may stand there. Nothing here looks at the text.
+
+/// A value can begin with this token.
+fn a_value(t: Token) -> bool
+    ensures { result == begins_value(t) }
+{ t.kind == WORD || t.kind == b'{' || t.kind == b'[' || t.kind == NUMBER || t.kind == STRING && !t.name }
+
+/// The bracket that is open before token `n`.
+spec fn is_open(t: [Token], open: u64, n: u64) -> bool { open == NONE || open < n && (t[open].kind == b'[' || t[open].kind == b'{') }
+
+/// Whether token `i` may stand where it does.
+fn can_stand(t: [Token], i: u64) -> bool
+    requires { i < t.len(), is_open(t, t[i].open, i) }
+    ensures { result == fits(t, i) }
+{
+    let b = t[i];
+    let value = a_value(b);
+    if b.open == NONE { return if i == 0 { value } else { b.kind == END }; }
+    let a = t[i - 1];
+    if t[b.open].kind == b'[' {
+        if a.kind == b'[' { value || b.kind == b']' } else if a.kind == b',' { value } else { b.kind == b',' || b.kind == b']' }
+    } else if a.kind == b'{' { b.name || b.kind == b'}' }
+    else if a.kind == b',' { b.name }
+    else if a.name { b.kind == b':' }
+    else if a.kind == b':' { value }
+    else { b.kind == b',' || b.kind == b'}' }
+}
+
+/// The bracket that is open after token `i`.
+spec fn is_next(t: [Token], i: u64, open: u64) -> bool {
+    if t[i].kind == b'[' || t[i].kind == b'{' { open == i }
+    else if t[i].kind == b']' || t[i].kind == b'}' { t[i].open < i && open == t[t[i].open].open }
+    else { open == t[i].open }
+}
+fn open_after(t: [Token], i: u64) -> u64
+    requires { i < t.len(), i <= LONGEST, fits(t, i), forall k in 0..i + 1: is_open(t, t[k].open, k) }
+    ensures { forall k in i..i + 1: is_next(t, k, result), is_open(t, result, i + 1) }
+{
+    let now = t[i];
+    if now.kind == b'[' || now.kind == b'{' { return i; }
+    if now.kind == b']' || now.kind == b'}' { return t[now.open].open; }
+    now.open
+}
+
+/// Only the brackets and names are new.
+spec fn same_tokens(t: [Token], was: [Token]) -> bool {
+    t.len() == was.len()
+        && (forall i in 0..t.len(): t[i].kind == was[i].kind && t[i].from == was[i].from && t[i].to == was[i].to && t[i].int == was[i].int && t[i].frac == was[i].frac)
+}
+/// A name has to stand there.
+spec fn is_named(t: [Token], i: u64) -> bool { i > 0 && t[i].open < i && t[t[i].open].kind == b'{' && (t[i - 1].kind == b'{' || t[i - 1].kind == b',') }
+/// A string is a name if and only if one has to stand there.
+spec fn are_named(t: [Token], n: u64) -> bool {
+    (forall i in 0..n: is_named(t, i) && t[i].kind == STRING ==> t[i].name) && (forall i in 0..n: t[i].name ==> t[i].kind == STRING && is_named(t, i))
+}
+
+/// Sets the brackets and names of the first tokens, up to the first that can't stand where it does, whose number is the result, or up to token `count`.
+fn nest(t: &mut [Token], count: u64) -> u64
+    requires { count < t.len(), count <= LONGEST, are_new(t, count + 1) }
+    ensures {
+        result <= count, same_tokens(final(t), old(t)), final(t)[0].open == NONE,
+        forall i in 0..result: fits(final(t), i), forall i in 0..result: opens(final(t), i), are_named(final(t), result + 1),
+        result < count ==> !fits(final(t), result),
+    }
+{
+    let mut n: u64 = 0;
+    while n < count
+        invariant {
+            n <= count, same_tokens(t, old(t)), t[0].open == NONE, forall i in 0..n + 1: is_open(t, t[i].open, i),
+            forall i in 0..n: fits(t, i), forall i in 0..n: opens(t, i), are_named(t, n + 1),
+        }
+        decreases count - n
+    {
+        let stands = can_stand(t, n);
+        if !stands { return n; }
+        prove forall i in n..n + 1: fits(t, i);
+        let open = open_after(t, n);
+        let name = open != NONE && t[open].kind == b'{' && (t[n].kind == b'{' || t[n].kind == b',') && t[n + 1].kind == STRING;
+        let before = t;
+        n = n + 1;
+        t[n].open = open;
+        t[n].name = name;
+        prove forall i in 0..n: t[i].name == before[i].name && t[i].open == before[i].open;
+        prove forall i in 0..n + 1: is_open(t, t[i].open, i);
+        prove forall i in 0..n: fits(t, i);
+        prove forall i in 0..n: opens(t, i);
+        prove are_named(t, n);
+        prove is_named(t, n) && t[n].kind == STRING ==> t[n].name;
+        prove t[n].name ==> t[n].kind == STRING && is_named(t, n);
+    }
+    n
+}
+
+/// If the text isn't JSON, token `json.count` is the first that is wrong, by itself or where it is.
+struct Parsed { ok: bool, json: Json }
+
+/// What `parse` promises for the first `count` tokens: they are right, by themselves and where they are.
+spec fn are_right(text: [u8], sizes: [u8], t: [Token], count: u64) -> bool {
+    count < t.len() && count <= text.len() && sizes.len() == text.len() && t[0].open == NONE
+        && in_order(t, count) && spaces(text, 0, t[0].from) && have_gaps(text, t, count) && are_dense(text, t, count + 1) && are_good(t, count) && are_kinds(t, count + 1)
+        && are_symbols(text, t, count + 1) && are_words(text, t, count + 1) && are_numbers(text, t, count + 1) && are_long(text, t, count + 1)
+        && are_strings(text, sizes, t, count + 1, text.len()) && are_ends(text, t, count + 1) && are_inside(text, t, count + 1) && no_words(text, t, count + 1)
+        && no_numbers(text, t, count + 1) && no_strings(text, sizes, t, count + 1, text.len())
+        && (forall i in 0..count: fits(t, i)) && (forall i in 0..count: opens(t, i)) && are_named(t, count + 1)
+}
+/// If it was accepted, it is JSON. If not, token `count` is none, or can't stand where it does. `exact.troth` shows that the text isn't JSON then.
+spec fn is_parsed(text: [u8], p: Parsed) -> bool {
+    are_right(text, p.json.sizes, p.json.tokens, p.json.count)
+        && (if p.ok { is_json(text, p.json) } else { is_bad(p.json.tokens[p.json.count].kind) || !fits(p.json.tokens, p.json.count) })
+}
+
+/// What `tokens.troth` says about each kind is what `grammar.troth` says about any token. Does nothing: it is a step of the proof.
+fn put_together(text: [u8], sizes: [u8], t: [Token], n: u64)
+    requires {
+        n <= t.len(), sizes.len() == text.len(), are_symbols(text, t, n), are_words(text, t, n), are_numbers(text, t, n), are_strings(text, sizes, t, n, text.len()),
+        are_ends(text, t, n), are_inside(text, t, n), forall i in 0..n: is_kind(t[i].kind), forall i in 0..n: t[i].name ==> t[i].kind == STRING,
+    }
+    ensures { forall i in 0..n: is_token(text, sizes, t[i]) }
+{ }
+
+fn parse(text: [u8]) -> Parsed
+    requires { text.len() <= LONGEST }
+    ensures { is_parsed(text, result) }
+{
+    let mut j = all_tokens(text);
+    let n = nest(&mut j.tokens, j.count);
+    let whole = n == j.count;
+    j.count = n;
+    prove are_symbols(text, j.tokens, n + 1) && are_words(text, j.tokens, n + 1);
+    prove are_numbers(text, j.tokens, n + 1) && are_long(text, j.tokens, n + 1);
+    prove are_strings(text, j.sizes, j.tokens, n + 1, text.len());
+    prove no_words(text, j.tokens, n + 1) && no_numbers(text, j.tokens, n + 1);
+    prove no_strings(text, j.sizes, j.tokens, n + 1, text.len());
+    prove are_ends(text, j.tokens, n + 1) && are_inside(text, j.tokens, n + 1);
+    prove are_good(j.tokens, n) && are_kinds(j.tokens, n + 1);
+    prove spaces(text, 0, j.tokens[0].from);
+    prove have_gaps(text, j.tokens, n) && are_dense(text, j.tokens, n + 1);
+    prove are_right(text, j.sizes, j.tokens, n);
+    if !whole || n == 0 || j.tokens[n].kind != END || j.tokens[n].open != NONE { return Parsed { ok: false, json: j }; }
+    prove fits(j.tokens, n);
+    prove forall i in 0..n + 1: !is_bad(j.tokens[i].kind);
+    prove forall i in 0..n + 1: is_kind(j.tokens[i].kind);
+    put_together(text, j.sizes, j.tokens, n + 1);
+    Parsed { ok: true, json: j }
+}

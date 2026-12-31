@@ -1,0 +1,173 @@
+// Reads JSON, and writes it without white space.
+
+/// Where each token goes.
+fn places(t: [Token], count: u64) -> [u64]
+    requires { count < t.len(), count <= LONGEST, in_order(t, count), forall i in 0..count + 1: t[i].from <= t[i].to && t[i].to <= LONGEST }
+    ensures {
+        result.len() == count + 1, result[0] == 0, result[count] <= LONGEST,
+        forall i in 0..count: result[i + 1] == result[i] + (t[i].to - t[i].from), forall i in 0..count: result[i + 1] <= result[count],
+    }
+{
+    let mut at: [u64] = [0; count + 1];
+    let mut n: u64 = 0;
+    while n < count
+        invariant {
+            n <= count, at.len() == count + 1, at[0] == 0, at[n] <= t[n].from,
+            forall i in 0..n: at[i + 1] == at[i] + (t[i].to - t[i].from), forall i in 0..n: at[i + 1] <= at[n],
+        }
+        decreases count - n
+    {
+        at[n + 1] = at[n] + (t[n].to - t[n].from);
+        n = n + 1;
+    }
+    at
+}
+
+/// Copies bytes `from` to `to` of `a` to `out`, from byte `at` on.
+fn copy_to(out: &mut [u8], at: u64, a: [u8], from: u64, to: u64)
+    requires { from <= to, to <= a.len(), at + (to - from) <= out.len() }
+    ensures {
+        final(out).len() == old(out).len(), forall k in 0..to - from: final(out)[at + k] == a[from + k],
+        forall k in 0..at: final(out)[k] == old(out)[k], forall k in at + (to - from)..old(out).len(): final(out)[k] == old(out)[k],
+    }
+{
+    let mut n: u64 = 0;
+    while n < to - from
+        invariant {
+            n <= to - from, out.len() == old(out).len(), forall k in 0..n: out[at + k] == a[from + k],
+            forall k in 0..at: out[k] == old(out)[k], forall k in at + n..out.len(): out[k] == old(out)[k],
+        }
+        decreases to - from - n
+    {
+        out[at + n] = a[from + n];
+        n = n + 1;
+    }
+}
+
+/// The tokens without what is between them.
+fn compact(text: [u8], j: Json, at: [u64]) -> [u8]
+    requires {
+        text.len() <= LONGEST, j.count < j.tokens.len(), in_order(j.tokens, j.count), j.tokens[j.count].from <= text.len(),
+        at.len() == j.count + 1, at[0] == 0, at[j.count] <= LONGEST,
+        forall i in 0..j.count: at[i + 1] == at[i] + (j.tokens[i].to - j.tokens[i].from), forall i in 0..j.count: at[i + 1] <= at[j.count],
+        forall i in 0..j.count: j.tokens[i].to <= text.len(),
+    }
+    ensures { is_compact(text, j, at, result) }
+{
+    let mut out: [u8] = [b'\n'; at[j.count] + 1];
+    let mut n: u64 = 0;
+    while n < j.count
+        invariant {
+            n <= j.count, out.len() == at[j.count] + 1, at[n] <= at[j.count], out[at[j.count]] == b'\n',
+            forall i in 0..n: is_copy(text, j.tokens[i], out, at[i], at[n]),
+        }
+        decreases j.count - n
+    {
+        copy_to(&mut out, at[n], text, j.tokens[n].from, j.tokens[n].to);
+        n = n + 1;
+    }
+    out
+}
+
+/// `not JSON: byte `, `n` and a line feed.
+fn refusal(n: u64) -> [u8]
+    ensures { is_refusal(result) }
+{
+    // The digits, the last one first.
+    let mut back: [u8] = [0; 20];
+    let mut count: u64 = 0;
+    let mut rest = n;
+    while count < 20 && (count == 0 || rest > 0)
+        invariant { count <= 20, count == 0 ==> rest == n, back.len() == 20, forall k in 0..count: back[k] <= 9 }
+        decreases 20 - count
+    {
+        back[count] = (rest % 10) as u8;
+        rest = rest / 10;
+        count = count + 1;
+    }
+    let words: [u8] = [b'n', b'o', b't', b' ', b'J', b'S', b'O', b'N', b':', b' ', b'b', b'y', b't', b'e', b' '];
+    let mut out: [u8] = [b'\n'; 16 + count];
+    copy_to(&mut out, 0, words, 0, 15);
+    let mut i: u64 = 0;
+    while i < count
+        invariant {
+            i <= count, out.len() == 16 + count, out[15 + count] == b'\n', forall k in 0..15: out[k] == words[k],
+            forall k in 15..15 + i: is_digit(out[k]),
+        }
+        decreases count - i
+    {
+        out[15 + i] = b'0' + back[count - 1 - i];
+        i = i + 1;
+    }
+    out
+}
+
+/// The first `len` elements of an array of another size.
+fn resized(a: [u8], len: u64, size: u64) -> [u8]
+    requires { len <= a.len(), len <= size, size <= 4 * LONGEST }
+    ensures { result.len() == size, forall k in 0..len: result[k] == a[k] }
+{
+    let mut new: [u8] = [0; size];
+    copy_to(&mut new, 0, a, 0, len);
+    new
+}
+
+/// The first `len` elements of `bytes` are the text so far, and `long` says that it was too long. The rest is the answer, which a contract can only speak
+/// about if it is a result.
+struct State { bytes: [u8], len: u64, long: bool, parsed: Parsed, at: [u64] }
+
+spec fn is_state(s: State) -> bool { s.len <= s.bytes.len() && s.len <= LONGEST && s.bytes.len() <= 4 * LONGEST }
+
+fn start() -> State
+    ensures { is_state(result), result.len == 0, !result.long }
+{
+    let none = Token { kind: END, from: 0, to: 0, int: 0, frac: 0, name: false, open: NONE };
+    let parsed = Parsed { ok: false, json: Json { tokens: [none; 0], count: 0, sizes: [0; 0] } };
+    State { bytes: [0; 0], len: 0, long: false, parsed: parsed, at: [0; 0] }
+}
+
+/// The text goes on with `input`.
+spec fn goes_on(new: State, s: State, input: [u8]) -> bool {
+    new.len == s.len + input.len() && (forall k in 0..s.len: new.bytes[k] == s.bytes[k]) && (forall k in 0..input.len(): new.bytes[s.len + k] == input[k])
+}
+
+/// `new.bytes` is the whole text, and this is the answer to it.
+spec fn is_answer(new: State, s: State, out: [u8]) -> bool {
+    new.bytes.len() == s.len && (forall k in 0..s.len: new.bytes[k] == s.bytes[k]) && is_parsed(new.bytes, new.parsed)
+        && (if new.parsed.ok { is_compact(new.bytes, new.parsed.json, new.at, out) } else { is_refusal(out) })
+}
+
+/// Says nothing until the end of the input, which is an empty `input`.
+fn step(mut s: State, input: [u8]) -> (State, [u8])
+    requires { is_state(s) }
+    ensures {
+        is_state(result.0),
+        input.len() > 0 ==> result.1.len() == 0 && result.0.long == (old(s).long || old(s).len + input.len() > LONGEST),
+        input.len() > 0 && !result.0.long ==> goes_on(result.0, old(s), input),
+        input.len() == 0 ==> result.0.long == old(s).long && (if old(s).long { is_too_long(result.1) } else { is_answer(result.0, old(s), result.1) }),
+    }
+{
+    if input.len() > 0 {
+        s.long = s.long || input.len() > LONGEST || s.len + input.len() > LONGEST;
+        if !s.long { append(&mut s, input); }
+        return (s, [0; 0]);
+    }
+    if s.long { return (s, [b't', b'o', b'o', b' ', b'l', b'o', b'n', b'g', b'\n']); }
+    s.bytes = resized(s.bytes, s.len, s.len);
+    s.parsed = parse(s.bytes);
+    let last = s.parsed.json.tokens[s.parsed.json.count];
+    if !s.parsed.ok { return (s, refusal(if last.kind <= BAD_EXP && last.kind != END { last.to } else { last.from })); }
+    s.at = places(s.parsed.json.tokens, s.parsed.json.count);
+    let out = compact(s.bytes, s.parsed.json, s.at);
+    (s, out)
+}
+
+/// Puts `input` behind the text so far.
+fn append(s: &mut State, input: [u8])
+    requires { is_state(s), s.len + input.len() <= LONGEST }
+    ensures { is_state(final(s)), final(s).long == old(s).long, goes_on(final(s), old(s), input) }
+{
+    if s.bytes.len() < s.len + input.len() { s.bytes = resized(s.bytes, s.len, 2 * (s.len + input.len())); }
+    copy_to(&mut s.bytes, s.len, input, 0, input.len());
+    s.len = s.len + input.len();
+}
