@@ -121,6 +121,8 @@ Seconds of single runs. The computer was also used for other things, so only the
 | Off by one in Lean | yes, by both of these |
 | `vcgen --short` leaves out one formula too many | yes, by both of these |
 | Formulas are never compared | yes, `short_obligations_are_the_same` |
+| An obligation has its own goal among what is known | yes, by both of these |
+| A formula is there twice | yes, `short_obligations_are_the_same` |
 | SHA-256: no zeros if 56 bytes are left | yes, `known_answers` |
 | SHA-256: only the last part counts for the length | yes, `known_answers` |
 | A message shows another obligation | yes, by two older tests in `corpus` and `proofs` |
@@ -132,8 +134,7 @@ Seconds of single runs. The computer was also used for other things, so only the
 | `prune` only after each operation, not for the whole formula | **no**, by most tests |
 | The goal before doesn't count as known, so the text is longer and still right | no, by most tests. This costs only time |
 
-Written, but not run: "the goal is known" and "a formula is repeated" in the reader, and "the name has only the goal", "the name has no goal" and "the hash skips a part" for names and hashes. So that no test
-looks at the names (finding 3) is only read.
+Written, but not run: "the name has only the goal", "the name has no goal" and "the hash skips a part". So that no test looks at the names (finding 3) is only read.
 
 ## Numbers in the documents
 
