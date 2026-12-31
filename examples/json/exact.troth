@@ -200,36 +200,85 @@ fn accepts(text: [u8], theirs: Json, p: Parsed)
     one_more(text, theirs, p.json, n);
 }
 
-/// Being JSON depends on the bytes only, and not on the array that they are in.
+/// What is JSON and how it is written depends on the bytes only, and not on the array that they are in.
 fn same_text(text: [u8], copy: [u8], j: Json)
     requires { copy == text, is_json(text, j) }
     ensures { is_json(copy, j) }
 { }
+fn same_output(text: [u8], copy: [u8], j: Json, at: [u64], out: [u8])
+    requires { copy == text, is_json(text, j), is_compact(text, j, at, out) }
+    ensures { is_compact(copy, j, at, out) }
+{ }
 
-/// The text so far is `text`, and it isn't too long.
-spec fn has_read(s: State, text: [u8]) -> bool { !s.long && s.len == text.len() && (forall k in 0..text.len(): s.bytes[k] == text[k]) }
+// The two claims, about all that the program does with an input: it starts, gets `text` in pieces, and then nothing, which is the end of the input. What
+// they say is in the contracts and in the bodies of the four functions from here on, and in grammar.troth.
 
-// The two claims. An empty input is the end of the input.
+/// Piece `i` is from byte `cuts[i]` to `cuts[i + 1]`, and has at least one. The last line follows from the others, and helps the proof.
+spec fn are_cuts(text: [u8], cuts: [u64]) -> bool {
+    cuts.len() > 0 && cuts[0] == 0 && cuts[cuts.len() - 1] == text.len() && (forall i in 0..cuts.len() - 1: cuts[i] < cuts[i + 1])
+        && (forall i in 0..cuts.len(): cuts[i] <= text.len())
+}
+
+fn piece(text: [u8], from: u64, to: u64) -> [u8]
+    requires { from <= to, to <= text.len() }
+    ensures { result.len() == to - from, forall k in 0..to - from: result[k] == text[from + k] }
+{
+    let mut bytes: [u8] = [0; to - from];
+    copy_to(&mut bytes, 0, text, from, to);
+    bytes
+}
+
+/// Writes nothing before the end.
+fn read_all(text: [u8], cuts: [u64]) -> State
+    requires { are_cuts(text, cuts) }
+    ensures { is_state(result), result.long == (text.len() > LONGEST), !result.long ==> result.len == text.len() && (forall k in 0..text.len(): result.bytes[k] == text[k]) }
+{
+    let mut s = start();
+    let mut i: u64 = 0;
+    while i < cuts.len() - 1
+        invariant {
+            i < cuts.len(), cuts[i] <= text.len(), is_state(s), s.long == (cuts[i] > LONGEST),
+            !s.long ==> s.len == cuts[i] && (forall k in 0..cuts[i]: s.bytes[k] == text[k]),
+        }
+        decreases cuts.len() - i
+    {
+        let (new, out) = step(s, piece(text, cuts[i], cuts[i + 1]));
+        prove out.len() == 0;
+        s = new;
+        i = i + 1;
+    }
+    s
+}
 
 /// What is written at the end is a JSON text without its white space, or a refusal.
-fn only_json(text: [u8], s: State) -> (State, [u8])
-    requires { is_state(s), has_read(s, text) }
+fn only_json(text: [u8], cuts: [u64]) -> (State, [u8])
+    requires { are_cuts(text, cuts) }
     ensures {
-        result.0.bytes == text,
-        is_json(result.0.bytes, result.0.parsed.json) && is_compact(result.0.bytes, result.0.parsed.json, result.0.at, result.1) || is_refusal(result.1),
-    }
-{ step(s, [0; 0]) }
-
-/// Every JSON text is written, and not refused.
-fn every_json(text: [u8], theirs: Json, s: State) -> (State, [u8])
-    requires { is_state(s), has_read(s, text), is_json(text, theirs) }
-    ensures {
-        result.0.bytes == text,
-        is_json(result.0.bytes, result.0.parsed.json), is_compact(result.0.bytes, result.0.parsed.json, result.0.at, result.1),
+        text.len() > LONGEST ==> is_too_long(result.1),
+        text.len() <= LONGEST && result.0.parsed.ok ==> is_json(text, result.0.parsed.json),
+        text.len() <= LONGEST && result.0.parsed.ok ==> is_compact(text, result.0.parsed.json, result.0.at, result.1),
+        text.len() <= LONGEST && !result.0.parsed.ok ==> is_refusal(result.1),
     }
 {
-    let (new, out) = step(s, [0; 0]);
-    same_text(text, new.bytes, theirs);
-    accepts(new.bytes, theirs, new.parsed);
-    (new, out)
+    let (end, out) = step(read_all(text, cuts), [0; 0]);
+    if !end.long && end.parsed.ok {
+        prove end.bytes == text;
+        same_text(end.bytes, text, end.parsed.json);
+        same_output(end.bytes, text, end.parsed.json, end.at, out);
+    }
+    (end, out)
+}
+
+/// If there is a way to read `text` as JSON, it is written, and not refused.
+fn every_json(text: [u8], theirs: Json, cuts: [u64]) -> (State, [u8])
+    requires { are_cuts(text, cuts), text.len() <= LONGEST, is_json(text, theirs) }
+    ensures { is_json(text, result.0.parsed.json), is_compact(text, result.0.parsed.json, result.0.at, result.1) }
+{
+    let (end, out) = step(read_all(text, cuts), [0; 0]);
+    prove end.bytes == text;
+    same_text(text, end.bytes, theirs);
+    accepts(end.bytes, theirs, end.parsed);
+    same_text(end.bytes, text, end.parsed.json);
+    same_output(end.bytes, text, end.parsed.json, end.at, out);
+    (end, out)
 }

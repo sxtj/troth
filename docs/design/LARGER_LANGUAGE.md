@@ -1,7 +1,7 @@
 # Modules, generics and strings
 
 Status: 2026-12-31. The first part, several files, is built since then ([decision 21](../decisions/0021-several-files-are-one-program.md)), and says what it does differently. The rest is a proposal that only its author has read, and each part of it needs the owner's yes. **Inference** marks a conclusion of mine that no source and no proof backs.
-The next program about text is written since then, [the JSON parser](JSON.md). Text literals would have saved about 10 of its 872 lines, and generics one loop. [What it said](../../ROADMAP.md#what-the-json-parser-said) puts other things first.
+The next program about text is written since then, [the JSON parser](JSON.md). Text literals would have saved about 10 of its 917 lines, and generics one loop. [What it said](../../ROADMAP.md#what-the-json-parser-said) puts other things first.
 
 ## Recommendation
 

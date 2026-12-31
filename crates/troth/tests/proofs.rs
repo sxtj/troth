@@ -114,7 +114,8 @@ fn brackets() {
     assert!(!verify(&src.replace(rule, "if a == b',' { is_value(b) || b == b']' }")).0.accepted);
 }
 
-/// What examples/json says about its output allows only one text. If it says less, that isn't proved, and nothing else would notice.
+/// What examples/json says about its output allows only one text for the same tokens, and tells the three answers apart. If it says less, that isn't
+/// proved, and nothing else would notice.
 #[test]
 fn json_is_written_in_one_way() {
     proves(&["examples/json/grammar.troth", "research/models/json/one_text.troth"]);
@@ -124,6 +125,8 @@ fn json_is_written_in_one_way() {
         (" && out[at[j.count]] == b'\\n'\n", "\n"),
         ("out.len() == at[j.count] + 1 && ", "out.len() > at[j.count] && "),
         ("at[i + 1] == at[i] + (j.tokens[i].to", "at[i + 1] >= at[i] + (j.tokens[i].to"),
+        ("fn is_refusal(out: [u8]) -> bool {\n", "fn is_refusal(out: [u8]) -> bool {\n true || "),
+        ("fn is_too_long(out: [u8]) -> bool {\n", "fn is_too_long(out: [u8]) -> bool {\n true || "),
     ] {
         assert_eq!(grammar.matches(part).count(), 1, "{part}");
         assert!(!verify(&(grammar.replace(part, less) + one_text)).0.accepted, "{part}");

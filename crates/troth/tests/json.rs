@@ -90,7 +90,7 @@ const YES: [(&[u8], &[u8]); 62] = [
 
 /// Texts that are none, and where that shows: the token or the character of a string that can't stand there, or the first byte that can't belong to a number
 /// or a word, or the end.
-const NO: [(&[u8], usize); 112] = [
+const NO: [(&[u8], usize); 115] = [
     // `value` and `ws`
     (b"", 0),
     (b" \n", 2),
@@ -177,6 +177,10 @@ const NO: [(&[u8], usize); 112] = [
     (b"[true false]", 6),
     (b"[\"a\":1]", 4),
     (b"[[],[1 2]]", 7),
+    // A token that can't stand there and is broken too is named where it breaks.
+    (b"[1 \"abc", 7),
+    (b"[1 tru]", 6),
+    (b"{\"a\" -}", 6),
     // `object`
     (b"{", 1),
     (b"}", 0),
@@ -265,6 +269,8 @@ fn verifies_and_answers() {
     std::fs::create_dir(&dir.0).unwrap();
     let exe = dir.0.join("minify");
     let entry = native::entry(&c.program).ok().flatten().unwrap();
+    // `main` would run instead, and the claims are about these two.
+    assert!(matches!(entry, native::Entry::Loop(..)));
     let (text, copies) = native::rust(&c, entry, &checker).unwrap();
     assert!(copies.is_empty(), "{copies:?}");
     native::compile(&text, &["-O"], checker.limits, &exe).unwrap();
@@ -279,6 +285,7 @@ fn verifies_and_answers() {
     assert!(native(deep.as_bytes()) == (deep.clone() + "\n").as_bytes());
     assert_eq!(native(&deep.as_bytes()[..n]), format!("not JSON: byte {n}\n").as_bytes());
     assert_eq!(native((deep + "]").as_bytes()), format!("not JSON: byte {}\n", 2 * n).as_bytes());
+    assert_eq!(native(&[b' '; 1_234_567]), b"not JSON: byte 1234567\n");
     // Longer than the pieces that a program reads
     let long = format!("[{}1]", "{\"a\" : [\"\u{e9}\\n\", -1.5e3]},\n".repeat(20_000));
     let short = long.replace(" : ", ":").replace(", ", ",").replace(",\n", ",") + "\n";
@@ -316,40 +323,52 @@ fn bytes(text: &[u8]) -> Value {
     Value::Arr(Arc::new(text.iter().map(|b| Value::Int((*b).into())).collect()))
 }
 
-/// The state after these pieces
-fn state(c: &Compiled, pieces: &[&[u8]]) -> Value {
-    let mut state = Value::Tuple(call(c, "start", vec![]).1);
-    for piece in pieces {
-        let (run, mut results) = call(c, "step", vec![state, bytes(piece)]);
-        assert!(run.violations.is_empty());
-        state = results.remove(0);
-    }
-    state
+fn ints(values: impl IntoIterator<Item = usize>) -> Value {
+    Value::Arr(Arc::new(values.into_iter().map(|n| Value::Int(n as i128)).collect()))
 }
 
-/// The claim that every JSON text is written is about each of the texts above that is JSON, and about none of the others.
+/// The two claims are true for each of the texts above, in pieces of one byte. The second one is about all that are JSON, and about none
+/// of the others with the tokens that `parse` finds.
 #[test]
-fn the_claim_is_about_these_texts() {
+fn the_claims_are_about_these_texts() {
     let c = program(|text| text);
     for text in texts() {
-        // No bytes would be the end of the input.
-        let state = state(&c, if text.is_empty() { &[] } else { std::slice::from_ref(&text) });
+        let cuts = ints(0..=text.len());
+        let (run_only, results) = call(&c, "only_json", vec![bytes(text), cuts.clone()]);
+        let holds = |run: &interp::Run| {
+            run.requires == Ok(true)
+                && !run.requires_outside
+                && run.ensures == Some(Ok(true))
+                && run.violations.is_empty()
+        };
+        assert!(holds(&run_only), "{:?}", String::from_utf8_lossy(text));
+        assert_eq!(format!("{:?}", results[1]), format!("{:?}", bytes(&answer(text))));
+
         let json = call(&c, "parse", vec![bytes(text)]).1.remove(1);
-        let args = vec![bytes(text), json, state];
+        let args = vec![bytes(text), json, cuts];
         if NO.iter().any(|(no, _)| *no == text) {
             // If `requires` is false, a proof may go on forever.
-            assert_eq!(
-                run(&c, "every_json", args, 1_000_000).requires,
-                Ok(false),
-                "{:?}",
-                String::from_utf8_lossy(text)
-            );
-            continue;
+            let requires = run(&c, "every_json", args, 1_000_000).requires;
+            assert_eq!(requires, Ok(false), "{:?}", String::from_utf8_lossy(text));
+        } else {
+            let (run, results) = call(&c, "every_json", args);
+            assert!(holds(&run), "{:?}", String::from_utf8_lossy(text));
+            assert_eq!(format!("{:?}", results[1]), format!("{:?}", bytes(&answer(text))));
         }
-        let (run, results) = call(&c, "every_json", args);
-        assert!(run.requires == Ok(true) && !run.requires_outside && run.violations.is_empty());
-        assert_eq!(format!("{:?}", results[1]), format!("{:?}", bytes(&answer(text))));
     }
+}
+
+/// A claim that says less is still proved, so nothing else would notice it. Whoever changes the claims has to read them again, and put the new
+/// hash here.
+#[test]
+fn the_claims_are_the_same() {
+    let exact = include_str!("../../../examples/json/exact.troth");
+    let (_, claims) = exact.split_once("\n// The two claims, ").unwrap();
+    assert!(claims.contains("\nfn only_json(") && claims.contains("\nfn every_json("));
+    assert_eq!(
+        troth::sha256::hex(claims.as_bytes()),
+        "47bdf660b600de27faf9b063d7454c3674a821bb012dbd8c024236d330abf689"
+    );
 }
 
 /// What comes after a text that is too long doesn't make it shorter.
@@ -357,16 +376,16 @@ fn the_claim_is_about_these_texts() {
 fn too_long() {
     let c = program(|text| text.replace("LONGEST: u64 = 1_000_000_000_000", "LONGEST: u64 = 4"));
     let long = b"too long\n";
-    let cases: [(&[&[u8]], &[u8]); 5] = [
-        (&[b"[1", b"2]"], b"[12]\n"),
-        (&[b"[1", b"23]"], long),
-        (&[b"[1", b",2,", b"]"], long),
-        (&[b"12345"], long),
-        (&[b"12345", b"1", b"1"], long),
+    let cases: [(&[u8], &[usize], &[u8]); 5] = [
+        (b"[12]", &[0, 2, 4], b"[12]\n"),
+        (b"[123]", &[0, 2, 5], long),
+        (b"[1,2,]", &[0, 2, 5, 6], long),
+        (b"12345", &[0, 5], long),
+        (b"1234511", &[0, 5, 6, 7], long),
     ];
-    for (pieces, out) in cases {
-        let (run, results) = call(&c, "step", vec![state(&c, pieces), bytes(b"")]);
-        assert!(run.violations.is_empty());
-        assert_eq!(format!("{:?}", results[1]), format!("{:?}", bytes(out)), "{pieces:?}");
+    for (text, cuts, out) in cases {
+        let (run, results) = call(&c, "only_json", vec![bytes(text), ints(cuts.iter().copied())]);
+        assert!(run.requires == Ok(true) && run.ensures == Some(Ok(true)) && run.violations.is_empty());
+        assert_eq!(format!("{:?}", results[1]), format!("{:?}", bytes(out)), "{cuts:?}");
     }
 }

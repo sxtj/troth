@@ -51,13 +51,29 @@ and 500 nested arrays. Of the 22 texts in its other folder, 19 are accepted, and
 **Python's `json`**, with strict UTF-8 and without `NaN` and the two infinities that it adds: 100,000 random texts with up to two damages, 40,986 of them accepted by both, and the texts of JSONTestSuite. No difference in what is accepted, and Python reads the same from the output as from the input, numbers as text and all members in order.
 Two texts are too deep for Python. Written again, every output stays as it is.
 
-**68 mistakes**, one at a time, with [`planted.py`](planted.py). 50 are in the program and 18 in the specification.
+**71 mistakes**, one at a time, with [`planted.py`](planted.py). 51 are in the program and 20 in the specification. Three of them, about seven digits and about definitions that are always true, come from the review below.
 
 | Noticed by | Program | Specification |
 |---|---|---|
 | The proof | 47 | 16 |
-| [The tests](../../../crates/troth/tests/json.rs) only | 3 | 0 |
-| [`one_text.troth`](../../models/json/one_text.troth) only | 0 | 2 |
+| [The tests](../../../crates/troth/tests/json.rs) only | 4 | 0 |
+| [`one_text.troth`](../../models/json/one_text.troth) only | 0 | 4 |
 
-The three that the proof doesn't notice are about which byte is named in `not JSON: byte 3`, which is only tested. The last two are promises about the output that say less, such as nothing about the line feed at the end. They were noticed by nothing at first, because the program keeps a weaker promise too. Now there is a proof that the
-specification allows one output only, and a test that it is refused if the specification says less.
+The four that only the tests notice are about which byte is named in `not JSON: byte 3`, which is only tested. The last four are promises about the output that say less, such as nothing about the line feed at the end. They were noticed by nothing at first, because the program keeps a weaker promise too. Now there is a proof that the
+specification allows one output only for one and the same `Json`, one that the first two bytes tell the three answers apart, and a test that these are refused if the specification says less.
+
+## 3. The finished program
+
+2026-12-31, by another fresh agent, of commit c6d4d69. It got the program, the documents and the tests, and was asked to break the claim. **It found no text that is judged or written wrongly,** with a second recogniser of its own, written from the RFC's rules, on 42,394 and 34,130 texts, and on 857 in random pieces, up to 400 kB.
+It read the grammar against both RFCs and found them the same. What it found wrong is what the documents say about the proof.
+
+| | Finding | What came of it |
+|---|---|---|
+| 1 | **Serious.** The claims promised something about their own result, and only their bodies tied that to `step`. The design named the contracts alone. [Two wrong programs](two_steps.py) keep every line that it named, and were verified as `total`: one refuses every text, the other only those of 4,321 bytes, and passed all tests. A program with a `main` beside `step` was verified too, and `troth build` would start that | Both claims go through the whole input, from `start` on. The design says that their bodies have to be read. Both programs are refused, and the test looks for a `main` |
+| 2 | Nobody noticed when the claims or the messages said less. `is_refusal` and `is_too_long` could be `true`, both claims could be about short texts only, and the number in `not JSON: byte 1234567` could lose its first digit | `one_text.troth` proves that the first two bytes tell the answers apart. A test holds the text of the claims, and has a case with seven digits |
+| 3 | "The specification allows one output only" is proved for one and the same `Json`, and a refusal may name any byte | Corrected in three places |
+| 4 | Sentences that promise too much: that the tokens are the same in all `Json`s (the number of `END`s isn't), that `requires` is false for every wrong text (one `Json` for each is tried), how much memory it needs (up to 170 bytes for a byte, if all are brackets), how fast a function alone is proved, and which byte is named for a broken token in the wrong place | Corrected, and three cases for the last one |
+| 5 | Counts in ROADMAP.md that somebody else counts differently | Corrected, or given as a range |
+| 6 | `others.py` couldn't tell `1` from `"1"`, `spec.py` left out a condition that `opens` has, and `planted.py` missed 6 of 174 texts | Corrected, and all three ran again |
+
+It didn't check the 100,000 texts against Python, 60 of the 68 planted mistakes, any time in BENCHMARKS.md, `troth serve`, or texts near 10^12 bytes.

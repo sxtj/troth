@@ -123,7 +123,7 @@ def fits(t, i):
 
 def opens(t, i):
     return (t[i + 1].open == i if t[i].kind == ord("[") or t[i].kind == ord("{")
-            else t[i + 1].open == t[t[i].open].open if t[i].kind == ord("]") or t[i].kind == ord("}")
+            else t[i].open < i and t[i + 1].open == t[t[i].open].open if t[i].kind == ord("]") or t[i].kind == ord("}")
             else t[i + 1].open == t[i].open)
 
 

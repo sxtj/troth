@@ -21,7 +21,7 @@ not JSON: byte 3
 It reads all of its input, and answers when the input ends. The answer is one line. The bytes of every token stay as they are, so `2.50` stays `2.50`. Bytes are counted from 0.
 
 The number says where reading stopped: at the token or the character of a string that can't stand there, or at the first byte that can't go on with a number or a word, or at the
-end of the text. That isn't always the first byte that no JSON text could have there: in `"\u00g0"` it is that of the `\`, where the character starts.
+end of the text. A token that can't stand there and is broken too is named where it breaks: `[1 tru]` at byte 6. So it isn't always the first byte that no JSON text could have there. In `"\u00g0"` it is that of the `\`, where the character starts.
 
 A native program made of `start` and `step` ends with exit code 0 also for `not JSON`, so a script has to look at the answer. It takes the first two bytes, because `null` begins with `n` too.
 Codes 2 and 3 mean that input or output failed, or that the memory was too small, and then the answer isn't whole.
@@ -34,37 +34,33 @@ Codes 2 and 3 mean that input or output failed, or that the memory was too small
 | `tokens.troth` | From bytes to tokens | 303 | 146 |
 | `parse.troth` | Which bracket is around each token, and whether it may stand there | 122 | 47 |
 | `minify.troth` | The text without white space, and `start` and `step` | 148 | 88 |
-| `exact.troth` | The proof that the program accepts JSON and nothing else | 194 | 0 |
+| `exact.troth` | The proof that the program accepts JSON and nothing else | 239 | 0 |
 
-Lines of code are those with more than a comment. Of the last file, 86 lines look as if they would run, but nothing calls them: a function there is a theorem, and a loop is an induction.
+Lines of code are those with more than a comment. Of the last file, 115 lines look as if they would run, but the program doesn't call them: a function there is a theorem, and a loop is an induction.
 
 They don't compile alone. Programs that go through all `.troth` files in a folder don't look into folders below it, so nothing takes one of them for a program.
 [A test of its own](../../crates/troth/tests/json.rs) takes them together.
 
 ## What is proved
 
-`is_json(text, j)` in `grammar.troth` says that `j` is a way to read `text` by the rules of the RFC. The two claims are the contracts of the last two functions in `exact.troth`. Both are about `step` itself,
-and about any state in which all of the input so far is `text`:
+`is_json(text, j)` in `grammar.troth` says that `j` is a way to read `text` by the rules of the RFC. The two claims are the last two functions in `exact.troth`. Both do what the loop around a program does:
+they call `start`, then `step` with `text` in pieces, as many and as long as you like, and then `step` with nothing, which is the end of the input. For every text and all pieces:
 
-1. **`only_json`**: at the end of the input, `step` writes a JSON text without white space, or a line `not JSON: byte `, digits. In the first case `text` is JSON, and what is written is its tokens,
-   all of them, byte for byte, in the same order, with nothing between them, and a line feed. For the same tokens, [only one text](../../research/models/json/one_text.troth) is that.
-2. **`every_json`**: if there is a `j` with `is_json(text, j)`, it is the first case.
+1. **`only_json`**: nothing is written before the end. Then it is a JSON text without white space, or a line `not JSON: byte `, digits. In the first case `text` is JSON, and what is written is its tokens,
+   all of them, byte for byte, in the same order, with nothing between them, and a line feed. If `text` has more than 10^12 bytes, it is `too long` instead of either.
+2. **`every_json`**: if `text` has no more than that and there is a `j` with `is_json(text, j)`, it is the first case.
 
-So the program writes JSON exactly if the text is JSON. The contracts of `start` and `step` in `minify.troth` say what stands before that:
-
-3. `start` returns the state in which the input so far is empty.
-4. `step` puts every byte of its input behind the ones before it, and writes nothing until its input is empty.
-5. If the text gets longer than 10^12 bytes, the answer is `too long`, no matter what follows. Numbers 1 and 2 are about texts that aren't.
+So up to that length, the program writes JSON exactly if the text is JSON. [Two more proofs](../../research/models/json/one_text.troth) are about the specification alone: for the same `j`, only one output is allowed, and the first two bytes tell which of the three answers it is.
 
 There is no fault, and every function returns. The last matters for number 2 in particular: a function that never returns has every contract, so `partial` next to the name of a theorem would mean that nothing is proved.
-All functions are `total`, which the test looks at.
 
-**To know what is proved, somebody has to read** `grammar.troth`, the contracts of `only_json` and `every_json` with `has_read`, and those of `start` and `step` with `is_state`, `goes_on` and `is_answer`. The other
-clauses are steps on the way, and can't make a claim wrong.
+**To know what is proved, somebody has to read** `grammar.troth` and the 61 lines at the end of `exact.troth`, from "The two claims" on: the contracts and also **the bodies**. A contract speaks of the result of its own function, and only the body says that this is what `step` returned.
+Everything else, also the contracts of `start` and `step`, is a step on the way. If it says too little, the proof of the claims fails. Three things are left that the proof doesn't look at, and [the test](../../crates/troth/tests/json.rs) does: that all functions are `total`, that there is no `main`, which `troth build` would start instead,
+and that the 61 lines are still the ones that were read.
 
 **Only tested:** which byte is named. That what is written is JSON again, and the same when it is read a second time. That the native program does the same as its source, as for every program, and that the front end reads the files as they are meant.
 
-**Not in a contract, but in the loop around it:** that `text` at the end is all of the input follows from numbers 3 and 4, call by call. Nobody has put them together in a proof. `serve_exact` in Lean is about the calls.
+**Not in the proof:** that the loop around the program is the one in `read_all`. For `troth serve`, `serve_exact` in Lean says that the outputs are those of the calls, in this order, each in the state that the last one returned. Nobody has put the two together. For a native program, the loop is part of what is trusted and tested.
 
 ## The specification
 
@@ -77,7 +73,7 @@ A rule with a `*`, a `/` or a `[ ]` leaves open how it is applied, and a contrac
 
 Then each rule is a claim about one token, or about two that are next to each other, and nothing refers to itself. This replaces recursion: after `]`, the open bracket is the one that was open before the `[`, `t[t[i].open].open`.
 
-A text has many `Json`s, because `sizes` says nothing outside of strings, and nothing is said about tokens after the last. Where the tokens are, their kinds and their brackets are the same in all of them.
+A text has many `Json`s, because `sizes` says nothing outside of strings, there may be more than one `END`, and nothing is said about tokens after the last. The tokens before the end are the same in all of them, with their kinds and brackets.
 
 **The rules for objects and arrays** are written as what may come right after what, directly in one bracket. `[ value *( , value ) ]` allows these neighbours: `[` and a value, `[` and `]`, a value and `,`, a value and `]`, `,` and a value.
 A list that starts with `[`, ends with `]` and has only such neighbours is one that the rule allows, and the other way round. The reason is that what may follow a symbol is the same wherever it stands in the rule. For
@@ -85,7 +81,7 @@ A list that starts with `[`, ends with `]` and has only such neighbours is one t
 from what comes after these. **This step from the rule to the neighbours isn't proved in Troth.** It is what a reader has to follow, and [a script](../../research/reviews/json/README.md) has compared both for all sequences of up to 16 tokens, and for one pair of brackets of any length.
 
 **Is it shorter than the parser?** The definition of JSON has 89 lines and what is written 16, next to about 280 lines that run. So it is a third, and most of its lines are one rule each.
-The proof is larger than both together: about 490 of all 872 lines.
+The proof is larger than both together: about 530 of all 917 lines, with the 61 that say the claims.
 
 ## What the RFC leaves open
 
@@ -122,13 +118,16 @@ Whether "exactly if" can be proved at all was the risk. So it was tried with [th
 with 118 obligations. It needed an `open` for every place, also for the one after the last byte: with a special case for the first byte, three proofs weren't found.
 
 **Before the program was written, a fresh agent attacked the contract**, [with this result](../../research/reviews/json/README.md). The grammar held. The claims around it didn't: a program that refuses everything would have been verified, because nothing tied `step` to `parse`. So would one that begins with a `[` nobody sent,
-one that forgets a piece when the text gets too long, and a proof that never returns. That is why the claims are about `step`, why `start` has a contract, and why there is a third answer.
+one that forgets a piece when the text gets too long, and a proof that never returns. That is why the claims are about `step`, and why there is a third answer.
+
+**When it was finished, another one did it again**, and the claims failed once more. They were about any state that has read `text`, and rested on what the contract of `step` says about it. So one could write a `step` that refuses every text, and prove the claim about another function that is right, without
+a change in any line that this page told a reader to read. Now both claims go through the whole input with the real `start` and `step`, and [that program](../../research/reviews/json/two_steps.py) is refused. That took 45 lines, and made the list of what has to be read shorter.
 
 ## Tests
 
 - [Own cases](../../crates/troth/tests/json.rs) for each rule, right and wrong, natively, and two of them in the Lean semantics in pieces of one byte. 100,000 brackets natively, because the interpreters stop at 10,000 elements in an array.
-- That `every_json` isn't about nothing: its `requires` is true for every right case, and false for every wrong one.
+- That the claims are about something: for every own case in pieces of one byte, the interpreter runs both, and checks their contracts. `requires` of `every_json` is true for every right case. For every wrong one, it is false for the tokens that the program itself finds.
 - [JSONTestSuite](https://github.com/nst/JSONTestSuite): all 95 texts that have to be accepted are, all 188 that have to be refused are, and of 35 that may be either, 21 are accepted. Python's `json` accepts the same of 100,000 random texts, and reads the same from the output. Neither runs in CI.
-- 68 planted mistakes: 63 are refused by the proof, 3 noticed by the own cases, and 2 by [a proof](../../research/models/json/one_text.troth) that the specification allows one output only.
+- 71 planted mistakes: 63 are refused by the proof, 4 noticed by the own cases, and 4 by [the two proofs](../../research/models/json/one_text.troth) about the specification alone.
 
 [The report](../../research/reviews/json/README.md) has the details, and what isn't noticed by what.

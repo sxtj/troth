@@ -272,7 +272,7 @@ The native program, on texts that [the script](benchmarks/json_parser.py) makes.
 | | `jq -c .` | 1.46 | 30 | 447 MB |
 | 1,000,000 brackets, 1 MB | native | 0.07 | 14 | 93 MB |
 
-It needs 20 to 24 bytes of memory for each byte of such a text, because it keeps all tokens. `troth serve` needs 27.0 s for 4.5 kB, 30.1 s for 8.8 kB and 47.5 s for 17.6 kB (one run each). 25 s of that are the proof, so the rest is 2, 5 and 22 s: with twice the text, it grows more than four times in the last step. Arrays are lists there.
+It needs 20 to 24 bytes of memory for each byte of such a text, and up to 170 if every byte is a token, because it keeps them all. `troth serve` needs 27.0 s for 4.5 kB, 30.1 s for 8.8 kB and 47.5 s for 17.6 kB (one run each). 25 s of that are the proof, so the rest is 2, 5 and 22 s: with twice the text, it grows more than four times in the last step. Arrays are lists there.
 
 ## Growth
 

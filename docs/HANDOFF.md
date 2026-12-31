@@ -8,7 +8,7 @@ If this file and the code disagree, the code is right. Fix the file in the same 
 ## Where things stand
 
 - `troth prove` works from the text of a program to a verdict by a checker that is proved sound in Lean. All ten
-  small [examples](../examples) verify, 668 obligations, and so do a [matching engine](design/MATCHING_ENGINE.md), 2,208, a [JSON parser](design/JSON.md) in five files, 2,514, and a [lexer and a parser](../frontend/README.md) of Troth, 15,317. [PROGRESS.md](../PROGRESS.md) has the tests, reviews and known gaps.
+  small [examples](../examples) verify, 668 obligations, and so do a [matching engine](design/MATCHING_ENGINE.md), 2,208, a [JSON parser](design/JSON.md) in five files, 2,684, and a [lexer and a parser](../frontend/README.md) of Troth, 15,317. [PROGRESS.md](../PROGRESS.md) has the tests, reviews and known gaps.
 - The last things that were added: programs that read and write ([decision 16](decisions/0016-programs-that-run-in-a-loop.md)), named constants and byte literals, a search that needs
   fewer lemmas ([log](../research/LOG.md#14-can-the-search-do-without-lemmas)), the parser in Troth, the matching engine, and arrays of structs ([decision 17](decisions/0017-arrays-of-structs-are-columns.md)). Then enums in elements, literals of structs, `&mut a[i].x`, and `permutation` of structs, which changed core and four rules of the checker ([decision 18](decisions/0018-core-compares-tables.md)). Then approved contracts ([decision 19](decisions/0019-approved-contracts-are-proved-again.md)), a rule with which a merge is a permutation ([decision 20](decisions/0020-permutations-by-positions.md)), and programs in several files ([decision 21](decisions/0021-several-files-are-one-program.md)). Run `git fetch`, and `gh pr list` if there is `gh`, to see what is on `main`.
 - Native code is an experiment that is tested and not proved. A program can be in several files ([decision 21](decisions/0021-several-files-are-one-program.md)). There are no generics or strings.
@@ -216,13 +216,14 @@ Modules, generics, strings and effects in signatures. [LARGER_LANGUAGE.md](desig
 - **Trap:** tests and tools that take every `.troth` file that they find as a whole program don't know which files belong together.
 - **Left out:** `use` in a program, names that are private to a file, checking a file alone, and `--approved` with several files.
 
-**A program in several files: done**, the [JSON parser](design/JSON.md) in `examples/json/`. [What it said about the language](../ROADMAP.md#what-the-json-parser-said) has counts, and puts a proof cache, closed definitions and code that calls a `spec fn` before text literals and generics. For whoever changes it:
+**A program in several files: done**, the [JSON parser](design/JSON.md) in `examples/json/`. [What it said about the language](../ROADMAP.md#what-the-json-parser-said) has counts, and puts a proof cache, closed definitions, claims about what another function returns, and code that calls a `spec fn` before text literals and generics. For whoever changes it:
 
 - **Read first:** the design, then `grammar.troth`, `parse.troth` and the end of `exact.troth`.
 - **Trap:** each claim about all tokens is a clause of its own, in the same words wherever it is known or asked for. The search finds "for token `i`" only from a fact of the same shape. With two claims joined by `&&`, or an `if` around them, it gives up.
 - **Trap:** `prove forall i in n..n + 1: fits(t, i)` isn't clumsy by accident. `prove fits(t, n)` is taken apart into its cases, and then nothing fits the invariant any more.
 - **Trap:** a promise in `grammar.troth` that says less is still kept, so the proof of the program doesn't notice it. For what is written, [one_text.troth](../research/models/json/one_text.troth) does, and for what JSON is, the other direction of the claim.
-- **While you work,** leave out the functions that you don't change, as `only` in [planted.py](../research/reviews/json/planted.py) does. That takes a second instead of half a minute.
+- **Trap:** the claims are the last 61 lines of `exact.troth`, with the bodies. A contract is about its own function, so a claim about `step` has to call `step`, and `start` before it. If you change these lines, a test fails until somebody has read them again.
+- **While you work,** leave out the functions that you don't change, as `only` in [planted.py](../research/reviews/json/planted.py) does. That takes 0 to 5 seconds for most, and up to 18 for `parse`, `accepts` and `every_json`, instead of half a minute.
 
 **Arrays of structs: done**, except for what [the design](design/ARRAYS_OF_STRUCTS.md) rules out: arrays in elements, and one as a parameter of `main`. For whoever changes them:
 

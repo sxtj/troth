@@ -20,10 +20,14 @@ def answer(text):
     return p.stdout[:-1]
 
 
+def number(text):
+    return "number", text
+
+
 def read(text):
     """What Python reads, or None. Without the three constants that it adds, and only UTF-8."""
     try:
-        return [json.loads(text.decode("utf-8"), parse_constant=compare.no, parse_int=str, parse_float=str, object_pairs_hook=lambda members: ("object", members))]
+        return [json.loads(text.decode("utf-8"), parse_constant=compare.no, parse_int=number, parse_float=number, object_pairs_hook=lambda members: ("object", members))]
     except ValueError:
         return None
 

@@ -56,6 +56,7 @@ PROGRAM = {
     "one-byte-missing": ("copy_to", "while n < to - from\n", "while n + 1 < to - from\n"),
     "no-line-feed": ("compact", "[b'\\n'; at[j.count] + 1]", "[b' '; at[j.count] + 1]"),
     "digits-backwards": ("refusal", "back[count - 1 - i]", "back[i]"),
+    "six-digits": ("refusal", "count < 20 &&", "count < 6 &&"),
     "another-byte": ("step", "refusal(if last.kind <= BAD_EXP && last.kind != END { last.to } else { last.from })", "refusal(last.from)"),
     "no-byte": ("step", "refusal(if last.kind <= BAD_EXP && last.kind != END { last.to } else { last.from })", "refusal(0)"),
     "step-refuses-all": ("step", "    if !s.parsed.ok {", "    if s.parsed.ok || !s.parsed.ok {"),
@@ -86,6 +87,8 @@ SPECIFICATION = {
     "spec-tokens-overlap": (None, "j.tokens[i].to <= j.tokens[i + 1].from && ", ""),
     "spec-output-no-line-feed": (None, " && out[at[j.count]] == b'\\n'\n", "\n"),
     "spec-output-gaps": (None, "at[i + 1] == at[i] + (j.tokens[i].to - j.tokens[i].from))", "at[i + 1] >= at[i] + (j.tokens[i].to - j.tokens[i].from))"),
+    "spec-any-refusal": (None, "is_refusal(out: [u8]) -> bool {\n", "is_refusal(out: [u8]) -> bool {\n true || "),
+    "spec-any-too-long": (None, "is_too_long(out: [u8]) -> bool {\n", "is_too_long(out: [u8]) -> bool {\n true || "),
 }
 
 
@@ -121,8 +124,10 @@ def only(text, function):
 
 
 def texts():
-    test = (ROOT / "crates/troth/tests/json.rs").read_text()
-    return [ast.literal_eval(m) for m in re.findall(r'(?<=\()b"(?:[^"\\]|\\.)*"(?=,)', test)]
+    tables = (ROOT / "crates/troth/tests/json.rs").read_text().split("\nfn answer(")[0]
+    found = re.findall(r'\(\s*(?:(b"(?:[^"\\]|\\.)*")|br#"(.*?)"#),', tables)
+    assert len(found) == sum(int(n) for n in re.findall(r"\); (\d+)\] = \[", tables))
+    return [ast.literal_eval(plain) if plain else raw.encode() for plain, raw in found] + [b" " * 1_234_567]
 
 
 def answers(program):
