@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Plants mistakes in how tree.rs makes the conditions, and reports whether oracle.py and hand.py notice.
+"""Plants mistakes in how tree.rs makes the conditions, and reports whether oracle.py notices.
 
     python3 tools/limit.py --seconds 115 4 python3 -u research/reviews/index_fixes/planted.py COPY FIRST LAST
 
