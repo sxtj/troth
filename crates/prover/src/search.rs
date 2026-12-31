@@ -37,8 +37,8 @@ const LARGE: u128 = 1 << 62;
 /// proof can also need one more for each time that a range is halved, and `LARGE` can be halved 62 times.
 const MAX_DERIVED: usize = 64;
 const MAX_BRANCH_DEPTH: u32 = 200;
-/// Bounds the recursion when a certificate is built and dropped.
-const MAX_FACTS: usize = 5000;
+/// Bounds the recursion when a certificate is built and dropped. A clause with 190 calls of a function with 26 parts needs 12,500.
+const MAX_FACTS: usize = 20000;
 
 #[derive(Clone)]
 enum Rule {

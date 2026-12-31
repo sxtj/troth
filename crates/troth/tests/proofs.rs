@@ -1175,6 +1175,19 @@ fn obligations_of_stores_in_a_row_stay_small() {
     assert!(size(100) < 5 * size(50));
 }
 
+/// That all indices in a clause are inside of arrays is one claim, which has thousands of parts here.
+#[test]
+fn long_chains_of_conditions() {
+    let parts: Vec<String> = (0..25).map(|k| format!("i + {k} != 1000")).collect();
+    let small = format!(
+        "spec fn small(a: [u8], i: u64) -> bool {{ {} && (HERE ==> a[i] >= 0) }}",
+        parts.join(" && ")
+    );
+    let calls: Vec<String> = (0..80).map(|i| format!("small(a, {i})")).collect();
+    let src = format!("{small} fn f(a: [u8]) requires {{ {} }} {{ }}", calls.join(" && "));
+    holds_and_fails("", &[(&src, "i < a.len()", "i <= a.len()")]);
+}
+
 /// Values that depend on the same condition have two cases together, not one for each combination.
 #[test]
 fn the_same_condition_is_decided_once() {

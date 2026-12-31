@@ -32,7 +32,7 @@ The step from the text of a program to its tree isn't proved. The next section i
 
 | Test | Result |
 |---|---|
-| `cargo test` | 133 tests pass, 1 is skipped because it only prints times |
+| `cargo test` | 134 tests pass, 1 is skipped because it only prints times |
 | Programs that must be rejected, with their error codes | 315 of 315 |
 | Runs with a known result (`// run:` lines) | 387 of 387 |
 | Examples with a wrong contract or a broken implementation | 43 of 43 rejected |

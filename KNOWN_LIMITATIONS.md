@@ -45,8 +45,8 @@
 - Every use of an index in a contract is something to prove, and each of these lists the ones before it. The same use again counts
   once, but `s(a, i) + s(a, i + 1)`, nested in 10 spec functions, makes 1,024 of them for each place that has to prove them. With 10, 2,048 obligations take 1.6 s, and
   each further one makes that four times as long.
-- That every index is inside is one claim for each clause. For a long chain of `&&` it can be too much for the search: 60 calls of a
-  spec function with 26 parts work, 120 don't. As separate clauses they do.
+- That every index is inside is one claim for each clause. For a long chain of `&&` it takes much memory: 120 calls of a
+  spec function with 26 parts take 0.5 GB, and 190 take 1.3 GB. More than about 200 are `nesting-too-deep`. As separate clauses, 120 take 0.1 GB.
 - Arithmetic proofs are linear after products are multiplied out. Something like `2*a*b <= a*a + b*b` isn't found.
   Specifications can divide only by a literal above zero.
 - Specifications have no sequences, sets, multisets or recursive definitions. `permutation(a, b)` is built in,

@@ -190,7 +190,6 @@ language, and [the log](../research/LOG.md#16-what-does-a-program-with-a-state-t
 
 1. **Review the fixes after the review of the index check.** Commits `9a5cdc5` and `32f8d81` have been tested, but nobody except
    their author has read them. Start from the [report](../research/reviews/indices/README.md).
-2. A long chain of `&&` in one clause can be too much for the search: 60 calls of a `spec fn` with 26 parts work, 120 don't. The search was changed since, which didn't help here.
 
 ### G. Specifications that explode: better
 
