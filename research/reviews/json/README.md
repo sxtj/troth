@@ -64,7 +64,7 @@ specification allows one output only for one and the same `Json`, one that the f
 
 ## 3. The finished program
 
-2026-12-31, by another fresh agent, of commit c6d4d69. It got the program, the documents and the tests, and was asked to break the claim. **It found no text that is judged or written wrongly,** with a second recogniser of its own, written from the RFC's rules, on 42,394 and 34,130 texts, and on 857 in random pieces, up to 400 kB.
+2026-12-31, by another fresh agent, of commit edfb883. It got the program, the documents and the tests, and was asked to break the claim. **It found no text that is judged or written wrongly,** with a second recogniser of its own, written from the RFC's rules, on 42,394 and 34,130 texts, and on 857 in random pieces, up to 400 kB.
 It read the grammar against both RFCs and found them the same. What it found wrong is what the documents say about the proof.
 
 | | Finding | What came of it |
@@ -80,7 +80,7 @@ It didn't check the 100,000 texts against Python, 60 of the 68 planted mistakes,
 
 ## 4. The claims as they are now
 
-2026-12-31, by a third fresh agent, of commit 44e3bce. It was asked for a wrong program that is verified and leaves alone what somebody has to read. **It found none that gives a wrong answer.** Refused were the two programs of section 3, a `step` that counts calls and lies at the third one, an `is_state` that is always true or rules that out,
+2026-12-31, by a third fresh agent, of commit 55bed6f. It was asked for a wrong program that is verified and leaves alone what somebody has to read. **It found none that gives a wrong answer.** Refused were the two programs of section 3, a `step` that counts calls and lies at the third one, an `is_state` that is always true or rules that out,
 a `start` or `step` with a `requires` that can't be met, an `accepts` that promises `false`, and output before the end. It also gave each of the 140 words in the two texts a second meaning. Either that is an error, or nothing changes.
 
 | | Finding | What came of it |
@@ -90,4 +90,12 @@ a `start` or `step` with a `requires` that can't be met, an `accepts` that promi
 | 3 | The top of `grammar.troth` still named the contracts alone as what is proved, which is finding 1 of section 3 again | Corrected |
 | 4 | `serve_exact` is about a list of inputs, not about the loop that reads them. Six sentences promised a little too much, such as "exactly" without the limit of 10^12 bytes | Corrected |
 
-It didn't run `troth serve`, and took the grammar, the planted mistakes, the times and the comparisons with others as they are. Nobody but the author has read what was changed after this section. In the program, that is one comment.
+It didn't run `troth serve`, and took the grammar, the planted mistakes, the times and the comparisons with others as they are. In the program, one comment was changed after this section.
+
+## 5. What the agent that ordered the work checked
+
+2026-12-31, on the finished branch, by an agent that had written none of it, but that wrote the task. It read `grammar.troth` against RFC 8259 and RFC 3629, `parse.troth`, `minify.troth` and `exact.troth`, and all changes since section 4, to the search and to the test `dialogue`. **It found nothing wrong.** It didn't read `tokens.troth`.
+
+- It proved the program again and gave the exported files to `trothck` alone: accepted. With another byte for white space in the `ensures` of `only_json` or of `every_json`, or in the `requires` of `every_json`, the same certificates are rejected.
+- Both programs of `two_steps.py` are refused.
+- The native program against `JSON.parse` of Node, with strict UTF-8: 23,737 texts, made from JSONTestSuite, from pairs of tokens and at random, 7,440 of them accepted. No difference in what is accepted, what Node reads from the output, or in the bytes that are left out. That script isn't kept.

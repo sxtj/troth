@@ -5,7 +5,7 @@
 two_steps       `step` refuses every text. The right one is still there under another name, for the proofs
 one_length      `step` refuses every text of 4321 bytes, and is right otherwise
 
-The second review made both, for the claims as they were at c6d4d69. They called no `start`, took a state that somebody else had made, and relied on what the
+The second review made both, for the claims as they were at edfb883. They called no `start`, took a state that somebody else had made, and relied on what the
 contract of `step` says, through `is_parsed`. That can be made to say less, and the difference proved about the other function. Both programs were verified, and
 the second one passed all tests. Now `every_json` isn't proved.
 """
