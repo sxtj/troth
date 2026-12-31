@@ -12,11 +12,11 @@ A small systems language with contracts, and a checker for those contracts that 
 You, a search procedure or a language model may propose programs, invariants and proofs. Only `trothck`, a small
 checker with a machine-checked soundness theorem, decides what counts as verified.
 
-> **Status: a research prototype.** Don't use it for anything that matters yet. Programs are interpreted, everything is a
-> value, and there are no references except `&mut` parameters, no generics and no effects. The syntax will change, and "Troth" is a working name.
-> See [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md).
+> **Status: a research prototype.** Don't use it for anything that matters yet. A program is one file, and everything in it is a
+> value: no references except `&mut` parameters, no generics, no strings and no effects. Native code is an experiment. The syntax will
+> change, and "Troth" is a working name. See [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md).
 
-[Example](#an-example) · [Install](#install) · [Use](#use) · [Performance](#performance-so-far) ·
+[Example](#an-example) · [Contracts that stay](#when-an-agent-changes-the-program) · [What works](#what-works-so-far) · [Install](#install) · [Use](#use) · [Performance](#performance-so-far) ·
 [What is proved](#what-is-proved) · [Guide](docs/GUIDE.md) · [Contribute](#contribute)
 
 ## An example
@@ -49,8 +49,42 @@ average.troth: NOT verified, trothck accepted 6 of 7 obligations
 `b - a` can still overflow, and `troth` found numbers that do it. The counterexample comes from running the function,
 not from the failed proof. [`examples/bounded.troth`](examples/bounded.troth) has a version that verifies.
 
-More programs, all verified: [binary search](examples/binary_search.troth), [selection sort](examples/sort.troth),
-[ring buffer](examples/ring_buffer.troth), [ledger](examples/ledger.troth), [state machine](examples/orders.troth) and [four others](examples/README.md).
+## When an agent changes the program
+
+Whoever can't prove a contract can weaken it instead. With `requires { a <= b, 0 <= a }`, the same function verifies, and says
+nothing about negative numbers any more. So keep a copy of the contracts that you approved, where the agent can't change it:
+
+```
+$ troth contracts average.troth average > average.contracts     # before the change
+$ troth prove average.troth --approved average.contracts        # after it
+average.contracts:2:16: error[approved-requires]: can't show that the new `requires` follows from this contract (no proof found)
+        requires { a <= b }
+                   ^^^^^^
+    to prove: 0 <= a
+```
+
+The rest of the output is left out here. The code may change in any way, and so may the contract, as long as the approved one follows from it.
+`trothck` checks that. That the types and functions are still the same ones is decided by code that is tested, not proved. Nothing is said about functions that aren't in the copy.
+[The guide](docs/GUIDE.md#contracts-that-stay-as-they-were-approved) says more.
+
+## What works so far
+
+- **Language**: integers of 8 to 64 bits, `bool`, structs, enums and `match`, tuples, arrays, loops, recursion, and `&mut` parameters.
+- **Contracts**: `requires`, `ensures`, loop invariants, `old` and `final`, `forall` and `exists` over ranges, and `permutation`.
+- **When a proof fails**: numbers that break the contract, if a run finds some. `troth mutate` shows which mistakes in the code a contract would miss.
+- **Programs that run**: a verified `step(state, input)` in a loop over standard input and output, interpreted, or as native code through `rustc`, which is tested and not proved.
+
+These programs verify, among others:
+
+| Program | What is proved, besides no faults |
+|---|---|
+| [Binary search](examples/binary_search.troth) | Finds the target if it is there, in a sorted array |
+| [Merge sort](examples/merge_sort.troth) | The result is sorted, and has the same elements |
+| [Ring buffer](examples/ring_buffer.troth) | A queue that wraps around returns its elements in order |
+| [Matching engine](examples/loops/matching.troth), 783 lines | What each order to buy or sell does to the book, and what is written for it. That this happens for every line is only tested |
+| [Parser of Troth](frontend/parser.troth), 2,250 lines | If it returns a tree, that derives the whole text by the rules of the grammar. That it refuses only wrong texts is tested |
+
+[All examples](examples/README.md)
 
 ## Install
 
@@ -88,21 +122,22 @@ reference.
 
 ## Performance so far
 
-`troth prove` from start to end, on an Apple M3 Pro. Each time is the median of 7 runs.
+`troth prove` from start to end, on an Apple M3 Pro. Each time in the table is the median of 15 runs, on 2026-12-31, with other programs open.
 
 | Program | Lines | Obligations | Time |
 |---|---|---|---|
-| [binary_search](examples/binary_search.troth) | 41 | 39 | 25 ms |
-| [prefix_sums](examples/prefix_sums.troth) | 46 | 58 | 28 ms |
-| [ledger](examples/ledger.troth) | 48 | 60 | 28 ms |
-| [bounded](examples/bounded.troth) | 61 | 39 | 29 ms |
-| [sort](examples/sort.troth) | 52 | 53 | 30 ms |
-| [buffer](examples/buffer.troth) | 66 | 70 | 30 ms |
-| [array_ops](examples/array_ops.troth) | 128 | 103 | 46 ms |
-| [orders](examples/orders.troth) | 88 | 69 | 83 ms |
-| [ring_buffer](examples/ring_buffer.troth) | 81 | 66 | 197 ms |
+| [prefix_sums](examples/prefix_sums.troth) | 46 | 58 | 29 ms |
+| [ledger](examples/ledger.troth) | 48 | 60 | 30 ms |
+| [sort](examples/sort.troth) | 52 | 53 | 31 ms |
+| [binary_search](examples/binary_search.troth) | 41 | 39 | 33 ms |
+| [buffer](examples/buffer.troth) | 66 | 70 | 36 ms |
+| [bounded](examples/bounded.troth) | 61 | 39 | 37 ms |
+| [array_ops](examples/array_ops.troth) | 128 | 103 | 59 ms |
+| [orders](examples/orders.troth) | 88 | 69 | 73 ms |
+| [ring_buffer](examples/ring_buffer.troth) | 81 | 66 | 113 ms |
+| [merge_sort](examples/merge_sort.troth) | 84 | 111 | 277 ms |
 
-These programs are small. There are three larger ones: a [matching engine](examples/loops/matching.troth) with 783 lines takes 5 s, and a [lexer and a parser of Troth](frontend/README.md) take 1.4 and 7 s. Some things grow badly: a claim about all
+These programs are small. There are three larger ones: a [matching engine](examples/loops/matching.troth) with 783 lines takes 5.6 s, and a [lexer and a parser of Troth](frontend/README.md) take 1.5 and 8.0 s (medians of 3 runs). Some things grow badly: a claim about all
 elements of an array after nine `if`s that each change one needs a `prove` in between. Native code takes 1 to 1.5 times as long as
 Rust by hand in four small programs. There is no comparison with other verifiers. [BENCHMARKS.md](BENCHMARKS.md) has the details and how to repeat them.
 

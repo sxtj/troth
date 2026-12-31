@@ -56,8 +56,10 @@ round may take 30 s (20 s in `grow`) and 1.5 GB.
 ## Examples and realistic programs, C
 
 The first nine are in `examples/`, the rest in [benchmarks/programs/](benchmarks/programs/). All verify. `frontend/` came later and isn't in these
-tables, and neither is `examples/merge_sort.troth`: 111 obligations, 0.15 s. `frontend/lexer.troth` has 3,616 obligations and takes 1.4 s, `frontend/parser.troth` 11,701 and 7.1 s ([2.8 and 13.3 s](research/LOG.md#22-what-makes-large-proofs-slow) until 2026-12-30).
+tables, and neither is `examples/merge_sort.troth`: 111 obligations, 0.28 s. `frontend/lexer.troth` has 3,616 obligations and takes 1.4 s, `frontend/parser.troth` 11,701 and 7.1 s ([2.8 and 13.3 s](research/LOG.md#22-what-makes-large-proofs-slow) until 2026-12-30).
 The search is newer there than in the tables, which weren't measured again. `examples/loops/matching.troth` isn't in them either: 1,345 obligations, 2.4 s (11 s of CPU) and 147 MB. Since it uses arrays of structs, it has 1,332, and took 2.4 s (9.6 s of CPU) and 118 MB (medians of 7 runs). With contracts about its text, since 2026-12-31, it has 2,208 and takes about 5 s (34 s of CPU).
+
+The times in the [README](README.md#performance-so-far) are newer: `troth prove` alone, on 2026-12-31 at commit ca7894c, 15 runs of each example and 3 of the three larger programs, with other programs open and a load average of 9 to 10. `ring_buffer` is faster than in the table below, 0.11 s instead of 0.16. Nobody has measured why.
 
 | Program | Obl. | vcgen | Search | Check | `troth prove` | Obl., kB | Cert., kB | Peak, MB: trothck / search | Rounds |
 |---|---|---|---|---|---|---|---|---|---|
