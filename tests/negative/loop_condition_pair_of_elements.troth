@@ -1,0 +1,4 @@
+// error: complex-loop-condition
+// Leaving out `b[i]` would lose its bounds check.
+struct P { x: i64, y: i64 }
+fn f(a: [P], b: [P], i: u64) { while (a[i], b[i]).0.x > 3 { } }

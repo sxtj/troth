@@ -251,3 +251,30 @@ entry says otherwise. "Commit" is where the change or the measurement can be rep
   the 44 in the other part change start values, sizes and a limit that nobody reaches. With lists for 99 trades instead of 100, an order that trades with everybody would fault, which no input of the test shows. The contract of `apply` demands the 100. For the
   part about the book, the proof that only one result is allowed says more than all mutants.
 - **Repeat.** `cargo test -p troth --test proofs matching`, `cargo test -p troth --test serve matching`, the scripts of the review. Branch `matching`.
+
+## 17. What would arrays of structs change in the matching engine?
+
+- **Question.** The engine keeps an order in three arrays. How much shorter and cheaper would it be with one array of structs?
+- **Hypothesis.** Clearly, since whatever moves orders does it three times, and every claim has three parts.
+- **Method.** The engine written with `[Order]` and `[Trade]`, and then lowered by hand to one array for each field, with the facts about equal lengths that the lowering would have to add. `troth prove` and `troth build` on the result, and the 1,000,000 lines of
+  `benchmarks/native/orders.py`. The same function for structs with 1 to 16 fields. A script that rewrites the parser in Troth, where a node is six arrays, only to count.
+- **Result.** The hypothesis was wrong. 293 lines of code about the book instead of 300, 1,312 obligations instead of 1,345, and the same times, for proving and in native code. Without the facts about lengths, 14 obligations fail. A field costs ten obligations in a function
+  that inserts an element: 32 with one field, 182 with 16. The parser would have 11 % fewer tokens.
+- **Lengths across branches.** With 12 chains of `else if` in a row that store to different fields, the search no longer finds that the arrays are equally long. With a `prove` of that after each chain, it does up to 16, and not with 24. A `prove` that the length is the old one, which
+  a programmer can write, makes all of them work.
+- **What is left as a reason.** A contract about whole orders can't forget a field, fields can have their own types, and functions can take and return an element. See [the design](../docs/design/ARRAYS_OF_STRUCTS.md).
+- **Limits.** Nothing can read the new syntax, so the translation by hand is the author's word. The rewritten parser was never compiled.
+- **Repeat.** `troth prove research/models/arrays_of_structs/columns.troth`; [the other files](models/arrays_of_structs/README.md).
+
+## 18. Does an array of structs behave in the proofs like its columns?
+
+- **Question.** [Section 17](#17-what-would-arrays-of-structs-change-in-the-matching-engine) lowered programs by hand. Is it the same if the lowering does it, and can that be proved?
+- **What was built.** Step 1 of [the design](../docs/design/ARRAYS_OF_STRUCTS.md), with the proof ([decision 17](../docs/decisions/0017-arrays-of-structs-are-columns.md)).
+- **A mistake in the prototype.** 735 runs in both semantics had agreed, and its lowering was still wrong for `(a[i], b[i]).0`. None of the three programs had two arrays of different lengths in one expression. What found it was the question what the proof would need: that
+  all reads that are left out fault together. The program is in `tests/run/arrays_of_structs.troth` now, and random programs drop elements of two arrays on purpose.
+- **A lesson about random programs.** They found nothing in the final version. In 30,000 programs, 29,664 runs that returned were in a program that reads a struct from an array, and 10,759 in one that stores one. The counts are part of the test, since a generator that hardly ever makes such programs would show nothing either.
+- **What random programs didn't show.** A new array of structs in a branch never verified, and an independent reviewer found that at once ([review](reviews/arrays_of_structs/README.md)). My tests only looked for false claims that are accepted. Their script also counts true ones that aren't proved: 192 of 1,027
+  before the fix, and 30 of 501 after it, none because of a length. A test that only looks for false claims can't see that a checker refuses too much.
+- **Planted mistakes.** 33 in the definitions, the lowering, the reader and the front end. 13 in the definitions and the lowering break the proof, among them four wrong or missing claims in the `requires` of core. Tests noticed the others, but three of them only after a test was added: a wrong size of contracts, elements that
+  a native program prints in the wrong order, and no claims about lengths after branches, which are only needed after many of them. The proof counts here: a wrong claim about lengths in `requires` changes no run, and only a function that nobody calls could make use of it.
+- **Repeat.** `cargo test -p troth --test proofs arrays_of_structs`, `PROGRAMS=30000 cargo test -p troth --test differential`, [planted.py](reviews/arrays_of_structs/planted.py). Branch `rows`.

@@ -39,7 +39,7 @@ deposit(&mut book.from.balance, 50);
 4. **Today's prover handles the results.** Four examples below, written out by hand as value in, value out, verify now.
 
 **What it gives up:** functions that return a reference, structs that hold one, and changing the payload of an enum in place.
-As arrays hold only integers and booleans today, a returned reference could reach only one number or a field.
+As arrays held only integers and booleans when this was written, a returned reference could reach only one number or a field.
 
 **What would change my mind:**
 
@@ -393,7 +393,7 @@ Guesses. The measure is the commit that added enums and `match` (`4dadc57`): 643
 
 ## 9. Known limitations
 
-- No returned or stored references, no slices, no payloads of enums, and no elements of arrays of structs, which don't exist.
+- No returned or stored references, no slices, no payloads of enums, and no elements of arrays of structs, which didn't exist when this was written.
 - `final(r)` for a large struct needs a clause for every field that stays the same. Pass the smaller place instead.
 - The same for arrays: a callee that changes `a[i]` must say `forall k in 0..a.len(): k != i ==> final(a)[k] == old(a)[k]`.
 - A caller that wants to mention a value from before a call has to copy it to a variable first. That copy costs time at run

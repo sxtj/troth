@@ -1,0 +1,4 @@
+// error: permutation-element
+// Field by field would be wrong: (1, 1), (2, 2) is no rearrangement of (1, 2), (2, 1).
+struct P { x: i64, y: i64 }
+fn f(a: [P], b: [P]) requires { permutation(a, b) } { }

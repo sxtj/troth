@@ -5,7 +5,7 @@ declarations to Lean's kernel a second time, and fails if a proof is unfinished,
 `propext`, `Classical.choice` and `Quot.sound`, or if a headline theorem doesn't say what `formal/Statements.lean`
 says. It also refuses imports from outside `formal/`, commands such as `#eval`, and a list of words that
 metaprogramming needs, and compares `trothck` with what the sources give.
-`formal/audit_test.sh` plants eleven such faults and checks that the audit finds them. The audit is a guard against
+`formal/audit_test.sh` plants thirteen such faults and checks that the audit finds them. The audit is a guard against
 mistakes. A change to `formal/` still needs a reader, above all one to the definitions that the theorems use.
 
 ## The theorems
@@ -58,6 +58,11 @@ The others are about **core**, and the first three above rest on them.
 - **`Cert.check_sound`**, **`Ob.check_sound`** (`Check.lean`). An accepted certificate means that the obligation is
   true for all values.
 - **`Fn.obs_sound`** (`SymExec.lean`). If the obligations of a function are true, its body meets its contract.
+
+**Arrays of structs** are lists of structs in `Source.lean`, and one array for each field in core. The lowering adds the claim that these arrays are equally
+long. In `ensures`, invariants and `prove`, that is one more thing to prove for each program. In `requires` it isn't, for a function that nobody calls, and a wrong claim there would make
+false contracts pass. So it is proved: `Fn.pre_core` (`LowerSound.lean`, with `evens_hold`) says that whenever the arguments have their types and satisfy the `requires` of
+the source, they satisfy that of core, with these claims in it. `source_sound` rests on that.
 
 `S.check` is the function that `trothck check` calls, and its result decides the exit code. It lowers `S`, type checks
 the core program, computes the obligations and checks the certificates.

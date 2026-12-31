@@ -32,9 +32,12 @@ a compiler, and what hurts in writing it decides what the language gets next.
 
 ## Data
 
-One side of the book is a struct of three arrays of `i64` and a length: what is wanted (`key`), the number of the order (`id`), and how much is left (`qty`). `key` is the
+One side of the book is an array of orders and a length. An order has what is wanted (`key`), its number (`id`), and how much is left (`qty`). `key` is the
 price for orders to buy, and minus the price for orders to sell. So **the best order has the largest key on both sides**, it is the last one, and one piece of code does
-both sides. A buyer and a seller agree if the sum of their keys is at least 0. All arrays have the same type because there are no generics.
+both sides. A buyer and a seller agree if the sum of their keys is at least 0.
+
+At first, an order was three arrays of `i64`, because arrays couldn't hold structs. Since that changed, every contract about the book speaks of whole orders. The program writes the same for
+the 1,000,000 lines of [orders.py](../../benchmarks/native/orders.py) as before.
 
 ## What is proved
 

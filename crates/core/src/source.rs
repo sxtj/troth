@@ -13,6 +13,8 @@ pub enum Ty {
     Arr(Int, Int),
     Pair(Box<Ty>, Box<Ty>),
     Sum(Box<Ty>, Box<Ty>),
+    /// An array of structs or tuples that are made of integers.
+    Rows(Box<Ty>),
 }
 
 /// An operation on one value. Two operands are a pair.
@@ -27,6 +29,10 @@ pub enum Prim {
     Fill(Int, Int),
     Collect(Int, Int),
     Pick(Vec<usize>),
+    /// An element of an array of structs.
+    Row,
+    /// An array of structs of this type.
+    FillRows(Ty),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -58,6 +64,8 @@ pub enum Spec {
     Bin(Op, Box<Spec>, Box<Spec>),
     Len(Box<Spec>),
     Idx(Box<Spec>, Box<Spec>),
+    /// With the type of the element.
+    Row(Ty, Box<Spec>, Box<Spec>),
     Cmp(Cmp, Box<Spec>, Box<Spec>),
     Same(Box<Spec>, Box<Spec>),
     Perm(Box<Spec>, Box<Spec>),
@@ -90,6 +98,8 @@ pub enum Exp {
     Seq(Box<Exp>, Box<Exp>),
     Assign(Place, Box<Exp>),
     Store(Place, Box<Exp>),
+    /// Into a part of an element of an array of structs. On the way to it, `false` is `fst` and `true` is `snd`.
+    StoreRow(Place, Vec<bool>, Box<Exp>),
     /// Condition, invariant, measure, body.
     Loop(Box<Exp>, Spec, Option<Spec>, Box<Exp>),
     Ret(Ty, Box<Exp>),
@@ -128,6 +138,13 @@ impl Ty {
             Ty::Arr(lo, hi) => vec![crate::Ty::Arr(*lo, *hi)],
             Ty::Pair(a, b) => [a.leaves(), b.leaves()].concat(),
             Ty::Sum(a, b) => [vec![crate::Ty::Int(0, 1)], a.leaves(), b.leaves()].concat(),
+            // A column for each integer of an element.
+            Ty::Rows(t) => {
+                let column = |t| match t {
+                    crate::Ty::Int(lo, hi) | crate::Ty::Arr(lo, hi) => crate::Ty::Arr(lo, hi),
+                };
+                t.leaves().into_iter().map(column).collect()
+            }
         }
     }
 }
@@ -138,7 +155,9 @@ impl Exp {
         match self {
             Exp::Unit | Exp::Lit(_) | Exp::Var(_) | Exp::Prove(_) => vec![],
             Exp::Fst(a) | Exp::Snd(a) | Exp::Prim(_, a) | Exp::Assign(_, a) | Exp::Store(_, a) => vec![a],
-            Exp::Ret(_, a) | Exp::Assert(a) | Exp::Call(_, a, _) | Exp::At(_, a) => vec![a],
+            Exp::Ret(_, a) | Exp::Assert(a) | Exp::Call(_, a, _) | Exp::At(_, a) | Exp::StoreRow(_, _, a) => {
+                vec![a]
+            }
             Exp::Inl(_, a) | Exp::Inr(_, a) => vec![a],
             Exp::Pair(a, b) | Exp::And(a, b) | Exp::Or(a, b) | Exp::Seq(a, b) => vec![a, b],
             Exp::Loop(a, _, _, b) => vec![a, b],
@@ -150,7 +169,9 @@ impl Exp {
         match self {
             Exp::Unit | Exp::Lit(_) | Exp::Var(_) | Exp::Prove(_) => vec![],
             Exp::Fst(a) | Exp::Snd(a) | Exp::Prim(_, a) | Exp::Assign(_, a) | Exp::Store(_, a) => vec![a],
-            Exp::Ret(_, a) | Exp::Assert(a) | Exp::Call(_, a, _) | Exp::At(_, a) => vec![a],
+            Exp::Ret(_, a) | Exp::Assert(a) | Exp::Call(_, a, _) | Exp::At(_, a) | Exp::StoreRow(_, _, a) => {
+                vec![a]
+            }
             Exp::Inl(_, a) | Exp::Inr(_, a) => vec![a],
             Exp::Pair(a, b) | Exp::And(a, b) | Exp::Or(a, b) | Exp::Seq(a, b) => vec![a, b],
             Exp::Loop(a, _, _, b) => vec![a, b],
@@ -191,6 +212,7 @@ impl Display for Ty {
             Ty::Arr(lo, hi) => node(f, &"arr", &[lo, hi]),
             Ty::Pair(a, b) => node(f, &"pair", &[a, b]),
             Ty::Sum(a, b) => node(f, &"sum", &[a, b]),
+            Ty::Rows(t) => node(f, &"rows", &[t]),
         }
     }
 }
@@ -227,6 +249,7 @@ impl Display for Spec {
             Spec::Bin(op, a, b) => node(f, op, &[a, b]),
             Spec::Len(a) => node(f, &"len", &[a]),
             Spec::Idx(a, i) => node(f, &"idx", &[a, i]),
+            Spec::Row(t, a, i) => node(f, &"row", &[t, a, i]),
             Spec::Cmp(c, a, b) => node(f, c, &[a, b]),
             Spec::Same(a, b) => node(f, &"same", &[a, b]),
             Spec::Perm(a, b) => node(f, &"perm", &[a, b]),
@@ -263,6 +286,8 @@ impl Display for Exp {
                 Prim::Fill(lo, hi) => node(f, &"fill", &[lo, hi, a]),
                 Prim::Collect(lo, hi) => node(f, &"collect", &[lo, hi, a]),
                 Prim::Pick(is) => node(f, &"pick", &[&format!("({})", words(is)), a]),
+                Prim::Row => node(f, &"row", &[a]),
+                Prim::FillRows(t) => node(f, &"fillrows", &[t, a]),
             },
             Exp::And(a, b) => node(f, &"and", &[a, b]),
             Exp::Or(a, b) => node(f, &"or", &[a, b]),
@@ -270,6 +295,10 @@ impl Display for Exp {
             Exp::Seq(a, b) => write!(f, "(seq {a}\n{b})"),
             Exp::Assign(p, a) => node(f, &"assign", &[p, a]),
             Exp::Store(p, a) => node(f, &"store", &[p, a]),
+            Exp::StoreRow(p, way, a) => {
+                let way: Vec<usize> = way.iter().map(|&snd| snd as usize).collect();
+                node(f, &"storerow", &[p, &format!("({})", words(&way)), a])
+            }
             Exp::Loop(c, inv, None, a) => write!(f, "(loop {c}\n{inv}\n{a})"),
             Exp::Loop(c, inv, Some(d), a) => write!(f, "(loop {c}\n{inv}\n(dec {d})\n{a})"),
             Exp::Ret(t, a) => node(f, &"ret", &[t, a]),

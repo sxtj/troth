@@ -7,7 +7,8 @@ What a Troth program means, before it is lowered to core. The front end reads th
 types, and prints the tree that is defined here. Everything that a program does or claims is defined by
 `Src.runFn` and `Src.Spec.eval`.
 
-Structs and tuples are nested pairs that end in `unit`: `(a, b)` is `pair a (pair b unit)`. An enum is a tree of
+Structs and tuples are nested pairs that end in `unit`: `(a, b)` is `pair a (pair b unit)`. An array holds integers or, as
+`rows`, structs and tuples of them. An enum is a tree of
 sums, with the tuple of the fields of one variant at each leaf: `A`, `B`, `C` and `D` are `sum (sum A B) (sum C D)`. A
 `bool` is an integer that is 0 or 1.
 -/
@@ -22,6 +23,15 @@ inductive Ty where
   | pair (a b : Ty)
   /-- Either an `a` or a `b`. -/
   | sum (a b : Ty)
+  /-- An array of structs or tuples of type `t`. The lowering only accepts a `t` that is made of integers. -/
+  | rows (t : Ty)
+  deriving Repr, DecidableEq, Inhabited
+
+/-- An element of an array of structs, which has only integers in it. -/
+inductive Elem where
+  | unit
+  | int (n : Int)
+  | pair (a b : Elem)
   deriving Repr, DecidableEq, Inhabited
 
 inductive Val where
@@ -31,7 +41,30 @@ inductive Val where
   | pair (a b : Val)
   | inl (a : Val)
   | inr (b : Val)
+  | rows (xs : List Elem)
   deriving Repr, DecidableEq, Inhabited
+
+def Elem.val : Elem → Val
+  | .unit => .unit
+  | .int n => .int n
+  | .pair a b => .pair a.val b.val
+
+def Val.elem : Val → Elem
+  | .int n => .int n
+  | .pair a b => .pair a.elem b.elem
+  | _ => .unit
+
+/-- What an index outside an array of structs gives in a specification: 0 for each integer. -/
+def Ty.zero : Ty → Elem
+  | .int _ _ => .int 0
+  | .pair a b => .pair a.zero b.zero
+  | _ => .unit
+
+def Elem.hasTy : Elem → Ty → Bool
+  | .unit, .unit => true
+  | .int n, .int lo hi => inRange lo hi n
+  | .pair v w, .pair a b => v.hasTy a && w.hasTy b
+  | _, _ => false
 
 def Val.hasTy : Val → Ty → Bool
   | .unit, .unit => true
@@ -40,6 +73,7 @@ def Val.hasTy : Val → Ty → Bool
   | .pair v w, .pair a b => v.hasTy a && w.hasTy b
   | .inl v, .sum a _ => v.hasTy a
   | .inr v, .sum _ b => v.hasTy b
+  | .rows xs, .rows t => decide (xs.length ≤ maxLen) && xs.all (·.hasTy t)
   | _, _ => false
 
 /-- What a variable holds before the program gives it a value. -/
@@ -49,6 +83,7 @@ def Ty.default : Ty → Val
   | .arr _ _ => .arr []
   | .pair a b => .pair a.default b.default
   | .sum a _ => .inl a.default
+  | .rows _ => .rows []
 
 def ofBool (b : Bool) : Val := .int (if b then 1 else 0)
 
@@ -88,6 +123,20 @@ def Val.toArr : Val → List Int
   | .arr xs => xs
   | _ => []
 
+def Val.toRows : Val → List Elem
+  | .rows xs => xs
+  | _ => []
+
+/-- Element `i`, if there is one. -/
+def rowAt (xs : List Elem) (i : Int) : Option Elem := if i < 0 then none else xs[i.toNat]?
+
+/-- The element with `w` in place of the part at `way`, where `false` is `fst` and `true` is `snd`. -/
+def Elem.put (w : Elem) : List Bool → Elem → Elem
+  | [], _ => w
+  | false :: way, .pair a b => .pair (Elem.put w way a) b
+  | true :: way, .pair a b => .pair a (Elem.put w way b)
+  | _, x => x
+
 /-- The components of a tuple of integers. -/
 def Val.ints? : Val → Option (List Int)
   | .unit => some []
@@ -115,6 +164,10 @@ inductive Prim where
   | collect (lo hi : Int)
   /-- The tuple of the components at these positions. A struct literal may give the fields in any order. -/
   | pick (positions : List Nat)
+  /-- `(a, i)` is `a[i]` for an array of structs. -/
+  | row
+  /-- `(e, n)` is an array of `n` copies of the struct `e`, of type `t`. -/
+  | fillRows (t : Ty)
   deriving Repr, DecidableEq, Inhabited
 
 def fit (lo hi n : Int) : Except Fault Val := if inRange lo hi n then .ok (.int n) else .error .overflow
@@ -129,6 +182,11 @@ def Prim.eval : Prim → Val → Option (Except Fault Val)
   | .cmp c, .pair (.int a) (.int b) => some (.ok (ofBool (c.eval a b)))
   | .not, .int n => some (.ok (ofBool (n == 0)))
   | .len, .arr xs => some (.ok (.int xs.length))
+  | .len, .rows xs => some (.ok (.int xs.length))
+  | .row, .pair (.rows xs) (.int i) =>
+    some (match rowAt xs i with | some x => .ok x.val | none => .error .bounds)
+  | .fillRows _, .pair e (.int n) =>
+    some (if inRange 0 maxLen n then .ok (.rows (List.replicate n.toNat e.elem)) else .error .overflow)
   | .idx, .pair (.arr xs) (.int i) => some (if inBounds xs i then .ok (.int (getI xs i)) else .error .bounds)
   | .fill _ _, .pair (.int e) (.int n) =>
     some (if inRange 0 maxLen n then .ok (.arr (List.replicate n.toNat e)) else .error .overflow)
@@ -260,6 +318,8 @@ inductive Spec where
   | bin (op : Op) (a b : Spec)
   | len (a : Spec)
   | idx (a i : Spec)
+  /-- Element `i` of an array of structs of type `t`. Outside the array, all its integers are 0. -/
+  | row (t : Ty) (a i : Spec)
   | cmp (c : Cmp) (a b : Spec)
   /-- Equality of values of any type. -/
   | same (a b : Spec)
@@ -305,8 +365,12 @@ def Spec.eval (V : View) : Spec → Val
     | .inr v => q.eval { V with args := v :: V.args }
     | _ => .unit
   | .bin op a b => .int (op.eval (a.eval V).toInt (b.eval V).toInt)
-  | .len a => .int (a.eval V).toArr.length
+  | .len a =>
+    match a.eval V with
+    | .rows xs => .int xs.length
+    | v => .int v.toArr.length
   | .idx a i => .int (getI (a.eval V).toArr (i.eval V).toInt)
+  | .row t a i => ((rowAt (a.eval V).toRows (i.eval V).toInt).getD t.zero).val
   | .cmp c a b => ofBool (c.eval (a.eval V).toInt (b.eval V).toInt)
   | .same a b => ofBool (decide (a.eval V = b.eval V))
   | .perm a b => ofBool (decide ((a.eval V).toArr.Perm (b.eval V).toArr))
@@ -350,6 +414,8 @@ inductive Exp where
   | assign (p : Place) (a : Exp)
   /-- The value of `a` is `(i, v)`. Then element `i` of the array at `p` becomes `v`. -/
   | store (p : Place) (a : Exp)
+  /-- The value of `a` is `(i, v)`. Then the part at `way` of element `i` of the array of structs at `p` becomes `v`. -/
+  | storeRow (p : Place) (way : List Bool) (a : Exp)
   /-- The program ignores the invariant and the measure. An audited run (`runWith true`) evaluates the invariant. -/
   | loop (c : Exp) (inv : Spec) (dec : Option Spec) (body : Exp)
   /-- Leaves the function. `t` is the type that this expression has where it stands. -/
@@ -476,6 +542,13 @@ def Exp.run (call : Nat → List Val → End) (holds : Spec → Env → Bool) (n
     match v, p.read env with
     | .pair (.int i) (.int e), .arr xs =>
       if inBounds xs i then .ok .unit (p.write env (.arr (setI xs i e))) else .fault .bounds
+    | _, _ => .fault .stuck
+  | .storeRow p way a, env => (a.run call holds n env).andThen fun v env =>
+    match v, p.read env with
+    | .pair (.int i) e, .rows xs =>
+      match rowAt xs i with
+      | some x => .ok .unit (p.write env (.rows (xs.set i.toNat (Elem.put e.elem way x))))
+      | none => .fault .bounds
     | _, _ => .fault .stuck
   | .loop c inv _ body, env => rounds (holds inv) (c.run call holds n) (body.run call holds n) n env
   | .ret _ a, env => (a.run call holds n env).andThen fun v env => .ret v env

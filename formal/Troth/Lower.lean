@@ -1,13 +1,15 @@
 import Troth.Source
 import Troth.Typing
+import Troth.SymExec
 
 /-!
 # From source to core
 
 `Prog.lower` turns a source program into a core program. Structs and tuples become one core variable for each
-integer or array in them. A sum becomes a tag, which is 0 for a left value, followed by both sides, of which the one
-that isn't there holds defaults. An expression that core doesn't have becomes statements. `Troth/LowerSound.lean`
-proves that this keeps the meaning. `none` means that the program is ill-typed or not supported.
+integer or array in them. An array of structs becomes one array for each integer in a struct, its columns. A sum becomes a
+tag, which is 0 for a left value, followed by both sides, of which the one that isn't there holds defaults. An
+expression that core doesn't have becomes statements. `Troth/LowerSound.lean` proves that this keeps the meaning. `none`
+means that the program is ill-typed or not supported.
 -/
 
 namespace Troth
@@ -67,6 +69,10 @@ namespace Src
 
 /-! ## Types -/
 
+/-- The type of the column of an integer. -/
+def column : Troth.Ty → Troth.Ty
+  | .int lo hi | .arr lo hi => .arr lo hi
+
 /-- The core types of the parts of a value. -/
 def Ty.leaves : Ty → List Troth.Ty
   | .unit => []
@@ -74,17 +80,42 @@ def Ty.leaves : Ty → List Troth.Ty
   | .arr lo hi => [.arr lo hi]
   | .pair a b => a.leaves ++ b.leaves
   | .sum a b => .int 0 1 :: (a.leaves ++ b.leaves)
+  | .rows t => t.leaves.map column
 
 def Ty.width : Ty → Nat
   | .unit => 0
   | .int _ _ | .arr _ _ => 1
   | .pair a b => a.width + b.width
   | .sum a b => a.width + b.width + 1
+  | .rows t => t.width
+
+/-- Only integers and tuples of them. -/
+def Ty.flat : Ty → Bool
+  | .unit | .int _ _ => true
+  | .pair a b => a.flat && b.flat
+  | _ => false
+
+/-- What the elements of an array can be. They need an integer, since the length of the array is that of its columns. -/
+def Ty.row (t : Ty) : Bool := t.flat && t.width != 0
+
+/-- All arrays in it have elements that are allowed. -/
+def Ty.ok : Ty → Bool
+  | .pair a b | .sum a b => a.ok && b.ok
+  | .rows t => t.row
+  | _ => true
+
+/-- That the columns of each array of structs in a value of this type are equally long. `xs` are the variables of the value. -/
+def Ty.evens : Ty → List Var → List Form
+  | .pair a b, xs => a.evens (xs.take a.width) ++ b.evens (xs.drop a.width)
+  | .sum a b, _ :: xs => a.evens (xs.take a.width) ++ b.evens (xs.drop a.width)
+  | .rows _, x :: xs => xs.map fun y => .cmp .eq (.len (.var y)) (.len (.var x))
+  | _, _ => []
 
 /-- The same type, except for ranges. -/
 def Ty.like : Ty → Ty → Bool
   | .unit, .unit | .int _ _, .int _ _ | .arr _ _, .arr _ _ => true
   | .pair a b, .pair c d | .sum a b, .sum c d => a.like c && b.like d
+  | .rows a, .rows b => a.like b
   | _, _ => false
 
 /-- The type of a tuple. -/
@@ -111,6 +142,10 @@ def Prim.ty : Prim → Ty → Option Ty
   | .idx, _ => none
   | .fill lo hi, _ | .collect lo hi, _ => some (.arr lo hi)
   | .pick is, t => tupleTy <$> is.mapM t.nth
+  | .row, .pair (.rows t) _ => some t
+  | .row, _ => none
+  | .fillRows t, .pair e _ => if e.like t && t.row then some (.rows t) else none
+  | .fillRows _, _ => none
 
 /-! ## Specifications -/
 
@@ -125,6 +160,8 @@ inductive LVal where
   | inr (b : LVal)
   /-- `inl a` if `p`, and `inr b` otherwise. -/
   | sum (p : Form) (a b : LVal)
+  /-- An array of structs of type `t`, with one array for each integer in it. -/
+  | rows (t : Ty) (cs : List Term)
   deriving Inhabited
 
 /-- Values under conditions. -/
@@ -159,6 +196,19 @@ def LVal.shift (k : Nat) : LVal → LVal
   | .inl a => .inl (a.shift k)
   | .inr b => .inr (b.shift k)
   | .sum p a b => .sum (p.shift 0 k) (a.shift k) (b.shift k)
+  | .rows t cs => .rows t (cs.map (·.shift 0 k))
+
+/-- `aeq` for each two columns. -/
+def sameColumns : List Term → List Term → Option Form
+  | [a], [b] => some (.aeq a b)
+  | a :: as, b :: bs => (sameColumns as bs).map (.and (.aeq a b))
+  | _, _ => none
+
+/-- A struct of type `t` whose integers are `ts`. -/
+def LVal.ofTerms : Ty → List Term → LVal
+  | .int _ _, t :: _ => .int t
+  | .pair a b, ts => .pair (ofTerms a (ts.take a.width)) (ofTerms b (ts.drop a.width))
+  | _, _ => .unit
 
 def LVal.same : LVal → LVal → Option Form
   | .unit, .unit => some (.lit true)
@@ -175,6 +225,7 @@ def LVal.same : LVal → LVal → Option Form
   | .inr b, .sum q _ d => return .and (.not q) (← b.same d)
   | .sum p a _, .inl c => return .and p (← a.same c)
   | .sum p _ b, .inr d => return .and (.not p) (← b.same d)
+  | .rows t cs, .rows u ds => if t.like u && t.flat then sameColumns cs ds else none
   | .sum p a b, .sum q c d =>
     return .and (.and (.imp p q) (.imp q p)) (.and (.imp p (← a.same c)) (.imp (.not p) (← b.same d)))
   | _, _ => none
@@ -219,7 +270,12 @@ def Spec.lower : Spec → Scope → Option Cases
   | .bin op a b, K => both (a.lower K) (b.lower K) fun
     | .int s, .int t => some (.one (.int (.bin op s t)))
     | _, _ => none
-  | .len a, K => do (← a.lower K).bind fun | .arr t => some (.one (.int (.len t))) | _ => none
+  | .len a, K => do (← a.lower K).bind fun
+    | .arr t | .rows _ (t :: _) => some (.one (.int (.len t)))
+    | _ => none
+  | .row t a i, K => both (a.lower K) (i.lower K) fun
+    | .rows u cs, .int i => if t.like u && t.flat then some (.one (.ofTerms t (cs.map (.sel · i)))) else none
+    | _, _ => none
   | .idx a i, K => both (a.lower K) (i.lower K) fun
     | .arr s, .int t => some (.one (.int (.sel s t)))
     | _, _ => none
@@ -261,6 +317,7 @@ def LVal.ofVars (b : Var) : Ty → LVal
   | .arr _ _ => .arr (.var b)
   | .pair s t => .pair (ofVars b s) (ofVars (b + s.width) t)
   | .sum s t => .sum (.cmp .eq (.var b) (.lit 0)) (ofVars (b + 1) s) (ofVars (b + 1 + s.width) t)
+  | .rows t => .rows t ((List.range' b t.width).map .var)
 
 def valsFrom (b : Var) : List Ty → List LVal
   | [] => []
@@ -278,14 +335,54 @@ structure Ctx where
   /-- The variables of the `&mut` parameters, as one place. -/
   outs : Place
   scope : Scope
+  /-- For each source variable with arrays of structs: its number, `Exp.sets` of it for the whole function, and `Ty.evens`.
+  A run doesn't depend on them. -/
+  evens : List (Nat × Nat × List Form)
 
 def widths (Γ : List Ty) : Nat := (Γ.map Ty.width).sum
+
+/-- `p`, and before it all of `ps`. -/
+def conj (ps : List Form) (p : Form) : Form := ps.foldr .and p
+
+/-- How often source variable `x` is in the place. -/
+def Place.sets (x : Nat) : Place → Nat
+  | .unit => 0
+  | .var y => if y == x then 1 else 0
+  | .fst p | .snd p | .elem p _ => p.sets x
+  | .pair p q => p.sets x + q.sets x
+
+/-- How often `e` assigns to source variable `x`: on the way through its branches where that is most often, once through
+each loop, and without calls. -/
+def Exp.sets (x : Nat) : Exp → Nat
+  | .unit | .lit _ | .var _ | .prove _ => 0
+  | .fst a | .snd a | .inl _ a | .inr _ a | .prim _ a | .store _ a | .storeRow _ _ a | .ret _ a | .assert a | .call _ a _
+  | .at _ a => a.sets x
+  | .pair a b | .and a b | .or a b | .seq a b | .loop a _ _ b => a.sets x + b.sets x
+  | .case _ e p q a b => e.sets x + max (p.sets x + a.sets x) (q.sets x + b.sets x)
+  | .ite _ c a b => c.sets x + max (a.sets x) (b.sets x)
+  | .assign p a => a.sets x + p.sets x
+
+/-- Those about variables that `s` assigns, the code of `e`. The checker forgets them at a loop, and may lose them where two branches
+meet. If a variable is declared in `e`, nothing after `e` needs them, and they can't be proved: core doesn't know that
+arrays are empty before their first assignment. Declared before `e`, it is assigned once more on the way than in `e`. -/
+def Ctx.evensOf (C : Ctx) (e : Exp) (s : Stmt) : List Form :=
+  let mods := s.mods
+  C.evens.flatMap fun (x, n, ps) =>
+    match ps.filter fun p => mods.any (p.mentions ·) with
+    | [] => []
+    | ps => if e.sets x < n then ps else []
+
+/-- Goes after the branches `s`, the code of `e`, which put a value of type `t` in `xs`, and says that columns are still equally long. -/
+def Ctx.keep (C : Ctx) (l : Nat) (t : Ty) (xs : List Var) (e : Exp) (s : Stmt) : Stmt :=
+  match C.evensOf e s ++ t.evens xs with
+  | [] => .skip
+  | p :: ps => .prove l (conj ps p)
 
 /-- The core variables of source variable `x`, which has type `t`. -/
 def Ctx.slots (C : Ctx) (x : Nat) (t : Ty) : List Var := List.range' (C.base + widths (C.Γ.take x)) t.width
 
 def Exp.ty (C : Ctx) : Exp → Option Ty
-  | .unit | .assign _ _ | .store _ _ | .loop _ _ _ _ | .assert _ | .prove _ => some .unit
+  | .unit | .assign _ _ | .store _ _ | .storeRow _ _ _ | .loop _ _ _ _ | .assert _ | .prove _ => some .unit
   -- With 0, because a new variable of this type starts as 0.
   | .lit n => some (.int (min n 0) (max n 0))
   | .var x => C.Γ[x]?
@@ -339,13 +436,29 @@ def Prim.code (es : List AExp) (t : Ty) : Prim → Option Code
   | .len =>
     match es, t with
     | [a], .arr _ _ => some (.vals [.len a])
+    | a :: es, .rows _ => if (a :: es).all AExp.simple then some (.vals [.len a]) else none
     | _, _ => none
+  | .row =>
+    match t with
+    | .pair (.rows u) (.int _ _) =>
+      match es.drop u.width with
+      | [i] => if u.row && (es.take u.width).all AExp.simple then some (.vals ((es.take u.width).map (.idx · i))) else none
+      | _ => none
+    | _ => none
   | .idx =>
     match es, t with
     | [a, i], .pair (.arr _ _) (.int _ _) => some (.vals [.idx a i])
     | _, _ => none
   | .pick is => if es.all AExp.simple then (fun xs => .vals xs.flatten) <$> is.mapM (part es t) else none
-  | .fill _ _ | .collect _ _ => none
+  | .fill _ _ | .collect _ _ | .fillRows _ => none
+
+/-- An element of an array of structs, or a part of one. Its code reads the same index of columns of one array. They have the
+same length, so all of these reads fault or none, and leaving out some of them is no difference. The code alone doesn't show
+that: `(a[i], b[i])` looks the same, but `a` and `b` can have different lengths. -/
+def Exp.ofRow : Exp → Bool
+  | .prim p _ => p == .row
+  | .fst a | .snd a | .at _ a => a.ofRow
+  | _ => false
 
 /-- An expression that needs no statements. -/
 def Exp.code (C : Ctx) : Exp → Option Code
@@ -358,11 +471,13 @@ def Exp.code (C : Ctx) : Exp → Option Code
     | _, _ => none
   | .fst a =>
     match a.code C, a.ty C with
-    | some (.vals es), some (.pair s _) => if es.all AExp.simple then some (.vals (es.take s.width)) else none
+    | some (.vals es), some (.pair s _) =>
+      if es.all AExp.simple || a.ofRow && s.width != 0 then some (.vals (es.take s.width)) else none
     | _, _ => none
   | .snd a =>
     match a.code C, a.ty C with
-    | some (.vals es), some (.pair s _) => if es.all AExp.simple then some (.vals (es.drop s.width)) else none
+    | some (.vals es), some (.pair s t) =>
+      if es.all AExp.simple || a.ofRow && t.width != 0 then some (.vals (es.drop s.width)) else none
     | _, _ => none
   | .prim p a =>
     match p, a.code C, a.ty C with
@@ -400,6 +515,25 @@ def stores (l : Nat) (x : Var) (i : Nat) : List Var → Stmt
   | [] => .skip
   | y :: ys => (Stmt.store l x (.lit i) (.var y)).then (stores l x (i + 1) ys)
 
+/-- Element `i` of each column in `xs` takes the value of its variable in `ys`. -/
+def storeAll (l : Nat) (i : Var) : List Var → List Var → Option Stmt
+  | [], [] => some .skip
+  | x :: xs, y :: ys => (Stmt.store l x (.var i) (.var y)).then <$> storeAll l i xs ys
+  | _, _ => none
+
+/-- Each column in `xs` gets `n` copies of the value of its variable in `ys`. -/
+def fillAll (l : Nat) (n : Var) : List Var → List Var → Option Stmt
+  | [], [] => some .skip
+  | x :: xs, y :: ys => (Stmt.fill l x (.var y) (.cast 0 maxLen (.var n))).then <$> fillAll l n xs ys
+  | _, _ => none
+
+/-- The part at `way` of a value of this type that is in `xs`: its variables and its type. -/
+def Ty.way : Ty → List Bool → List Var → Option (List Var × Ty)
+  | t, [], xs => some (xs, t)
+  | .pair a _, false :: w, xs => a.way w (xs.take a.width)
+  | .pair a b, true :: w, xs => b.way w (xs.drop a.width)
+  | _, _, _ => none
+
 /-- Sets the variables to the defaults of these types. -/
 def clear (l : Nat) : List Var → List Troth.Ty → Stmt
   | x :: xs, .int _ _ :: ts => (Stmt.assign l x (.lit 0)).then (clear l xs ts)
@@ -420,6 +554,13 @@ def Prim.stmt (l : Nat) (ys : List Var) (t : Ty) (xs : List Var) (p : Prim) : Op
         some ((Stmt.fill l x (.var y) (.lit (ys.length + 1))).then (stores l x 1 ys))
       else none
     | _, _ => none
+  | .fillRows _ =>
+    match t with
+    | .pair e (.int _ _) =>
+      match ys.drop e.width with
+      | [n] => if xs.all (!ys.contains ·) then fillAll l n xs (ys.take e.width) else none
+      | _ => none
+    | _ => none
   | p => do (← p.code (ys.map .var) t).assign l xs
 
 /-- The core variables of a place, and its type. An element has none of its own. -/
@@ -557,7 +698,7 @@ def Exp.lower (C : Ctx) (e : Exp) (l : Nat) (t : Ty) (xs : List Var) (m : Temps)
         let (s, m) ← a.lower C l tb (xs.drop ta.width) m
         some (s.then ((Stmt.assign l x (.lit 1)).then (clear l (xs.take ta.width) ta.leaves)), m)
       | _, _ => none
-    | .case _ e p q a b => do
+    | .case ty e p q a b => do
       match ← operand C e (e.lower C l) m, p.slots C, q.slots C with
       | (s, y :: ys, .sum ta tb, m), some (ps, tp), some (qs, tq) =>
         if (y :: ys).all AExp.simple && ta.like tp && tb.like tq then
@@ -565,7 +706,8 @@ def Exp.lower (C : Ctx) (e : Exp) (l : Nat) (t : Ty) (xs : List Var) (m : Temps)
           let right ← assigns l qs (ys.drop ta.width)
           let (r, m) ← a.lower C l t xs m
           let (r', m) ← b.lower C l t xs m
-          some (s.then (.ite (e.label l) (.cmp .eq y (.lit 0)) (left.then r) (right.then r')), m)
+          let s' := Stmt.ite (e.label l) (.cmp .eq y (.lit 0)) (left.then r) (right.then r')
+          some (s.then (s'.then (C.keep l t xs (.case ty .unit p q a b) s')), m)
         else none
       | _, _, _ => none
     | .prim p a => do
@@ -585,11 +727,12 @@ def Exp.lower (C : Ctx) (e : Exp) (l : Nat) (t : Ty) (xs : List Var) (m : Temps)
         let (r, d, m) ← condition C b (b.lower C l) m
         some (s.then (.ite (a.label l) c (.assignB l x (.lit true)) (r.then (.assignB (b.label l) x d))), m)
       | _, _ => none
-    | .ite _ c a b => do
+    | .ite ty c a b => do
       let (s, test, m) ← condition C c (c.lower C l) m
       let (r, m) ← a.lower C l t xs m
       let (r', m) ← b.lower C l t xs m
-      some (s.then (.ite (c.label l) test r r'), m)
+      let s' := Stmt.ite (c.label l) test r r'
+      some (s.then (s'.then (C.keep l t xs (.ite ty .unit a b) s')), m)
     | .seq a b => do
       let (s, _, _, m) ← atoms C a (a.lower C l) m
       let (r, m) ← b.lower C l t xs m
@@ -610,12 +753,23 @@ def Exp.lower (C : Ctx) (e : Exp) (l : Nat) (t : Ty) (xs : List Var) (m : Temps)
         | (s, [i, v], .pair (.int _ _) (.int _ _), m) => some (s.then (.store l y i v), m)
         | _ => none
       | _, _ => none
+    | .storeRow p way a =>
+      match t, p.slots C with
+      | .unit, some (ys, .rows u) => do
+        let (zs, tv) ← u.way way ys
+        let (s, es, ta, m) ← atoms C a (a.lower C l) m
+        match es, ta with
+        | i :: vs, .pair (.int _ _) te =>
+          -- Without an integer in this part, nothing would check the index.
+          if te.like tv && tv.row && distinct ys && zs.all (!es.contains ·) then some (s.then (← storeAll l i zs vs), m) else none
+        | _, _ => none
+      | _, _ => none
     | .loop c inv dec body =>
       match t with
       | .unit => do
         let (.skip, c, m) ← condition C c (fun _ _ _ => none) m | none
         let (s, _, _, m) ← atoms C body (body.lower C l) m
-        some (.while l c (← inv.form C.scope) (← optional (·.term C.scope) dec) s, m)
+        some (.while l c (conj (C.evensOf body s) (← inv.form C.scope)) (← optional (·.term C.scope) dec) s, m)
       | _ => none
     | .ret _ a => do
       let (s, es, ta, m) ← operand C a (a.lower C l) m
@@ -667,12 +821,24 @@ def Fn.scopeAfter (f : Fn) (n : Nat) : Scope :=
 /-- Types of the results. -/
 def Fn.rets (f : Fn) : List Troth.Ty := f.ret.leaves ++ f.refs.flatMap Ty.leaves
 
+/-- `Ctx.evens` for variables from `x` on, whose core variables start at `b`. -/
+def evensFrom (sets : Nat → Nat) : Nat → Nat → List Ty → List (Nat × Nat × List Form)
+  | _, _, [] => []
+  | x, b, t :: ts =>
+    let rest := evensFrom sets (x + 1) (b + t.width) ts
+    match t.evens (List.range' b t.width) with
+    | [] => rest
+    | ps => (x, sets x, ps) :: rest
+
 def Fn.lower (P : Prog) (f : Fn) : Option Troth.Fn := do
+  let true := (f.params ++ f.locals ++ [f.ret]).all Ty.ok | none
   let n := widths f.params
   let base := n + f.rets.length
   let Γ := f.params ++ f.locals
   let C : Ctx := { P, Γ, base, ret := f.ret, outs := .vars f.vals f.refs.length,
-                   scope := { vars := valsFrom base Γ, old := valsFrom 0 f.params } }
+                   scope := { vars := valsFrom base Γ, old := valsFrom 0 f.params },
+                   -- `copy` assigns to the parameters too.
+                   evens := evensFrom (fun x => f.body.sets x + if x < f.params.length then 1 else 0) 0 base Γ }
   let (s, es, t, m) ← operand C f.body (f.body.lower C 0) { next := base + widths Γ, decls := [] }
   let (ys, to) ← C.outs.slots C
   if t.like f.ret && to == tupleTy f.refs then
@@ -682,8 +848,9 @@ def Fn.lower (P : Prog) (f : Fn) : Option Troth.Fn := do
       params := (List.range' 0 n).zip (f.params.flatMap Ty.leaves)
       locals := (List.range' base (widths Γ)).zip (Γ.flatMap Ty.leaves) ++ m.decls.reverse
       rets := (List.range' n f.rets.length).zip f.rets
-      req := ← f.req.form f.scope
-      ens := ← f.ens.form (f.scopeAfter n)
+      -- That columns are equally long is true of every value, and core doesn't know it. `Fn.pre_core` proves it for `req`.
+      req := conj ((tupleTy f.params).evens (List.range' 0 n)) (← f.req.form f.scope)
+      ens := conj ((Ty.pair f.ret (tupleTy f.refs)).evens (List.range' n f.rets.length)) (← f.ens.form (f.scopeAfter n))
       dec := ← optional (fun (r, d) => (d.term f.scope).map (r, ·)) f.dec
       body := copy.then (s.then (.ret (f.body.label 0) (es ++ ys.map .var))) }
   else none

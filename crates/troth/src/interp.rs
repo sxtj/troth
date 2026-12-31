@@ -113,6 +113,21 @@ fn core_values(p: &Program, v: Option<&Value>, ty: &Ty, out: &mut Vec<String>) {
             let v = if let Some(Value::Variant(i, _, vs)) = v { Some((*i, vs)) } else { None };
             core_variants(p, v, &p.enums[*e].variants, out);
         }
+        (Ty::Arr(elem), v) if matches!(**elem, Ty::Struct(_) | Ty::Tuple(_)) => {
+            // One array for each integer of an element, and none has an element if there is no value.
+            let texts = |v| {
+                let mut one = vec![];
+                core_values(p, v, elem, &mut one);
+                one
+            };
+            let mut columns = vec![String::from("(arr"); texts(None).len()];
+            if let Some(Value::Arr(vs)) = v {
+                for v in vs.iter() {
+                    columns.iter_mut().zip(texts(Some(v))).for_each(|(c, one)| *c += &format!(" {one}"));
+                }
+            }
+            out.extend(columns.into_iter().map(|c| c + ")"));
+        }
         (Ty::Arr(_), Some(Value::Arr(vs))) => {
             let items = vs.iter().map(|v| format!(" {}", scalar_text(v))).collect::<String>();
             out.push(format!("(arr{items})"));
@@ -164,8 +179,9 @@ pub fn parse_value(text: &str, ty: &Ty) -> Result<Value, String> {
             _ => Ok(value),
         }
     };
+    let one = if let Ty::Arr(elem) = ty { elem } else { ty };
     match (&toks[..toks.len() - 1], ty) {
-        (_, Ty::Struct(_) | Ty::Enum(_) | Ty::Tuple(_)) => {
+        _ if matches!(one, Ty::Struct(_) | Ty::Enum(_) | Ty::Tuple(_)) => {
             Err("struct, enum and tuple arguments aren't supported".into())
         }
         ([Tok::Sym("["), Tok::Sym("]")], Ty::Arr(_)) => Ok(Value::Arr(Arc::default())),
@@ -398,6 +414,18 @@ impl Machine<'_> {
         }
     }
 
+    /// What an index outside of an array gives in a specification: 0 in every place.
+    fn zero(&self, ty: &Ty) -> Value {
+        match ty {
+            Ty::Bool => Value::Bool(false),
+            Ty::Struct(s) => {
+                Value::Tuple(self.p.structs[*s].fields.iter().map(|f| self.zero(&f.1)).collect())
+            }
+            Ty::Tuple(tys) => Value::Tuple(tys.iter().map(|t| self.zero(t)).collect()),
+            _ => Value::Int(0),
+        }
+    }
+
     fn variant(&self, ty: &Ty, i: usize, fields: Vec<Value>) -> Value {
         let Ty::Enum(e) = ty else { unreachable!("type checked") };
         let e = &self.p.enums[*e];
@@ -474,7 +502,8 @@ impl Machine<'_> {
         let index = place.index.as_ref().map(|i| self.eval(i, fr)).transpose()?.map(int);
         let v = self.eval(e, fr)?;
         let a = self.address(place, fr);
-        let a = if let Some(i) = index { self.element(a, i, span)? } else { a };
+        let mut a = if let Some(i) = index { self.element(a, i, span)? } else { a };
+        a.path.extend(&place.part);
         *self.at(&a) = v;
         Ok(())
     }
@@ -695,10 +724,9 @@ impl Machine<'_> {
             Kind::Index(a, i) => {
                 let vs = array(self.spec(a, fr)?);
                 let i = int(self.spec(i, fr)?);
-                let outside = if e.ty == Ty::Bool { Value::Bool(false) } else { Value::Int(0) };
                 let element = usize::try_from(i).ok().and_then(|i| vs.get(i).cloned());
                 self.outside |= element.is_none();
-                element.unwrap_or(outside)
+                element.unwrap_or_else(|| self.zero(&e.ty))
             }
             Kind::Len(a) => Value::Int(array(self.spec(a, fr)?).len() as i128),
             Kind::SpecCall(f, args) => {

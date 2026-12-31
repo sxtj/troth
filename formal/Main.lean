@@ -125,6 +125,7 @@ partial def readSrcTy : Sexpr → Read Src.Ty
   | .list [.atom "arr", lo, hi] => return .arr (← int lo) (← int hi)
   | .list [.atom "pair", a, b] => return .pair (← readSrcTy a) (← readSrcTy b)
   | .list [.atom "sum", a, b] => return .sum (← readSrcTy a) (← readSrcTy b)
+  | .list [.atom "rows", t] => return .rows (← readSrcTy t)
   | s => bad "type" s
 
 partial def readSpec : Sexpr → Read Src.Spec
@@ -142,6 +143,7 @@ partial def readSpec : Sexpr → Read Src.Spec
   | .list [.atom "case", a, p, q] => return .case (← readSpec a) (← readSpec p) (← readSpec q)
   | .list [.atom "len", a] => return .len (← readSpec a)
   | .list [.atom "idx", a, i] => return .idx (← readSpec a) (← readSpec i)
+  | .list [.atom "row", t, a, i] => return .row (← readSrcTy t) (← readSpec a) (← readSpec i)
   | .list [.atom "same", a, b] => return .same (← readSpec a) (← readSpec b)
   | .list [.atom "perm", a, b] => return .perm (← readSpec a) (← readSpec b)
   | .list [.atom "not", p] => return .not (← readSpec p)
@@ -168,6 +170,12 @@ partial def readPlace : Sexpr → Read Src.Place
   | .list [.atom "elem", p, i] => return .elem (← readPlace p) (← nat i)
   | s => bad "place" s
 
+/-- A step into a pair: 0 is the first part, 1 the second. -/
+def side : Sexpr → Read Bool
+  | .atom "0" => return false
+  | .atom "1" => return true
+  | s => bad "side of a pair" s
+
 partial def readExp : Sexpr → Read Src.Exp
   | .atom "unit" => return .unit
   | .list [.atom "var", x] => return .var (← nat x)
@@ -182,6 +190,8 @@ partial def readExp : Sexpr → Read Src.Exp
   | .list [.atom "not", a] => return .prim .not (← readExp a)
   | .list [.atom "len", a] => return .prim .len (← readExp a)
   | .list [.atom "idx", a] => return .prim .idx (← readExp a)
+  | .list [.atom "row", a] => return .prim .row (← readExp a)
+  | .list [.atom "fillrows", t, a] => return .prim (.fillRows (← readSrcTy t)) (← readExp a)
   | .list [.atom "fill", lo, hi, a] => return .prim (.fill (← int lo) (← int hi)) (← readExp a)
   | .list [.atom "collect", lo, hi, a] => return .prim (.collect (← int lo) (← int hi)) (← readExp a)
   | .list [.atom "pick", is, a] => return .prim (.pick (← (← list is).mapM nat)) (← readExp a)
@@ -191,6 +201,7 @@ partial def readExp : Sexpr → Read Src.Exp
   | .list [.atom "seq", a, b] => return .seq (← readExp a) (← readExp b)
   | .list [.atom "assign", p, a] => return .assign (← readPlace p) (← readExp a)
   | .list [.atom "store", p, a] => return .store (← readPlace p) (← readExp a)
+  | .list [.atom "storerow", p, w, a] => return .storeRow (← readPlace p) (← (← list w).mapM side) (← readExp a)
   | .list [.atom "loop", c, inv, a] => return .loop (← readExp c) (← readSpec inv) none (← readExp a)
   | .list [.atom "loop", c, inv, .list [.atom "dec", d], a] =>
     return .loop (← readExp c) (← readSpec inv) (some (← readSpec d)) (← readExp a)

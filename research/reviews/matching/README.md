@@ -22,7 +22,7 @@ By whoever wrote the program, on 2026-12-30:
 
 The scripts ran again on the new version (tested by the author, not by the reviewer):
 
-- Of the 50 changes in `planted.py`, the proof refuses 26 and the test notices 23. The last one, `empties-arrays-behind`, is harmless.
+- Of the 50 changes in `planted.py`, the proof refuses 26 and the test notices 23. The last one, `empties-arrays-behind`, is harmless. Since the engine uses arrays of structs, the scripts have the new texts, and these three numbers are the same.
 - `edges.py`: no difference in any of its inputs, also in pieces of 1 byte.
 - `vacuous.py`: `prove 1 > 2;` is refused at all 169 places.
 

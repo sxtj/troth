@@ -188,6 +188,33 @@ fn large_programs() {
     let c = troth::compile(&elements(32)).unwrap_or_else(|d| panic!("{d:?}"));
     assert_eq!(Checker::find().unwrap().well_typed(&c.tree), Ok(true));
     assert_eq!(codes(&elements(33)), ["list-too-long"]);
+    // In an array of structs, an element has as many terms as fields, but a field or the length is only one.
+    let claims = |n: usize, claim: &str| {
+        let fields: String = (0..200).map(|i| format!("x{i}: u8, ")).collect();
+        let claims = format!("{claim}, ").repeat(n);
+        format!(
+            "struct S {{ {fields} }} fn f(a: [S], b: [S], i: u64) requires {{ i < a.len(), i < b.len(), {claims} }} {{ }}"
+        )
+    };
+    for (n, claim) in [(200, "a[i] == b[i]"), (2000, "a[i].x9 == b[i].x7"), (2000, "a.len() == b.len()")] {
+        let c = troth::compile(&claims(n, claim)).unwrap_or_else(|d| panic!("{claim}: {d:?}"));
+        assert_eq!(Checker::find().unwrap().well_typed(&c.tree), Ok(true), "{claim}");
+    }
+    assert_eq!(codes(&claims(2000, "a[i] == b[i]")), ["spec-too-large"]);
+    assert_eq!(codes(&claims(2000, "a == b")), ["spec-too-large"]);
+    // An element that goes through a spec function keeps its size, and the tree has the type of an element at each read.
+    let program = |fields: usize, claim: &str| {
+        let fields: String = (0..fields).map(|i| format!("x{i}: u8, ")).collect();
+        format!(
+            "struct S {{ {fields} }} spec fn next(a: [S], s: S) -> S {{ a[s.x1] }} spec fn first(a: [S]) -> u8 {{ a[0].x0 }}
+            fn f(a: [S], s: S) requires {{ {claim} }} {{ }}"
+        )
+    };
+    let calls = (0..12).fold("s".to_string(), |s, _| format!("next(a, {s})"));
+    assert_eq!(codes(&program(10, &format!("{calls}.x2 == 1"))), [""; 0]);
+    let reads = "first(a) == 0, ".repeat(4000);
+    assert_eq!(codes(&program(10, &reads)), [""; 0]);
+    assert_eq!(codes(&program(250, &reads)), ["spec-too-large"]);
     let equal = (0..60).fold("b".to_string(), |e, _| format!("({e} == b)"));
     assert_eq!(codes(&format!("fn f(b: bool) requires {{ {equal} }} {{ }}")), ["spec-too-large"]);
     let ifs = "(if b { 1 } else { 2 }) + ".repeat(60);

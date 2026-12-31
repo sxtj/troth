@@ -560,7 +560,17 @@ fn build() {
             (0..n).rev().map(|i| format!("S{i} {{ x: ")).collect::<String>() + "1" + &", y: 2 }".repeat(n);
         format!("struct S0 {{ x: u8, y: u8 }} {types} fn main() -> S{} {{ {value} }}", n - 1)
     };
-    for simple in ["fn main() { }", "struct N { } fn main() -> N { N { } }", &deep(100)] {
+    let arrays_of_structs =
+        "struct N { } struct P { n: N, x: (i64, bool), y: u8 } enum E { None, Some(u8, [P], [(P, u8)]) }
+        fn p(x: i64) -> P { P { n: N { }, x: (x, x < 0), y: 7 } }
+        fn main() -> ([P], E, [P]) {
+            let mut a = [p(1); 3];
+            a[1] = p(-2);
+            a[2].y = 9;
+            ([p(5); 0], E::Some(4, a, [(p(3), 1); 2]), [p(6); 1])
+        }";
+    let nothing = "struct N { } fn main() -> N { N { } }";
+    for simple in ["fn main() { }", nothing, &deep(100), arrays_of_structs] {
         let (code, out) = build(simple);
         assert_eq!((code, output(&mut Command::new(exe))), (Some(0), troth(&["run", src])), "{out}");
     }

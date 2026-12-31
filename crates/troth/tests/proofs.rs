@@ -36,11 +36,11 @@ fn binary_search() {
 #[test]
 fn matching() {
     let last_come_first_served = (
-        "s.key[p - 1] >= key\n        invariant { p <= n, forall k in p..n: s.key[k] >= key }",
-        "s.key[p - 1] > key\n        invariant { p <= n, forall k in p..n: s.key[k] > key }",
+        "s.orders[p - 1].key >= x.key\n        invariant { p <= n, forall k in p..n: s.orders[k].key >= x.key }",
+        "s.orders[p - 1].key > x.key\n        invariant { p <= n, forall k in p..n: s.orders[k].key > x.key }",
     );
-    let stops_too_early = ("if s.key[i] + key < 0 { return; }", "if s.key[i] + key <= 0 { return; }");
-    let loses_the_rest = ("    s.qty[i] = s.qty[i] - left;\n", "    s.len = i;\n");
+    let stops_too_early = ("if o.key + key < 0 { return; }", "if o.key + key <= 0 { return; }");
+    let loses_the_rest = ("    s.orders[s.len - 1].qty = o.qty - left;\n", "    s.len = s.len - 1;\n");
     let refuses_everybody = ("if own.len == PLACES {", "if own.len <= PLACES {");
     let cancels_nothing = ("let p = find(b.sell, id);", "let p = b.sell.len;");
     example(
@@ -359,6 +359,181 @@ fn elements_as_arguments() {
     let call = "if m != i { swap(&mut a[i], &mut a[m]); }";
     assert!(verify(&src.replace(by_hand, call)).0.accepted);
     assert!(!verify(&src.replace(by_hand, "swap(&mut a[i], &mut a[m]);")).0.accepted);
+}
+
+/// Arrays of structs. Each program holds with the first text, and not with the second.
+#[test]
+fn arrays_of_structs() {
+    let functions = "struct O { key: i64, id: i64, qty: u8 }
+        struct Two { a: O, b: (bool, u8) }
+        struct Side { orders: [O], len: u64 }
+        spec fn same_key(a: [O], b: [O]) -> bool { a.len() == b.len() && (forall k in 0..a.len(): a[k].key == b[k].key) }
+        fn keep(a: [O]) -> [O] ensures { result == a } { a }
+        fn some() -> [O] { [O { key: 1, id: 2, qty: 3 }; 4] }
+        fn put(a: &mut [O], i: u64, o: O) requires { i < a.len() }
+            ensures { final(a).len() == old(a).len(), final(a)[i] == o, forall k in 0..old(a).len(): k != i ==> final(a)[k] == old(a)[k] }
+            { a[i] = o; }";
+    let cases = [
+        // Reads and stores have one bounds check, of the index and of this array.
+        ("fn f(a: [O], i: u64) -> O requires { HERE } { a[i] }", "i < a.len()", "i <= a.len()"),
+        ("fn f(a: [O], i: i64) -> u8 requires { HERE } { a[i].qty }", "0 <= i && i < a.len()", "i < a.len()"),
+        ("fn f(mut a: [O], i: u64, o: O) requires { HERE } { a[i] = o; }", "i < a.len()", "i <= a.len()"),
+        ("fn f(mut a: [O], i: i64) requires { HERE } { a[i].qty = 1; }", "0 <= i && i < a.len()", "i < a.len()"),
+        // The check of `b[i]` stays, although nothing is read from it.
+        (
+            "fn f(a: [O], b: [O], i: u64) -> i64 requires { i < a.len(), HERE } { (a[i], b[i]).0.key }",
+            "b.len() == a.len()",
+            "true",
+        ),
+        // A store to one field changes that one, and no other field or element.
+        (
+            "fn f(mut a: [O], i: u64) requires { i < a.len() } { a[i].qty = 7; prove HERE; }",
+            "a[i].qty == 7 && a[i].id == old(a)[i].id && a[i].key == old(a)[i].key && same_key(a, old(a))",
+            "a[i] == old(a)[i]",
+        ),
+        (
+            "fn f(mut a: [O], i: u64, j: u64) requires { i < a.len(), j < a.len(), HERE } { a[i].qty = 7; prove a[j] == old(a)[j]; }",
+            "i != j",
+            "true",
+        ),
+        // The whole element with all of its fields.
+        (
+            "fn f(mut a: [O], i: u64, o: O) requires { i < a.len() } { a[i] = O { qty: o.qty, id: o.id, key: o.key }; prove HERE; }",
+            "a[i] == o",
+            "a[i].id == o.key",
+        ),
+        ("fn f(mut a: [O], o: O) requires { a.len() == 2 } { a[1] = o; prove HERE; }", "a[1] == o", "a[0] == o"),
+        // The index and the value are those of before the store.
+        (
+            "fn f(mut a: [O]) requires { a.len() == 9, 0 <= a[0].key, a[0].key < 9 } { a[a[0].key] = a[1]; prove HERE; }",
+            "a[old(a)[0].key] == old(a)[1]",
+            "a[1] == a[2]",
+        ),
+        // Nested structs and tuples.
+        (
+            "fn f(mut a: [Two], n: u8) requires { a.len() > 0 } { a[0].a.qty = n; a[0].b = (true, 3); prove HERE; }",
+            "a[0].a.qty == n && a[0].b == (true, 3) && a[0].a.id == old(a)[0].a.id",
+            "a[0].b.1 == n",
+        ),
+        ("fn f(a: [(bool, u8)]) requires { a.len() > 0 } { prove HERE; }", "a[0].1 <= 255", "a[0].1 <= 254"),
+        // Equal means equal in every field, also in the last one.
+        (
+            "fn f(a: [O], b: [O]) requires { a.len() == b.len(), forall k in 0..a.len(): a[k].key == b[k].key && a[k].id == b[k].id HERE }
+             { prove a == b; }",
+            "&& a[k].qty == b[k].qty",
+            "",
+        ),
+        ("fn f(a: [O], b: [O]) requires { a == b } { prove HERE; }", "b.len() == a.len()", "a.len() > 0"),
+        ("fn f(a: [O], b: [O], i: u64) requires { a == b, i < a.len() } { prove HERE; }", "a[i] == b[i]", "a[i] == b[0]"),
+        // The length.
+        ("fn f(n: u8) -> [O] ensures { HERE } { [O { key: 1, id: 2, qty: n }; n] }", "result.len() == n", "result.len() > 0"),
+        (
+            "fn f(n: u8) -> [O] ensures { HERE } { [O { key: 1, id: 2, qty: n }; n] }",
+            "forall k in 0..result.len(): result[k].qty == n && result[k].id == 2",
+            "forall k in 0..result.len(): result[k].qty == 2",
+        ),
+        ("fn f(n: i64) requires { HERE } { let a = [(n, n); n]; }", "n >= 0", "true"),
+        // Through calls, results and `&mut` arguments, where the caller learns only what `ensures` says.
+        ("fn f(a: [O], i: u64) requires { i < a.len() } { let b = keep(a); prove HERE; }", "b[i] == a[i]", "b[i].id == a[i].key"),
+        ("fn f() { let b = some(); if 0 < b.len() { let x = b[0].qty; prove HERE; } }", "x == b[0].qty", "x == 3"),
+        (
+            "fn f(s: &mut Side, o: O) requires { s.orders.len() > 3 } { put(&mut s.orders, 3, o); prove HERE; }",
+            "s.orders[3] == o && s.orders[2] == old(s).orders[2] && s.len == old(s).len",
+            "s.orders[3].id == old(s).orders[3].id",
+        ),
+        // After branches that change different fields.
+        (
+            "fn f(mut a: [O], c: bool) requires { a.len() > 1 } {
+                if c { a[0].key = 1; } else { a[1].id = 2; } a[0].qty = 3; prove HERE; }",
+            "a.len() == old(a).len() && a[1].key == old(a)[1].key && (c ==> a[0].key == 1)",
+            "a[0].key == 1",
+        ),
+        (
+            "fn f(a: [O], b: [O], c: bool) requires { a.len() > 1, b.len() > 2 } { let d = if c { a } else { b }; let x = d[1].id; prove HERE; }",
+            "c ==> x == a[1].id",
+            "x == a[1].id",
+        ),
+        // In a loop, also in its condition.
+        (
+            "fn f(a: [O], n: i64) -> u64
+                ensures { result <= a.len(), HERE }
+             {
+                let mut i: u64 = 0;
+                while i < a.len() && a[i].id != n invariant { i <= a.len(), forall k in 0..i: a[k].id != n } decreases a.len() - i { i = i + 1; }
+                i
+             }",
+            "result < a.len() ==> a[result].id == n",
+            "result < a.len() ==> a[result].key == n",
+        ),
+        (
+            "fn f(mut a: [O]) {
+                let mut i: u64 = 0;
+                while i < a.len() invariant { i <= a.len(), forall k in 0..i: a[k].qty == 0 } decreases a.len() - i { a[i].qty = 0; i = i + 1; }
+                prove HERE; }",
+            "forall k in 0..a.len(): a[k].qty == 0",
+            "forall k in 0..a.len(): a[k].id == 0",
+        ),
+        // An index in a contract has to exist.
+        ("fn f(a: [O]) requires { HERE a[0] == a[1] } { }", "a.len() > 1,", "a.len() > 0,"),
+    ];
+    let mut wrong = vec![];
+    for (src, holds, fails) in cases {
+        let with = |text: &str| verify(&format!("{functions}\n{}", src.replace("HERE", text)));
+        let (report, total) = with(holds);
+        if !report.accepted || !total {
+            wrong.push(format!("refused: {src} {holds}"));
+        }
+        if with(fails).0.accepted {
+            wrong.push(format!("accepted: {src} {fails}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The lowering claims equal lengths only for variables that exist outside of the branch or the loop. Of one that is declared
+/// inside, nothing is known on the other way.
+#[test]
+fn arrays_of_structs_in_branches() {
+    let types = "struct P { x: i64, y: i64 } struct S { ps: [P], n: u64 }
+        enum E { A([P]), B } enum F { A, B([P]), C([P]), D(S) }
+        fn make(a: &mut [P]) { a = [P { x: 1, y: 2 }; 3]; }";
+    let verified = [
+        "fn f(c: bool) { if c { let b = [P { x: 1, y: 2 }; 3]; } }",
+        "fn f(c: bool) { if c { } else { let b = [P { x: 1, y: 2 }; 3]; } }",
+        "fn f(c: bool, a: [P], i: u64) -> i64 requires { i < a.len() } { if c { let b = a; b[i].x } else { a[i].y } }",
+        "fn f(c: bool, a: [P]) -> u64 { if c { let b = a; return b.len(); } 0 }",
+        "fn f(c: bool, s: S) -> u64 { if c { let t = s; t.n } else { 1 } }",
+        "fn f(c: bool, a: [P]) { if c { let mut t = a; make(&mut t); } }",
+        "fn f(e: E) -> u64 { match e { E::A(ps) => ps.len(), E::B => 0 } }",
+        "fn f(e: E) -> u64 { match e { E::B => 0, _ => 1 } }",
+        // The body of `_` is there once for `A` and once for `C` and `D`, with the same variables.
+        "fn f(e: F, a: [P]) -> u64 { match e { F::B(ps) => ps.len(), _ => { let mut b = a; make(&mut b); b = a; b.len() } } }",
+        "fn f(e: F, a: [P]) -> u64 { match e { F::B(ps) => ps.len(), F::D(s) => s.ps.len(), _ => { let b = a; if b.len() > 3 { let c = b; return c.len(); } 1 } } }",
+        "fn f(a: [P]) { let mut i: u64 = 0;
+            while i < a.len() invariant { i <= a.len() } decreases a.len() - i { let before = a; if i > 3 { let c = before; } i = i + 1; } }",
+        // Declared before, and assigned on one way.
+        "fn f(c: bool, d: bool, a: [P]) { let mut b = a; if c { b = [P { x: 1, y: 2 }; 3]; } else if d { let e = b; b = a; }
+            if b.len() > 0 { let x = b[0].x; let y = b[0].y; } }",
+        "fn f(c: bool, mut a: [P]) requires { a.len() > 0 } { if c { make(&mut a); prove a.len() >= 0; } if a.len() > 0 { let y = a[a.len() - 1].y; } }",
+        "fn f(a: [P]) { let mut i: u64 = 0; let mut b = a;
+            while i < 9 invariant { i <= 9 } decreases 9 - i { let mut c = b; if i > 3 { c = a; } b = c; i = i + 1; }
+            if b.len() > 0 { let y = b[0].y; } }",
+    ];
+    for f in verified {
+        let (report, total) = verify(&format!("{types} {f}"));
+        assert!(report.accepted && total, "{f}");
+    }
+    // Without the claims after each `if`, the last line is too hard for the search.
+    let chain = |i: usize| {
+        let arm = |j: usize| format!("if n == {} {{ b[0].f{} = {i}; }}", i * 5 + j, j % 4);
+        (0..5).map(arm).collect::<Vec<_>>().join(" else ")
+    };
+    let chains = (0..16).map(chain).collect::<Vec<_>>().join("\n");
+    let many = format!(
+        "struct P {{ f0: i64, f1: i64, f2: i64, f3: i64 }}
+        fn f(a: [P], n: i64) -> [P] requires {{ a.len() > 0 }} {{ let mut b = a; {chains} let e = b[0]; b }}"
+    );
+    assert!(verify(&many).0.accepted);
 }
 
 #[test]

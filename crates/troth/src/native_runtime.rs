@@ -254,6 +254,11 @@ impl Val {
         ns
     }
 
+    /// Element `i` of an array.
+    pub fn at(&self, i: usize) -> Val {
+        Val::Int(self.ints()[i])
+    }
+
     pub fn arr<T: TryFrom<i128>>(&self) -> Run<Arr<T>> {
         reserve(self.ints().len().checked_mul(size_of::<T>()))?;
         let item = |n: &i128| T::try_from(*n).ok().expect("it has the type of the parameter");

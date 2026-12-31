@@ -1,6 +1,6 @@
 # Handoff: how to continue Troth
 
-For whoever continues the roadmap, agent or person, starting from a clone and nothing else. Written on 2026-12-29.
+For whoever continues the roadmap, agent or person, starting from a clone and nothing else. Written on 2026-12-29, brought up to date on 2026-12-30.
 [ROADMAP.md](../ROADMAP.md) says what comes next, and in which order. This file says how to do it.
 
 If this file and the code disagree, the code is right. Fix the file in the same pull request.
@@ -8,10 +8,11 @@ If this file and the code disagree, the code is right. Fix the file in the same 
 ## Where things stand
 
 - `troth prove` works from the text of a program to a verdict by a checker that is proved sound in Lean. All nine
-  small [examples](../examples) verify, 557 obligations, and so do a [matching engine](design/MATCHING_ENGINE.md), 1,345, and a [lexer and a parser](../frontend/README.md) of Troth, 15,317. [PROGRESS.md](../PROGRESS.md) has the tests, reviews and known gaps.
+  small [examples](../examples) verify, 557 obligations, and so do a [matching engine](design/MATCHING_ENGINE.md), 1,332, and a [lexer and a parser](../frontend/README.md) of Troth, 15,317. [PROGRESS.md](../PROGRESS.md) has the tests, reviews and known gaps.
 - The last things that were added: programs that read and write ([decision 16](decisions/0016-programs-that-run-in-a-loop.md)), named constants and byte literals, a search that needs
-  fewer lemmas ([log](../research/LOG.md#14-can-the-search-do-without-lemmas)), the parser in Troth, and the matching engine. Run `gh pr list` and `git branch -a` to see whether something still waits.
+  fewer lemmas ([log](../research/LOG.md#14-can-the-search-do-without-lemmas)), the parser in Troth, the matching engine, and arrays of structs ([decision 17](decisions/0017-arrays-of-structs-are-columns.md)). All but the last two are on `main`. The engine is pull request 13 and waits for the owner. Arrays of structs are on branch `rows`, which starts from the engine. Run `git fetch`, and `gh pr list` if there is `gh`, to see whether that has changed.
 - Native code is an experiment that is tested and not proved. There are no modules, generics or strings.
+- Only their author has read the changes that followed the [review of the matching engine](../research/reviews/matching/README.md): the contract of `apply`, `write`, and the tests against the second engine.
 - Nobody independent has reviewed Troth. The owner has accepted the [seven rules](../PROGRESS.md#reviews) that say what a verified
   program means, from a summary. That lets the work go on. It isn't a review.
 
@@ -32,8 +33,8 @@ If this file and the code disagree, the code is right. Fix the file in the same 
    LEAN_NUM_THREADS=2 python3 tools/limit.py --seconds 900 3 formal/audit_test.sh
    ```
 
-   On a Mac with an M1 and 8 GB, the first three took 16, 74 and 27 seconds and less than 2 GB each. The last was measured only on an
-   M3 Pro: 41 seconds and 2.6 GB.
+   On a Mac with an M1 and 8 GB, the tests took 216 seconds and 2.3 GB on 2026-12-30, the audit 30 seconds and 1.8 GB, and the test of the audit 65 seconds and 2.8 GB. The last one
+   nearly needs the whole limit, so close other programs first.
 
 ### Memory
 
@@ -116,7 +117,12 @@ people who come from outside.
 
 ## Work packages
 
-A to E are in the order of the roadmap. **A and B are done. If the owner hasn't said otherwise, go on with C.**
+A, B, C and E are done. **If the owner hasn't said otherwise, go on in this order:**
+
+1. **Samples that satisfy `requires`** (at the end of E). It needs no yes.
+2. **The design document of D.** Build nothing of it.
+3. **F**, in any order.
+
 F needs nobody and is a good way to get to know the code. Two packages that both change `formal/` shouldn't run at the same time.
 
 ### A. `&mut` to elements of arrays: done
@@ -177,8 +183,14 @@ semantics. `troth build` makes a native program of them. [Decision 16](decisions
 language, and [the log](../research/LOG.md#16-what-does-a-program-with-a-state-that-has-to-stay-valid-cost) what the mutants showed.
 
 - **Left out:** any proof about the text, several instruments, owners, orders that never wait.
-- **Next, if somebody wants to go on with it:** the samples in item 2 of that list. It needs no yes, since nobody has to trust samples. With them, `troth mutate` can kill mutants of the engine, which only the test in
-  `crates/troth/tests/serve.rs` does now.
+
+**Next: samples that satisfy `requires`**, item 2 of that list. It needs no yes, since nobody has to trust samples.
+
+- **Goal.** `troth prove` and `troth mutate` run functions on arguments that satisfy `requires`, also if those are as special as a sorted book.
+- **Read first:** `crates/troth/src/sample.rs`, where `sample` makes the arguments up, `mutate.rs`, which uses them, and the numbers in [the log](../research/LOG.md#16-what-does-a-program-with-a-state-that-has-to-stay-valid-cost).
+- **An idea, not tried:** take arguments from calls. What `start` and `order` return is a book, so the results of functions, and the arguments that they pass on, can be samples for others of the same type.
+- **Done when:** the functions about the book no longer get the warning that nothing may satisfy their contract, and fewer than 387 of the engine's 673 mutants are unknown. Give both numbers before and after, and the times of `troth prove` on all examples.
+- **Traps:** a contract that nothing satisfies must still get the warning. The same file must give the same samples each time. Samples must never decide a verdict: that is the exit code of `trothck check`.
 
 ### F. Small starters
 
@@ -196,8 +208,15 @@ conjuncts of one formula should share what they have in common. This changes `ob
 
 ### H. A larger language
 
-Arrays of structs, modules, generics, strings, effects in signatures. None has a design. Each starts with one in `docs/design/`, with what
-[Rattle and Blood](../research/FEATURE_MATRIX.md) do and what it costs in `formal/`, and with the owner's yes. Arrays of structs come first: [the matching engine](../ROADMAP.md#what-the-matching-engine-said) missed them most.
+Modules, generics, strings, effects in signatures, and the rest of arrays of structs. Only the last one has a design. Each starts with one in `docs/design/`, with what
+[Rattle and Blood](../research/FEATURE_MATRIX.md) do and what it costs in `formal/`, and with the owner's yes.
+
+**Arrays of structs: step 1 is done.** [The design](design/ARRAYS_OF_STRUCTS.md) has what is left: step 2 (`[x, y]` with structs, `&mut a[i]` and `&mut a[i].x`) and step 3 (`permutation`, enums in elements). Each needs a yes, and `permutation` changes core. For whoever goes on:
+
+- **Files:** `Ty.rows`, `Elem` and `storeRow` in `Source.lean`; `Ty.evens`, `Ctx.keep`, `Exp.ofRow` and `storeAll` in `Lower.lean`; [Columns.lean](../formal/Troth/Columns.lean); `Place.part` in `types.rs`. `research/reviews/arrays_of_structs/planted.py` plants mistakes.
+- **Trap:** a rule of the lowering that looks at core code can't see which array a column comes from. Look at the source expression instead.
+- **Trap:** the lowering adds claims about lengths to `requires`, and nobody proves them for a function that nobody calls. `evens_hold` in `LowerSound.lean` does. A new kind of value with arrays in it needs a case there.
+- **Trap:** a part of an element can be without any integer, such as an empty struct. Then no column is read or stored, and nothing would check the index.
 
 ## Questions for the owner
 
@@ -205,7 +224,7 @@ Until there is an answer, do what the last column says.
 
 | Question | Until then |
 |---|---|
-| Arrays of structs next, as [the matching engine](../ROADMAP.md#what-the-matching-engine-said) suggests, or moves? Neither has a design yet | A design for arrays of structs, and nothing built |
+| May steps 2 and 3 of [arrays of structs](design/ARRAYS_OF_STRUCTS.md) be built? | Neither |
 | The lexer and the parser exist in [Troth](../frontend/README.md) now. Should a type checker follow, in Troth or in Lean? [The design](design/FRONT_END_IN_TROTH.md#the-decision-about-the-rest) compares them | Neither |
 | May `troth build` stay dependent on `rustc`? | Yes, as an experiment with a label |
 | Who that knows Lean, and isn't an AI, can read `Source.lean` and `Statements.lean`? | The documents say that nobody has |

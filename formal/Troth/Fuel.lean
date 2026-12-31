@@ -74,7 +74,7 @@ theorem exp_mono {call call' : Nat → List Val → End} (h : ∀ f a, EndLe x (
   | unit | lit | var => intro e; exact .inr rfl
   | prove p => intro e; exact claim_mono (ha.holds p e) (.inr rfl)
   | pair a b ia ib => intro e; exact andThen_mono (ia e) fun _ e => andThen_mono (ib e) fun _ _ => .inr rfl
-  | fst a ia | snd a ia | inl t a ia | inr t a ia | prim p a ia | assign p a ia | store p a ia | ret t a ia =>
+  | fst a ia | snd a ia | inl t a ia | inr t a ia | prim p a ia | assign p a ia | store p a ia | storeRow p w a ia | ret t a ia =>
     intro e; exact andThen_mono (ia e) fun _ _ => .inr rfl
   | and a b ia ib | or a b ia ib =>
     intro e

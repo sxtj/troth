@@ -46,9 +46,15 @@ pub fn generate(seed: u64) -> (String, Vec<(String, Vec<Value>)>) {
         }
         let s = g.structs.len();
         let mut fields: Vec<(String, Ty)> = vec![];
+        // An array can hold these.
+        let flat = g.chance(50);
         for i in 0..1 + g.below(3) {
             // Fields of the same type can be swapped.
-            let ty = if i > 0 && g.chance(60) { fields[0].1.clone() } else { g.ty(2) };
+            let ty = match &fields[..] {
+                [first, ..] if i > 0 && g.chance(60) => first.1.clone(),
+                _ if flat => g.flat_ty(1),
+                _ => g.ty(2),
+            };
             fields.push((format!("m{i}"), ty));
         }
         let text = g.list(&fields, |_, (name, ty)| format!("{name}: {}", show(ty)));
@@ -115,6 +121,10 @@ struct Gen {
     pure: bool,
 }
 
+fn is_scalar(ty: &Ty) -> bool {
+    matches!(ty, Ty::Bool | Ty::Int(..))
+}
+
 fn show(ty: &Ty) -> String {
     match ty {
         Ty::Bool => "bool".into(),
@@ -176,12 +186,52 @@ impl Gen {
     fn ty(&mut self, depth: usize) -> Ty {
         match self.below(10) {
             0 | 1 => Ty::Arr(Ty::Int(i64::MIN.into(), i64::MAX.into()).into()),
-            2 => Ty::Arr(self.scalar_ty().into()),
+            2 if self.chance(50) => Ty::Arr(self.scalar_ty().into()),
+            2 => Ty::Arr(self.row_ty().into()),
             3 | 4 if depth > 0 && !self.structs.is_empty() => Ty::Struct(self.below(self.structs.len())),
             6 if depth > 0 && !self.enums.is_empty() => Ty::Enum(self.below(self.enums.len())),
             5 if depth > 0 => Ty::Tuple((0..2 + self.below(2)).map(|_| self.ty(depth - 1)).collect()),
             _ => self.scalar_ty(),
         }
+    }
+
+    /// A type without arrays and enums in it.
+    fn flat_ty(&mut self, depth: usize) -> Ty {
+        if depth == 0 || self.chance(60) { self.scalar_ty() } else { self.row_ty() }
+    }
+
+    /// A struct or tuple that an array can hold.
+    fn row_ty(&mut self) -> Ty {
+        let flat = |g: &Self, ty: &Ty| g.is_flat(ty);
+        let structs: Vec<Ty> = (0..self.structs.len()).map(Ty::Struct).filter(|t| flat(self, t)).collect();
+        match self.pick(&structs) {
+            Some(ty) if self.chance(80) => ty,
+            _ => Ty::Tuple((0..2 + self.below(2)).map(|_| self.scalar_ty()).collect()),
+        }
+    }
+
+    fn is_flat(&self, ty: &Ty) -> bool {
+        match ty {
+            Ty::Arr(_) | Ty::Enum(_) => false,
+            ty => self.components(ty).iter().all(|c| self.is_flat(&c.1)),
+        }
+    }
+
+    /// An element of an array of structs or a part of one, for which `ok` is true. The name goes on after the array and the index.
+    /// Nothing in it is mutable if the array isn't.
+    fn part(&mut self, ok: impl Fn(&Var) -> bool) -> Option<(Var, Var)> {
+        let mut all = vec![];
+        for array in self.paths() {
+            if let Ty::Arr(elem) = &array.ty
+                && !is_scalar(elem)
+            {
+                let mut parts = vec![];
+                let whole = Var { name: String::new(), ty: (**elem).clone(), mutable: array.mutable };
+                self.paths_in(&whole, &mut parts);
+                all.extend(parts.into_iter().filter(&ok).map(|part| (array.clone(), part)));
+            }
+        }
+        self.pick(&all)
     }
 
     fn components(&self, ty: &Ty) -> Vec<(String, Ty)> {
@@ -272,6 +322,8 @@ impl Gen {
             let free = |p: &Var| p.mutable && places.iter().all(|q| apart(&q.0, &p.name));
             let another = |p: &Var| p.ty == array && places.contains(&(p.name.clone(), true));
             let element = match self.path(another) {
+                // Those of an array of structs can't be `&mut` arguments.
+                _ if !is_scalar(ty) => None,
                 Some(p) if self.chance(60) => Some(p),
                 _ if self.chance(60) => self.path(|p| p.ty == array && (free(p) || another(p))),
                 _ => None,
@@ -441,7 +493,7 @@ impl Gen {
         // Two faults show which part is evaluated first.
         let faults = self.chance(5);
         let first = if faults { self.fault(elem) } else { self.rigid(elem) };
-        if self.chance(50) {
+        if is_scalar(elem) && self.chance(50) {
             let rest: String = (0..self.below(4)).map(|_| format!(", {}", self.expr(elem))).collect();
             return format!("[{first}{rest}]");
         }
@@ -478,6 +530,21 @@ impl Gen {
                     return format!("({text})");
                 }
             }
+            4 | 5 if !self.pure && self.chance(40) => {
+                // An element is dropped, but not its index check.
+                if let Some((a, part)) = self.part(|p| p.ty == *ty)
+                    && let Some((b, other)) = self.part(|_| true)
+                {
+                    let value = format!("{}[{}]", a.name, self.index());
+                    let other = format!("{}[{}]{}", b.name, self.index(), other.name);
+                    return match self.below(4) {
+                        0 => format!("({value}{}, {other}).0", part.name),
+                        1 => format!("({other}, {value}{}).1", part.name),
+                        2 => format!("({value}, {other}).0{}", part.name),
+                        _ => format!("({other}, {value}).1{}", part.name),
+                    };
+                }
+            }
             4 if !self.pure => {
                 // The other component is dropped, but it still has to be evaluated.
                 let other = self.int_ty();
@@ -485,10 +552,17 @@ impl Gen {
                 return format!("({other}, {value}).1");
             }
             5 | 6 => {
+                if self.chance(50)
+                    && let Some((a, part)) = self.part(|p| p.ty == *ty)
+                {
+                    return format!("{}[{}]{}", a.name, self.index(), part.name);
+                }
                 if let Some(a) = self.path(|p| p.ty == Ty::Arr(ty.clone().into())) {
                     return format!("{}[{}]", a.name, self.index());
                 }
-                if !self.pure && matches!(ty, Ty::Bool | Ty::Int(..)) {
+                let can_hold =
+                    is_scalar(ty) || matches!(ty, Ty::Struct(_) | Ty::Tuple(_)) && self.is_flat(ty);
+                if !self.pure && can_hold {
                     return format!("{}[{}]", self.array(ty), self.index());
                 }
             }
@@ -538,7 +612,7 @@ impl Gen {
     /// Faults, one way or another. Two of these in one expression show which is evaluated first.
     fn fault(&mut self, ty: &Ty) -> String {
         let Ty::Int(lo, _) = ty else {
-            return self.expr(ty);
+            return self.rigid(ty);
         };
         let min = format!("({lo} as {})", show(ty));
         match self.path(|p| p.ty == Ty::Arr(ty.clone().into())) {
@@ -655,6 +729,14 @@ impl Gen {
                 text
             }
             2..=4 => {
+                if self.chance(40)
+                    && let Some((a, part)) = self.part(|p| p.mutable)
+                {
+                    let outer = std::mem::replace(&mut self.hot, vec![a.name.clone()]);
+                    let (index, value) = (self.index(), self.expr(&part.ty));
+                    self.hot = outer;
+                    return format!("{}[{index}]{} = {value};\n", a.name, part.name);
+                }
                 let Some(p) = self.path(|p| p.mutable) else {
                     return String::new();
                 };
@@ -768,14 +850,18 @@ impl Gen {
                 None => small.to_string(),
             },
             2 | 3 => match self.pick(&arrays) {
-                Some(a) if a.ty != Ty::Arr(Ty::Bool.into()) => {
-                    let i = self.term(vars, depth - 1);
-                    if self.chance(80) {
-                        self.guards.push(format!("0 <= {i} && {i} < {}.len()", a.name));
+                Some(a) => {
+                    let Ty::Arr(elem) = &a.ty else { unreachable!("just filtered") };
+                    let whole = Var { name: String::new(), ty: (**elem).clone(), mutable: false };
+                    let mut parts = vec![];
+                    self.paths_in(&whole, &mut parts);
+                    parts.retain(|p| matches!(p.ty, Ty::Int(..)));
+                    match self.pick(&parts) {
+                        Some(part) => format!("{}{}", self.element(vars, a, depth), part.name),
+                        None => format!("-{small}"),
                     }
-                    format!("{}[{i}]", a.name)
                 }
-                _ => format!("-{small}"),
+                None => format!("-{small}"),
             },
             4 => format!("({} - {})", self.term(vars, depth - 1), self.term(vars, depth - 1)),
             5 => {
@@ -796,6 +882,15 @@ impl Gen {
             }
             _ => self.pick(&ints).map_or(small.to_string(), |p| p.name.clone()),
         }
+    }
+
+    /// An element of an array, usually with a guard for its index.
+    fn element(&mut self, vars: &[Var], a: &Var, depth: usize) -> String {
+        let i = self.term(vars, depth - 1);
+        if self.chance(80) {
+            self.guards.push(format!("0 <= {i} && {i} < {}.len()", a.name));
+        }
+        format!("{}[{i}]", a.name)
     }
 
     fn formula(&mut self, vars: &[Var], depth: usize) -> String {
@@ -846,8 +941,26 @@ impl Gen {
                         return format!("({} {} {})", a.name, ["==", "!="][self.below(2)], b.name);
                     }
                 }
+                8 => {
+                    // Two structs in arrays, or one of them somewhere else.
+                    let rows = |p: &&Var| matches!(&p.ty, Ty::Arr(elem) if !is_scalar(elem));
+                    let arrays: Vec<_> = vars.iter().filter(rows).collect();
+                    if let Some(a) = self.pick(&arrays)
+                        && let Ty::Arr(elem) = &a.ty
+                    {
+                        let same: Vec<_> = vars.iter().filter(|b| b.ty == a.ty || b.ty == **elem).collect();
+                        let b = self.pick(&same).expect("contains `a`");
+                        let op = ["==", "!="][self.below(2)];
+                        return self.guarded(|g| {
+                            let left = g.element(vars, a, depth);
+                            let right = if b.ty == a.ty { g.element(vars, b, depth) } else { b.name.clone() };
+                            format!("({left} {op} {right})")
+                        });
+                    }
+                }
                 9 => {
-                    let arrays: Vec<_> = vars.iter().filter(|p| matches!(p.ty, Ty::Arr(_))).collect();
+                    let arrays: Vec<_> =
+                        vars.iter().filter(|p| matches!(&p.ty, Ty::Arr(t) if is_scalar(t))).collect();
                     if let Some(a) = self.pick(&arrays) {
                         // Preferably another one.
                         let same: Vec<_> =

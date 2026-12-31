@@ -1,16 +1,16 @@
 # Progress
 
-State with first native code, programs that read and write, named constants, a parser of Troth in Troth, and a matching engine, 2026-12-30. What is next: [ROADMAP.md](ROADMAP.md). Times: [BENCHMARKS.md](BENCHMARKS.md).
+State with first native code, programs that read and write, named constants, a parser of Troth in Troth, a matching engine, and arrays of structs, 2026-12-30. What is next: [ROADMAP.md](ROADMAP.md). Times: [BENCHMARKS.md](BENCHMARKS.md).
 
 ## What runs
 
 `troth` parses and type checks a program, runs it, prints its typed source tree, searches for proofs of its
 contracts, and has `trothck` check them. `trothck` lowers the tree to core and checks it there. It is compiled from the
 Lean code that the soundness theorems are about. All nine programs in [examples/](examples) verify, with termination: 557 obligations.
-So do the lexer and the parser of Troth, in Troth ([frontend/](frontend/README.md)), with 3,616 and 11,701. The compiler doesn't use them. The largest example is a [matching engine](docs/design/MATCHING_ENGINE.md), with 1,345: what a line does to the book is proved
+So do the lexer and the parser of Troth, in Troth ([frontend/](frontend/README.md)), with 3,616 and 11,701. The compiler doesn't use them. The largest example is a [matching engine](docs/design/MATCHING_ENGINE.md), with 1,332: what a line does to the book is proved
 completely, so that only one result is allowed. How bytes become a line, and what is written, is only tested.
 
-- **Language**: integers of 8 to 64 bits, `bool`, named constants, byte literals, structs, enums and `match`, tuples, arrays with creation and update,
+- **Language**: integers of 8 to 64 bits, `bool`, named constants, byte literals, structs, enums and `match`, tuples, arrays of integers, of booleans, and of structs and tuples of these, with creation and update, also of one field as in `a[i].x = 1`,
   functions with `&mut` parameters, also for elements as in `swap(&mut a[i], &mut a[j])`, loops, recursion, early return, `assert`.
 - **Contracts**: `requires`, `ensures`, `invariant`, `decreases`, `prove`, `spec fn`, `old`, `final`, bounded `forall`
   and `exists`, `permutation`.
@@ -32,14 +32,15 @@ The step from the text of a program to its tree isn't proved. The next section i
 
 | Test | Result |
 |---|---|
-| `cargo test` | 120 tests pass, 1 is skipped because it only prints times |
-| Programs that must be rejected, with their error codes | 303 of 303 |
-| Runs with a known result (`// run:` lines) | 305 of 305 |
+| `cargo test` | 123 tests pass, 1 is skipped because it only prints times |
+| Programs that must be rejected, with their error codes | 312 of 312 |
+| Runs with a known result (`// run:` lines) | 345 of 345 |
 | Examples with a wrong contract or a broken implementation | 43 of 43 rejected |
 | Source interpreter against the Lean semantics of the source tree, 60,000 random programs with enums and `&mut` parameters: 541,000 runs, 700,000 values of contracts, 29,819 calls with `&mut` arguments inside of runs that returned | no difference |
 | The same since contracts demand that no index is out of bounds, 12,000 random programs: 104,615 runs that ended, 139,968 values of contracts | no difference |
 | The same since elements can be `&mut` arguments, 20,000 random programs: 174,589 runs that ended, 233,355 values of contracts. In runs that returned, 8,735 calls with `&mut` arguments, 1,553 of them with an element. 396 runs faulted because an element was there twice | no difference |
-| Native programs against the Lean semantics, 2,500 random programs: 7,297 runs that returned and 14,637 that faulted | no difference |
+| The same since arrays can hold structs, 30,000 random programs: 260,955 runs that ended, 348,337 values of contracts. 29,664 runs that returned were in programs that read a struct from an array, 10,759 in programs that store one | no difference |
+| Native programs against the Lean semantics, 2,500 random programs: 7,297 runs that returned and 14,637 that faulted. 1,500 others since arrays can hold structs: 8,862 and 8,447 | no difference |
 | Lexer and parser in Troth, built natively, against the ones in Rust: 47,114 texts, 9,119 of them without an error, the others with 12 kinds of errors | no difference |
 | 28 bugs planted in the lexer and the parser in Troth ([table](research/reviews/frontend/README.md)) | 21 noticed by that comparison, the other 7 by the proof |
 | Matching engine, built natively, against a second one that an agent wrote from the description alone: 200 inputs of 1,000 lines, one of 20,000, one in single bytes, and one with `troth serve` | no difference |
@@ -294,7 +295,13 @@ their own on 1.3 million runs and 9,184 functions and found no index that gets t
 The author made these fixes, and nobody else has read them. The evaluator of the reviewer still agrees, on 775,000 other runs and 3,332 other functions.
 Of 34 bugs planted in the final version, the regression test noticed 32, and all since two cases were added.
 
-Each reviewer also fixed some of what they found, except for the last review. Only the author of the rest has read those fixes. All have tests, except that
+**Arrays of structs** ([review](research/reviews/arrays_of_structs/README.md), on 2026-12-30). No false contract verifies, and a second evaluator, written from LANGUAGE_SPEC.md, agreed with both interpreters on 38,300 calls of 3,050 random programs. But a new array of structs in a branch, in an arm of a `match`
+or in a loop made a function unprovable, because `trothck` added a claim about a variable that doesn't exist on the other way. That is fixed, and so are two wrong estimates of sizes and five errors in documents and messages. Nobody but the author has read the fixes. The scripts of the reviewer ran on them
+again: no difference in 6,320 other calls, and none of 1,299 false claims verifies. Of 33 mistakes that the author planted, 13 broke the proof, and tests noticed the others, three of them only after a test was added.
+
+The prototype of this had a soundness bug: `(a[i], b[i]).0` lost the bounds check of `b[i]`. It was in a branch and never in a version of Troth. `tests/run/arrays_of_structs.troth` has the program (`dropped`).
+
+Each reviewer also fixed some of what they found, except for the last two reviews. Only the author of the rest has read those fixes. All have tests, except that
 obligations are read one at a time. What the author changed after the review of all of it together, a message, comments and documents, nobody else has read.
 
 ## Known bugs and gaps

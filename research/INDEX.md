@@ -120,6 +120,7 @@ Date: 2026-12-28. Keys refer to `REFERENCES.bib`. Repositories are cited at the 
 | gaher2024refinedrust | Refinement-style Rust verification with foundational proofs. | — | Unsafe code later. | not obtained | no |
 | denis2022creusot | Rust verification through Why3. | — | Comparison. | not obtained | no |
 | astrauskas2019prusti | Rust types used to build Viper permission proofs. | — | Comparison. | not obtained | no |
+| mehta2003pointer | Isabelle/HOL: Hoare logic for programs with pointers, with one function from addresses to values for each field name, after Bornat and Burstall. | — | Why [arrays of structs](../docs/design/ARRAYS_OF_STRUCTS.md) become one array for each field. | partial (§1–4, start of §5) | no |
 | muller2016viper | Permission-based intermediate verification language. | — | Comparison. | not obtained | no |
 | weiss2019oxide | Formal core of Rust-like borrowing. | arXiv draft v4; no venue listed. | Type-system starting point. | abstract only | no |
 | jung2020stacked | Aliasing model for Rust. | — | Needed only for raw pointers. | not obtained | no |

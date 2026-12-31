@@ -26,7 +26,7 @@ def Spec.within (n : Nat) : Spec → Bool
   | .var x | .old x => x < n
   | .unit | .lit _ | .result | .bound _ | .arg _ => true
   | .fst a | .snd a | .inl a | .inr a | .len a | .not a | .app _ a => a.within n
-  | .pair a b | .bin _ a b | .idx a b | .cmp _ a b | .same a b | .perm a b | .and a b | .or a b | .imp a b => a.within n && b.within n
+  | .pair a b | .bin _ a b | .idx a b | .row _ a b | .cmp _ a b | .same a b | .perm a b | .and a b | .or a b | .imp a b => a.within n && b.within n
   | .case a b c | .ite a b c | .all a b c => a.within n && b.within n && c.within n
 
 theorem Spec.within_eval {n : Nat} {p : Spec} : ∀ {V W : View}, p.within n = true → (∀ x, x < n → V.vars.get x = W.vars.get x) →
@@ -53,8 +53,8 @@ theorem Spec.within_eval {n : Nat} {p : Spec} : ∀ {V W : View}, p.within n = t
     intro V W h hv ho hr hb hs
     simp only [within] at h
     simp only [eval, ih h hv ho hr hb hs]
-  | pair a b iha ihb | bin _ a b iha ihb | idx a b iha ihb | cmp _ a b iha ihb | same a b iha ihb | perm a b iha ihb | and a b iha ihb
-  | or a b iha ihb | imp a b iha ihb =>
+  | pair a b iha ihb | bin _ a b iha ihb | idx a b iha ihb | row _ a b iha ihb | cmp _ a b iha ihb | same a b iha ihb
+  | perm a b iha ihb | and a b iha ihb | or a b iha ihb | imp a b iha ihb =>
     intro V W h hv ho hr hb hs
     simp only [within, Bool.and_eq_true] at h
     simp only [eval, iha h.1 hv ho hr hb hs, ihb h.2 hv ho hr hb hs]

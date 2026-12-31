@@ -73,7 +73,7 @@ stmt      ::= "let" "mut"? NAME (":" type)? "=" expr ";"
             | "if" expr block ("else" (block | if))? | match
             | "while" expr ("invariant" clauses)? ("decreases" spec)? block
             | "return" expr? ";" | "assert" expr ";" | "prove" spec ";"
-place     ::= NAME ("." NAME)* ("[" expr "]")?
+place     ::= NAME ("." NAME)* ("[" expr "]" ("." NAME)*)?
 match     ::= "match" expr "{" arm* "}"
 arm       ::= pattern "=>" (block ","? | expr ",")
 pattern   ::= "_" | NAME "::" NAME ("(" ("_" | "mut"? NAME),* ")")?
@@ -96,7 +96,7 @@ place. A struct literal can't appear directly in the condition
 of an `if` or `while`, in the value of a `match`, or in a measure. Inside of parentheses, brackets or braces there, it can.
 
 A tuple has at least two components, in types, values and patterns: `(T)` is `T`, and `(e)` is `e`. `()` is a type
-but not an expression. `[]` is an error; an empty array is `[0; 0]`.
+but not an expression. `[]` is an error; an empty array is `[0; 0]`. `[a, b, c]` can't have structs or tuples as elements (`array-element`), but `[a; n]` can.
 
 Specifications use the same expression syntax, plus, looser than `||`: `==>` (right associative) and the
 quantifiers `forall k in lo..hi: P` and `exists k in lo..hi: P`, whose body extends as far as possible. `lo` and `hi` can't contain
@@ -108,10 +108,12 @@ primaries are `old(NAME)`, `final(NAME)` and `permutation(a, b)`. Lists of expre
 - Integers have a fixed width. There is no implicit conversion, and a literal takes the type its context
   gives it. Without one, it is `i64`. A literal that doesn't fit is a compile-time error.
 - `e as T` converts between integer types and **faults if the value doesn't fit**. It never truncates.
-- `[T]` is an array of integers or booleans with a length that is fixed when it is created and is at most
+- `[T]` is an array with a length that is fixed when it is created and is at most
   2^63 - 1, so `(lo + hi) / 2` can't overflow for two `u64` indices. Arrays, structs, enums and tuples
   are values: assigning or passing one copies it. `&mut` parameters are the only way to change a variable of
   the caller.
+- The elements of an array are integers, booleans, or structs and tuples whose parts are integers, booleans, and again such structs and tuples. An element that is a struct or
+  tuple needs at least one integer or boolean in it. Anything else is the error `array-element`.
 - The elements of a new array have the type that the context gives them. Without one, they have the type of the
   first element that doesn't only consist of integer literals, or `i64` if there is none. The length can have any
   integer type.
@@ -122,7 +124,7 @@ primaries are `old(NAME)`, `final(NAME)` and `permutation(a, b)`. Lists of expre
   A variant is always written with the name of its enum.
 - A constant is an integer or a boolean, and its value is a literal, or `-` and a literal. Its name means that value, of its type, in
   code and in specifications. No variable can have the name of a constant.
-- The parameters of `main` come from the command line, so they are integers, booleans or arrays, and not `&mut`.
+- The parameters of `main` come from the command line, so they are integers, booleans or arrays of these, and not `&mut`.
 
 ## Mutable parameters
 
@@ -142,7 +144,8 @@ has its new value. In the function, `balance` is a variable like any other, with
 - `&mut` isn't a type. It can only stand before the type of a parameter of a `fn` and before the argument for it
   (`mut-position`). It can't be stored or returned, so there are no lifetimes.
 - The argument is a variable that can be assigned, a field of one, or an element of an array there: `&mut x`, `&mut s.a.b` or
-  `&mut s.a[i]` (`mut-place`). Inside of the function, `&mut p` passes a `&mut` parameter `p` on.
+  `&mut s.a[i]` (`mut-place`). An element of an array of structs, or a field of one, can't be an argument yet: `let mut x = a[i]; f(&mut x); a[i] = x;` does the
+  same. Inside of the function, `&mut p` passes a `&mut` parameter `p` on.
 - The caller has to write the `&mut` (`mut-missing`).
 - The place has exactly the type of the parameter (`mut-type`).
 - The `&mut` places of one call don't overlap: none of them is another one or a part of it (`mut-overlap`). `&mut s.a` and
@@ -163,6 +166,8 @@ has its new value. In the function, `balance` is a variable like any other, with
 - `[a, b, c]` evaluates its elements from left to right. `[e; n]` evaluates `e`, then `n`, each once, even if `n`
   is 0. It faults with `overflow` if `n` is negative or above 2^63 - 1.
 - `a[i]` faults if `i` is out of bounds. The index can have any integer type.
+- `a[i].x = e` changes one field of a struct in an array, and `a[i].x.y = e` a field of that. It evaluates `i`, then `e`, then checks the bounds, like `a[i] = e`, and the other
+  fields stay. If the field has no integer or boolean in it, it is an error (`array-element`).
 - A fault ends the program. It can't be caught. The faults are `overflow`, `div-zero`, `bounds` and `assert`.
 - `match e { .. }` evaluates `e` once, and then only the arm for its variant, whose variables are copies of the fields.
   Every variant needs an arm, and only one. `_` stands for all variants that have none, so it comes last, and it is an
@@ -179,13 +184,14 @@ has its new value. In the function, `balance` is a variable like any other, with
   of arrays still have to be the same: `[u8]` isn't `[i64]`. `as` isn't allowed. `/` and `%` need a literal divisor
   above zero, and truncate toward zero as in code.
 - A specification can't contain statements or create arrays, and its `if` always has an `else`. `match` works as in code.
-- In a specification, `a[i]` out of bounds is 0, but no contract can be proved that depends on it. In `ensures`, `invariant`
+- In a specification, `a[i]` out of bounds is 0, or a struct in which everything is 0 or `false`, but no contract can be proved that depends on it. In `ensures`, `invariant`
   and `prove`, a clause with such an index counts as false. In `requires`, the function has to prove that there is none, for
   which it may use everything that its `requires` says. `&&`, `||`, `==>`, `if` and `match` look only at the parts that
   they need, from left to right, so `i < a.len() && a[i] == 0` is fine. A quantifier looks at every value of its variable:
   `exists k in 0..9: a[k] == 0` needs nine elements. Measures are left out: there, such an index is just 0.
 - `==` and `!=` on arrays, structs, enums and tuples compare the contents, only in specifications.
-- `permutation(a, b)` says that two arrays of the same type have the same elements, each equally often, in any order.
+- `permutation(a, b)` says that two arrays of the same type have the same elements, each equally often, in any order. It doesn't work for arrays of structs or tuples yet
+  (`permutation-element`).
 - `requires` can mention parameters. `ensures` can also mention `result`. A parameter there means its
   **value on entry**. For a `mut` parameter this must be written `old(p)`; a bare `p` is an error, so that
   the clause can't be misread. `requires` always means values on entry, so it uses the bare `p`, and `old` isn't
@@ -228,12 +234,12 @@ typed tree of the program; see [SOUNDNESS.md](SOUNDNESS.md) for what is trusted.
 
 ## Rejected in 0.1, with an error
 
-Calls in a loop condition or on the right of `&&` or `||`, also inside a block there; arrays of arrays, structs, enums or
-tuples; assigning to a component of a tuple (`t.0 = e`); recursion through structs and enums; reading an uninitialized
+Calls in a loop condition or on the right of `&&` or `||`, also inside a block there; arrays of arrays or enums, or of
+structs and tuples that contain one; assigning to a component of a tuple (`t.0 = e`, `a[i].0 = e`); recursion through structs and enums; reading an uninitialized
 variable (every `let` has an initializer).
 
 A loop condition can't contain an `if`, a `match` or a new array. It can't use `==` or `!=` on the result of `!`, `&&`, `||` or a
-comparison, or take a component of a tuple or struct literal whose components aren't all variables or constants.
+comparison, or take a component of a tuple or struct literal whose components aren't all variables or constants. `a[i].x` is fine.
 Compute such a condition in the body.
 
 ## Limits
@@ -243,7 +249,7 @@ The compiler rejects a program, with an error, if
 - its syntax tree is more than 200 levels high. These are each a level in what is around them: a type, an expression, a block, an `if`, a
   `match`, and the operand of `-`, `!` or `&mut`. Every operator of a chain such as `a + b + c` is a level on top of its operands, and so are
   `as`, an index and a field;
-- a type has more than 256 parts, counting every struct, enum, variant, tuple, array and scalar inside it;
+- a type has more than 256 parts, counting every struct, enum, variant and tuple, integer and boolean inside it. An array counts as one of its elements;
 - an array literal has more than 200 elements, or a `fn` or `spec fn` more than 200 parameters;
 - a call has more than 32 elements of arrays as `&mut` arguments, since every two of one array are compared;
 - its code has more than 1,000,000 expressions and parts of the types that they carry. The body of a `_` arm counts once
