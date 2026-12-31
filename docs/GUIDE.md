@@ -221,6 +221,20 @@ max: 3 mutants, 2 killed by a run, 1 still meet the contract, 0 unknown
 Look at each survivor. Here the change is harmless: for equal numbers it doesn't matter which one `max` returns. If a
 survivor does something that you don't want, the contract is missing a clause.
 
+### Sums, and numbers in a text
+
+A contract has no sums and no recursion, but it can say that each step of a computation is right, if an array holds the values in between:
+
+```troth
+/// `sums[k]` is the sum of the first `k` elements of `a`.
+spec fn are_sums(sums: [i64], a: [i64]) -> bool {
+    sums.len() == a.len() + 1 && sums[0] == 0 && (forall k in 0..a.len(): sums[k + 1] == sums[k] + a[k])
+}
+```
+
+Such an array is part of the result, or a local variable. [digits.troth](../research/models/sums/digits.troth) proves in this way that a text is a number in decimal digits, and that it is only one number.
+[SUMS.md](design/SUMS.md) says what that costs, and what the alternatives are.
+
 ## Evidence
 
 `troth prove FILE --evidence DIR` writes the source tree, the certificates, and a manifest that says what was proved,

@@ -37,12 +37,14 @@ is missing. In this order:
    shorter or faster, but its contracts [speak of whole orders](docs/design/ARRAYS_OF_STRUCTS.md#what-came-out-differently).
 2. **Samples that satisfy `requires`. Built since then.** `troth prove` and `troth mutate` only made up arguments. A book that is sorted, with arrays of the right length, never came up, so ten functions got
    the warning that nothing may satisfy their contract, and no run killed a mutant of them. Now samples also come from [runs of the program](research/LOG.md#21-where-do-samples-come-from-that-satisfy-a-special-contract), and none has the warning.
-3. **Text.** Writing a number takes 30 lines, and its contract can't say that the digits are those of the number, because a contract has neither sums nor recursion. That is the main reason why nothing about the text is proved.
+3. **Text. Built since then.** Until 2026-12-31, this page said that a contract can't say that some digits are those of a number, because it has neither sums nor recursion. That was wrong: it can, with [an array of the values in between](docs/design/SUMS.md). The engine's contracts say now what is written for each line, byte for byte, and which lines are orders.
    A copy of a part of an array is a loop with an invariant every time.
-4. **What a function leaves alone.** A function that adds bytes to a buffer has to promise that the length of the array stays, and each loop that calls it has to say it again.
-5. **Parameters for contracts.** One function serves both sides of the book, and gets the range of prices as two arguments that it uses only in its contract.
+4. **What a function leaves alone.** A function that adds bytes to a buffer has to promise that the length of the array stays, and each loop that calls it has to say it again. **Counted, and not worth a feature yet:** 53 of the 1,266 clauses in the programs of this repository only say how long an array is ([count](research/models/sums/clauses.py)).
+5. **Parameters for contracts.** One function serves both sides of the book, and gets the range of prices as two arguments that it uses only in its contract. Three functions do that, all of them in the engine, so this can wait too.
 
 What didn't hurt: mutable arguments for two sides of one struct, constants, `match` in contracts, and termination, where every measure was obvious. Moves would have changed nothing: `troth build` finds that no array has to be copied.
+
+Also open: **several files, text as a literal, and generics**. [The proposal](docs/design/LARGER_LANGUAGE.md) advises to build the first, the second with the next program about text, and generics when two functions differ only in a type, which none do today. The owner decides.
 
 Also open: a **type checker in Lean**. 2,500 lines of Rust would go out of what has to be trusted, and 1,500 to 2,500 lines of Lean definitions would come in, which somebody has to read. The lexer and the parser exist in [Troth](frontend/README.md) as a test of the
 language. [The comparison](docs/design/FRONT_END_IN_TROTH.md#the-decision-about-the-rest) advises against a type checker there. The owner decides.

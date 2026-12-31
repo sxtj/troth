@@ -1,0 +1,31 @@
+// run: take [5,7,9] [0,5,12,21] 1 3 => (); a = [5, 4, 9]; sums = [0, 5, 9, 18]
+
+/// `sums[k]` is the sum of the first `k` elements of `a`.
+spec fn are_sums(sums: [i64], a: [i64]) -> bool {
+    sums.len() == a.len() + 1 && sums[0] == 0 && (forall k in 0..a.len(): sums[k + 1] == sums[k] + a[k])
+}
+
+/// Takes `n` from one element, so the sum of all of them falls by `n`.
+fn take(a: &mut [i64], sums: &mut [i64], i: u64, n: i64)
+    requires { i < a.len(), 0 <= n, n <= a[i], are_sums(sums, a), forall k in 0..sums.len(): n <= sums[k] || k <= i }
+    ensures {
+        final(a).len() == old(a).len(), final(a)[i] == old(a)[i] - n,
+        forall k in 0..final(a).len(): k != i ==> final(a)[k] == old(a)[k],
+        are_sums(final(sums), final(a)), final(sums)[final(a).len()] == old(sums)[old(a).len()] - n,
+    }
+{
+    a[i] = a[i] - n;
+    let mut j = i;
+    while j < a.len()
+        invariant {
+            i <= j, j <= a.len(), sums.len() == a.len() + 1,
+            forall k in 0..i + 1: sums[k] == old(sums)[k],
+            forall k in i + 1..j + 1: sums[k] == old(sums)[k] - n,
+            forall k in j + 1..a.len() + 1: sums[k] == old(sums)[k],
+        }
+        decreases a.len() - j
+    {
+        j = j + 1;
+        sums[j] = sums[j] - n;
+    }
+}

@@ -1,0 +1,104 @@
+// The test `matching_writes_one_text` puts this behind examples/loops/matching.troth. It takes two texts that both meet the contract of `write` for the same
+// trades and answer, and proves that they are the same bytes.
+
+/// Only the number 0 starts with a 0.
+fn is_positive(o: Out, from: u64, to: u64, n: i64)
+    requires { is_out(o), to <= o.len, number(o, from, to, n) }
+    ensures { from + 2 < to ==> (forall k in from + 2..to + 1: o.at[k] > 0) }
+{
+    if from + 2 == to { return; }
+    let mut i = from + 2;
+    while i < to
+        invariant { from + 2 <= i, i <= to, forall k in from + 2..i + 1: o.at[k] > 0 }
+        decreases to - i
+    { i = i + 1; }
+}
+
+fn one_number(a: Out, b: Out, from: u64, to: u64, end: u64, n: i64)
+    requires { is_out(a), is_out(b), to <= a.len, end <= b.len, number(a, from, to, n), number(b, from, end, n) }
+    ensures { to == end, forall k in from..to: a.bytes[k] == b.bytes[k] }
+{
+    is_positive(a, from, to, n);
+    is_positive(b, from, end, n);
+    let mut i: u64 = 0;
+    while to - i > from + 1 && end - i > from + 1
+        invariant {
+            i <= to - from - 1, i <= end - from - 1, a.at[to - i] == b.at[end - i],
+            forall k in 0..i: a.bytes[to - 1 - k] == b.bytes[end - 1 - k],
+        }
+        decreases to - i
+    { i = i + 1; }
+    prove to == end;
+    prove forall k in from + 1..to: a.bytes[to - 1 - (to - 1 - k)] == b.bytes[k];
+}
+
+fn one_line(a: Out, b: Out, from: u64, to: u64, end: u64, what: u8, n: i64)
+    requires { is_out(a), is_out(b), to <= a.len, end <= b.len, is_line_of(a, from, to, what, n), is_line_of(b, from, end, what, n) }
+    ensures { to == end, forall k in from..to: a.bytes[k] == b.bytes[k] }
+{ one_number(a, b, from + 1, to - 1, end - 1, n); }
+
+fn one_trade(a: Out, b: Out, m: Marks, l: Marks, to: u64, end: u64, id: i64, key: i64, qty: i64)
+    requires {
+        is_out(a), is_out(b), to <= a.len, end <= b.len, m.from == l.from, is_trade(a, m, to, id, key, qty), is_trade(b, l, end, id, key, qty),
+    }
+    ensures { to == end, forall k in m.from..to: a.bytes[k] == b.bytes[k] }
+{
+    one_number(a, b, m.from + 1, m.id, l.id, id);
+    let price = a.at[m.price];
+    one_number(a, b, m.id, m.price, l.price, price);
+    one_number(a, b, m.price, to - 1, end - 1, qty);
+}
+
+/// Trades are written one after the other, before the end.
+fn in_order(o: Out, t: Trades, marks: [Marks])
+    requires {
+        is_out(o), t.count <= PLACES, has_room(t), marks.len() == PLACES + 1,
+        are_trades(o, t, t.count, marks), marks[t.count].from <= o.len,
+    }
+    ensures { forall k in 0..t.count + 1: marks[k].from <= o.len }
+{
+    let mut i = t.count;
+    while i > 0
+        invariant { i <= t.count, forall k in i..t.count + 1: marks[k].from <= o.len }
+        decreases i
+    { i = i - 1; }
+}
+
+fn same_lines(a: Out, b: Out, t: Trades, marks: [Marks], others: [Marks], start: u64)
+    requires {
+        is_out(a), is_out(b), t.count <= PLACES, has_room(t), marks.len() == PLACES + 1, others.len() == PLACES + 1,
+        are_trades(a, t, t.count, marks), are_trades(b, t, t.count, others), marks[0].from == others[0].from, start <= marks[0].from,
+        forall k in 0..t.count + 1: marks[k].from <= a.len, forall k in 0..t.count + 1: others[k].from <= b.len,
+        forall k in start..marks[0].from: a.bytes[k] == b.bytes[k],
+    }
+    ensures { marks[t.count].from == others[t.count].from, start <= marks[t.count].from, forall k in start..marks[t.count].from: a.bytes[k] == b.bytes[k] }
+{
+    let mut i: u64 = 0;
+    while i < t.count
+        invariant { i <= t.count, marks[i].from == others[i].from, start <= marks[i].from, forall k in start..marks[i].from: a.bytes[k] == b.bytes[k] }
+        decreases t.count - i
+    {
+        one_trade(a, b, marks[i], others[i], marks[i + 1].from, others[i + 1].from, t.list[i].id, t.list[i].key, t.list[i].qty);
+        i = i + 1;
+    }
+}
+
+/// Two texts for an order, from `start` on.
+fn one_order(a: Out, b: Out, start: u64, t: Trades, id: i64, rest: Rest, marks: [Marks], others: [Marks])
+    requires {
+        is_out(a), is_out(b), t.count <= PLACES, has_room(t), marks.len() == PLACES + 1, others.len() == PLACES + 1,
+        is_line_of(a, start, marks[0].from, b'A', id), are_trades(a, t, t.count, marks), is_rest(a, t, rest, marks),
+        is_line_of(b, start, others[0].from, b'A', id), are_trades(b, t, t.count, others), is_rest(b, t, rest, others),
+    }
+    ensures { a.len == b.len, forall k in start..a.len: a.bytes[k] == b.bytes[k] }
+{
+    in_order(a, t, marks);
+    in_order(b, t, others);
+    one_line(a, b, start, marks[0].from, others[0].from, b'A', id);
+    same_lines(a, b, t, marks, others, start);
+    match rest {
+        Rest::Nothing => { return; }
+        Rest::Waits(p) => { one_line(a, b, marks[t.count].from, a.len, b.len, b'R', t.left[t.count]); return; }
+        Rest::Refused => { one_line(a, b, marks[t.count].from, a.len, b.len, b'F', t.left[t.count]); return; }
+    }
+}

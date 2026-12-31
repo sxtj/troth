@@ -8,7 +8,7 @@ If this file and the code disagree, the code is right. Fix the file in the same 
 ## Where things stand
 
 - `troth prove` works from the text of a program to a verdict by a checker that is proved sound in Lean. All nine
-  small [examples](../examples) verify, 557 obligations, and so do a [matching engine](design/MATCHING_ENGINE.md), 1,332, and a [lexer and a parser](../frontend/README.md) of Troth, 15,317. [PROGRESS.md](../PROGRESS.md) has the tests, reviews and known gaps.
+  small [examples](../examples) verify, 557 obligations, and so do a [matching engine](design/MATCHING_ENGINE.md), 2,208, and a [lexer and a parser](../frontend/README.md) of Troth, 15,317. [PROGRESS.md](../PROGRESS.md) has the tests, reviews and known gaps.
 - The last things that were added: programs that read and write ([decision 16](decisions/0016-programs-that-run-in-a-loop.md)), named constants and byte literals, a search that needs
   fewer lemmas ([log](../research/LOG.md#14-can-the-search-do-without-lemmas)), the parser in Troth, the matching engine, and arrays of structs ([decision 17](decisions/0017-arrays-of-structs-are-columns.md)). Then enums in elements, literals of structs, `&mut a[i].x`, and `permutation` of structs, which changed core and four rules of the checker ([decision 18](decisions/0018-core-compares-tables.md)). Run `git fetch`, and `gh pr list` if there is `gh`, to see what is on `main`.
 - Native code is an experiment that is tested and not proved. There are no modules, generics or strings.
@@ -178,7 +178,8 @@ semantics. `troth build` makes a native program of them. [Decision 16](decisions
 [examples/loops/matching.troth](../examples/loops/matching.troth), with [its description](design/MATCHING_ENGINE.md) and a [review](../research/reviews/matching/README.md). [ROADMAP.md](../ROADMAP.md#what-the-matching-engine-said) says what was missing in the
 language, and [the log](../research/LOG.md#16-what-does-a-program-with-a-state-that-has-to-stay-valid-cost) what the mutants showed.
 
-- **Left out:** any proof about the text, several instruments, owners, orders that never wait.
+- **Text.** `write` and `read` have contracts about it, with an array of values in between ([SUMS.md](design/SUMS.md)).
+- **Left out:** a proof that `step` does what it should with every line, several instruments, owners, orders that never wait.
 
 **After it: samples that satisfy `requires`, done.** `sample.rs` makes up arguments, runs the program on them in `interp.rs`, and takes what functions return and pass to each other as more arguments. `trothck` still says whether they satisfy `requires`.
 
@@ -203,8 +204,8 @@ All that were here are done. The [review of the index check](../research/reviews
 
 ### H. A larger language
 
-Modules, generics, strings and effects in signatures. Only the last one has a design. Each starts with one in `docs/design/`, with what
-[Rattle and Blood](../research/FEATURE_MATRIX.md) do and what it costs in `formal/`, and with the owner's yes.
+Modules, generics, strings and effects in signatures. [LARGER_LANGUAGE.md](design/LARGER_LANGUAGE.md) is a proposal for the first three, and [EFFECTS.md](design/EFFECTS.md) for the last. The first says that several files with one namespace are worth it now, and generics not yet.
+Nothing of it is built, and each part needs the owner's yes.
 
 **Arrays of structs: done**, except for what [the design](design/ARRAYS_OF_STRUCTS.md) rules out: arrays in elements, and one as a parameter of `main`. For whoever changes them:
 

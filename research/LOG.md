@@ -346,3 +346,15 @@ entry says otherwise. "Commit" is where the change or the measurement can be rep
 - **Repeat.** `troth prove frontend/parser.troth`, `python3 research/reviews/merged/nested.py 10`, `cargo test -p troth --test checker short`.
 - **Long chains of `&&`** in one clause, such as 75 calls of a function with 26 parts, weren't too much work, as the message says. The search stopped after 5,000 facts, a number from the first version. With 20,000, chains
   work up to the depth that the parser allows. The other programs in the repository, and the 655 mutants of the engine, have the same results in the same time.
+
+## 23. Can a contract say what a text means?
+
+- **Question.** The roadmap said no, because contracts have neither sums nor recursion, and so the matching engine proved nothing about the lines that it reads and writes. Is that so?
+- **No, it was wrong.** An array with the value after each step does it, and the text allows only one such array, which a loop proves. [SUMS.md](../docs/design/SUMS.md) has the way, what it costs, and what a language feature for it would take.
+- **What is proved now.** For each line, what is written, byte for byte. Which lines are orders, and with which numbers. Two more proofs show that these contracts leave no choice: `one_text.troth` and `what_a_line_says.troth`. The engine has 783 lines and 2,208 obligations, before 602 and 1,332.
+- **Do the contracts notice anything?** Five wrong ways to write (numbers exchanged, a tab for a space, no line feed, another letter, a trade left out) and four wrong ways to read (a tab for a space, a number that is too large, a carriage return in the middle, a space before the first digit) are refused.
+  If `spec fn next` has the same mistake as `read`, the engine verifies and `what_a_line_says.troth` doesn't, tried with the first and the last of these four.
+- **What the search needed.** No `exists` with two places in it: the function returns the places instead. Lemmas that what was written stays, because `write` calls several functions after each other. The sign of a price only in one place, since each `if` in a term doubles the cases.
+- **What it costs.** `troth prove` takes twice as long, and the native engine 0.09 s instead of 0.05 for 300,000 lines, because `at` is filled when the program runs.
+- **Also counted: clauses about lengths.** 53 of 1,266 clauses in this repository only say how long an array is, 21 of them in the engine. A rule that lengths stay by themselves isn't worth a change of the language.
+- **Repeat.** `cargo test -p troth --test proofs matching`, `cargo test -p troth --test proofs sums`, `python3 research/models/sums/clauses.py`, `research/reviews/matching/planted.py`.

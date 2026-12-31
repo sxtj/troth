@@ -377,11 +377,12 @@ fn apply(b: &mut Book, t: &mut Trades, l: Line) -> Done
     Done::New(id, order(&mut b, &mut t, l.kind == b'B', l.a, l.b))
 }
 
-// From here on, the contracts are about lengths and ranges of numbers, and not about what the text says.
+// From here on, it is about text. The contract of `write` says what is written for a line, byte for byte, and that of `read` what each byte does.
 
+// Text to write
 
-/// Bytes to write: the first `len` of `bytes`.
-struct Out { bytes: [u8], len: u64 }
+/// Bytes to write: the first `len` of `bytes`. `at` is only for contracts: `at[k]` is the number that the digits right before byte `k` say.
+struct Out { bytes: [u8], at: [i64], len: u64 }
 
 /// More than a line has.
 const LINE: u64 = 70;
@@ -390,11 +391,60 @@ const LONGEST: u64 = 1000000000;
 /// More bytes than one call of `step` writes.
 const MOST: u64 = 1000000000000000000;
 
-/// What was there stays, and at most `n` bytes are new.
-spec fn grows(new: Out, before: Out, n: u64) -> bool {
-    before.len <= new.len && new.len <= before.len + n && new.len <= new.bytes.len()
-        && (forall k in 0..before.len: new.bytes[k] == before.bytes[k])
+spec fn is_digit(x: u8) -> bool { 48 <= x && x <= 57 }
+
+spec fn is_out(o: Out) -> bool {
+    o.len <= o.bytes.len() && o.at.len() == o.bytes.len() + 1 && o.at[0] == 0
+        && (forall k in 0..o.len: o.at[k + 1] == (if is_digit(o.bytes[k]) { o.at[k] * 10 + (o.bytes[k] - 48) } else { 0 }))
 }
+
+/// What was there stays, and at most `n` bytes are new.
+spec fn grows(new: Out, before: Out, n: u64) -> bool { is_out(new) && keeps(new, before) && new.len <= before.len + n }
+
+spec fn keeps(new: Out, before: Out) -> bool {
+    before.len <= new.len && (forall k in 0..before.len: new.bytes[k] == before.bytes[k])
+        && (forall k in 0..before.len + 1: new.at[k] == before.at[k])
+}
+
+/// From `from` to `to` are a space and `n` in decimal digits, without zeros in front.
+spec fn number(o: Out, from: u64, to: u64, n: i64) -> bool {
+    from + 2 <= to && o.bytes[from] == b' ' && (forall k in from + 1..to: is_digit(o.bytes[k])) && o.at[to] == n
+        && (from + 2 < to ==> o.bytes[from + 1] != b'0')
+}
+
+/// From `from` to `to` is the line `E`.
+spec fn is_error(o: Out, from: u64, to: u64) -> bool { to == from + 2 && o.bytes[from] == b'E' && o.bytes[from + 1] == b'\n' }
+
+/// From `from` to `to` is a line that starts with `what`, and then has `n`.
+spec fn is_line_of(o: Out, from: u64, to: u64, what: u8, n: i64) -> bool {
+    from < to && o.bytes[from] == what && number(o, from + 1, to - 1, n) && o.bytes[to - 1] == b'\n'
+}
+
+/// Where a line `T` starts, and where its first two numbers end.
+struct Marks { from: u64, id: u64, price: u64 }
+
+/// From `m.from` to `to` is a line `T` with these numbers. The price is `key` without its sign.
+spec fn is_trade(o: Out, m: Marks, to: u64, id: i64, key: i64, qty: i64) -> bool {
+    m.from < to && o.bytes[m.from] == b'T' && number(o, m.from + 1, m.id, id) && number(o, m.id, m.price, o.at[m.price]) && o.at[m.price] == absolute(key)
+        && number(o, m.price, to - 1, qty)
+        && o.bytes[to - 1] == b'\n'
+}
+
+/// The first `n` trades have a line each, from one of `marks` to the next.
+spec fn are_trades(o: Out, t: Trades, n: u64, marks: [Marks]) -> bool {
+    forall k in 0..n: is_trade(o, marks[k], marks[k + 1].from, t.list[k].id, t.list[k].key, t.list[k].qty)
+}
+
+/// After the trades comes what is left of the order.
+spec fn is_rest(o: Out, t: Trades, rest: Rest, marks: [Marks]) -> bool {
+    match rest {
+        Rest::Nothing => o.len == marks[t.count].from,
+        Rest::Waits(p) => is_line_of(o, marks[t.count].from, o.len, b'R', t.left[t.count]),
+        Rest::Refused => is_line_of(o, marks[t.count].from, o.len, b'F', t.left[t.count]),
+    }
+}
+
+spec fn absolute(n: i64) -> i64 { if n < 0 { -n } else { n } }
 
 /// The first `o.len` bytes, in an array of `size`.
 fn resized(o: Out, size: u64) -> [u8]
@@ -415,94 +465,140 @@ fn resized(o: Out, size: u64) -> [u8]
 
 /// Makes room for a line.
 fn reserve(o: &mut Out)
-    requires { o.len <= o.bytes.len(), o.len <= MOST }
+    requires { is_out(o), o.len <= MOST }
     ensures { grows(final(o), old(o), 0), final(o).len + LINE <= final(o).bytes.len() }
 {
-    if o.bytes.len() - o.len < LINE { o.bytes = resized(o, 2 * o.len + LINE); }
+    if o.bytes.len() - o.len >= LINE { return; }
+    let size = 2 * o.len + LINE;
+    let mut at: [i64] = [0; size + 1];
+    let mut i: u64 = 0;
+    while i < o.len
+        invariant { i <= o.len, at.len() == size + 1, forall k in 0..i + 1: at[k] == o.at[k] }
+        decreases o.len - i
+    {
+        i = i + 1;
+        at[i] = o.at[i];
+    }
+    o.bytes = resized(o, size);
+    o.at = at;
 }
 
-fn put(o: &mut Out, x: u8)
-    requires { o.len < o.bytes.len() }
+fn put(o: &mut Out, x: u8, n: i64)
+    requires { is_out(o), o.len < o.bytes.len(), n == (if is_digit(x) { o.at[o.len] * 10 + (x - 48) } else { 0 }) }
     ensures {
         grows(final(o), old(o), 1), final(o).bytes.len() == old(o).bytes.len(),
-        final(o).len == old(o).len + 1, final(o).bytes[old(o).len] == x,
+        final(o).len == old(o).len + 1, final(o).bytes[old(o).len] == x, final(o).at[old(o).len + 1] == n,
     }
 {
     o.bytes[o.len] = x;
     o.len = o.len + 1;
+    o.at[o.len] = n;
 }
 
 /// A space, and `n` in decimal digits.
 fn put_number(o: &mut Out, n: i64)
-    requires { 0 <= n, o.len + 20 <= o.bytes.len() }
-    ensures { grows(final(o), old(o), 20), final(o).bytes.len() == old(o).bytes.len() }
+    requires { is_out(o), 0 <= n, o.len + 20 <= o.bytes.len() }
+    ensures { grows(final(o), old(o), 20), final(o).bytes.len() == old(o).bytes.len(), number(final(o), old(o).len, final(o).len, n) }
 {
-    put(&mut o, b' ');
+    // The number without its last `k` digits, and these digits.
+    let mut rest: [i64] = [0; 20];
     let mut digits: [u8] = [0; 19];
-    let mut rest = n;
+    rest[0] = n;
     let mut i: u64 = 0;
-    while i == 0 || rest > 0 && i < 19
-        invariant { i <= 19, 0 <= rest, digits.len() == 19, forall k in 0..i: digits[k] <= 9 }
+    while i == 0 || rest[i] > 0
+        invariant {
+            i <= 19, digits.len() == 19, rest.len() == 20, rest[0] == n,
+            forall k in 0..i + 1: 0 <= rest[k],
+            forall k in 0..i: digits[k] <= 9 && rest[k] == rest[k + 1] * 10 + digits[k],
+            forall k in 1..i: 0 < rest[k],
+            i == 1 ==> rest[i] <= 922337203685477580, i == 2 ==> rest[i] <= 92233720368547758, i == 3 ==> rest[i] <= 9223372036854775, i == 4 ==> rest[i] <= 922337203685477, i == 5 ==> rest[i] <= 92233720368547, i == 6 ==> rest[i] <= 9223372036854, i == 7 ==> rest[i] <= 922337203685, i == 8 ==> rest[i] <= 92233720368, i == 9 ==> rest[i] <= 9223372036, i == 10 ==> rest[i] <= 922337203, i == 11 ==> rest[i] <= 92233720, i == 12 ==> rest[i] <= 9223372, i == 13 ==> rest[i] <= 922337, i == 14 ==> rest[i] <= 92233, i == 15 ==> rest[i] <= 9223, i == 16 ==> rest[i] <= 922, i == 17 ==> rest[i] <= 92, i == 18 ==> rest[i] <= 9, i == 19 ==> rest[i] <= 0,
+        }
         decreases 19 - i
     {
-        digits[i] = (rest % 10) as u8;
-        rest = rest / 10;
+        digits[i] = (rest[i] % 10) as u8;
+        rest[i + 1] = rest[i] / 10;
         i = i + 1;
     }
+    let len = i;
+    put(&mut o, b' ', 0);
     while i > 0
         invariant {
-            i <= 19, digits.len() == 19, forall k in 0..i: digits[k] <= 9,
-            grows(o, old(o), 20 - i), o.bytes.len() == old(o).bytes.len(),
+            i <= len, len <= 19, 1 <= len, digits.len() == 19, rest.len() == 20, rest[0] == n, rest[len] == 0,
+            forall k in 0..len: digits[k] <= 9 && rest[k] == rest[k + 1] * 10 + digits[k],
+            forall k in 1..len: 0 < rest[k],
+            forall k in 0..len + 1: 0 <= rest[k],
+            grows(o, old(o), 20), o.len == old(o).len + 1 + (len - i), o.bytes.len() == old(o).bytes.len(),
+            o.bytes[old(o).len] == b' ', o.at[old(o).len + 1] == 0, o.at[o.len] == rest[i],
+            forall k in old(o).len + 1..o.len: is_digit(o.bytes[k]),
+            i < len ==> o.bytes[old(o).len + 1] == 48 + digits[len - 1],
         }
         decreases i
     {
         i = i - 1;
-        put(&mut o, b'0' + digits[i]);
+        put(&mut o, b'0' + digits[i], rest[i]);
     }
 }
 
 /// A line with one number.
 fn put_line(o: &mut Out, what: u8, n: i64)
-    requires { o.len <= o.bytes.len(), o.len <= MOST, 0 <= n }
-    ensures { grows(final(o), old(o), LINE) }
+    requires { is_out(o), o.len <= MOST, 0 <= n, !is_digit(what) }
+    ensures { grows(final(o), old(o), LINE), is_line_of(final(o), old(o).len, final(o).len, what, n) }
 {
     reserve(&mut o);
-    put(&mut o, what);
+    put(&mut o, what, 0);
     put_number(&mut o, n);
-    put(&mut o, b'\n');
+    put(&mut o, b'\n', 0);
 }
 
-fn put_trade(o: &mut Out, id: i64, price: i64, qty: i64)
-    requires { o.len <= o.bytes.len(), o.len <= MOST, 0 <= id, 0 <= price, 0 <= qty }
-    ensures { grows(final(o), old(o), LINE) }
+fn put_trade(o: &mut Out, id: i64, price: i64, qty: i64) -> Marks
+    requires { is_out(o), o.len <= MOST, 0 <= id, 0 <= price, 0 <= qty }
+    ensures { grows(final(o), old(o), LINE), result.from == old(o).len, is_trade(final(o), result, final(o).len, id, price, qty) }
 {
     reserve(&mut o);
-    put(&mut o, b'T');
+    let mut m = Marks { from: o.len, id: 0, price: 0 };
+    put(&mut o, b'T', 0);
     put_number(&mut o, id);
+    m.id = o.len;
     put_number(&mut o, price);
+    m.price = o.len;
     put_number(&mut o, qty);
-    put(&mut o, b'\n');
+    put(&mut o, b'\n', 0);
+    m
 }
 
 fn put_error(o: &mut Out)
-    requires { o.len <= o.bytes.len(), o.len <= MOST }
-    ensures { grows(final(o), old(o), LINE) }
+    requires { is_out(o), o.len <= MOST }
+    ensures { grows(final(o), old(o), LINE), is_error(final(o), old(o).len, final(o).len) }
 {
     reserve(&mut o);
-    put(&mut o, b'E');
-    put(&mut o, b'\n');
+    put(&mut o, b'E', 0);
+    put(&mut o, b'\n', 0);
 }
 
 fn no_line() -> Line
-    ensures { is_line(result), result.kind == 0 }
+    ensures { result == Line { kind: 0, spaces: 0, a: 0, b: 0, ends: false } }
 {
     Line { kind: 0, spaces: 0, a: 0, b: 0, ends: false }
 }
 
+spec fn wrong(l: Line) -> Line { Line { kind: WRONG, spaces: l.spaces, a: l.a, b: l.b, ends: l.ends } }
+
 /// The line with one more byte, which isn't a line feed.
+spec fn next(l: Line, x: u8) -> Line {
+    if x == b'\r' { Line { kind: if l.ends { WRONG } else { l.kind }, spaces: l.spaces, a: l.a, b: l.b, ends: true } }
+    else if l.ends || l.kind == WRONG { wrong(l) }
+    else if l.kind == 0 { Line { kind: if x == b'B' || x == b'S' || x == b'C' { x } else { WRONG }, spaces: l.spaces, a: l.a, b: l.b, ends: false } }
+    else if x == b' ' && (l.spaces == 0 || l.spaces == 1 && l.a > 0 && l.kind != b'C') {
+        Line { kind: l.kind, spaces: l.spaces + 1, a: l.a, b: l.b, ends: false }
+    }
+    else if !is_digit(x) || l.spaces == 0 || (if l.spaces == 1 { l.a } else { l.b }) * 10 + (x - b'0') > LARGEST { wrong(l) }
+    else if l.spaces == 1 { Line { kind: l.kind, spaces: 1, a: l.a * 10 + (x - b'0'), b: l.b, ends: false } }
+    else { Line { kind: l.kind, spaces: 2, a: l.a, b: l.b * 10 + (x - b'0'), ends: false } }
+}
+
 fn read(mut l: Line, x: u8) -> Line
     requires { is_line(l) }
-    ensures { is_line(result) }
+    ensures { is_line(result), result == next(old(l), x) }
 {
     if l.ends { l.kind = WRONG; }
     if x == b'\r' { l.ends = true; return l; }
@@ -519,10 +615,107 @@ fn read(mut l: Line, x: u8) -> Line
     l
 }
 
-/// Writes what came of a line.
-fn write(o: &mut Out, t: Trades, done: Done)
-    requires { o.len <= o.bytes.len(), o.len <= MOST / 2, has_room(t), writable(t, done) }
-    ensures { grows(final(o), old(o), (PLACES + 2) * LINE) }
+/// What was written stays when there is more.
+fn trade_stays(new: Out, before: Out, m: Marks, to: u64, id: i64, key: i64, qty: i64)
+    requires { is_out(new), is_out(before), keeps(new, before), to <= before.len, is_trade(before, m, to, id, key, qty) }
+    ensures { is_trade(new, m, to, id, key, qty) }
+{ }
+
+/// The same for the first `n` trades.
+fn trades_stay(new: Out, before: Out, t: Trades, n: u64, marks: [Marks])
+    requires {
+        is_out(new), is_out(before), keeps(new, before), n <= t.count, t.count <= PLACES, has_room(t), marks.len() == PLACES + 1,
+        forall k in 0..n + 1: marks[k].from <= before.len, are_trades(before, t, n, marks),
+    }
+    ensures { are_trades(new, t, n, marks) }
+{
+    let mut i: u64 = 0;
+    while i < n
+        invariant { i <= n, are_trades(new, t, i, marks) }
+        decreases n - i
+    {
+        trade_stays(new, before, marks[i], marks[i + 1].from, t.list[i].id, t.list[i].key, t.list[i].qty);
+        i = i + 1;
+    }
+}
+
+/// A line for each trade, and where they are.
+fn put_trades(o: &mut Out, marks: &mut [Marks], t: Trades)
+    requires {
+        is_out(o), o.len <= MOST / 2 + LINE, marks.len() == PLACES + 1, has_room(t), t.count <= PLACES,
+        forall k in 0..t.count: 0 < t.list[k].id && -LARGEST <= t.list[k].key && t.list[k].key <= LARGEST && 0 < t.list[k].qty,
+    }
+    ensures {
+        grows(final(o), old(o), t.count * LINE), final(marks).len() == PLACES + 1,
+        forall k in 0..t.count + 1: final(marks)[k].from <= final(o).len,
+        final(marks)[0].from == old(o).len, final(marks)[t.count].from == final(o).len, are_trades(final(o), t, t.count, final(marks)),
+    }
+{
+    marks[0].from = o.len;
+    let mut i: u64 = 0;
+    while i < t.count
+        invariant {
+            i <= t.count, marks.len() == PLACES + 1, grows(o, old(o), i * LINE), marks[0].from == old(o).len, marks[i].from == o.len,
+            forall k in 0..i + 1: marks[k].from <= o.len, are_trades(o, t, i, marks),
+        }
+        decreases t.count - i
+    {
+        let x = t.list[i];
+        let before = o;
+        marks[i] = put_trade(&mut o, x.id, if x.key < 0 { -x.key } else { x.key }, x.qty);
+        marks[i + 1].from = o.len;
+        trades_stay(o, before, t, i, marks);
+        i = i + 1;
+    }
+}
+
+fn line_stays(new: Out, before: Out, from: u64, to: u64, what: u8, n: i64)
+    requires { is_out(new), is_out(before), keeps(new, before), to <= before.len, is_line_of(before, from, to, what, n) }
+    ensures { is_line_of(new, from, to, what, n) }
+{ }
+
+/// The lines for an order to buy or sell.
+fn put_order(o: &mut Out, marks: &mut [Marks], t: Trades, id: i64, rest: Rest)
+    requires { is_out(o), o.len <= MOST / 2, marks.len() == PLACES + 1, has_room(t), writable(t, Done::New(id, rest)) }
+    ensures {
+        grows(final(o), old(o), (PLACES + 2) * LINE), final(marks).len() == PLACES + 1,
+        is_line_of(final(o), old(o).len, final(marks)[0].from, b'A', id),
+        are_trades(final(o), t, t.count, final(marks)), is_rest(final(o), t, rest, final(marks)),
+    }
+{
+    let start = o.len;
+    put_line(&mut o, b'A', id);
+    let first = o;
+    put_trades(&mut o, &mut marks, t);
+    line_stays(o, first, start, first.len, b'A', id);
+    let trades = o;
+    match rest {
+        Rest::Nothing => { }
+        Rest::Waits(p) => { put_line(&mut o, b'R', t.left[t.count]); }
+        Rest::Refused => { put_line(&mut o, b'F', t.left[t.count]); }
+    }
+    line_stays(o, trades, start, first.len, b'A', id);
+    trades_stay(o, trades, t, t.count, marks);
+}
+
+/// Writes what came of a line, and says in `marks` where.
+fn write(o: &mut Out, marks: &mut [Marks], t: Trades, done: Done)
+    requires { is_out(o), o.len <= MOST / 2, marks.len() == PLACES + 1, has_room(t), writable(t, done) }
+    ensures {
+        grows(final(o), old(o), (PLACES + 2) * LINE), final(marks).len() == PLACES + 1,
+        match done { Done::New(id, rest) => is_line_of(final(o), old(o).len, final(marks)[0].from, b'A', id), _ => true },
+        match done { Done::New(id, rest) => are_trades(final(o), t, t.count, final(marks)), _ => true },
+        match done { Done::New(id, rest) => is_rest(final(o), t, rest, final(marks)), _ => true },
+        match done {
+            Done::New(id, rest) => true,
+            Done::Nothing => is_error(final(o), old(o).len, final(o).len),
+            Done::Cancelled(gone) => match gone {
+                Gone::Nowhere => is_error(final(o), old(o).len, final(o).len),
+                Gone::Buy(p, qty) => is_line_of(final(o), old(o).len, final(o).len, b'C', qty),
+                Gone::Sell(p, qty) => is_line_of(final(o), old(o).len, final(o).len, b'C', qty),
+            },
+        },
+    }
 {
     match done {
         Done::Nothing => { put_error(&mut o); }
@@ -533,23 +726,7 @@ fn write(o: &mut Out, t: Trades, done: Done)
                 Gone::Sell(p, qty) => { put_line(&mut o, b'C', qty); }
             }
         }
-        Done::New(id, rest) => {
-            put_line(&mut o, b'A', id);
-            let mut i: u64 = 0;
-            while i < t.count
-                invariant { i <= t.count, grows(o, old(o), (i + 1) * LINE) }
-                decreases t.count - i
-            {
-                let x = t.list[i];
-                put_trade(&mut o, x.id, if x.key < 0 { -x.key } else { x.key }, x.qty);
-                i = i + 1;
-            }
-            match rest {
-                Rest::Nothing => { }
-                Rest::Waits(p) => { put_line(&mut o, b'R', t.left[t.count]); }
-                Rest::Refused => { put_line(&mut o, b'F', t.left[t.count]); }
-            }
-        }
+        Done::New(id, rest) => { put_order(&mut o, &mut marks, t, id, rest); return; }
     }
 }
 
@@ -571,17 +748,22 @@ fn start() -> State
 
 fn step(mut s: State, input: [u8]) -> (State, [u8])
     requires { valid(s) }
-    // This doesn't say that each line is applied, or that nothing else happens to the book.
-    ensures { valid(result.0), old(s).book.next <= result.0.book.next }
+    // This doesn't say that each line is applied, or that nothing else happens to the book then.
+    ensures {
+        valid(result.0), old(s).book.next <= result.0.book.next,
+        (forall k in 0..input.len(): input[k] != b'\n') && input.len() <= LONGEST ==> result.0.book == old(s).book && result.1.len() == 0,
+    }
 {
     if input.len() > LONGEST { return (s, [b'E', b'\n']); }
     let mut t = Trades { list: [Trade { id: 0, key: 0, qty: 0 }; PLACES], left: [0; PLACES + 1], count: 0 };
-    let mut o = Out { bytes: [0; LINE], len: 0 };
+    let mut o = Out { bytes: [0; LINE], at: [0; LINE + 1], len: 0 };
+    let mut marks: [Marks] = [Marks { from: 0, id: 0, price: 0 }; PLACES + 1];
     let mut i: u64 = 0;
     while i < input.len()
         invariant {
             i <= input.len(), input.len() <= LONGEST, valid(s), old(s).book.next <= s.book.next, has_room(t),
-            o.len <= i * ((PLACES + 2) * LINE), o.len <= o.bytes.len(),
+            o.len <= i * ((PLACES + 2) * LINE), is_out(o), marks.len() == PLACES + 1,
+            (forall k in 0..i: input[k] != b'\n') ==> s.book == old(s).book && o.len == 0,
         }
         decreases input.len() - i
     {
@@ -589,7 +771,7 @@ fn step(mut s: State, input: [u8]) -> (State, [u8])
             // A line without anything says nothing.
             if s.line.kind != 0 {
                 let done = apply(&mut s.book, &mut t, s.line);
-                write(&mut o, t, done);
+                write(&mut o, &mut marks, t, done);
             }
             s.line = no_line();
         } else {
