@@ -673,6 +673,9 @@ fn copies_in_the_repository() {
     assert_eq!(built, 19);
     let note = "examples/array_ops.troth:125: this copies an array, because it is read again later";
     assert_eq!(found, [note]);
+    let (file, exe) = (root.join("examples/array_ops.troth"), Exe::new());
+    let (code, out) = troth(&["build", file.to_str().unwrap(), exe.0.to_str().unwrap(), "--no-copies"]);
+    assert!(code == Some(1) && out.contains(":125:16: error[array-copied]") && !exe.0.exists(), "{out}");
 
     // Two functions with an array that only the proof needs.
     let src = std::fs::read_to_string(root.join("research/models/permutation/shift.troth")).unwrap();
@@ -885,6 +888,15 @@ two.troth:12:5: note: this copies an array, because it is needed twice here
     let (code, out) = troth(&["build", "one.troth", "old", "--no-copies"]);
     assert!(code == Some(0) && !out.contains("copies an array"), "{out}");
     assert_eq!(output(&mut Command::new(path("old"))), (Some(0), "[5, 2]\n".into()));
+    // A program that runs in a loop.
+    let step = "fn start() -> [u8] { [33] }
+fn step(s: [u8], input: [u8]) -> ([u8], [u8]) { (input, input) }
+";
+    std::fs::write(path("loop.troth"), step).unwrap();
+    let (code, out) = troth(&["build", "loop.troth", "loop"]);
+    assert!(code == Some(0) && out.contains("loop.troth:2:49: note: this copies an array, because"), "{out}");
+    let (code, out) = troth(&["build", "loop.troth", "loop2", "--no-copies"]);
+    assert!(code == Some(1) && out.contains("error[array-copied]") && !path("loop2").exists(), "{out}");
     // Not a program with this name.
     for args in [["one.troth", "--no-copies"], ["--no-copies", "one.troth"]] {
         let (code, out) = troth(&["build", args[0], args[1]]);
