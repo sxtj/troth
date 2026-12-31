@@ -1,6 +1,6 @@
 # Progress
 
-State with first native code, programs that read and write, named constants, a parser of Troth in Troth, a matching engine, arrays of structs, enums and tuples, and approved contracts, 2026-12-30. What is next: [ROADMAP.md](ROADMAP.md). Times: [BENCHMARKS.md](BENCHMARKS.md).
+State with first native code, programs that read and write, named constants, a parser of Troth in Troth, a matching engine, arrays of structs, enums and tuples, and approved contracts, 2026-12-31. What is next: [ROADMAP.md](ROADMAP.md). Times: [BENCHMARKS.md](BENCHMARKS.md).
 
 ## What runs
 
@@ -46,7 +46,7 @@ The step from the text of a program to its tree isn't proved. The next section i
 | 28 bugs planted in the lexer and the parser in Troth ([table](research/reviews/frontend/README.md)) | 21 noticed by that comparison, the other 7 by the proof |
 | Matching engine, built natively, against a second one that an agent wrote from the description alone: 200 inputs of 1,000 lines, one of 20,000, one in single bytes, and one with `troth serve` | no difference |
 | Programs whose contracts, types or functions changed, against approved contracts, about 60 | refused with the right error, or accepted if the approved contract still follows |
-| All 12 examples, the lexer and the parser in Troth, each against all of its own contracts | accepted. 1,888 obligations instead of 1,332 for the matching engine, 13,606 instead of 11,701 for the parser |
+| All 12 examples, the lexer and the parser in Troth, each against all of its own contracts | accepted. 3,134 obligations instead of 2,208 for the matching engine (measured again since it has contracts about text), 13,606 instead of 11,701 for the parser |
 | Search against brute force on small values | proved nothing invalid |
 | Rust certificate check against the one in Lean, about 105,000 certificates | they agree, except for one harmless case below |
 | Broken, missing, lying or too hungry `trothck`, 14 kinds | never reported as verified |
