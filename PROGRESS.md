@@ -8,7 +8,7 @@ State with first native code, programs that read and write, named constants, a p
 contracts, and has `trothck` check them. `trothck` lowers the tree to core and checks it there. It is compiled from the
 Lean code that the soundness theorems are about. All ten programs in [examples/](examples) verify, with termination: 668 obligations.
 So do the lexer and the parser of Troth, in Troth ([frontend/](frontend/README.md)), with 3,616 and 11,701. The compiler doesn't use them. The largest example is a [matching engine](docs/design/MATCHING_ENGINE.md), with 2,208: what a line does to the book is proved
-completely, so that only one result is allowed, and so is what is written for it, and which lines are orders. That `step` does this for every line, and nothing else, is only tested. A [JSON parser](docs/design/JSON.md) in five files has 2,684 obligations: it accepts a text exactly if [its specification of RFC 8259](examples/json/grammar.troth) calls it JSON, and writes the
+completely, so that only one result is allowed, and so is what is written for it, and which lines are orders. That `step` does this for every line, and nothing else, is only tested. A [JSON parser](docs/design/JSON.md) in five files has 2,684 obligations: it accepts a text of up to 10^12 bytes exactly if [its specification of RFC 8259](examples/json/grammar.troth) calls it JSON, and writes the
 same without white space. Both are proved about the whole input, in any pieces, from `start` through each `step` to the end.
 
 - **Language**: integers of 8 to 64 bits, `bool`, named constants, byte literals, structs, enums and `match`, tuples, arrays of integers, of booleans, and of structs, enums and tuples of these, with creation and update, also of one field as in `a[i].x = 1`,
@@ -377,7 +377,7 @@ a file with that name, as it always has, and in `troth run a.troth id 5//b.troth
 **The JSON parser** ([design](docs/design/JSON.md), [reviews](research/reviews/json/README.md), on 2026-12-31). One reviewer attacked the contract before there was a program, and another one the finished program. Neither found a text that is judged or written wrongly, or a difference between the specification and the RFCs. Both found that the claims said less than they
 seemed to. The first design allowed a program that refuses everything, one that begins with a bracket nobody sent, and one that forgets a piece. The finished one still allowed a program that refuses everything, without a change in any line that the design told a reader to read, because the claims took the contract of `step` for granted. Now they
 go through the whole input, from `start` on, and that program is refused. That wasn't a soundness bug: `trothck` proved what the contracts say. It shows how easily a contract can be about less than its author thinks. Counts and sentences that were wrong are corrected.
-Nobody but the author has read the claims as they are now.
+A third reviewer attacked them as they are now, and no wrong answer got past them. It could still change the specification together with the program without a test that fails, and that is closed. Nobody but the author has read what was changed after that, which is comments, documents and tests.
 
 Each reviewer also fixed some of what they found, except for the last twelve reviews. Only the author of the rest has read those fixes. All have tests, except that
 obligations are read one at a time. What the author changed after the review of all of it together, a message, comments and documents, nobody else has read.

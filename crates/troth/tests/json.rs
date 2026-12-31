@@ -90,7 +90,7 @@ const YES: [(&[u8], &[u8]); 62] = [
 
 /// Texts that are none, and where that shows: the token or the character of a string that can't stand there, or the first byte that can't belong to a number
 /// or a word, or the end.
-const NO: [(&[u8], usize); 115] = [
+const NO: [(&[u8], usize); 116] = [
     // `value` and `ws`
     (b"", 0),
     (b" \n", 2),
@@ -100,6 +100,7 @@ const NO: [(&[u8], usize); 115] = [
     (b"True", 0),
     (b"truefalse", 4),
     (b"\x0b1", 0),
+    (b"\x0c1", 0),
     (b"\xc2\xa01", 0),
     (b"1 2", 2),
     (b"NaN", 0),
@@ -358,17 +359,17 @@ fn the_claims_are_about_these_texts() {
     }
 }
 
-/// A claim that says less is still proved, so nothing else would notice it. Whoever changes the claims has to read them again, and put the new
-/// hash here.
+/// A specification that says something else, or a claim that says less, is still proved if the program fits, so nothing else would notice it. Whoever
+/// changes one of the two has to read it again, and put the new hash here.
 #[test]
-fn the_claims_are_the_same() {
+fn what_has_to_be_read_is_the_same() {
+    let grammar = include_str!("../../../examples/json/grammar.troth");
     let exact = include_str!("../../../examples/json/exact.troth");
     let (_, claims) = exact.split_once("\n// The two claims, ").unwrap();
     assert!(claims.contains("\nfn only_json(") && claims.contains("\nfn every_json("));
-    assert_eq!(
-        troth::sha256::hex(claims.as_bytes()),
-        "47bdf660b600de27faf9b063d7454c3674a821bb012dbd8c024236d330abf689"
-    );
+    let hash = |text: &str| troth::sha256::hex(text.as_bytes());
+    assert_eq!(hash(grammar), "893e6390d40cffb6a97423f55ae0ba5c71a843422f6ecd8e0bcdca5669391b90");
+    assert_eq!(hash(claims), "47bdf660b600de27faf9b063d7454c3674a821bb012dbd8c024236d330abf689");
 }
 
 /// What comes after a text that is too long doesn't make it shorter.

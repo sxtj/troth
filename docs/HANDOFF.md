@@ -222,7 +222,7 @@ Modules, generics, strings and effects in signatures. [LARGER_LANGUAGE.md](desig
 - **Trap:** each claim about all tokens is a clause of its own, in the same words wherever it is known or asked for. The search finds "for token `i`" only from a fact of the same shape. With two claims joined by `&&`, or an `if` around them, it gives up.
 - **Trap:** `prove forall i in n..n + 1: fits(t, i)` isn't clumsy by accident. `prove fits(t, n)` is taken apart into its cases, and then nothing fits the invariant any more.
 - **Trap:** a promise in `grammar.troth` that says less is still kept, so the proof of the program doesn't notice it. For what is written, [one_text.troth](../research/models/json/one_text.troth) does, and for what JSON is, the other direction of the claim.
-- **Trap:** the claims are the last 61 lines of `exact.troth`, with the bodies. A contract is about its own function, so a claim about `step` has to call `step`, and `start` before it. If you change these lines, a test fails until somebody has read them again.
+- **Trap:** the claims are the last 61 lines of `exact.troth`, with the bodies. A contract is about its own function, so a claim about `step` has to call `step`, and `start` before it. If you change these lines or `grammar.troth`, a test fails until somebody has read them again and put the new hash there.
 - **While you work,** leave out the functions that you don't change, as `only` in [planted.py](../research/reviews/json/planted.py) does. That takes 0 to 5 seconds for most, and up to 18 for `parse`, `accepts` and `every_json`, instead of half a minute.
 
 **Arrays of structs: done**, except for what [the design](design/ARRAYS_OF_STRUCTS.md) rules out: arrays in elements, and one as a parameter of `main`. For whoever changes them:

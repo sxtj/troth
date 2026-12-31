@@ -70,10 +70,24 @@ It read the grammar against both RFCs and found them the same. What it found wro
 | | Finding | What came of it |
 |---|---|---|
 | 1 | **Serious.** The claims promised something about their own result, and only their bodies tied that to `step`. The design named the contracts alone. [Two wrong programs](two_steps.py) keep every line that it named, and were verified as `total`: one refuses every text, the other only those of 4,321 bytes, and passed all tests. A program with a `main` beside `step` was verified too, and `troth build` would start that | Both claims go through the whole input, from `start` on. The design says that their bodies have to be read. Both programs are refused, and the test looks for a `main` |
-| 2 | Nobody noticed when the claims or the messages said less. `is_refusal` and `is_too_long` could be `true`, both claims could be about short texts only, and the number in `not JSON: byte 1234567` could lose its first digit | `one_text.troth` proves that the first two bytes tell the answers apart. A test holds the text of the claims, and has a case with seven digits |
+| 2 | Nobody noticed when the claims or the messages said less. `is_refusal` and `is_too_long` could be `true`, both claims could be about short texts only, and the number in `not JSON: byte 1234567` could lose its first digit | `one_text.troth` proves that the first two bytes tell the answers apart. A test holds the text of the claims, and since section 4 that of the specification too. Another one has a case with seven digits |
 | 3 | "The specification allows one output only" is proved for one and the same `Json`, and a refusal may name any byte | Corrected in three places |
-| 4 | Sentences that promise too much: that the tokens are the same in all `Json`s (the number of `END`s isn't), that `requires` is false for every wrong text (one `Json` for each is tried), how much memory it needs (up to 170 bytes for a byte, if all are brackets), how fast a function alone is proved, and which byte is named for a broken token in the wrong place | Corrected, and three cases for the last one |
+| 4 | Sentences that promise too much: that the tokens are the same in all `Json`s (the number of `END`s isn't), that `requires` is false for every wrong text (one `Json` for each is tried), how much memory it needs (31 bytes for a byte of a large text, and up to 170 if all are brackets), how fast a function alone is proved, and which byte is named for a broken token in the wrong place | Corrected, and three cases for the last one |
 | 5 | Counts in ROADMAP.md that somebody else counts differently | Corrected, or given as a range |
 | 6 | `others.py` couldn't tell `1` from `"1"`, `spec.py` left out a condition that `opens` has, and `planted.py` missed 6 of 174 texts | Corrected, and all three ran again |
 
 It didn't check the 100,000 texts against Python, 60 of the 68 planted mistakes, any time in BENCHMARKS.md, `troth serve`, or texts near 10^12 bytes.
+
+## 4. The claims as they are now
+
+2026-12-31, by a third fresh agent, of commit 44e3bce. It was asked for a wrong program that is verified and leaves alone what somebody has to read. **It found none that gives a wrong answer.** Refused were the two programs of section 3, a `step` that counts calls and lies at the third one, an `is_state` that is always true or rules that out,
+a `start` or `step` with a `requires` that can't be met, an `accepts` that promises `false`, and output before the end. It also gave each of the 140 words in the two texts a second meaning. Either that is an error, or nothing changes.
+
+| | Finding | What came of it |
+|---|---|---|
+| 1 | **Serious for the tests.** Nothing noticed a change in `grammar.troth` that the program goes along with. White space could include the form feed, and the messages could say less after their first two bytes | The test holds the text of `grammar.troth` too, and there is a case with a form feed |
+| 2 | A verified program can give no answer: one that needs 2^62 bytes for texts of 4,321 bytes ends with code 3. That is so for every program in Troth, and the design didn't say it next to the claims | The design says it there |
+| 3 | The top of `grammar.troth` still named the contracts alone as what is proved, which is finding 1 of section 3 again | Corrected |
+| 4 | `serve_exact` is about a list of inputs, not about the loop that reads them. Six sentences promised a little too much, such as "exactly" without the limit of 10^12 bytes | Corrected |
+
+It didn't run `troth serve`, and took the grammar, the planted mistakes, the times and the comparisons with others as they are. Nobody but the author has read what was changed after this section. In the program, that is one comment.

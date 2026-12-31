@@ -22,7 +22,7 @@ Larger programs are the [lexer and the parser of Troth, in Troth](../frontend/RE
 | [upper.troth](loops/upper.troth) | Makes small letters large | Every byte of the output |
 | [count.troth](loops/count.troth) | Counts lines and bytes | The number of bytes |
 | [matching.troth](loops/matching.troth) | A [matching engine](../docs/design/MATCHING_ENGINE.md): orders to buy and sell come in, and trades go out | What a line does to the book: the best price goes first and then the oldest order, nothing gets lost, nobody trades beyond their limit, and nobody waits who could trade. Which lines are orders, and what is written for each. Not that this happens for every line |
-| [json/](json) | A [JSON parser](../docs/design/JSON.md): writes JSON without white space, or says that it is none | It accepts a text exactly if its [specification of RFC 8259](json/grammar.troth) calls it JSON, and writes its tokens byte for byte. That the native program does the same is tested |
+| [json/](json) | A [JSON parser](../docs/design/JSON.md): writes JSON without white space, or says that it is none | It accepts a text of up to 10^12 bytes exactly if its [specification of RFC 8259](json/grammar.troth) calls it JSON, and writes its tokens byte for byte. That the native program does the same is tested |
 
 ```sh
 troth prove examples/sort.troth

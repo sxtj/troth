@@ -31,7 +31,7 @@
 - `troth build` is slow if one function has many variables with arrays, or `main` returns many: 11 s for 100 arrays, 40 s for 150.
 - Input and output are bytes on standard input and output, for `start` and `step`. A program can't end before its input does. If standard input or output is closed before the program starts, it runs as if
   there were no input, or as if somebody read the output, and ends with exit code 0.
-- `troth serve` handles some hundred kB per second, or less if the state is large. An array is a list there, so a program that keeps all of its input and looks at it byte by byte takes time with at least the square of its length: the [JSON parser](docs/design/JSON.md) 5 s for 9 kB, and 22 s for 18 kB. A loop with some ten million rounds in one call ends it with "Stack overflow detected" and exit code 2.
+- `troth serve` handles some hundred kB per second, or less if the state is large. An array is a list there, so a program that keeps all of its input and looks at it byte by byte takes time with at least the square of its length: the [JSON parser](docs/design/JSON.md) 5 s for 9 kB, and 21 s for 18 kB. A loop with some ten million rounds in one call ends it with "Stack overflow detected" and exit code 2.
   It evaluates `requires` before each call, which can cost far more than the call: a `forall` over a state of 30,000 elements takes half a second, and one over 100,000 takes 6 s.
 - `troth serve` uses about 7 % of a processor while it waits, because it looks at its memory five times a second.
 - No wrapping or saturating operators, shifts or bitwise operators.

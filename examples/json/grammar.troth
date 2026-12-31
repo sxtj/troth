@@ -1,5 +1,5 @@
 // What a JSON text is, RFC 8259 rule by rule, and what the program writes. Nothing here runs, and nothing here is proved. It is what the proofs of the other
-// files are about. What they prove is in the contracts of `only_json` and `every_json` in exact.troth, and of `start` and `step` in minify.troth.
+// files are about. What they prove is at the end of exact.troth, from "The two claims" on, in the contracts and in the bodies.
 //
 // A rule with a `*` or a `/` in it can be applied in many ways. A `Json` says how it was applied to one text: what the tokens are, which bracket is open
 // before each, and where the characters of the strings begin. So a text is JSON if there is a `Json` for which `is_json` is true.

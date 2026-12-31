@@ -4,7 +4,7 @@ Status: a proposal, 2026-12-28. Nothing here is implemented, and only its author
 `leino2015caching` refer to [REFERENCES.bib](../../research/REFERENCES.bib). [What was read](#what-was-read) says how much of
 each source was opened. **Inference** marks a conclusion of mine that no source and no proof backs.
 
-**Since 2026-12-31, there is a program that changes the picture.** For [the JSON parser](JSON.md), with 2,514 obligations, `troth prove` takes 25 s and 160 s of processor time. In a debug build, where it takes 30 s, making the obligations takes 1.3 of them, checking the certificates 1.3, and samples and warnings 2.5. The rest, about 80 %, is the search.
+**Since 2026-12-31, there is a program that changes the picture.** For [the JSON parser](JSON.md), with 2,684 obligations, `troth prove` takes 25 s and 160 s of processor time. In a debug build, where it takes 30 s, and with 170 obligations less, making the obligations takes 1.3 of them, checking the certificates 1.3, and samples and warnings 2.5. The rest, about 80 %, is the search.
 Ten obligations take half of it, one alone 12.6 s. That passes after every change to one function, and `troth build` and `troth serve` search again too. What follows was written before that, about small programs.
 
 ## Recommendation
