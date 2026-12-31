@@ -199,6 +199,7 @@ holds also helps the search, as an intermediate step.
   `final(s).id == old(s).id`. Passing only the field or the element that changes, as in `f(&mut s.count)` or `f(&mut a[i])`,
   avoids that.
 - For an array of structs, say what stays with whole elements, as in `final(a)[k] == old(a)[k]`. A claim about each field can miss one. After `a[i].x = 1;`, the search knows that the other fields and elements are as before.
+- `swap` isn't built in: `fn swap(a: &mut i64, b: &mut i64) ensures { final(a) == old(b), final(b) == old(a) } { let t = a; a = b; b = t; }`.
 - `swap(&mut a[i], &mut a[j])` needs `i != j`, or the error is `mut-overlap`. If they can be equal, write
   `if i != j { swap(&mut a[i], &mut a[j]); }`. `swap(&mut a[i].x, &mut a[j].y)` doesn't need it: different fields are apart.
 - To swap two structs, move whole elements, as in `let t = a[i]; a[i] = a[j]; a[j] = t;`. Then `permutation(a, old(a))` is found. After `swap(&mut a[i], &mut a[j])`, it isn't for elements with most enums ([limitations](../KNOWN_LIMITATIONS.md#language)).
