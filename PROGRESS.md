@@ -32,10 +32,10 @@ The step from the text of a program to its tree isn't proved. The next section i
 
 | Test | Result |
 |---|---|
-| `cargo test` | 130 tests pass, 1 is skipped because it only prints times |
+| `cargo test` | 135 tests pass, 1 is skipped because it only prints times |
 | Programs that must be rejected, with their error codes | 315 of 315 |
-| Runs with a known result (`// run:` lines) | 387 of 387 |
-| Examples with a wrong contract or a broken implementation | 43 of 43 rejected |
+| Runs with a known result (`// run:` lines) | 390 of 390 |
+| Examples with a wrong contract or a broken implementation | 48 of 48 rejected |
 | Source interpreter against the Lean semantics of the source tree, 60,000 random programs with enums and `&mut` parameters: 541,000 runs, 700,000 values of contracts, 29,819 calls with `&mut` arguments inside of runs that returned | no difference |
 | The same since contracts demand that no index is out of bounds, 12,000 random programs: 104,615 runs that ended, 139,968 values of contracts | no difference |
 | The same since elements can be `&mut` arguments, 20,000 random programs: 174,589 runs that ended, 233,355 values of contracts. In runs that returned, 8,735 calls with `&mut` arguments, 1,553 of them with an element. 396 runs faulted because an element was there twice | no difference |
@@ -309,9 +309,18 @@ found no false contract that verifies, among 1,908 random false claims and about
 
 Nobody but the author has read these fixes. Of 60 mistakes that the author planted, half of them for this part, 26 broke the proof, three the examples in `Statements.lean`, and tests notice the others. Some got through until a test was added: three in the first part, five in this one.
 
+**Permutations by an array of positions** ([review](research/reviews/permutations/README.md), on 2026-12-31). One more rule in the checker, with its proof ([decision 20](docs/decisions/0020-permutations-by-positions.md)), so that a merge can be proved to lose nothing. A reviewer who wrote none of it found no certificate that proves something false: among 2,568 changed ones,
+and in 183,052 runs of 1,512 random programs that verify. The statement of the rule in `trothck`, its copy in Rust and CORE.md are the same for 4,000 random tables. All programs that existed have the same trees, core programs and obligations, and take as long. What was wrong:
+
+- The last step of a shift wasn't found for elements with several fields, although the guide said so. Fixed, for up to 12 fields.
+- Open: two steps by positions need a `prove` in between, and a wrong claim about arrays with many writes can take 20 seconds.
+- Three sentences in documents promised too much or too little. Corrected.
+
+Nobody but the author has read these fixes. Of 26 mistakes that the author planted, nine broke the proof, and tests notice the others, one of them only after a test was changed. The reviewer planted 15 more. What gets through there can only lose proofs or time, or is in a test.
+
 The prototype of the first part had a soundness bug: `(a[i], b[i]).0` lost the bounds check of `b[i]`. It was in a branch and never in a version of Troth. `tests/run/arrays_of_structs.troth` has the program (`dropped`).
 
-Each reviewer also fixed some of what they found, except for the last three reviews. Only the author of the rest has read those fixes. All have tests, except that
+Each reviewer also fixed some of what they found, except for the last four reviews. Only the author of the rest has read those fixes. All have tests, except that
 obligations are read one at a time. What the author changed after the review of all of it together, a message, comments and documents, nobody else has read.
 
 ## Known bugs and gaps

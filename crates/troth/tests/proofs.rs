@@ -765,6 +765,41 @@ fn permutations_by_positions() {
     assert!(!verify(&format!("{types} {enums}")).0.accepted);
 }
 
+/// What stands in the way of a right guess: several columns, whose writes can be left out one by one, a first one without an equation, because
+/// it is an enum, and facts that say of a few elements that they are equal.
+#[test]
+fn wrong_guesses_hide_no_permutation() {
+    let types = "enum E { A, B } struct P { x: i64, y: i64, z: i64, w: i64 }";
+    let shift = |ty: &str| {
+        format!(
+            "fn f(a: [{ty}], g: [{ty}], c: [{ty}], j: u64, e: {ty}) -> [{ty}]
+                requires {{ j < a.len(), g.len() == a.len(), permutation(g, c), HERE, forall k in 0..a.len(): k != j ==> g[k] == a[k] }}
+                ensures {{ permutation(result, c) }}
+            {{ let mut b = a; b[j] = e; b }}"
+        )
+    };
+    let few =
+        (0..5).map(|n| format!("forall k in 0..b.len(): k < x{n} ==> b[k] == a[k]")).collect::<Vec<_>>();
+    let few = format!(
+        "fn f(a: [i64], b: [i64], p: [u64], x0: u64, x1: u64, x2: u64, x3: u64, x4: u64)
+            requires {{ a.len() == b.len(), p.len() == b.len(), {}, forall k in 0..b.len(): p[k] < a.len() && b[k] == a[p[k]],
+                forall k in 0..b.len(): forall l in 0..k: HERE }}
+        {{ prove permutation(b, a); }}",
+        few.join(", ")
+    );
+    let first =
+        "fn f(a: [(E, i64)], b: [(E, i64)]) requires { a.len() == b.len(), forall k in 0..b.len(): HERE }
+        { prove permutation(b, a); }";
+    let cases = [
+        (&*shift("i64"), "g[j] == e", "g[j] == c[j]"),
+        (&shift("(i64, i64)"), "g[j] == e", "g[j].0 == e.0"),
+        (&shift("P"), "g[j] == e", "g[j].w == e.w"),
+        (&few, "p[l] != p[k]", "p[l] != p[k] || x0 > 4"),
+        (first, "b[k] == a[k]", "b[k].1 == a[k].1"),
+    ];
+    holds_and_fails(types, &cases);
+}
+
 /// A contract such as `final(a) == old(b)` gives new values for each field, which are equal to the elements before.
 #[test]
 fn wide_structs_are_swapped_by_a_call() {

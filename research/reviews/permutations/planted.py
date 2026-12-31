@@ -14,6 +14,7 @@ import planted
 CHECK, READER = "formal/Troth/Check.lean", "formal/Main.lean"
 CHECKER, SEARCH, TEXT = "crates/prover/src/checker.rs", "crates/prover/src/search.rs", "crates/core/src/sexpr.rs"
 INSIDE = "(.ands (.and (.cmp .le (.lit 0) i) (.cmp .lt i (.len b)))"
+READ = '  | .list [.atom "permindex", a, b, p] => return .permIndex (← readTable a) (← readTable b) (← readTerm p)'
 TWICE = "(.all (.lit 0) (.len a) (.all (.lit 0) (.bvar 0) (.not (.cmp .eq i (.sel p (.bvar 1))))))"
 planted.BUGS = {
     # The rule in Lean. The proof is what has to notice these.
@@ -27,6 +28,7 @@ planted.BUGS = {
     "check-count": ("tables with different numbers of columns", (CHECK, "if as.length = bs.length && (p ::", "if as.length ≤ bs.length && (p ::")),
     "check-closed": ("the positions can have a free index", (CHECK, "(p :: a :: as ++ b :: bs).all (·.closed 0)", "(a :: as ++ b :: bs).all (·.closed 0)")),
     "reader-turned": ("`trothck` reads the two tables the wrong way round", (READER, "return .permIndex (← readTable a) (← readTable b)", "return .permIndex (← readTable b) (← readTable a)")),
+    "reader-last": ("`trothck` forgets the last column of tables with several", (READER, READ, READ.replace("(← readTable a) (← readTable b)", "(← half a) (← half b)").replace("return", "let half x := do let t ← readTable x; return if t.length > 1 then t.dropLast else t\n    return"))),
     # Its copy in the search, and its text.
     "prover-twice": ("the same as check-twice", (CHECKER, "and(all(row), all(twice))", "and(all(row), if n == n { Form::Lit(true) } else { all(twice) })")),
     "prover-inside": ("a position may be the length", (CHECKER, "row.fold(and(le(&zero, &i), lt(&i, &len(b.first()?))), and)", "row.fold(and(le(&zero, &i), le(&i, &len(b.first()?))), and)")),
@@ -38,7 +40,9 @@ planted.BUGS = {
     "search-no-positions": ("only guesses equal arrays", (SEARCH, "out.push((a, b, Some(p)))", "drop((a, b, p))")),
     "search-one-way": ("finds `b[i] == a[p[i]]` and not `a[p[i]] == b[i]`", (SEARCH, "out.push((b, a, Some(p)))", "drop((a, b, p))")),
     "search-no-equal": ("doesn't guess that arrays are equal", (SEARCH, "out.push((a, b, None))", "drop((a, b))")),
-    "search-stays-wrong": ("a guess that failed is tried again and again", (SEARCH, "if !lemmas.iter().any(failed) {", "if !lemmas.iter().any(failed) || wrong == 0 {")),
+    "search-first-column": ("only facts about the first column suggest something", (SEARCH, "x.iter().zip(y).any(|(c, d)| is(c, a) && is(d, b))", "x.iter().zip(y).take(1).any(|(c, d)| is(c, a) && is(d, b))")),
+    "search-pairs": ("each pair of tables that isn't right counts", (SEARCH, "                    fails = true;\n", "                    fails = true;\n                    wrong += 1;\n                    if wrong >= MAX_WRONG {\n                        return Ok(vec![]);\n                    }\n")),
+    "search-stays-wrong": ("a guess that failed is tried again and again", (SEARCH, "if lemmas.iter().any(failed) {", "if wrong > 99 && lemmas.iter().any(failed) {")),
     "search-one-wrong": ("gives up after the first wrong guess", (SEARCH, "const MAX_WRONG: usize = 4;", "const MAX_WRONG: usize = 1;")),
     "search-all-at-once": ("the lemmas for all columns at once", (SEARCH, "if new && elements {", "if false && new && elements {")),
     "search-writes": ("arrays with writes come first", (SEARCH, "[true, false].into_iter()", "[false].into_iter()")),
