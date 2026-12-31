@@ -15,7 +15,9 @@
 - An enum in an element is one array for each field of each variant, and one or more that say which variant it is. What belongs to the other variants is 0 in every run, but the search doesn't know that. So for elements with an enum in them
   that has more than two variants, or variants with fields, these aren't found: `a == b`, or `permutation(a, b)`, from `forall k in 0..a.len(): a[k] == b[k]`; `a == old(a)` after `a[i] = x;` with an `x` that is equal to `a[i]`; and
   `permutation(a, old(a))` after `swap(&mut a[i], &mut a[j]);`, where only the contract of `swap` says what it does. Swap in place, as in `let t = a[i]; a[i] = a[j]; a[j] = t;`, and claim `forall` instead of `==`.
-- For structs with 100 or more fields, `permutation(a, old(a))` isn't found after `swap(&mut a[i], &mut a[j]);` either, because it takes too much work. With 60 it takes 6 seconds. Swapped in place, it is found with 250.
+- For elements that are an enum with two variants without fields, and nothing else, `permutation(a, b)` isn't found from `forall k in 0..a.len(): a[k] == b[k]` or `a[k] == b[p[k]]` either.
+- For structs with 100 or more fields, `permutation(a, old(a))` isn't found after `swap(&mut a[i], &mut a[j]);`, because it takes too much work. With 60 it takes 6 seconds. Swapped in place, it is found with 250. The last step of a [shift](docs/design/PERMUTATIONS.md#what-works-today)
+  isn't found with 20 fields, but with `prove a == g;`. With 12 it takes 4 seconds.
 - A loop that only calls lemmas runs in a native program too, and what it reads is kept for it.
 - Patterns can't be nested, and enums can't be compared with `==` in code. Use `match`.
 - Native code is an experiment, **tested and not proved**. `troth build` needs `rustc`, and refuses a `main` with `requires`. The program
@@ -51,9 +53,9 @@
 - Arithmetic proofs are linear after products are multiplied out. Something like `2*a*b <= a*a + b*b` isn't found.
   Specifications can divide only by a literal above zero.
 - Specifications have no sequences, sets, multisets or recursive definitions. `permutation(a, b)` is built in,
-  and proved for swaps. A sort that shifts elements, a rotation or a merge needs [a second array](docs/design/PERMUTATIONS.md#what-works-today) for the proof. Nothing can be proved from how often each value is there, so a counting sort can't be proved to
-  be one.
-- A goal that can't be proved may take several seconds before the search gives up. In a program with many arrays and quantified facts, a few of them together take a minute.
+  and proved for swaps. A sort that shifts elements, a rotation or a merge needs [a second array](docs/design/PERMUTATIONS.md#what-works-today) for the proof. Nothing can be proved from how often each value is there,
+  as in a sort that counts them and then writes each one that often.
+- A goal that can't be proved may take several seconds before the search gives up, and up to 20 if there are many writes to arrays that a `permutation` is about. In a program with many arrays and quantified facts, a few of them together take a minute.
 - Obligations grow with the program and not with its paths, but the search for one proof can still need a case for
   every path. It finds bounds for integers and array lengths across `if`s in a row by itself, but not across long
   `else if` chains in a row, and not for array elements: a claim about all elements after twelve `if`s that each

@@ -37,7 +37,7 @@ const LARGE: u128 = 1 << 62;
 /// proof can also need one more for each time that a range is halved, and `LARGE` can be halved 62 times.
 const MAX_DERIVED: usize = 64;
 const MAX_BRANCH_DEPTH: u32 = 200;
-/// How many arrays may turn out not to be equal, or not to be rearranged, before the search stops guessing.
+/// How many facts may suggest that arrays are equal or rearranged, and be wrong, before the search stops guessing.
 const MAX_WRONG: usize = 4;
 /// Bounds the recursion when a certificate is built and dropped. A clause with 190 calls of a function with 26 parts needs 12,500.
 const MAX_FACTS: usize = 20000;
@@ -1288,7 +1288,7 @@ impl Search {
 
     /// Steps between two of these tables that need a proof about all elements. A known fact about all elements suggests each one, and
     /// says that those of one array are in another one, at the same index or at one that a third array has. Unless `exact`, a table can
-    /// also come from such an array by writes.
+    /// also come from such arrays by writes.
     fn guess(
         &mut self,
         tables: &[Table],
@@ -1303,13 +1303,18 @@ impl Search {
         }
         let mut seen = HashSet::new();
         found.retain(|f| seen.insert(*f));
-        let (mut steps, mut wrong) = (vec![], 0);
-        self.lp.tick(found.len() * tables.len())?;
+        let (mut steps, mut tried, mut wrong) = (vec![], HashSet::new(), 0);
+        let is = |t: &Term, a: &Term| if exact { t == a } else { root(t) == root(a) };
         for (a, b, p) in found {
-            let is = |t: &Term, a: &Term| if exact { t == a } else { root(t) == root(a) };
-            let of = |a| tables.iter().filter(move |t| t.first().is_some_and(|t| is(t, a)));
-            for (x, y) in of(a).flat_map(|x| of(b).map(move |y| (x, y))) {
-                if x.len() != y.len() || x == y || !self.may_equal(&len(&x[0]), &len(&y[0]))? {
+            let mut fails = false;
+            for (x, y) in tables.iter().flat_map(|x| tables.iter().map(move |y| (x, y))) {
+                self.lp.tick(x.len())?;
+                if x.len() != y.len()
+                    || x == y
+                    || !x.iter().zip(y).any(|(c, d)| is(c, a) && is(d, b))
+                    || !self.may_equal(&len(&x[0]), &len(&y[0]))?
+                    || !tried.insert((x, y, p))
+                {
                     continue;
                 }
                 let lemmas = match p {
@@ -1322,14 +1327,16 @@ impl Search {
                     Some(p @ Form::Imp(..)) if known(&p) => matches!(p, Form::Imp(_, q) if !known(&q)),
                     _ => false,
                 };
-                if !lemmas.iter().any(failed) {
-                    steps.push((x.clone(), y.clone(), lemmas));
+                if lemmas.iter().any(failed) {
+                    fails = true;
                 } else {
-                    wrong += 1;
-                    if wrong == MAX_WRONG {
-                        return Ok(vec![]);
-                    }
+                    steps.push((x.clone(), y.clone(), lemmas));
                 }
+            }
+            // Not each table, because a struct has one for each part of a write.
+            wrong += fails as usize;
+            if wrong == MAX_WRONG {
+                break;
             }
         }
         Ok(steps)

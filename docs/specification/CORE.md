@@ -201,7 +201,7 @@ grouping of its factors. Anything else is an atom as written, and atoms are equa
 
 `permindex` says: if row `k` of `A` is row `p[k]` of `B`, and `p` names no row twice, `A` is a permutation of `B`. How long `p` and the columns after the first ones are doesn't matter, because `sel` and a row are both 0 where an array ends.
 
-Other lemma arguments may contain any terms. In `permswap`, every column has to have both rows. A shorter one would lose a value: with the columns `1 2` and `5`, a swap
+Where the table says nothing about them, lemma arguments may contain any terms. In `permswap`, every column has to have both rows. A shorter one would lose a value: with the columns `1 2` and `5`, a swap
 of rows 0 and 1 would turn `(1, 5), (2, 0)` into `(2, 0), (1, 0)`.
 
 ## Obligations for a function

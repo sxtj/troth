@@ -17,7 +17,7 @@ Status: 2026-12-30. **2 and 3 of the recommendation are built** ([decision 20](.
 - **The rule needs fewer conditions.** The length of `p` and of the columns after the first ones doesn't matter, since both `sel` and a row are 0 where an array ends. The proof goes through without them.
 - **Why wide swaps took so long.** Each column needs a proof that two writes to it are the same as a swap. The search had the lemmas for all columns at once, and looked at all of them again in the proof of each. Now it takes one column after the other. 15 fields take 0.4 s instead of 1.8 s, and 20, 30 and 60 are found, in 0.7, 1.4
   and 6 s. 100 aren't.
-- **Two things that the page didn't expect of a guess.** The first array that looks right can be the wrong one: in the insertion below, `a[k] == old(a)[k]` for the rest of the array suggests `old(a)`, and not `g`. So a guess that fails is recognized, and the next one is tried, four at most.
+- **A guess can be wrong.** The first array that looks right can be the wrong one: in the insertion below, `a[k] == old(a)[k]` for the rest of the array suggests `old(a)`, and not `g`. So a guess that fails is recognized, and the next one is tried. After four wrong facts the search stops, also if the fifth would be right.
 
 ## What works today
 
@@ -58,7 +58,7 @@ A merge works with an array of positions: [merge_sort.troth](../../examples/merg
 
 | Program | Why |
 |---|---|
-| A counting sort | Nothing says which element came from where. The number of equal elements would have to be a term |
+| A sort that counts the values and writes each one that often | Nothing says which element came from where. The number of equal elements would have to be a term |
 | Any of this with most enums, unless elements are swapped in place | Core doesn't know that the columns of the other variants are 0, and the rules need them to be equal |
 | `swap(&mut a[i], &mut a[j])` with structs of 100 or more fields | The search takes too many steps |
 
@@ -111,6 +111,7 @@ I wouldn't build either until a program needs it. The swap in place works, and b
 ## Open
 
 - Enums, as above.
+- Two steps by positions, which need a `prove permutation(b, a);` in between.
 - A `prove forall k in 0..b.len(): b[k] == a[p[k]];` is needed if the program says it in other words, as in `p[k] == n - 1 - k && b[k] == a[n - 1 - k]`. If that happens often, `by p` could write it.
 
 ## What was read
