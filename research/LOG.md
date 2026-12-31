@@ -302,3 +302,15 @@ entry says otherwise. "Commit" is where the change or the measurement can be rep
 - **Copies.** 2 of 19 programs copy an array, in one place each, and one of these is a variable of the compiler's own.
 - **Designs.** [CONTRACT_LOCK.md](../docs/design/CONTRACT_LOCK.md), [PERMUTATIONS.md](../docs/design/PERMUTATIONS.md), [MOVES.md](../docs/design/MOVES.md).
 - **Repeat.** `cargo test -p troth --test proofs shifted`, `cases.py`, and `lake env lean` on `Index.lean` in `formal/`.
+
+## 21. What does it take to join two programs in one proof?
+
+- **Question.** [Section 20](#20-does-a-shift-need-a-new-rule-and-what-would-locked-contracts-and-moves-cost) tried approved contracts with a script that edits text. Which form does it need inside of `troth`, and what goes wrong there?
+- **What was built.** [Decision 19](../docs/decisions/0019-approved-contracts-are-proved-again.md). The approved file becomes a source tree of its own, and only the numbers of the called functions change when it is appended to the other one.
+- **Result.** All 12 examples and both front ends still meet all of their own contracts. The five programs that the script had measured have the same numbers of obligations as then.
+- **Trees have no names.** That makes them easy to join, and it is the danger: a tree in which `price` and `quantity` changed places is the same tree. All that a tree leaves out has to be compared before.
+- **Whether it returns.** The functions of the script had no measure, so `trothck` accepted them also for a program that may never return. With a measure above all others it doesn't, because every function that they call needs one then. This cost one line, and took a claim from the front end into the proof.
+- **A guess that was wrong.** I had expected that a larger constant in the new program is refused. It is accepted, and rightly: `requires { n <= LIMIT }` with a larger `LIMIT` allows more.
+- **Which clause failed.** Obligations have no number of their clause, and one clause can make several. A second program, in which each function is there once for each clause, says how many each of them makes. That costs one small run after a failure.
+- **Planted mistakes.** 49 in the comparison, the added functions, the command line and the evidence. Tests notice 47. One of these got through at first: whether a function may never return was asked of the function with the number that it has in the approved file. That could have refused a good program, and not accepted a bad one, since `trothck` looks at the same thing. The other two only do more work.
+- **Repeat.** `cargo test -p troth --test approved`, [planted.py](models/contract_lock/planted.py).

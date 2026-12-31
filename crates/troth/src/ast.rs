@@ -147,12 +147,15 @@ pub struct Param {
 
 #[derive(Clone, Debug)]
 pub struct Fn {
+    /// `partial` in front of it, which only an approved file can have.
+    pub partial: bool,
     pub name: Ident,
     pub params: Vec<Param>,
     pub ret: Option<Type>,
     pub requires: Vec<Expr>,
     pub ensures: Vec<Expr>,
     pub decreases: Option<Expr>,
+    /// In an approved file, a call of the function itself.
     pub body: Block,
 }
 
@@ -191,4 +194,6 @@ pub struct File {
     pub enums: Vec<Enum>,
     pub fns: Vec<Fn>,
     pub specs: Vec<SpecFn>,
+    /// Every item in the order of the source, functions up to the end of `ensures`.
+    pub items: Vec<Span>,
 }

@@ -14,7 +14,7 @@ check again. One rule stays the same throughout: anything may propose, and only 
 | 3 Verification | Contracts, obligations, certificates and termination measures work. No abstract interpretation and no solver |
 | 4 Incremental | Measured, and not worth it yet. Every run checks everything again |
 | 5 Native code | Started: `troth build` prints core as Rust for `rustc`. Tested, not proved |
-| 6 Specification validation | Started: vacuity warnings, sample runs, mutation tests, no index out of bounds in contracts |
+| 6 Specification validation | Started: vacuity warnings, sample runs, mutation tests, no index out of bounds in contracts, approved contracts |
 | 7 Simulation, 8 Applications, 9 Advanced guarantees, 10 Ecosystem | Not started, except termination from phase 9 |
 
 ## Next, in this order
@@ -24,7 +24,7 @@ check again. One rule stays the same throughout: anything may propose, and only 
 3. **Input and output**: a verified function `step(state, input) -> (state, output)` runs in a small trusted loop, in `trothck` or natively
    ([decision 16](docs/decisions/0016-programs-that-run-in-a-loop.md)). It reads and writes bytes and nothing else. Effects in signatures come after that, if at all ([design](docs/design/EFFECTS.md)).
 4. **A held-out copy of approved contracts** that a new version still has to meet, because agents tend to weaken a
-   contract that they can't prove ([design](docs/design/CONTRACT_LOCK.md)).
+   contract that they can't prove. **Built** as `troth prove --approved` ([design](docs/design/CONTRACT_LOCK.md), [decision 19](docs/decisions/0019-approved-contracts-are-proved-again.md)). Still open: a review, and a test with an agent that tries to get past it.
 5. **Moves** in the language, so that it is an error or at least visible where an array is copied. [The design](docs/design/MOVES.md) advises to show the copies and to leave the language as it is. Native code already moves
    an array that nothing reads later ([decision 15](docs/decisions/0015-native-code-through-rust.md)). `&mut` arguments work for variables, fields and elements of arrays, as in
    `swap(&mut a[i], &mut a[j])`, where `i != j` is an obligation ([decision 14](docs/decisions/0014-elements-as-mutable-arguments.md)).

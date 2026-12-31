@@ -10,7 +10,7 @@ If this file and the code disagree, the code is right. Fix the file in the same 
 - `troth prove` works from the text of a program to a verdict by a checker that is proved sound in Lean. All nine
   small [examples](../examples) verify, 557 obligations, and so do a [matching engine](design/MATCHING_ENGINE.md), 1,332, and a [lexer and a parser](../frontend/README.md) of Troth, 15,317. [PROGRESS.md](../PROGRESS.md) has the tests, reviews and known gaps.
 - The last things that were added: programs that read and write ([decision 16](decisions/0016-programs-that-run-in-a-loop.md)), named constants and byte literals, a search that needs
-  fewer lemmas ([log](../research/LOG.md#14-can-the-search-do-without-lemmas)), the parser in Troth, the matching engine, and arrays of structs ([decision 17](decisions/0017-arrays-of-structs-are-columns.md)). Then enums in elements, literals of structs, `&mut a[i].x`, and `permutation` of structs, which changed core and four rules of the checker ([decision 18](decisions/0018-core-compares-tables.md)). Run `git fetch`, and `gh pr list` if there is `gh`, to see what is on `main`.
+  fewer lemmas ([log](../research/LOG.md#14-can-the-search-do-without-lemmas)), the parser in Troth, the matching engine, and arrays of structs ([decision 17](decisions/0017-arrays-of-structs-are-columns.md)). Then enums in elements, literals of structs, `&mut a[i].x`, and `permutation` of structs, which changed core and four rules of the checker ([decision 18](decisions/0018-core-compares-tables.md)). Then approved contracts ([decision 19](decisions/0019-approved-contracts-are-proved-again.md)), which only their author has read so far. Run `git fetch`, and `gh pr list` if there is `gh`, to see what is on `main`.
 - Native code is an experiment that is tested and not proved. There are no modules, generics or strings.
 - Only their author has read the changes that followed the [review of the matching engine](../research/reviews/matching/README.md): the contract of `apply`, `write`, and the tests against the second engine. The same is true of the fixes after the two [reviews of arrays of structs](../research/reviews/arrays_of_structs/README.md).
 - Nobody independent has reviewed Troth. The owner has accepted the [seven rules](../PROGRESS.md#reviews) that say what a verified
@@ -119,7 +119,7 @@ people who come from outside.
 
 A, B, C and E are done. **If the owner hasn't said otherwise, go on in this order:**
 
-1. **What the three designs of 2026-12-30 recommend**: [approved contracts](design/CONTRACT_LOCK.md) (D), [permutations](design/PERMUTATIONS.md), and [notes about copies](design/MOVES.md). Each says what to build and what not.
+1. **What the three designs of 2026-12-30 recommend**: [approved contracts](design/CONTRACT_LOCK.md) (D, built, and a review comes next), [permutations](design/PERMUTATIONS.md), and [notes about copies](design/MOVES.md). Each says what to build and what not.
 2. **Samples that satisfy `requires`** (at the end of E). It needs no yes.
 3. **F**, in any order.
 
@@ -164,15 +164,17 @@ semantics. `troth build` makes a native program of them. [Decision 16](decisions
 - **Trap:** `research/models/Native.lean` compiles at commit `8bedcd4` and not today, because `End.done` now also carries the final values of the
   `&mut` parameters. The other models compile.
 
-### D. Approved contracts that can't be weakened unnoticed
+### D. Approved contracts that can't be weakened unnoticed: built
 
-**Goal.** An agent that can't prove a contract must not be able to weaken it without anyone seeing it.
+`troth contracts FILE FUNCTION..` prints contracts, and `troth prove FILE --approved APPROVED` proves that a program still meets them. For each approved function, `trothck` checks one more that has the approved contract and only calls the new function.
+[Decision 19](decisions/0019-approved-contracts-are-proved-again.md) says how, [the design](design/CONTRACT_LOCK.md) why, and [the guide](GUIDE.md#contracts-that-stay-as-they-were-approved) how to use it.
 
-- **Read first:** number 13 in [OPEN_PROBLEMS.md](../research/OPEN_PROBLEMS.md) and the two works that it cites. `Proof::manifest` in
-  `crates/troth/src/report.rs` shows which hashes there are already.
-- **Do:** build what [CONTRACT_LOCK.md](design/CONTRACT_LOCK.md) recommends. For each approved function, `trothck` checks one more that has the approved contract and only calls the new function.
-- **Done when:** the list at the end of the design is true.
-- **Traps:** a lost measure, a function that is gone, and two fields that changed places all pass the proof. Each needs a check of its own. It doesn't help against a contract that was wrong when it was approved, or if the agent can edit the approved file.
+- **Files:** `approved.rs`; `parser::approved`; `origin`, `obligations` and `manifest` in `report.rs`; `Options` in `main.rs`; `tests/approved.rs`. [planted.py](../research/models/contract_lock/planted.py) plants bugs.
+- **Left:** a review, since only the author has read it. A test with an agent that gets a program with a mistake and an approved contract, and has to make the check pass.
+- **Left out:** `--approved` for `troth build` and `troth serve`, and types that may grow.
+- **Trap:** the source tree has no names of types and no order of values and `&mut` parameters. What the tree doesn't show has to be compared in the typed programs, before the trees are joined. Whoever adds a new kind of type has to add it to `definitions`.
+- **Trap:** the added functions come after those of the program. Whatever looks at all functions of a proof has to know that (`origin` in `report.rs`), or it takes the wrong file for a message.
+- **Trap:** it doesn't help against a contract that was wrong when it was approved, or if the agent can edit the approved file.
 
 ### E. The matching engine: done
 

@@ -1,6 +1,6 @@
 # Progress
 
-State with first native code, programs that read and write, named constants, a parser of Troth in Troth, a matching engine, and arrays of structs, enums and tuples, 2026-12-30. What is next: [ROADMAP.md](ROADMAP.md). Times: [BENCHMARKS.md](BENCHMARKS.md).
+State with first native code, programs that read and write, named constants, a parser of Troth in Troth, a matching engine, arrays of structs, enums and tuples, and approved contracts, 2026-12-30. What is next: [ROADMAP.md](ROADMAP.md). Times: [BENCHMARKS.md](BENCHMARKS.md).
 
 ## What runs
 
@@ -14,7 +14,7 @@ completely, so that only one result is allowed. How bytes become a line, and wha
   functions with `&mut` parameters, also for elements and their fields as in `swap(&mut a[i].x, &mut a[j].x)`, loops, recursion, early return, `assert`.
 - **Contracts**: `requires`, `ensures`, `invariant`, `decreases`, `prove`, `spec fn`, `old`, `final`, bounded `forall`
   and `exists`, `permutation`, also of structs.
-- **Commands**: `check`, `tree`, `core`, `run`, `prove` (with JSON and exported evidence), `mutate`, `serve`, which runs a
+- **Commands**: `check`, `tree`, `core`, `run`, `prove` (with JSON and exported evidence), `contracts` and `prove --approved`, which notice a contract that was made weaker ([decision 19](docs/decisions/0019-approved-contracts-are-proved-again.md)), `mutate`, `serve`, which runs a
   function `step` on standard input and output, and as an experiment `build`, which makes a native program through `rustc`. That is tested, not proved.
 
 ## What is proved
@@ -32,7 +32,7 @@ The step from the text of a program to its tree isn't proved. The next section i
 
 | Test | Result |
 |---|---|
-| `cargo test` | 130 tests pass, 1 is skipped because it only prints times |
+| `cargo test` | 142 tests pass, 1 is skipped because it only prints times |
 | Programs that must be rejected, with their error codes | 315 of 315 |
 | Runs with a known result (`// run:` lines) | 387 of 387 |
 | Examples with a wrong contract or a broken implementation | 43 of 43 rejected |
@@ -45,6 +45,8 @@ The step from the text of a program to its tree isn't proved. The next section i
 | Lexer and parser in Troth, built natively, against the ones in Rust: 47,114 texts, 9,119 of them without an error, the others with 12 kinds of errors | no difference |
 | 28 bugs planted in the lexer and the parser in Troth ([table](research/reviews/frontend/README.md)) | 21 noticed by that comparison, the other 7 by the proof |
 | Matching engine, built natively, against a second one that an agent wrote from the description alone: 200 inputs of 1,000 lines, one of 20,000, one in single bytes, and one with `troth serve` | no difference |
+| Programs whose contracts, types or functions changed, against approved contracts, about 60 | refused with the right error, or accepted if the approved contract still follows |
+| All 12 examples, the lexer and the parser in Troth, each against all of its own contracts | accepted. 1,888 obligations instead of 1,332 for the matching engine, 13,606 instead of 11,701 for the parser |
 | Search against brute force on small values | proved nothing invalid |
 | Rust certificate check against the one in Lean, about 105,000 certificates | they agree, except for one harmless case below |
 | Broken, missing, lying or too hungry `trothck`, 11 kinds | never reported as verified |
@@ -310,6 +312,9 @@ found no false contract that verifies, among 1,908 random false claims and about
 Nobody but the author has read these fixes. Of 60 mistakes that the author planted, half of them for this part, 26 broke the proof, three the examples in `Statements.lean`, and tests notice the others. Some got through until a test was added: three in the first part, five in this one.
 
 The prototype of the first part had a soundness bug: `(a[i], b[i]).0` lost the bounds check of `b[i]`. It was in a branch and never in a version of Troth. `tests/run/arrays_of_structs.troth` has the program (`dropped`).
+
+**Approved contracts** ([decision 19](docs/decisions/0019-approved-contracts-are-proved-again.md), on 2026-12-30). **Not reviewed yet**, only its author has read it. `trothck` proves that the approved contracts still hold. That no function is gone, that no type changed, and which functions have to
+return is checked by the front end, which is tested and not proved. Of 49 mistakes that the author planted, tests notice 47, one of them only after a case was added. The other two only do more work and change no result.
 
 Each reviewer also fixed some of what they found, except for the last three reviews. Only the author of the rest has read those fixes. All have tests, except that
 obligations are read one at a time. What the author changed after the review of all of it together, a message, comments and documents, nobody else has read.

@@ -51,8 +51,8 @@ pub fn render(file: &str, src: &str, d: &Diag) -> String {
     format!("{file}:{line}:{col}: error[{code}]: {message}\n    {text}\n    {pad}{}\n", "^".repeat(width))
 }
 
-/// `{"status":..,"diagnostics":[..]}` on one line.
-pub fn json(status: &str, src: &str, diags: &[Diag]) -> String {
+/// `{"status":..,"diagnostics":[..]}` on one line, with the file if it isn't the program.
+pub fn json(status: &str, file: Option<&str>, src: &str, diags: &[Diag]) -> String {
     let items: Vec<String> = diags
         .iter()
         .map(|d| {
@@ -65,7 +65,8 @@ pub fn json(status: &str, src: &str, diags: &[Diag]) -> String {
             )
         })
         .collect();
-    format!("{{\"status\":{},\"diagnostics\":[{}]}}", quote(status), items.join(","))
+    let file = file.map_or(String::new(), |file| format!("\"file\":{},", quote(file)));
+    format!("{{\"status\":{},{file}\"diagnostics\":[{}]}}", quote(status), items.join(","))
 }
 
 pub fn quote(s: &str) -> String {

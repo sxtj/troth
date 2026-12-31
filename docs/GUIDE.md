@@ -7,6 +7,7 @@ from real runs. [LANGUAGE_SPEC.md](../LANGUAGE_SPEC.md) has the whole language.
 - [Commands](#commands)
 - [When a proof fails](#when-a-proof-fails)
 - [Is the contract strong enough?](#is-the-contract-strong-enough)
+- [Contracts that stay as they were approved](#contracts-that-stay-as-they-were-approved)
 - [Evidence](#evidence)
 - [When a tool fails](#when-a-tool-fails)
 
@@ -97,6 +98,8 @@ zeros  proved       total    14/14 obligations  300/300 samples satisfy `require
 | `troth check FILE` | Parses the file and checks its types. Doesn't look at contracts |
 | `troth run FILE [FUNCTION] [ARG..]` | Runs `main` or another function. Arguments are integers, `true`, `false`, or arrays like `'[1,2,3]'`, in quotes because of the shell. Prints the result, then the final values of `&mut` parameters |
 | `troth prove FILE` | Verifies all contracts of the file, and runs each function on 300 sample inputs, or once without parameters |
+| `troth contracts FILE FUNCTION..` | Prints the contracts of these functions, and the types, constants and `spec fn`s that they use |
+| `troth prove FILE --approved APPROVED` | Also proves that the program still meets the contracts in APPROVED, see [below](#contracts-that-stay-as-they-were-approved) |
 | `troth mutate FILE` | Changes the program in small ways and reports which changes the contracts allow |
 | `troth tree FILE` | Prints the typed source tree, which is what the proof is about |
 | `troth core FILE` | Prints the core program that `trothck` makes of it |
@@ -219,6 +222,50 @@ max: 3 mutants, 2 killed by a run, 1 still meet the contract, 0 unknown
 Look at each survivor. Here the change is harmless: for equal numbers it doesn't matter which one `max` returns. If a
 survivor does something that you don't want, the contract is missing a clause.
 
+## Contracts that stay as they were approved
+
+Whoever can't prove a contract can make it weaker, and `troth prove` says "verified" again, about another claim. To notice that, keep a copy of the contracts that matter:
+
+```
+$ troth contracts account.troth deposit > account.contracts
+$ cat account.contracts
+struct Account { balance: u64, limit: u64 }
+const MAX: u64 = 1_000_000;
+spec fn ok(a: Account) -> bool { a.balance <= a.limit && a.limit <= MAX }
+fn deposit(a: &mut Account, n: u64) -> bool
+    requires { ok(a) }
+    ensures {
+        ok(final(a)),
+        final(a).balance == old(a).balance + (if result { n } else { 0 }),
+    };
+```
+
+Read it, and put it where whoever changes the program can't change it. **Otherwise it protects nothing.** In a repository, that can be a file with an owner in CODEOWNERS and a rule that asks for their approval.
+From then on:
+
+```
+$ troth prove account.troth --approved account.contracts
+deposit  proved       total    10/10 obligations  144/300 samples satisfy `requires`
+the contracts in account.contracts, SHA-256 7563fc01f7a6edb4b628919e070b44f8c1bdc0722c9c7c9143928105bb2278a3:
+deposit  proved       total    6/6 obligations
+account.troth: verified, trothck accepted 16 of 16 obligations
+```
+
+The program may word its contract in another way, make it stronger, or change its `spec fn`s, as long as the approved contract follows. `spec fn`s and constants of the approved file mean what they say there.
+Functions that the file doesn't name are listed as `not in account.contracts`, and nothing says that their contracts stayed the same. So name what the outside uses, such as `main`, `start` and `step`: an approved function that nobody calls any more passes too.
+
+| Error | What it means |
+|---|---|
+| `approved-requires` | The function may demand more than it did. Nobody found a proof that `requires` in the file is enough for the call |
+| `approved-ensures` | It may promise less. Nobody found a proof that this clause follows from the new contract |
+| `approved-type` | A `struct`, an `enum` or a parameter isn't the same any more, also if only the order of two fields changed |
+| `approved-partial` | The function may never return. If that is fine, the file has to say `partial fn` |
+| `approved-missing` | The program has no function with this name |
+| `approved-empty` | The file has no function in it |
+
+As with every failed proof, the first two don't say that the new contract is weaker. Often a clause of the approved contract, added to the new one, is enough. The others are found before any proof, by code that is tested and not proved.
+`troth` can't know who wrote the file. Compare the SHA-256 if that matters. `troth build` and `troth serve` don't take `--approved`, so run `troth prove` before.
+
 ## Evidence
 
 `troth prove FILE --evidence DIR` writes the source tree, the certificates, and a manifest that says what was proved,
@@ -231,6 +278,9 @@ $ trothck check ev/program.tree ev/program.certs && echo accepted
 
 `trothck` is in `formal/.lake/build/bin`. It says nothing about the text of the program. For that, compare
 the tree with what `troth tree` prints. The manifest isn't signed.
+
+With `--approved`, the tree has more functions after those of the program: `deposit'` has the contract of `deposit` from the approved file, and only calls `deposit`. The manifest has the name and the SHA-256 of that file, and says what the certificates don't
+show: that no function is gone and no type has changed.
 
 ## When a tool fails
 

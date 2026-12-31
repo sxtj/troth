@@ -50,6 +50,8 @@ One rule shapes everything: **anything may propose, only a small proved checker 
 - **Two interpreters.** `crates/troth/src/interp.rs` runs the typed program in Rust. `trothck run` runs the tree in the
   Lean semantics. They share no code, and the test suite compares them on generated programs. That tests what is left
   unproved: the step from the typed program to the tree, and whether `Source.lean` says what we mean.
+- **An approved contract is proved again, not compared.** With `--approved`, `approved.rs` appends functions to the source tree that have the approved contracts and only call those of the program. `trothck` treats them as
+  any others ([decision 19](docs/decisions/0019-approved-contracts-are-proved-again.md)).
 
 Reasons and costs are in [docs/decisions](docs/decisions/README.md). What the theorems say, and what they leave
 out, is in [SOUNDNESS.md](SOUNDNESS.md).
