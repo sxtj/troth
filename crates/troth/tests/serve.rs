@@ -466,7 +466,7 @@ fn matching() {
     let dir = Folder::new();
     let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/loops/matching.troth");
     let exe = dir.0.join("program");
-    let (code, _, messages) = run(&mut troth(&["build", file, exe.to_str().unwrap()]), b"");
+    let (code, _, messages) = run(&mut troth(&["build", file, exe.to_str().unwrap(), "--no-copies"]), b"");
     assert_eq!(code, Some(0), "{messages}");
     let mut kinds = [0; 128];
     for seed in 0..200 {

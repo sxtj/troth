@@ -8,8 +8,9 @@
   `if i != j { .. }` around it, or pass the whole array.
 - No borrowing beyond that, moves, recursive types, generics, modules, closures, effects, error handling, strings,
   floating point or concurrency. Assigning an array copies it. Native code
-  does that only when one of two copies changes, and usually not if nobody reads the other one later. It misses that for an array that only proofs read if it goes through
+  does that only when one of two copies changes, and usually not if nobody reads the other one later. `troth build` notes where it does. It misses that for an array that only proofs read if it goes through
   two variables in a loop, as in `p = q; q = a;`, and copies all elements in each round.
+- `troth build` also notes a copy, and `--no-copies` refuses it, where a function that calls itself with a new array each time only looks at the first one, and the caller reads that again later. No element is copied there, but the array is as slow as one that is.
 - Arrays hold integers, booleans, and structs, tuples and enums of these. An element can't have an array in it, and `main` can't have an array of structs as a parameter.
 - An enum in an element is one array for each field of each variant, and one or more that say which variant it is. What belongs to the other variants is 0 in every run, but the search doesn't know that. So for elements with an enum in them
   that has more than two variants, or variants with fields, these aren't found: `a == b` from `forall k in 0..a.len(): a[k] == b[k]`; `a == old(a)` after `a[i] = x;` with an `x` that is equal to `a[i]`; and

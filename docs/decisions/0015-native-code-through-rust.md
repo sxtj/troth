@@ -25,8 +25,11 @@ collector, and needs no new dependency. [NATIVE_CODE.md](../design/NATIVE_CODE.m
   results that can hold this array are `Shared`: a copy only counts one more owner, and the elements are copied when one of several owners changes them. The printer
   decides this for the whole program, before it runs, so an array that is never copied costs nothing extra.
 - A copy that only a proof reads isn't made, such as `let before = a;` for a later `prove`.
+- `x = y` for two arrays is made as late as possible, and until then `y` is read instead (`sink.rs`). The lowering puts an argument in a variable if a call comes after it, so before that, `f(a, g(a))` copied `a` for nothing.
+- `troth build` prints a note for each place that still copies an array, and `--no-copies` makes it an error ([MOVES.md](../design/MOVES.md#step-1-notes)).
 - If the printer gets moves or references wrong, `rustc` refuses the program, because safe Rust can't use a value after it was moved or
   change one that is borrowed. A copy too many, or an array that stays too long, isn't noticed that way. The tests have programs that would copy or keep terabytes.
+  Nor does `rustc` notice if `sink.rs` moves an assignment past a change, or if `unread.rs` leaves out what is needed. The program would compute something else, and only the tests stand in the way.
 - The text has `#![forbid(unsafe_code)]`. Variables and functions have numbers in it. Names from the source are in it only as
   escaped strings, to print results.
 - **Out of memory or stack** is an outcome of its own, with exit code 3, and never a result. A program counts what its arrays take, up to
@@ -38,7 +41,7 @@ collector, and needs no new dependency. [NATIVE_CODE.md](../design/NATIVE_CODE.m
   an error (`native-requires`).
 
 **Trusted in addition**, for the program that comes out, not for the verdict: the text of core that `trothck core` prints, whose lowering is proved
-but not its printing, the reader for it (`sexpr.rs`), the printer (`native.rs`), the runtime (`native_runtime.rs`), `rustc` with LLVM and
+but not its printing, the reader for it (`sexpr.rs`), the printer (`native.rs`, `unread.rs`, `sink.rs`), the runtime (`native_runtime.rs`), `rustc` with LLVM and
 the standard library, and the linker. `trothck check` never sees that text.
 
 **Given up.** `rustc` 1.88 or newer has to be installed, and takes about 0.3 s for a small program. With hundreds of arrays in one function it takes minutes. One copy

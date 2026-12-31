@@ -76,6 +76,7 @@ troth prove FILE --evidence DIR       # also write the source tree, the certific
 troth mutate FILE                     # which defects do the contracts miss?
 troth serve FILE                      # prove `start` and `step`, then run them on standard input and output
 troth build FILE PROGRAM              # an experiment: prove it, then compile it with rustc. Tested, not proved
+troth build FILE PROGRAM --no-copies  # the same, but refuse a program that copies an array
 trothck check DIR/program.tree DIR/program.certs     # check exported evidence again
 ```
 

@@ -25,8 +25,8 @@ check again. One rule stays the same throughout: anything may propose, and only 
    ([decision 16](docs/decisions/0016-programs-that-run-in-a-loop.md)). It reads and writes bytes and nothing else. Effects in signatures come after that, if at all ([design](docs/design/EFFECTS.md)).
 4. **A held-out copy of approved contracts** that a new version still has to meet, because agents tend to weaken a
    contract that they can't prove ([design](docs/design/CONTRACT_LOCK.md)).
-5. **Moves** in the language, so that it is an error or at least visible where an array is copied. [The design](docs/design/MOVES.md) advises to show the copies and to leave the language as it is. Native code already moves
-   an array that nothing reads later ([decision 15](docs/decisions/0015-native-code-through-rust.md)). `&mut` arguments work for variables, fields and elements of arrays, as in
+5. **Moves** in the language, so that it is an error or at least visible where an array is copied. [The design](docs/design/MOVES.md) advises to show the copies and to leave the language as it is. That is built: `troth build` notes each copy, and `--no-copies` refuses them.
+   Whether the language needs more is open until the notes show it. Native code already moves an array that nothing reads later ([decision 15](docs/decisions/0015-native-code-through-rust.md)). `&mut` arguments work for variables, fields and elements of arrays, as in
    `swap(&mut a[i], &mut a[j])`, where `i != j` is an obligation ([decision 14](docs/decisions/0014-elements-as-mutable-arguments.md)).
 
 ### What the matching engine said
@@ -43,7 +43,7 @@ is missing. In this order:
 4. **What a function leaves alone.** A function that adds bytes to a buffer has to promise that the length of the array stays, and each loop that calls it has to say it again.
 5. **Parameters for contracts.** One function serves both sides of the book, and gets the range of prices as two arguments that it uses only in its contract.
 
-What didn't hurt: mutable arguments for two sides of one struct, constants, `match` in contracts, and termination, where every measure was obvious. Moves would have changed nothing: `troth build` finds that no array has to be copied.
+What didn't hurt: mutable arguments for two sides of one struct, constants, `match` in contracts, and termination, where every measure was obvious. Moves would have changed nothing: `troth build --no-copies` accepts it.
 
 Also open: a **type checker in Lean**. 2,500 lines of Rust would go out of what has to be trusted, and 1,500 to 2,500 lines of Lean definitions would come in, which somebody has to read. The lexer and the parser exist in [Troth](frontend/README.md) as a test of the
 language. [The comparison](docs/design/FRONT_END_IN_TROTH.md#the-decision-about-the-rest) advises against a type checker there. The owner decides.

@@ -20,7 +20,7 @@ const USAGE: &str = "usage: troth check FILE [--json]
        troth prove FILE [--json] [--evidence DIRECTORY]
        troth mutate FILE
        troth serve FILE [--partial]
-       troth build FILE PROGRAM
+       troth build FILE PROGRAM [--no-copies]
 environment: TROTH_MEMORY_MB and TROTH_SECONDS limit troth and trothck, TROTHCK is the path of trothck";
 
 /// Steps before `troth run` gives up.
@@ -51,7 +51,8 @@ fn main() -> ExitCode {
         ["mutate", file] => mutate(file),
         ["serve", file] => serve(file, false),
         ["serve", file, "--partial"] | ["serve", "--partial", file] => serve(file, true),
-        ["build", file, out] => build(file, out),
+        ["build", file, out, "--no-copies"] | ["build", "--no-copies", file, out] => build(file, out, true),
+        ["build", file, out] if ![file, out].contains(&"--no-copies") => build(file, out, false),
         _ => Err(usage(USAGE)),
     };
     result.map_or_else(|code| code, |()| ExitCode::SUCCESS)
@@ -173,8 +174,9 @@ fn serve(file: &str, partial: bool) -> Result<(), ExitCode> {
     })
 }
 
-/// Makes a native program that runs `main`, or `start` and `step`, if `trothck` accepts all of the source.
-fn build(file: &str, out: &str) -> Result<(), ExitCode> {
+/// Makes a native program that runs `main`, or `start` and `step`, if `trothck` accepts all of the source. With `no_copies` also only if
+/// it copies no array.
+fn build(file: &str, out: &str, no_copies: bool) -> Result<(), ExitCode> {
     if out.contains(misleads) {
         return Err(usage(&format!("the file name {out:?} has control characters")));
     }
@@ -216,7 +218,19 @@ fn build(file: &str, out: &str) -> Result<(), ExitCode> {
             return Err(ExitCode::from(1));
         }
     }
-    let version = native::build(&compiled, entry, &checker, Path::new(out)).map_err(failed)?;
+    let (text, copies) = native::rust(&compiled, entry, &checker).map_err(failed)?;
+    for d in &copies {
+        if no_copies {
+            eprint!("{}", render(file, &src, d));
+        } else {
+            let (line, col) = line_col(&src, d.span.start);
+            eprintln!("{file}:{line}:{col}: note: {}", d.message);
+        }
+    }
+    if no_copies && !copies.is_empty() {
+        return Err(ExitCode::from(1));
+    }
+    let version = native::compile(&text, &["-O"], checker.limits, Path::new(out)).map_err(failed)?;
     println!("{out}: built with {version}. That it does the same as the source is tested, not proved");
     Ok(())
 }

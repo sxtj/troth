@@ -101,7 +101,7 @@ zeros  proved       total    14/14 obligations  300/300 samples satisfy `require
 | `troth tree FILE` | Prints the typed source tree, which is what the proof is about |
 | `troth core FILE` | Prints the core program that `trothck` makes of it |
 | `troth serve FILE [--partial]` | Verifies the file, then runs its functions `start` and `step` on standard input and output, see [below](#programs-that-read-and-write) |
-| `troth build FILE PROGRAM` | Verifies the file, then makes a native program that runs `main`, or `start` and `step`. Needs `rustc` 1.88 or newer, and is tested with 1.90. An experiment: that the program does the same as the source is tested, not proved |
+| `troth build FILE PROGRAM [--no-copies]` | Verifies the file, then makes a native program that runs `main`, or `start` and `step`. Needs `rustc` 1.88 or newer, and is tested with 1.90. An experiment: that the program does the same as the source is tested, not proved. Says where the program [copies an array](#where-a-program-copies-an-array) |
 
 Exit codes: 0 for success, 1 for a program that was rejected, wasn't proved or faulted, and 2 if the command itself went
 wrong, for example because `trothck` is missing. A native program has the same ones, 3 if it is out of memory or stack, and 101
@@ -115,6 +115,19 @@ If `troth build` refuses a file, an earlier PROGRAM stays as it was.
 $ troth check type.troth --json
 {"status":"rejected","diagnostics":[{"code":"type-mismatch","message":"expected i64, found u8","line":1,"col":22,"end_line":1,"end_col":27}]}
 ```
+
+## Where a program copies an array
+
+Arrays are values, so `let b = a;` gives `b` its own elements. A native program doesn't copy them if nobody needs `a` any more. Where it does, `troth build` says so:
+
+```
+$ troth build examples/array_ops.troth array_ops
+...
+examples/array_ops.troth:125:16: note: this copies an array, because it is read again later
+```
+
+`reverse(a)` changes its parameter, and `a` is read again after it. One such place makes the array up to ten times slower wherever it goes ([times](../BENCHMARKS.md#native-code)), so it can be worth it to read what you need before the call. A `&mut` parameter copies nothing. With `--no-copies`, each such
+place is the error `array-copied`, and there is no program. [MOVES.md](design/MOVES.md#step-1-notes) has the other two reasons, and what isn't noted.
 
 ## Programs that read and write
 

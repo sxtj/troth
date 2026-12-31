@@ -1,6 +1,7 @@
 # Moves: seeing where an array is copied
 
-Status: 2026-12-30. **Nothing of it is built yet**, and only its author has read it. The owner left it to the author whether to go on. The author's decision: build step 1, and not step 2. The counts come from a changed copy of the compiler that printed each copy.
+Status: 2026-12-30. **Step 1 is built**, with `--no-copies`, and step 2 isn't. The owner left it to the author whether to go on. Only their authors have read the design and the code so far. The counts come from a changed copy of the compiler that printed each copy, before step 1.
+[What came out differently](#what-came-out-differently) says where the design was wrong.
 **Inference** marks a conclusion of mine that no source and no proof backs.
 
 ## Recommendation
@@ -11,7 +12,7 @@ Status: 2026-12-30. **Nothing of it is built yet**, and only its author has read
 sums.troth:49:5: note: this copies an array, because it is read again later
 ```
 
-`troth build` already finds the last use of each array and moves it there ([decision 15](../decisions/0015-native-code-through-rust.md)). What is missing is that nobody sees where that doesn't work. An operator `copy a`, without which a copy is an error, can come later if the notes show that people need it. This page says how
+`troth build` already finds the last use of each array and moves it there ([decision 15](../decisions/0015-native-code-through-rust.md)). What was missing is that nobody saw where that doesn't work. An operator `copy a`, without which a copy is an error, can come later if the notes show that people need it. This page says how
 it would look, so that nothing built now is in its way.
 
 ## What a move would be here
@@ -29,22 +30,40 @@ That has two consequences:
 Of the 25 programs in `examples/`, `frontend/` and `benchmarks/`, 19 can be built, and the others have no `main` or one with `requires`. **Two of the 19 copy an array, in one place each**, both in `main`. The matching engine, the lexer and the parser copy nothing. This counts places in the program, not how often they run or how many bytes they copy.
 
 - `array_ops` has `let back = reverse(a);` and reads `a` afterwards. `reverse` changes its parameter, so somebody has to copy.
-- `fletcher` has `matches(data, fletcher16(data))`, and neither function changes anything. The copy is the compiler's own: the second argument is a call, so the first one goes to a variable before it. **Nobody would guess that from the source**, and `build` could avoid it, since that variable is only looked at (**inference**, not tried).
+- `fletcher` has `matches(data, fletcher16(data))`, and neither function changes anything. The copy was the compiler's own: the second argument is a call, so the first one goes to a variable before it. **Nobody would guess that from the source.** It is gone since step 1.
 
 But one place is enough to be expensive. An array that is copied anywhere has a slower type wherever it goes, also in functions that change nothing about it: a sort of 20,000 numbers takes 0.69 s instead of 0.07 s if its caller keeps
-the array from before ([times](../../BENCHMARKS.md#native-code)). Today, the only way to find that place is to try.
+the array from before ([times](../../BENCHMARKS.md#native-code)). Before the notes, the only way to find that place was to try.
 
 **Copies for proofs don't count.** `let mut g = a;` for a proof about [a shift](PERMUTATIONS.md#what-works-today) isn't made in native code. In the two functions there, the count is 0, and 2 if nothing is left out.
 There is a known case that isn't left out: `p = q; q = a;` in a loop ([limitations](../../KNOWN_LIMITATIONS.md)). A note would show it.
 
 ## Step 1: notes
 
-- **When.** `troth build`, after the proof. It prints one line for each place, in the order of the source. Exit code and program stay the same.
-- **What.** The statement, and that the array is read again later. Core has no names for arrays that are parts of a struct, so the note points to the text and doesn't name the array.
+- **When.** `troth build`, after the proof, on standard error. It prints one line for each place, in the order of the source. Exit code and program stay the same.
+- **What.** The statement, and why the array can't be moved. Core has no names for arrays that are parts of a struct, so the note points to the text and doesn't name the array. The reason is one of three:
+
+  | "this copies an array, because it is ..." | When |
+  |---|---|
+  | `read again later` | A later statement, a later argument or the next round of a loop reads it, maybe under another name or only on some way |
+  | `changed or returned later` | Nothing else happens to it later. A `&mut` parameter always goes back to the caller |
+  | `needed twice here` | `(a, a)`, `f(a, &mut a)`, or returning `a` from a function with `a: &mut [T]` |
+
+- **One note for one place**, also if several arrays are copied there: a struct with two arrays, or an array of structs, which is one array for each field.
 - **How.** `Printer::value` in `native.rs` is the one place that writes `.clone()`, and it runs inside of a statement whose label leads to the source, as for errors. The last round of `print` has the copies that are left.
 - **Not noted:** elements that are copied because the program does so in a loop, the arrays of `troth run` and `trothck`, which copy always, and an array with several owners that copies its elements at the first change, which can be elsewhere.
-- **Fix the copy in `fletcher` first.** A note about something that the program didn't ask for helps nobody.
-- **With `--no-copies`**, it is an error (`array-copied`) and no program is written. For a program where it matters, that keeps it so.
+  Nor what every native program does once: it reads the arguments of `main`, or a piece of the input, into new arrays, and copies the result of `main` to print it. Constants can't be arrays, and an array literal makes a new array each time, which is no copy.
+- **The copy in `fletcher` went first.** A note about something that the program didn't ask for helps nobody.
+- **With `--no-copies`**, it is an error (`array-copied`) with exit code 1, and no program is written. An older file with that name stays as it was, as always when `troth build` refuses a program. For a program where it matters, that keeps it so.
+
+### What came out differently
+
+- **The copy in `fletcher` was one of many.** The compiler also copied `a` in `(a, sum(a))`, `S { items: a, n: sum(a) }`, `a = set(a, sum(a))` and `add(a, &mut c[0])`, whenever something after the first value was a call or an element. In these, the variable isn't only looked at, so what this page proposed wouldn't have been enough.
+  Now `x = y` for arrays is made as late as possible, and until then whoever wants `x` reads `y` ([sink.rs](../../crates/troth/src/sink.rs)). It goes no further than the first statement that changes `x` or `y`. So `f(a, g(&mut a))` still copies `a`, and has to.
+- **A copy that is left can be noted at another place than one expects.** In `let b = a; let c = sort(a);`, with `b` read later, the note is at `sort(a)` and not at `let b = a`.
+- **"It is read again later" isn't always true.** An array can be copied because it is only changed later, or because it goes back to the caller. These have words of their own.
+- **Functions that nobody calls** were in the native program too, and could make arrays slower that they never see. They are empty now, and there are no notes about them.
+- **One copy of the compiler's own is left.** A function that calls itself with a new array for each level gets its arrays for good, also if it only looks at them, because otherwise each level would keep one ([decision 15](../decisions/0015-native-code-through-rust.md)). If its first caller reads the array later, that is a copy. No element is copied for it, but the array has the slower type.
 
 ## Step 2, if the notes show a need: `copy`
 
@@ -56,7 +75,7 @@ There is a known case that isn't left out: `p = q; q = a;` in a loop ([limitatio
 | `f(a); g(a);` with parameters without `mut` | Fine | Fine |
 | `fn id(a: [u8]) -> [u8] { a }` | Fine, if the caller doesn't need `a` any more | An error: `a` was only lent. Write `mut a`, or `copy a` |
 | Changing the body of a function | Can make its callers wrong | Can't |
-| Programs to change | 1 of 19, one place, once the copy in `fletcher` is gone | Not counted |
+| Programs to change | 1 of 19, one place | Not counted |
 | For a proof only: `let mut g = a;` | Fine | Needs `copy`, although nothing is copied. Or a word for variables that only proofs read |
 
 The second one is what other languages do. In Hylo, copies are explicit by default, a value that was consumed can't be used again, and the compiler offers to insert the copies (`web_hylobindings`). Swift asks for `copy x` only for parameters with
@@ -83,6 +102,8 @@ The second one is what other languages do. In Hylo, copies are explicit by defau
 - The only note for a program in the repository is the one in `array_ops`.
 - `--no-copies` refuses that one, and the engine is built with it in its test.
 - A mistake planted in `value` that forgets a copy in the list is noticed.
+
+All of this is in `tests/native.rs` (`where_arrays_are_copied`, `copies_in_the_repository`, `notes`) and `tests/serve.rs`. The random programs there check that each `.clone()` in the Rust text is in the list.
 
 ## Open
 

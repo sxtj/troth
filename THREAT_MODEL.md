@@ -31,7 +31,7 @@ We don't defend against someone who can replace the `trothck` binary, the Lean t
 ## Paths to a native program that does something else
 
 `troth build` makes a program only from a source that was accepted, but nothing is proved about the way from core to that program. A bug in
-`native.rs`, its runtime, `rustc`, LLVM or the linker can make it break a proved contract. What stands in the way are tests against the
+`native.rs`, what it uses (`unread.rs`, `sink.rs`), its runtime, `rustc`, LLVM or the linker can make it break a proved contract. What stands in the way are tests against the
 Lean semantics, and the checks that stay in the program.
 
 ## Specifications
