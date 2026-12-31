@@ -32,7 +32,7 @@ The step from the text of a program to its tree isn't proved. The next section i
 
 | Test | Result |
 |---|---|
-| `cargo test` | 142 tests pass, 1 is skipped because it only prints times |
+| `cargo test` | 143 tests pass, 1 is skipped because it only prints times |
 | Programs that must be rejected, with their error codes | 315 of 315 |
 | Runs with a known result (`// run:` lines) | 387 of 387 |
 | Examples with a wrong contract or a broken implementation | 43 of 43 rejected |
@@ -313,10 +313,11 @@ Nobody but the author has read these fixes. Of 60 mistakes that the author plant
 
 The prototype of the first part had a soundness bug: `(a[i], b[i]).0` lost the bounds check of `b[i]`. It was in a branch and never in a version of Troth. `tests/run/arrays_of_structs.troth` has the program (`dropped`).
 
-**Approved contracts** ([decision 19](docs/decisions/0019-approved-contracts-are-proved-again.md), on 2026-12-30). **Not reviewed yet**, only its author has read it. `trothck` proves that the approved contracts still hold. That no function is gone, that no type changed, and which functions have to
+**Approved contracts** ([decision 19](docs/decisions/0019-approved-contracts-are-proved-again.md), [review](research/reviews/approved/README.md), on 2026-12-31). A reviewer who wrote none of it found no wrong contract that is accepted, among 95,100 random pairs of an old and a new program. An evaluator of their own judged them, except for about 4,000 where no sample said anything or the new program wasn't proved. An agent without the source tried 232 times to pass three contracts that can't be met, and didn't.
+The reviewer planted 12 mistakes, and the tests missed five. With two of these, `troth` would have ended with 0 when it must not. The tests notice all of them now, and four sentences are corrected. Nobody but the author has read these fixes. `trothck` proves that the approved contracts still hold. That no function is gone, that no type changed, and which functions have to
 return is checked by the front end, which is tested and not proved. Of 49 mistakes that the author planted, tests notice 47, one of them only after a case was added. The other two only do more work and change no result.
 
-Each reviewer also fixed some of what they found, except for the last three reviews. Only the author of the rest has read those fixes. All have tests, except that
+Each reviewer also fixed some of what they found, except for the last four reviews. Only the author of the rest has read those fixes. All have tests, except that
 obligations are read one at a time. What the author changed after the review of all of it together, a message, comments and documents, nobody else has read.
 
 ## Known bugs and gaps

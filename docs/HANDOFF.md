@@ -119,7 +119,7 @@ people who come from outside.
 
 A, B, C and E are done. **If the owner hasn't said otherwise, go on in this order:**
 
-1. **What the three designs of 2026-12-30 recommend**: [approved contracts](design/CONTRACT_LOCK.md) (D, built, and a review comes next), [permutations](design/PERMUTATIONS.md), and [notes about copies](design/MOVES.md). Each says what to build and what not.
+1. **What the three designs of 2026-12-30 recommend**: [approved contracts](design/CONTRACT_LOCK.md) (D, built and reviewed), [permutations](design/PERMUTATIONS.md), and [notes about copies](design/MOVES.md). Each says what to build and what not.
 2. **Samples that satisfy `requires`** (at the end of E). It needs no yes.
 3. **F**, in any order.
 
@@ -170,7 +170,7 @@ semantics. `troth build` makes a native program of them. [Decision 16](decisions
 [Decision 19](decisions/0019-approved-contracts-are-proved-again.md) says how, [the design](design/CONTRACT_LOCK.md) why, and [the guide](GUIDE.md#contracts-that-stay-as-they-were-approved) how to use it.
 
 - **Files:** `approved.rs`; `parser::approved`; `origin`, `obligations` and `manifest` in `report.rs`; `Options` in `main.rs`; `tests/approved.rs`. [planted.py](../research/models/contract_lock/planted.py) plants bugs.
-- **Left:** a review, since only the author has read it. A test with an agent that gets a program with a mistake and an approved contract, and has to make the check pass.
+- **Left:** nothing that has to be done. The [review](../research/reviews/approved/README.md) has ideas for better messages. Its scripts compare random old and new programs.
 - **Left out:** `--approved` for `troth build` and `troth serve`, and types that may grow.
 - **Trap:** the source tree has no names of types and no order of values and `&mut` parameters. What the tree doesn't show has to be compared in the typed programs, before the trees are joined. Whoever adds a new kind of type has to add it to `definitions`.
 - **Trap:** the added functions come after those of the program. Whatever looks at all functions of a proof has to know that (`origin` in `report.rs`), or it takes the wrong file for a message.

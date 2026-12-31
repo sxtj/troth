@@ -251,6 +251,8 @@ deposit  proved       total    6/6 obligations
 account.troth: verified, trothck accepted 16 of 16 obligations
 ```
 
+`conditional` in place of `proved` means that the function itself meets the approved contract, but that a function that it calls isn't proved. Then nothing is verified either.
+
 The program may word its contract in another way, make it stronger, or change its `spec fn`s, as long as the approved contract follows. `spec fn`s and constants of the approved file mean what they say there.
 Functions that the file doesn't name are listed as `not in account.contracts`, and nothing says that their contracts stayed the same. So name what the outside uses, such as `main`, `start` and `step`: an approved function that nobody calls any more passes too.
 
@@ -258,7 +260,7 @@ Functions that the file doesn't name are listed as `not in account.contracts`, a
 |---|---|
 | `approved-requires` | The function may demand more than it did. Nobody found a proof that `requires` in the file is enough for the call |
 | `approved-ensures` | It may promise less. Nobody found a proof that this clause follows from the new contract |
-| `approved-type` | A `struct`, an `enum` or a parameter isn't the same any more, also if only the order of two fields changed |
+| `approved-type` | A `struct`, an `enum`, a parameter or the type of the result isn't the same any more, also if only the order of two fields changed |
 | `approved-partial` | The function may never return. If that is fine, the file has to say `partial fn` |
 | `approved-missing` | The program has no function with this name |
 | `approved-empty` | The file has no function in it |

@@ -364,6 +364,21 @@ fn types_are_compared_by_name_and_not_by_number() {
     for item in ["struct u64 { x: bool }", "enum bool { A, B }", "enum S { A } struct S { x: u64 }"] {
         assert_eq!(troth::compile(item).err().unwrap()[0].code, "duplicate-name", "{item}");
     }
+    // The end of a long type, a result where there was none, and two `&mut` parameters that change places.
+    let fields: String = (0..30).map(|i| format!("field{i}: u64, ")).collect();
+    let old = format!(
+        "struct Long {{ {fields}last: bool }} fn f(l: Long) {{ }} fn g() {{ }}
+        fn h(a: &mut u64, b: &mut u64) ensures {{ final(a) == 1, final(b) == 2 }} {{ a = 1; b = 2; }}"
+    );
+    let file = approve(&old, &["f", "g", "h"]);
+    for (from, to, codes) in [
+        ("last: bool", "last: bool", &[][..]),
+        ("last: bool", "last: u8", &["approved-type"]),
+        ("fn g() { }", "fn g() -> u8 { 1 }", &["approved-type"]),
+        ("fn h(a: &mut u64, b: &mut u64)", "fn h(b: &mut u64, a: &mut u64)", &["approved-ensures"]),
+    ] {
+        assert_eq!(errors(&dir, &old.replace(from, to), &file).0, codes, "{to}");
+    }
     // The right function is called, although others have the same types.
     let old =
         "fn a(x: u64) -> u64 ensures { result == 1 } { 1 } fn b(x: u64) -> u64 ensures { result == 2 } { 2 }";
@@ -379,6 +394,34 @@ fn types_are_compared_by_name_and_not_by_number() {
     assert!(errors(&dir, "fn b(x: u64) { while x < 1 { } } fn a(x: u64) { }", &file).0.is_empty());
     let (codes, text) = errors(&dir, "fn b(x: u64) { } fn a(x: u64) { while x < 1 { } }", &file);
     assert!(codes == ["approved-partial"] && text.contains("`a` may never return"), "{text}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Contracts that are kept don't help a program that isn't verified, and each function has its own status in both lists.
+#[test]
+fn the_program_has_to_verify_too() {
+    let dir = scratch("alone");
+    let file = "fn f(x: u64) -> u64 ensures { result == 1 };";
+    std::fs::write(dir.join("old.contracts"), file).unwrap();
+    // `bad` can overflow. The second `f` doesn't meet its own contract, from which the approved one follows.
+    for (body, own, kept) in [("1", "proved", "proved"), ("2", "unproved", "conditional")] {
+        let new = format!(
+            "fn bad(x: u64) -> u64 {{ x + 1 }} fn f(x: u64) -> u64 ensures {{ result == 1 }} {{ {body} }}"
+        );
+        std::fs::write(dir.join("new.troth"), new).unwrap();
+        let args = ["prove", "new.troth", "--approved", "old.contracts", "--evidence", "ev"];
+        let (code, text, _) = troth(&dir, &args);
+        assert_eq!(code, 1, "{text}");
+        assert!(text.contains("NOT verified") && !dir.join("ev").join("manifest.json").exists(), "{text}");
+        let table: Vec<_> = text.lines().filter(|l| l.contains("obligations")).collect();
+        let status = |l: &str| l.split_whitespace().take(2).collect::<Vec<_>>().join(" ");
+        let table: Vec<String> = table.into_iter().map(status).collect();
+        assert_eq!(table[..3], ["bad unproved".into(), format!("f {own}"), format!("f {kept}")], "{text}");
+        let (code, json, _) = troth(&dir, &[&args[..], &["--json"]].concat());
+        let (program, approved) = json.split_once("\"approved\":").unwrap();
+        let has = |part: &str, status| part.contains(&format!("\"name\":\"f\",\"status\":\"{status}\""));
+        assert!(code == 1 && has(program, own) && has(approved, kept), "{json}");
+    }
     std::fs::remove_dir_all(dir).unwrap();
 }
 
