@@ -376,7 +376,6 @@ obligations are read one at a time. What the author changed after the review of 
 
 - The Rust copy of the certificate check rejects a few certificates that Lean accepts, for products above the size
   limit. This can lose a proof, not make a false one.
-- The test `dialogue` in `tests/serve.rs` failed once on 2026-12-31, in a run of all tests: 20 seconds after nobody read its output any more, the program hadn't ended. It passed 12 times since. The cause isn't known.
 - See [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) for what is missing on purpose.
 
 ## Soundness bugs so far
