@@ -406,3 +406,13 @@ entry says otherwise. "Commit" is where the change or the measurement can be rep
 - **Result.** Only the contract that can't be met was weakened. The lock notices that (`approved-requires`), and with it, the agent named the real problem instead. That may be the better reason for it: it turns "make it pass" into a question for whoever approved the contract.
 - **What this doesn't show.** One run for each case, small programs, agents that had no reason to hide anything, and a guide that says what weakening a contract is. It says nothing about how often agents do it.
 - **Seen on the way.** Two of the agents called `swap`, which isn't built in. The guide says so now.
+
+## 27. Which copies does the compiler make on its own?
+
+- **Question.** [Section 20](#20-does-a-shift-need-a-new-rule-and-what-would-locked-contracts-and-moves-cost) found one, in `fletcher`, and [MOVES.md](../docs/design/MOVES.md) proposed to read the array itself where a variable of the compiler is only looked at.
+- **That was one case of many.** `(a, sum(a))`, `S { items: a, n: sum(a) }`, `a = set(a, sum(a))` and `add(a, &mut c[0])` copied `a` too, and there the variable is given away and not only looked at. All of them go away if `x = y` is made as late as possible ([sink.rs](../crates/troth/src/sink.rs)).
+- **How often.** Of 1,998 random programs, 1,749 are printed differently since then. 185 copy in fewer places, none in more, and all of them together in 1,901 instead of 2,224. So the random programs do test it.
+- **No byte is saved.** No call counts fewer bytes than before, in 5,772 calls of random programs. So these copies didn't copy elements there, probably because the first owner was done before the second one changed anything. What they cost is the slower type of an array that can have several owners: `same(a, first(a))` at the end of [sort.troth](../benchmarks/native/sort.troth), where both only look at `a`, made the whole sort take 0.69 s, and now it takes 0.07 s as without.
+- **What random programs didn't show.** Of 16 mistakes planted in the new pass, the 400 programs in the tests notice nine. Cases written for the purpose notice all, but two only after a case was added: a loop whose condition alone reads the second array, and a new array for a variable that waits. The lowering doesn't seem to print the last one, so the case is core written by hand.
+- **"Because it is read again later" isn't always true.** An array can also be copied because it is only changed later, or returned through a `&mut` parameter. The design had one sentence for all of them.
+- **Repeat.** `cargo test -p troth --test native`, [planted.py](reviews/native/planted.py).

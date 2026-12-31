@@ -235,7 +235,7 @@ median of 5 runs, and of 3 for the examples. The Rust programs do the same by ha
 | [search](benchmarks/native/search.troth), calls that read an array of 10,000 | 20,000,000 | 0.33 s | 0.28 s | 300 | 6 ms | 2.2 ms |
 
 All checks are in these programs. Until arrays had one owner, `primes` took 0.57 s and `sort` 0.68 s, and a program that copies its array anywhere still takes that long: one `let first = a;`
-that is read at the end makes it 0.60 s and 0.69 s. Without the look at the stack, `calls` took
+that is read at the end makes it 0.60 s and 0.69 s. `troth build` prints a note for each such place. Without the look at the stack, `calls` took
 0.47 s in a trial. The small inputs mostly measure how long a program takes to start.
 
 The [matching engine](examples/loops/matching.troth) answers 1,000,000 lines, 9 MB, in 0.16 s if 100 orders can wait on each side, in 0.39 s with 1,000 and in 2.7 s with 10,000 (medians of 5 runs on 2026-12-30, input from

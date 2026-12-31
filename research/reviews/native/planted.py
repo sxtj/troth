@@ -101,6 +101,7 @@ planted.BUGS = {
     "note-unused": ("functions that nobody calls count", (EMIT, ".filter(|(i, _)| !reached.contains(i))", ".filter(|_| false)")),
     "note-each": ("each array in one place has a note", (EMIT, "    places.dedup_by_key(|d| d.span.start);\n", "")),
     "note-order": ("notes aren't in the order of the source", (EMIT, "    places.sort_by_key(|d| d.span.start);\n", "")),
+    "copies-loop": ("a program that runs in a loop has no notes", (EMIT, "return Ok((program(&[part], start), copies));", "return Ok((program(&[part], start), copies.into_iter().take(0).collect()));")),
     "copies-allowed": ("`--no-copies` prints errors and makes the program", (MAIN, "if no_copies && !copies.is_empty() {", "if false {")),
     "copies-name": ("`--no-copies` can be the name of the program", (MAIN, 'if ![file, out].contains(&"--no-copies") ', "")),
     # What only proofs need.
