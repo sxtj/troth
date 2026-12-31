@@ -373,7 +373,10 @@ impl Tree<'_> {
             "A_PERMUTATION" => ("Perm".into(), self.exprs(a)),
             "AN_AS" => ("as".into(), vec![self.expr(a), self.ty(b)]),
             "A_FIELD" => ("field".into(), vec![self.expr(a), self.ident(to - 1)]),
-            "A_COMPONENT" => (format!("component {}", self.int(to - 1)), vec![self.expr(a)]),
+            // The Rust parser keeps no larger ones. No tuple has them.
+            "A_COMPONENT" => {
+                (format!("component {}", self.int(to - 1).min(usize::MAX as i128)), vec![self.expr(a)])
+            }
             "AN_INDEX" => two("index"),
             "A_LENGTH" => one("len"),
             "A_CALL" => ("call".into(), vec![self.ident(from), group("list", self.exprs(a))]),

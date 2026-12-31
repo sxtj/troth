@@ -1,6 +1,9 @@
 //! `start` and `step` in a loop, on real input and output: `troth serve`, which runs them in the Lean semantics, and native
 //! programs.
 
+mod engine;
+
+use engine::engine;
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -360,4 +363,141 @@ fn the_checker_checks_again() {
     let never = "fn start() -> u64 requires { 1 > 2 } { 0 } fn step(s: u64, input: [u8]) -> (u64, [u8]) { (s, input) }";
     let (code, out, messages) = run(never, None, "2\nhi0\n");
     assert!(code == Some(1) && out.is_empty() && messages.contains("`requires` of `start`"), "{messages}");
+}
+
+/// Lines that make no sense, or only just.
+const ODD: [&str; 52] = [
+    "",
+    "\r",
+    "\r\r",
+    "\r1",
+    "\0",
+    "\0B 1 1",
+    "\u{1} 1 1",
+    "é 1 1",
+    "X 1 1",
+    "b 1 1",
+    "s 1 1",
+    "c 1",
+    "BB 1 1",
+    "CC 1",
+    "S1 1",
+    " B 1 1",
+    "B",
+    "B 1",
+    "B 1 ",
+    "B 1 1 ",
+    "B  1 1",
+    "B 1  1",
+    "S 1 1 1",
+    "B\t1 1",
+    "B 1\t1",
+    "B 1 1\t",
+    "B 1 1\r\r",
+    "S 1\r1 1",
+    "B 1\r1",
+    "B 1 \u{7f}",
+    "B 1 \u{ff}",
+    "B 0 1",
+    "S 1 0",
+    "S 1 00",
+    "B 1 +1",
+    "S 1 -1",
+    "B 1 1/",
+    "S 1 1:",
+    "B 1 0001",
+    "B 1 1000000000000000",
+    "S 1 1000000000000001",
+    "B 1000000000000001 1",
+    "B 99999999999999999999999999 1",
+    "S 1 18446744073709551617",
+    "C",
+    "C ",
+    "C 0",
+    "C 1 1",
+    "C 1 ",
+    "C 0001",
+    "C 1000000000000001",
+    "B 1 0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001",
+];
+
+/// Lines for the matching engine: orders with few or many prices, cancelled orders, and odd ones.
+fn orders(seed: u32, lines: usize) -> Vec<u8> {
+    let mut x = seed.wrapping_mul(2_654_435_761).wrapping_add(1);
+    let mut below = |n: u64| {
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        u64::from(x) % n
+    };
+    const MAX: u64 = 1_000_000_000_000_000;
+    let (prices, sizes) = ([2, 20, 400][below(3) as usize], [3, 30, 1000][below(3) as usize]);
+    // With buyers below sellers, both sides of the book get full.
+    let gap = [0, 0, prices][below(3) as usize];
+    let mut out = String::new();
+    let mut given = 0u64;
+    for _ in 0..lines {
+        let price = 1000 + below(prices);
+        let line = match below(20) {
+            0 => ODD[below(ODD.len() as u64) as usize].into(),
+            1 => format!("B {MAX} {}", 1 + below(sizes)),
+            2 => format!("S 0001 {}", 1 + below(3) * (MAX / 2 - 1)),
+            // Mostly of the newest, which are still there.
+            3..7 => {
+                let back = if below(4) == 0 { given + 2 } else { 40 };
+                format!("C {}", (given + 2).saturating_sub(below(back)))
+            }
+            n => {
+                given += 1;
+                let (side, price) = if n % 2 == 0 { ("B", price) } else { ("S", price + gap) };
+                format!("{side} {price} {}", 1 + below(sizes))
+            }
+        };
+        out += &line;
+        out += if below(9) == 0 { "\r\n" } else { "\n" };
+    }
+    out += ["", "B 1 1", "C 1\r"][below(3) as usize];
+    out.into_bytes()
+}
+
+/// The matching engine writes what a second one writes, however its input is cut.
+#[test]
+fn matching() {
+    let dir = Folder::new();
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/loops/matching.troth");
+    let exe = dir.0.join("program");
+    let (code, _, messages) = run(&mut troth(&["build", file, exe.to_str().unwrap()]), b"");
+    assert_eq!(code, Some(0), "{messages}");
+    let mut kinds = [0; 128];
+    for seed in 0..200 {
+        let input = orders(seed, 1000);
+        let expected = engine(&input);
+        expected.split(|b| *b == b'\n').filter_map(|line| line.first()).for_each(|b| kinds[*b as usize] += 1);
+        let (code, out, messages) = run(&mut Command::new(&exe), &input);
+        assert!(code == Some(0) && out == expected, "seed {seed}: {messages}");
+    }
+    for kind in b"ATRFCE" {
+        assert!(kinds[*kind as usize] > 2000, "{kinds:?}");
+    }
+    let same = |out: std::process::Output, input: &[u8]| {
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&engine(input)));
+    };
+    // The largest pieces that a program reads, and in Lean, which checks `requires` before each call, smaller ones.
+    for (mut command, lines) in [(Command::new(&exe), 20_000), (troth(&["serve", file]), 500)] {
+        let input = orders(2, lines);
+        std::fs::write(dir.0.join("input"), &input).unwrap();
+        same(command.stdin(std::fs::File::open(dir.0.join("input")).unwrap()).output().unwrap(), &input);
+    }
+    // Single bytes. If the program is slow, it reads several at once, which has to give the same.
+    let mut input = ODD.map(|line| format!("B 1 7\r\n{line}\nS 1 1\n{line}\r\n")).concat().into_bytes();
+    input.extend(b"B 1 \x801\nB 1 1\xff\n\xff\n");
+    let mut child = spawn(&mut Command::new(&exe));
+    let mut stdin = child.stdin.take().unwrap();
+    for byte in &input {
+        stdin.write_all(&[*byte]).unwrap();
+        std::thread::sleep(Duration::from_micros(100));
+    }
+    drop(stdin);
+    same(child.wait_with_output().unwrap(), &input);
 }

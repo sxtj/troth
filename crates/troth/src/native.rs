@@ -965,8 +965,9 @@ fn text(p: &Program, entry: Entry, core: &str) -> Read<String> {
 
 /// Moves a finished program to `to`, which is replaced in one step or left as it was.
 fn place(from: &Path, to: &Path) -> Read<()> {
-    // This process never opens the program to write it. If it does, a child that another thread starts just then can hold it open, and Linux
-    // doesn't run a program that somebody can write ("Text file busy").
+    // If this process opens the program to write it, a child that another thread starts just then can hold it open, and Linux doesn't run a
+    // program that somebody can write ("Text file busy"). To another disk it has to be copied. The tests don't do that, and `troth build`
+    // doesn't run the program.
     if std::fs::rename(from, to).is_ok() {
         return Ok(());
     }

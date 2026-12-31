@@ -1,13 +1,14 @@
 # Progress
 
-State with first native code, programs that read and write, named constants, and a parser of Troth in Troth, 2026-12-30. What is next: [ROADMAP.md](ROADMAP.md). Times: [BENCHMARKS.md](BENCHMARKS.md).
+State with first native code, programs that read and write, named constants, a parser of Troth in Troth, and a matching engine, 2026-12-30. What is next: [ROADMAP.md](ROADMAP.md). Times: [BENCHMARKS.md](BENCHMARKS.md).
 
 ## What runs
 
 `troth` parses and type checks a program, runs it, prints its typed source tree, searches for proofs of its
 contracts, and has `trothck` check them. `trothck` lowers the tree to core and checks it there. It is compiled from the
 Lean code that the soundness theorems are about. All nine programs in [examples/](examples) verify, with termination: 557 obligations.
-So do the lexer and the parser of Troth, in Troth ([frontend/](frontend/README.md)), with 3,616 and 11,701. The compiler doesn't use them.
+So do the lexer and the parser of Troth, in Troth ([frontend/](frontend/README.md)), with 3,616 and 11,701. The compiler doesn't use them. The largest example is a [matching engine](docs/design/MATCHING_ENGINE.md), with 1,345: what a line does to the book is proved
+completely, so that only one result is allowed. How bytes become a line, and what is written, is only tested.
 
 - **Language**: integers of 8 to 64 bits, `bool`, named constants, byte literals, structs, enums and `match`, tuples, arrays with creation and update,
   functions with `&mut` parameters, also for elements as in `swap(&mut a[i], &mut a[j])`, loops, recursion, early return, `assert`.
@@ -31,16 +32,17 @@ The step from the text of a program to its tree isn't proved. The next section i
 
 | Test | Result |
 |---|---|
-| `cargo test` | 117 tests pass, 1 is skipped because it only prints times |
+| `cargo test` | 120 tests pass, 1 is skipped because it only prints times |
 | Programs that must be rejected, with their error codes | 303 of 303 |
 | Runs with a known result (`// run:` lines) | 305 of 305 |
-| Examples with a wrong contract or a broken implementation | 38 of 38 rejected |
+| Examples with a wrong contract or a broken implementation | 43 of 43 rejected |
 | Source interpreter against the Lean semantics of the source tree, 60,000 random programs with enums and `&mut` parameters: 541,000 runs, 700,000 values of contracts, 29,819 calls with `&mut` arguments inside of runs that returned | no difference |
 | The same since contracts demand that no index is out of bounds, 12,000 random programs: 104,615 runs that ended, 139,968 values of contracts | no difference |
 | The same since elements can be `&mut` arguments, 20,000 random programs: 174,589 runs that ended, 233,355 values of contracts. In runs that returned, 8,735 calls with `&mut` arguments, 1,553 of them with an element. 396 runs faulted because an element was there twice | no difference |
 | Native programs against the Lean semantics, 2,500 random programs: 7,297 runs that returned and 14,637 that faulted | no difference |
 | Lexer and parser in Troth, built natively, against the ones in Rust: 47,114 texts, 9,119 of them without an error, the others with 12 kinds of errors | no difference |
 | 28 bugs planted in the lexer and the parser in Troth ([table](research/reviews/frontend/README.md)) | 21 noticed by that comparison, the other 7 by the proof |
+| Matching engine, built natively, against a second one that an agent wrote from the description alone: 200 inputs of 1,000 lines, one of 20,000, one in single bytes, and one with `troth serve` | no difference |
 | Search against brute force on small values | proved nothing invalid |
 | Rust certificate check against the one in Lean, about 105,000 certificates | they agree, except for one harmless case below |
 | Broken, missing, lying or too hungry `trothck`, 11 kinds | never reported as verified |
@@ -52,6 +54,9 @@ The random programs run with 1,500 seeds in `cargo test`. The larger numbers are
 | Mutants | Killed by a run | Still meet the contract | Unknown |
 |---|---|---|---|
 | 318 | 247 | 33 | 38 |
+
+That is without the programs in `examples/loops`. The matching engine has 673: 83 killed by a run, 203 that still meet the contract, and 387 unknown, because random arguments are never a book, and the search gets fewer steps there. Of the 203, all but two
+are in the part that reads and writes text. The test against the second engine notices 167 of them, and the other 36 do the same as the original ([log](research/LOG.md#16-what-does-a-program-with-a-state-that-has-to-stay-valid-cost)).
 
 The first milestone had 306, without `orders` and `buffer`. Mutants are now made from the source tree, so statements that the lowering adds, such as
 one store for each element of an array literal, are no longer changed. Of the 33, 10 change the test data in the `main`
@@ -264,6 +269,10 @@ deep recursion run out of memory ([limitations](KNOWN_LIMITATIONS.md)).
 - Open: of 2,400 odd random claims, `2ef90b8` lost 13 that the search proved a few commits earlier, with 3 % of the usual limit on steps. After the fixes, 6 of the first 1,200 are lost, and four of these with the usual limit too. No natural claim is among them.
 
 Nobody but the author has read these fixes. The reviewer's own list of all trees for 2,131 texts agrees with the new contract, except for struct literals in conditions, which it leaves open.
+
+**The matching engine** ([review](research/reviews/matching/README.md) at `661bc34`). No wrong behaviour, in 7 million lines with all short sequences of orders and 960,000 lines with all short texts, against a second engine. The reviewer
+proved that the contracts of `order` and `cancel` allow only one result. But nothing was proved about the function that called them: ten wrong versions of it verified, while the documents spoke about the whole program. That function has the whole
+contract now, and eight of the ten don't verify any more. The other two write something wrong. The loop around it is still not proved: a version that empties the book after each line verifies. The test notices all of these. The author made these changes, and nobody else has read them.
 
 **The definitions and statements once more** (`Source.lean` and `Statements.lean` at `f9aceb7`), by another AI agent, which compared
 them with the documents and with about 45 small cases. No error in a definition or a theorem. Four comments and one sentence

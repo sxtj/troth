@@ -70,6 +70,7 @@
 ## Tools
 
 - Sample runs and mutation tests use a few hundred small inputs per function. Finding nothing means little.
+  A value whose parts have to fit together, such as arrays of a given length or a sorted one, hardly ever comes up, and then the warning that nothing may satisfy `requires` says nothing either.
 - Both interpreters give up on a single array with more than 10,000 elements. Many smaller arrays can still use a
   lot of memory.
 - A mutant that loops forever is "unknown", because a run can't show that it never ends.

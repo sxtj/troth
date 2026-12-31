@@ -8,9 +8,9 @@ If this file and the code disagree, the code is right. Fix the file in the same 
 ## Where things stand
 
 - `troth prove` works from the text of a program to a verdict by a checker that is proved sound in Lean. All nine
-  [examples](../examples) verify, 557 obligations, and so do a [lexer and a parser](../frontend/README.md) of Troth, 15,317. [PROGRESS.md](../PROGRESS.md) has the tests, reviews and known gaps.
+  small [examples](../examples) verify, 557 obligations, and so do a [matching engine](design/MATCHING_ENGINE.md), 1,345, and a [lexer and a parser](../frontend/README.md) of Troth, 15,317. [PROGRESS.md](../PROGRESS.md) has the tests, reviews and known gaps.
 - The last things that were added: programs that read and write ([decision 16](decisions/0016-programs-that-run-in-a-loop.md)), named constants and byte literals, a search that needs
-  fewer lemmas ([log](../research/LOG.md#14-can-the-search-do-without-lemmas)), and the parser in Troth. Run `gh pr list` and `git branch -a` to see whether something still waits.
+  fewer lemmas ([log](../research/LOG.md#14-can-the-search-do-without-lemmas)), the parser in Troth, and the matching engine. Run `gh pr list` and `git branch -a` to see whether something still waits.
 - Native code is an experiment that is tested and not proved. There are no modules, generics or strings.
 - Nobody independent has reviewed Troth. The owner has accepted the [seven rules](../PROGRESS.md#reviews) that say what a verified
   program means, from a summary. That lets the work go on. It isn't a review.
@@ -171,15 +171,14 @@ semantics. `troth build` makes a native program of them. [Decision 16](decisions
   a narrower type, a lost measure, a renamed function.
 - **Traps:** this compares and proves nothing, so say so. It doesn't help against a contract that was wrong when it was approved.
 
-### E. The matching engine
+### E. The matching engine: done
 
-**Goal.** The first larger program: orders come in, and trades go out by price and then time. What hurts in writing it decides what comes next.
+[examples/loops/matching.troth](../examples/loops/matching.troth), with [its description](design/MATCHING_ENGINE.md) and a [review](../research/reviews/matching/README.md). [ROADMAP.md](../ROADMAP.md#what-the-matching-engine-said) says what was missing in the
+language, and [the log](../research/LOG.md#16-what-does-a-program-with-a-state-that-has-to-stay-valid-cost) what the mutants showed.
 
-- **Read first:** `examples/orders.troth`, `examples/ring_buffer.troth`, KNOWN_LIMITATIONS.md.
-- **Do:** start with the contract: no order is lost or filled twice, no trade is worse than its limit, the book stays sorted. Then a book of
-  fixed size. Arrays hold only integers and booleans (error `array-element`), so either one array for each field, or arrays of structs first (H).
-- **Done when:** it verifies with termination, `troth mutate` leaves no survivor that nobody has explained, and a list in the roadmap says what was missing.
-- **Needs:** nothing for a first version. A makes it nicer, B makes it fast, and C lets it run on real input.
+- **Left out:** any proof about the text, several instruments, owners, orders that never wait.
+- **Next, if somebody wants to go on with it:** the samples in item 2 of that list. It needs no yes, since nobody has to trust samples. With them, `troth mutate` can kill mutants of the engine, which only the test in
+  `crates/troth/tests/serve.rs` does now.
 
 ### F. Small starters
 
@@ -198,7 +197,7 @@ conjuncts of one formula should share what they have in common. This changes `ob
 ### H. A larger language
 
 Arrays of structs, modules, generics, strings, effects in signatures. None has a design. Each starts with one in `docs/design/`, with what
-[Rattle and Blood](../research/FEATURE_MATRIX.md) do and what it costs in `formal/`, and with the owner's yes. Arrays of structs come first if E needs them.
+[Rattle and Blood](../research/FEATURE_MATRIX.md) do and what it costs in `formal/`, and with the owner's yes. Arrays of structs come first: [the matching engine](../ROADMAP.md#what-the-matching-engine-said) missed them most.
 
 ## Questions for the owner
 
@@ -206,7 +205,7 @@ Until there is an answer, do what the last column says.
 
 | Question | Until then |
 |---|---|
-| Moves in the language, or input and output (C) first? Moves have no design yet | C |
+| Arrays of structs next, as [the matching engine](../ROADMAP.md#what-the-matching-engine-said) suggests, or moves? Neither has a design yet | A design for arrays of structs, and nothing built |
 | The lexer and the parser exist in [Troth](../frontend/README.md) now. Should a type checker follow, in Troth or in Lean? [The design](design/FRONT_END_IN_TROTH.md#the-decision-about-the-rest) compares them | Neither |
 | May `troth build` stay dependent on `rustc`? | Yes, as an experiment with a label |
 | Who that knows Lean, and isn't an AI, can read `Source.lean` and `Statements.lean`? | The documents say that nobody has |

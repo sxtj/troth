@@ -57,7 +57,7 @@ round may take 30 s (20 s in `grow`) and 1.5 GB.
 
 The first nine are in `examples/`, the rest in [benchmarks/programs/](benchmarks/programs/). All verify. `frontend/` came later and isn't in these
 tables. `frontend/lexer.troth` has 3,616 obligations and takes 2.8 s (17 s of CPU) and 180 MB, `frontend/parser.troth` 11,701, 13.1 s (79 s of CPU) and 590 MB,
-the same in three runs. The search is newer there than in the tables, which weren't measured again.
+the same in three runs. The search is newer there than in the tables, which weren't measured again. `examples/loops/matching.troth` isn't in them either: 1,345 obligations, 2.4 s (11 s of CPU) and 147 MB.
 
 | Program | Obl. | vcgen | Search | Check | `troth prove` | Obl., kB | Cert., kB | Peak, MB: trothck / search | Rounds |
 |---|---|---|---|---|---|---|---|---|---|
@@ -237,6 +237,10 @@ median of 5 runs, and of 3 for the examples. The Rust programs do the same by ha
 All checks are in these programs. Until arrays had one owner, `primes` took 0.57 s and `sort` 0.68 s, and a program that copies its array anywhere still takes that long: one `let first = a;`
 that is read at the end makes it 0.60 s and 0.69 s. Without the look at the stack, `calls` took
 0.47 s in a trial. The small inputs mostly measure how long a program takes to start.
+
+The [matching engine](examples/loops/matching.troth) answers 1,000,000 lines, 9 MB, in 0.16 s if 100 orders can wait on each side, in 0.39 s with 1,000 and in 2.7 s with 10,000 (medians of 5 runs on 2026-12-30, input from
+[orders.py](benchmarks/native/orders.py)). It keeps its orders in sorted arrays, so an order that comes or goes in the middle moves all better ones. The answers go to `/dev/null`, and the program takes 3 MB. There is no version by hand to compare with.
+Most lines were orders near the same price, and 3 of 10 were cancellations, most of orders that were gone. Other orders give other times.
 
 `troth build` takes 0.37 to 0.55 s for seven examples, and `troth prove` 0.03 to 0.20 s of that. A program has 0.4 MB. `bounded` and `ledger` are
 refused, because their `main` has `requires`.
