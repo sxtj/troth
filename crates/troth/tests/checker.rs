@@ -942,7 +942,7 @@ fn messages_name_the_values_of_the_source() {
             &[
                 "error[bounds]: an index in this `requires`",
                 "to prove: i < a.len()\n",
-                "note: this can come from an index",
+                "note: if this is about an index",
             ],
             &["?"],
         ),
