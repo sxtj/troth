@@ -670,7 +670,7 @@ fn copies_in_the_repository() {
             }
         }
     }
-    assert_eq!(built, 19);
+    assert_eq!(built, 20);
     let note = "examples/array_ops.troth:125: this copies an array, because it is read again later";
     assert_eq!(found, [note]);
 
