@@ -6,6 +6,7 @@ the input. `formal/` has 13,400. The rest is proofs, which Lean checks, and a ch
 
 - **Don't trust the comments**, neither those in the Lean files nor this page. Lean checks that the proofs fit the definitions. Nobody
   but a reader can say whether a definition is the right one. So take a sentence from here, and see whether the code does that.
+- **If the Lean and a document disagree, that is a finding**, whichever is wrong. SOURCE.md says that the Lean counts then. That is for people who use Troth, not for you.
 - **Names.** The namespace `Troth.Src` is about source programs, and left out here: `Fn.post` is `Troth.Src.Fn.post`. What is in `Main.lean` has no namespace. Names from core, the smaller
   language that programs are translated to, are written in full, because many exist twice: `Troth.Fn.post` is another definition. `Statements.lean` opens `Troth`, so the first one begins with Src there.
 
@@ -33,11 +34,11 @@ A program `S` is a list of functions. `runFn S n i args` runs function `i` with 
 | | Where | Lines |
 |---|---|---|
 | 1 | `Statements.lean`: the first four `example`s, from `runFn_mono` to `source_total` | 24 |
-| 2 | `Syntax.lean`: `Troth.Op` and `Troth.Cmp`. `Semantics.lean`: the ten definitions that are named below, and no others | 40 |
+| 2 | `Syntax.lean`: `Troth.Op` and `Troth.Cmp`. `Semantics.lean`: `Troth.maxLen`, `Troth.Op.eval`, `Troth.Op.isDiv`, `Troth.Cmp.eval`, `Troth.Fault`, `Troth.inRange`, `Troth.inBounds`, `Troth.getI`, `Troth.setI`, `Troth.allInRange` | 40 |
 | 3 | `Source.lean`, all but its header | 534 |
-| 4 | `Main.lean`: from `parse` to `readProg` without `readTy`, `readTerm`, `readTable` and `readForm`, then `load`, and in `main` the branch for `check` | 190 |
-| 5 | If you like: the examples in `Statements.lean` after the theorems, small cases that Lean checks whenever it compiles the file | 190 |
-| 6 | For `troth serve` and `troth build`: the four theorems about a loop (32 lines), and the definitions in `Serve.lean` and `Link.lean` | 92 |
+| 4 | `Main.lean`: from `Sexpr` to `readProg` without `readTy`, `readTerm`, `readTable` and `readForm`, then `load`, and in `main` the branch for `check` | 190 |
+| 5 | The examples in `Statements.lean` after the theorems. Lean checks these small cases whenever it compiles the file. Those about audits and about places say exactly what is meant. The others only if you like | 190 |
+| 6 | For `troth serve` and `troth build`: the four theorems about a loop (32 lines), and the definitions in `Serve.lean` and `Link.lean`. Also the loop of `trothck serve` in `Main.lean`, which isn't in the number | 92 |
 
 The numbers are from 5e9c974. They are computed: [Reading.lean](../research/models/Reading.lean) starts at the theorems and follows
 types and definitions, but no proofs. It prints the names for each step, and fails if this page leaves out a definition of steps 2, 3 or 6.
@@ -45,7 +46,7 @@ types and definitions, but no proofs. It prints the names for each step, and fai
 **Why the checker isn't on the list.** `Prog.check` rests on 1,500 lines more. But `S.check cs = true` is a hypothesis. The theorems are proved for this
 function, whatever is in it, and `trothck` evaluates the same function and reports whether it was true. With a wrong body, it might accept
 odd programs or none, but what the theorems say about those that it accepts would hold. `Troth.Cert`, the type of `cs`, is left out for the
-same reason. You do have to see that `main` calls this function, on the tree that it read, and that the exit code comes from it. All other hypotheses have to be read, above all `argsFit`, `Fn.pre`, `Fn.stepShape` and
+same reason. You do have to see that `main` calls this function, on the tree that it read, and that the exit code comes from it. If a run is defined wrongly, `Prog.check` may still refuse the programs for which that matters. Then no run of `trothck` shows the mistake, and it is one all the same. All other hypotheses have to be read, above all `argsFit`, `Fn.pre`, `Fn.stepShape` and
 `Spec.within`: if one asks for more than it seems, the theorem says less.
 
 **Do you need core?** Not for the claims of the README. Of `Syntax.lean` and `Semantics.lean`, that takes only what step 2 names. The rest is for two other questions:
@@ -63,8 +64,9 @@ brackets are theirs. [SOURCE.md](specification/SOURCE.md) has the details.
 
 - **`Troth.Op.eval`, `Troth.Cmp.eval`** (and `Troth.Op`, `Troth.Cmp`): integers without limits. `/` and `%` round toward zero, as `Int.tdiv` and `Int.tmod` do: -7 / 2 is -3, and -7 % 2 is -1.
   *Code and contracts share this function. If it rounded down, both would do so, and every proof would still say that they agree.*
-- **`Prim`, `Prim.eval`, `fit`, `Troth.inRange`, `Troth.Op.isDiv`**: an operation gives a value, a fault, or `none` if its operand is of the wrong kind. The range includes both ends. Faults are: a result outside of
-  the range, also of `cast`; a divisor 0; a remainder whose quotient doesn't fit, as in -128 % -1 for `i8`; an index outside; a length below 0 or above `Troth.maxLen`.
+- **`Prim`, `Prim.eval`, `fit`, `Troth.inRange`, `Troth.Op.isDiv`**: an operation gives a value, a fault, or `none` if its operand is of the wrong kind. (`pick` and `collectRows` take anything.) The range includes both ends. Faults are: a result outside of
+  the range, also of `cast`; a divisor 0; a remainder whose quotient, rounded in the same way, doesn't fit, as in -128 % -1 for `i8`; an index outside; a length below 0 or above `Troth.maxLen`.
+  Nothing else checks a range: not an assignment, a literal, `fill` or `collect`. Ill-typed trees are refused before, and the theorems promise types for results and final values, not for local variables.
   *Whatever gives a value here instead of a fault is missing from "no run faults".*
 - **`Troth.inBounds`, `Troth.getI`, `Troth.setI`, `rowAt`**: indices go from 0 up to but not including the length. Outside, a read gives 0 or `none`, and a write changes nothing.
   *`Int.toNat` makes 0 of -1. So each needs its own test for negative numbers, or `a[-1]` is `a[0]`.*
@@ -78,6 +80,7 @@ brackets are theirs. [SOURCE.md](specification/SOURCE.md) has the details.
 - **`Elem.val`, `Val.elem`, `tuple`, `Val.comps`, `Val.nth`, `Val.fst`, `Val.snd`, `Val.ints?`, `Elem.part`, `Elem.put`**: conversions and parts. In a way, `false` is the first part and `true` the second. `Elem.put` keeps everything outside of the way.
   *Otherwise `a[i].x = 1` changes another field.*
 - **`Val.toInt`, `Val.toArr`, `Val.toRows`**: 0 or an empty array for any value of another kind.
+  In the same way, `Env.get`, `Val.fst`, `Val.snd`, `Val.nth` and `Val.elem` give `unit` for what doesn't fit, and `Place.write` to a variable that doesn't exist does nothing.
   *That could hide a type error in a contract: `cmp .eq` of two arrays is always true. `trothck` refuses such a tree. The front end uses `same` there.*
 - **`ofBool`, `Val.truth`, `Val.truth?`, `Ty.default`**: true is anything but 0. A variable starts as 0, as an empty array, or as a left value.
 
@@ -85,8 +88,8 @@ brackets are theirs. [SOURCE.md](specification/SOURCE.md) has the details.
 
 - **`Env`, `Env.get`, `Place`, `Place.read`, `Place.write`**: variables have numbers, first the parameters by value, then the `&mut` ones, then the others. A write changes the place and nothing next to it.
 - **`Place.parts`, `Place.path`, `Place.meets`, `Place.whole`, `Place.overlap`, `apart`**: `&mut` means copy in, copy out. So no place of a call may be another one or a part of it, in either order, for any two of them, not only for neighbours. An array overlaps with its element, and
-  an element with the variable that has its index. Only two elements of one array pass here. *If two places overlapped, the copy that is written last would undo the other, without a fault.*
-- **`clashes`**: for two elements of one array, the pair of their index variables, unless the parts are apart. `a[i].x` and `a[j].y` are apart. `a[i]` and `a[j].x` aren't, in either order.
+  an element with the variable that has its index. Two elements of one array count as apart here, and are left to `clashes`. *If two places overlapped, the copy that is written last would undo the other, without a fault. After `f(&mut i, &mut a[i])`, the new `i` would decide which element is written.*
+- **`clashes`**: for every two elements of one array in the list, not only those with the first place, the pair of their index variables, unless the parts are apart. `a[i].x` and `a[j].y` are apart. `a[i]` and `a[j].x` aren't, in either order.
 - **`Place.inside`, `Place.check`**: `stuck` if the places can't go together. Then `bounds` if any element doesn't exist. Then `assert` if two indices that clash are equal. *Without the last one, `swap(&mut a[i], &mut a[i])` would be fine, and one of its two changes lost.*
 
 ### Contracts (2, 5)
@@ -111,7 +114,7 @@ brackets are theirs. [SOURCE.md](specification/SOURCE.md) has the details.
 
 ### Audits, and what a measure gives (6, 7)
 
-A normal run never looks at a contract, so a theorem about normal runs can't say that a `prove` is true. That is what `runWith true` is for. It ends as `broken` at the first contract that is false.
+Of the first four theorems, only `source_claims` depends on `judge`, `Fn.admits`, `Fn.approves` and the invariant in `rounds`. A normal run never looks at a contract, so a theorem about normal runs can't say that a `prove` is true. That is what `runWith true` is for. It ends as `broken` at the first contract that is false.
 
 - **`Fn.admits`**: when a function is called, the types of the arguments and `requires`. This is what `requires` means for a call: not a check when the program runs, but a claim that the audit judges.
 - **`judge`**: every `prove` and invariant, with the variables as they are now, and `old` as on entry to this function.
@@ -132,7 +135,7 @@ A normal run never looks at a contract, so a theorem about normal runs can't say
 
 - **`parse`, `Sexpr`, `Read`, `nat`, `int`, `list`, `side`, `bad`**: text to nested lists. Anything odd is an error and never a default. (`Sexpr.text` is for messages.)
 - **`readProg`, `readFn`, `readExp`, `readSpec`, `readPlace`, `readSrcTy`, `op?`, `cmp?`**: compare each line with the constructor in `Source.lean` and the grammar in [SOURCE.md](specification/SOURCE.md#text-format). *If two parts of the same kind changed places, such as the branches of
-  `ite`, or `req` and `ens`, nothing in Lean would notice.* In `readFn`, `vals` is the number of parameters by value.
+  `ite`, or `req` and `ens`, nothing in Lean would notice.* The two places of a `case` are the easiest to miss: the first is for a left value, and the grammar only says `place place`. In `readFn`, `vals` is the number of parameters by value.
 - **`load`, `main`**: the branch for `check` loads the tree once, and `S.check cs` decides between 0 and 1. The lines with a verdict come from another computation and are messages. A missing certificate gives 1, and every error 2.
   0 means "verified" here. `types`, `core`, `vcgen`, `run` and `refute` also end with 0, and it doesn't mean that there.
 - **The loop of `trothck serve`**, only for step 6: it should refuse a program for which `S.check cs` is false, take the functions with the names `start` and `step`, compare their types, and judge `requires` of `start`. Then, for each chunk of input,

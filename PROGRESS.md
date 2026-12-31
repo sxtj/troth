@@ -73,7 +73,8 @@ overwrites an element instead of swapping met it. `permutation(result, old(a))` 
 
 The reviewers were AI agents that wrote none of the code. Nobody independent has reviewed Troth yet.
 On 2026-12-31, the owner read the Lean text as it was then (5e9c974) and found nothing wrong. Later changes in `formal/` aren't covered by that.
-[A guide](docs/READING_THE_LEAN.md) says what has to be read to compare the theorems with the README.
+[A guide](docs/READING_THE_LEAN.md) says what has to be read to compare the theorems with the README. Four AI agents tried it, and
+found all six definitions that had been made wrong in three copies, and none in an unchanged one ([trial](research/reviews/reading_guide/README.md)). That is no evidence about people.
 
 **What the owner has decided.** On 2026-12-29 the owner of the project accepted these seven rules, from a summary of them. That
 isn't a review of the definitions in Lean:
