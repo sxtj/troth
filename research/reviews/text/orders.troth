@@ -1,0 +1,18 @@
+// `wrong.py` puts this behind examples/loops/matching.troth and research/models/sums/what_a_line_says.troth: `requires` of its lemmas can be met.
+
+fn an_order() -> (Line, Line, u64, u64)
+    ensures { is_order(result.0), result.0.a == 10, result.0.b == 5 }
+{
+    let o = Out { bytes: [66, 32, 48, 49, 48, 32, 53, 13], at: [0, 0, 0, 0, 1, 10, 0, 5, 0], len: 8 };
+    let l = understands_new(o, 7, b'B', 10, 5, 5);
+    let (m, p, to) = read_all(o);
+    (l, m, p, to)
+}
+fn a_cancel() -> (Line, Line, u64, u64)
+    ensures { result.0.kind == b'C', result.0.a == 7 }
+{
+    let o = Out { bytes: [67, 32, 48, 55], at: [0, 0, 0, 0, 7], len: 4 };
+    let l = understands_cancel(o, 4, 7);
+    let (m, p, to) = read_all(o);
+    (l, m, p, to)
+}

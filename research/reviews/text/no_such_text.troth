@@ -1,0 +1,20 @@
+// No text with 20 nines has an array `at` of `i64` as `is_out` in examples/loops/matching.troth wants it. So `read_all` in research/models/sums/what_a_line_says.troth says nothing
+// about a line with such a number.
+struct Out { bytes: [u8], at: [i64], len: u64 }
+spec fn is_digit(x: u8) -> bool { 48 <= x && x <= 57 }
+spec fn is_out(o: Out) -> bool {
+    o.len <= o.bytes.len() && o.at.len() == o.bytes.len() + 1 && o.at[0] == 0
+        && (forall k in 0..o.len: o.at[k + 1] == (if is_digit(o.bytes[k]) { o.at[k] * 10 + (o.bytes[k] - 48) } else { 0 }))
+}
+
+
+fn no_such_text(o: Out)
+    requires { is_out(o), o.len == 25, o.bytes[0] == b'B', o.bytes[1] == b' ', forall k in 2..22: o.bytes[k] == b'9', o.bytes[22] == b' ', o.bytes[23] == b'5', o.bytes[24] == b'\r' }
+    ensures { 1 > 2 }
+{
+    prove o.at[2] == 0;
+    prove o.at[3] == 9; prove o.at[4] == 99; prove o.at[5] == 999; prove o.at[6] == 9999; prove o.at[7] == 99999; prove o.at[8] == 999999;
+    prove o.at[9] == 9999999; prove o.at[10] == 99999999; prove o.at[11] == 999999999; prove o.at[12] == 9999999999; prove o.at[13] == 99999999999;
+    prove o.at[14] == 999999999999; prove o.at[15] == 9999999999999; prove o.at[16] == 99999999999999; prove o.at[17] == 999999999999999;
+    prove o.at[18] == 9999999999999999; prove o.at[19] == 99999999999999999; prove o.at[20] == 999999999999999999; 
+}
