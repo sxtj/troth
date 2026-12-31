@@ -368,7 +368,45 @@ fn valid() -> Vec<(&'static str, Ob)> {
             "perm of tables gives the length of the first columns",
             ob("(perm (cols (var 0) (var 1)) (cols (var 5) (var 6)))", "(eq (len (var 0)) (len (var 5)))"),
         ),
+        ("perm by positions", ob(&positions(""), "(perm (var 0) (var 1))")),
+        ("perm by positions, the other way around", ob(&positions(""), "(perm (var 1) (var 0))")),
+        (
+            "perm of tables by positions",
+            ob(
+                &positions("(eq (sel (var 5) (bvar 0)) (sel (var 6) (sel (var 2) (bvar 0))))"),
+                "(perm (cols (var 0) (var 5)) (cols (var 1) (var 6)))",
+            ),
+        ),
+        (
+            "perm by positions and a swap",
+            ob(
+                &format!("{} (le 0 (var 3)) (lt (var 3) (var 4)) (lt (var 4) (len (var 1)))", positions("")),
+                "(perm (var 0) (upd (upd (var 1) (var 3) (sel (var 1) (var 4))) (var 4) (sel (var 1) (var 3))))",
+            ),
+        ),
+        // The first fact about all elements suggests the wrong array.
+        (
+            "perm from equal elements",
+            ob(
+                "(eq (len (var 0)) (len (var 1))) (eq (len (var 0)) (len (var 2))) (perm (var 1) (var 2))
+                    (all 1 (len (var 0)) (eq (sel (var 0) (bvar 0)) (sel (var 2) (bvar 0))))
+                    (all 0 (len (var 0)) (imp (not (eq (bvar 0) (var 3))) (eq (sel (var 0) (bvar 0)) (sel (var 1) (bvar 0)))))
+                    (eq (sel (var 0) (var 3)) (sel (var 1) (var 3)))",
+                "(perm (var 0) (var 2))",
+            ),
+        ),
     ]
+}
+
+/// Row `k` of array 0 is row `p[k]` of array 1, where `p` is array 2. `also` is about the index `bvar 0`.
+fn positions(also: &str) -> String {
+    let also = if also.is_empty() { "true" } else { also };
+    format!(
+        "(eq (len (var 0)) (len (var 1)))
+            (all 0 (len (var 0)) (and (and (le 0 (sel (var 2) (bvar 0))) (lt (sel (var 2) (bvar 0)) (len (var 1))))
+                (and (eq (sel (var 0) (bvar 0)) (sel (var 1) (sel (var 2) (bvar 0)))) {also})))
+            (all 0 (len (var 0)) (all 0 (bvar 0) (not (eq (sel (var 2) (bvar 0)) (sel (var 2) (bvar 1))))))"
+    )
 }
 
 /// Row 0 of 1 and column 2 of 3.
@@ -613,6 +651,10 @@ fn invalid() -> Vec<(&'static str, Ob)> {
         (
             "perm of tables says nothing about the length of the second columns",
             ob("(perm (cols (var 0) (var 1)) (cols (var 5) (var 6)))", "(eq (len (var 1)) (len (var 6)))"),
+        ),
+        (
+            "perm of tables by positions, for one column",
+            ob(&positions(""), "(perm (cols (var 0) (var 5)) (cols (var 1) (var 6)))"),
         ),
         ("perm isn't equality", ob("(perm (var 0) (var 1))", "(aeq (var 0) (var 1))")),
         ("equal lengths aren't enough", ob("(eq (len (var 0)) (len (var 1)))", "(perm (var 0) (var 1))")),
@@ -1087,6 +1129,61 @@ fn permutations_are_sound() {
     assert!(missed * 10 <= proofs.len());
 }
 
+/// `p` with its condition number `n` replaced by `true`, if it has that many.
+fn without(p: &Form, n: &mut usize) -> Form {
+    match p {
+        Form::And(p, q) => Form::And(Box::new(without(p, n)), Box::new(without(q, n))),
+        Form::All(lo, hi, p) => Form::All(lo.clone(), hi.clone(), Box::new(without(p, n))),
+        _ => {
+            *n = n.wrapping_sub(1);
+            if *n == usize::MAX { Form::Lit(true) } else { p.clone() }
+        }
+    }
+}
+
+/// `permindex` for two columns, on all arrays with up to two elements, which can have different lengths. It is true, and each
+/// of its conditions has to be there. Both checkers accept the certificate that has all of them, and none that lacks one.
+#[test]
+fn positions_need_every_condition() {
+    let lists = |values: std::ops::Range<Int>| -> Vec<Val> {
+        let one = values.clone().map(|x| vec![x]);
+        let two = values.clone().flat_map(|x| values.clone().map(move |y| vec![x, y]));
+        [vec![]].into_iter().chain(one).chain(two).map(Val::Arr).collect()
+    };
+    let (columns, places) = (lists(0..2), lists(-1..3));
+    let mut domain: Vec<Vec<Val>> = vec![vec![]];
+    for choices in [&columns, &columns, &columns, &columns, &places] {
+        domain = domain
+            .iter()
+            .flat_map(|vars| choices.iter().map(move |v| [&vars[..], std::slice::from_ref(v)].concat()))
+            .collect();
+    }
+    let place = "(sel (var 4) (bvar 0))";
+    let all = format!(
+        "(and (eq (len (var 0)) (len (var 2))) (and (all 0 (len (var 0))
+            (and (and (and (le 0 {place}) (lt {place} (len (var 2))))
+            (eq (sel (var 0) (bvar 0)) (sel (var 2) {place}))) (eq (sel (var 1) (bvar 0)) (sel (var 3) {place}))))
+            (all 0 (len (var 0)) (all 0 (bvar 0) (not (eq {place} (sel (var 4) (bvar 1))))))))"
+    );
+    let Ob { goal: all, .. } = ob("", &all);
+    let goal = Form::Perm([0, 1].map(Term::Var).into(), [2, 3].map(Term::Var).into());
+    let lemma = Lemma::PermIndex([0, 1].map(Term::Var).into(), [2, 3].map(Term::Var).into(), Term::Var(4));
+    let premise = Cert::Contra(3, 0);
+    let cert = Cert::Lem(lemma, Box::new(Cert::Cases(2, Box::new(premise), Box::new(Cert::Contra(1, 3)))));
+    let mut obs = vec![];
+    // The length, two bounds, two columns, and that no place is there twice. The last one is left as it is.
+    for n in 0..7 {
+        let hyps = vec![without(&all, &mut n.clone())];
+        let ob = Ob { func: 0, label: 0, kind: "test".into(), hyps, goal: goal.clone(), vars: vec![] };
+        assert_eq!(is_valid(&ob, &domain), n == 6, "without condition {n}");
+        assert_eq!(check(&ob, &cert), n == 6, "without condition {n}");
+        obs.push(format!("(ob 0 0 test ({}) {} ())\n", ob.hyps[0], ob.goal));
+    }
+    let verdicts = trothck("refute", &[&obs.concat(), &format!("(certs {})", format!(" {cert}").repeat(7))]);
+    let accepted: Vec<bool> = verdicts.iter().map(|v| v.to_string().ends_with(" ok)")).collect();
+    assert_eq!(accepted, [false, false, false, false, false, false, true]);
+}
+
 // ---- Forged certificates ----
 
 fn perturb_term(t: &mut Term, rng: &mut Rng) {
@@ -1186,6 +1283,10 @@ fn perturb(cert: &mut Cert, rng: &mut Rng) {
             (true, Lemma::PermSwap(a, i, j)) => match rng.below(3) {
                 0 => perturb_table(a, rng),
                 n => perturb_term([i, j][n as usize - 1], rng),
+            },
+            (true, Lemma::PermIndex(a, b, p)) => match rng.below(3) {
+                0 => perturb_term(p, rng),
+                n => perturb_table([a, b][n as usize - 1], rng),
             },
             (true, Lemma::Div(_, d)) => *d -= 1,
             (true, Lemma::AEqRefl(a)) => perturb_term(a, rng),
@@ -1585,6 +1686,7 @@ fn agrees_with_trothck() {
         "permtrans",
         "permlen",
         "permswap",
+        "permindex",
     ] {
         assert!(certs.contains(&format!("(lem ({lemma} ")), "no certificate uses {lemma}");
     }

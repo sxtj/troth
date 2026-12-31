@@ -151,6 +151,18 @@ fn sort() {
     example("sort", &[strictly, sorts_downwards, swaps_too_little, stops_early, loses_an_element]);
 }
 
+#[test]
+fn merge_sort() {
+    let takes_the_larger = ("b[i] <= b[j]) {", "b[i] >= b[j]) {");
+    let halves_overlap = ("sort_part(&mut a, mid, hi);", "sort_part(&mut a, lo, hi);");
+    // The result is still sorted.
+    let takes_one_twice = ("            i = i + 1;\n", "");
+    let forgets_where_from = ("            from[k] = j;\n", "");
+    let twice_is_allowed = ("            forall x in lo..k: forall y in lo..x: from[y] != from[x],\n", "");
+    let wrong = [takes_the_larger, halves_overlap, takes_one_twice, forgets_where_from, twice_is_allowed];
+    example("merge_sort", &wrong);
+}
+
 /// `frontend.rs` compares it with the one in Rust, so two wrong ones are enough here. Each takes seconds.
 #[test]
 fn lexer() {
@@ -618,10 +630,12 @@ fn parts_of_elements() {
     );
 }
 
-/// Elements that move by one, with a second array for the proof. PERMUTATIONS.md says that this works.
+/// Elements that move by one, with a second array for the proof. That it is equal to the first one doesn't have to be said.
 #[test]
 fn shifted_elements_are_a_permutation() {
     let file = include_str!("../../../research/models/permutation/shift.troth");
+    assert_eq!(file.matches("  prove a == g;\n").count(), 2);
+    let file = file.replace("  prove a == g;\n", "");
     let (insert, rotate) = file.split_once("fn rotate").expect("has both");
     let hole = |src: &str, line: &str| {
         assert_eq!(src.matches(line).count(), 1, "{line}");
@@ -725,6 +739,93 @@ fn permutations_of_structs() {
     .map(|(src, holds, fails)| (src.replace("SWAP", swap), holds, fails));
     let cases: Vec<_> = cases.iter().map(|(src, holds, fails)| (src.as_str(), *holds, *fails)).collect();
     holds_and_fails(functions, &cases);
+}
+
+/// An array `p` says where in `a` each element of `b` is. Every condition is needed.
+#[test]
+fn permutations_by_positions() {
+    let types = "struct P { x: i64, y: i64 } enum E { A, B(i64) }";
+    let claim = |ty: &str, index: &str, conditions: &str| {
+        format!(
+            "fn f(a: [{ty}], b: [{ty}], p: [{index}]) requires {{ {conditions} }} {{ prove permutation(b, a); }}"
+        )
+    };
+    let same = "p.len() == b.len()";
+    let twice = "forall i in 0..b.len(): forall j in 0..i: p[j] != p[i]";
+    let element = "forall i in 0..b.len(): p[i] < a.len() && b[i] == a[p[i]]";
+    let cases = [
+        (claim("i64", "u64", &format!("{same}, HERE, {element}, {twice}")), "b.len() == a.len()", "b.len() < a.len()"),
+        (claim("i64", "u64", &format!("{same}, b.len() == a.len(), {element}, HERE")), twice, "a.len() < 3"),
+        (
+            claim("i64", "u64", &format!("{same}, b.len() == a.len(), HERE, {twice}")),
+            element,
+            "forall i in 0..b.len(): p[i] < a.len() ==> b[i] == a[p[i]]",
+        ),
+        (
+            claim("i64", "i64", &format!("{same}, b.len() == a.len(), HERE, {twice}")),
+            "forall i in 0..b.len(): 0 <= p[i] && p[i] < a.len() && b[i] == a[p[i]]",
+            "forall i in 0..b.len(): p[i] < a.len() && (0 <= p[i] ==> b[i] == a[p[i]])",
+        ),
+        // Every field of an element.
+        (
+            claim("P", "u64", &format!("{same}, b.len() == a.len(), HERE, {twice}")),
+            element,
+            "forall i in 0..b.len(): p[i] < a.len() && b[i].x == a[p[i]].x",
+        ),
+        // Both the other way around, and with a swap in between.
+        (
+            "fn f(a: [i64], mut b: [i64], p: [u64]) requires { b.len() == a.len(), a.len() > 1, p.len() == b.len(), ELEMENT, TWICE }
+                { let t = b[0]; b[0] = b[1]; b[1] = HERE; prove permutation(a, b); }"
+                .replace("ELEMENT", "forall i in 0..b.len(): p[i] < a.len() && a[p[i]] == b[i]")
+                .replace("TWICE", twice),
+            "t",
+            "b[0]",
+        ),
+        // Elements that go to another array from both ends.
+        (
+            "fn f(a: [i64], x: i64) -> [i64] ensures { permutation(result, a) }
+            {
+                let mut b = a;
+                let mut p: [u64] = [0; a.len()];
+                let mut lo: u64 = 0;
+                let mut hi = a.len();
+                let mut i: u64 = 0;
+                while i < a.len()
+                    invariant {
+                        lo <= hi, hi <= a.len(), lo + (a.len() - hi) == i, b.len() == a.len(), p.len() == a.len(),
+                        forall k in 0..a.len(): k < lo || hi <= k ==> p[k] < i && b[k] == a[p[k]],
+                        forall k in 0..a.len(): forall l in 0..k: (k < lo || hi <= k) && (l < lo || hi <= l) ==> p[l] != p[k],
+                    }
+                    decreases a.len() - i
+                {
+                    if a[i] < x { b[lo] = a[i]; p[lo] = i; lo = lo + 1; } else { hi = hi - 1; HERE p[hi] = i; }
+                    i = i + 1;
+                }
+                b
+            }"
+            .into(),
+            "b[hi] = a[i];",
+            "b[hi] = x;",
+        ),
+    ];
+    let cases: Vec<_> = cases.iter().map(|(src, holds, fails)| (src.as_str(), *holds, *fails)).collect();
+    holds_and_fails(types, &cases);
+    // `==` of enums says nothing about the values of the other variants, and core compares those too.
+    let enums = claim("E", "u64", &format!("{same}, b.len() == a.len(), {element}, {twice}"));
+    assert!(!verify(&format!("{types} {enums}")).0.accepted);
+}
+
+/// A contract such as `final(a) == old(b)` gives new values for each field, which are equal to the elements before.
+#[test]
+fn wide_structs_are_swapped_by_a_call() {
+    let fields = (0..20).map(|i| format!("f{i}: i64")).collect::<Vec<_>>().join(", ");
+    let src = format!(
+        "struct P {{ {fields} }}
+        fn swap(a: &mut P, b: &mut P) ensures {{ final(a) == old(b), HERE }} {{ let t = a; a = b; b = t; }}
+        fn f(a: &mut [P], i: u64, j: u64) requires {{ i < j, j < a.len() }} ensures {{ permutation(final(a), old(a)) }}
+            {{ swap(&mut a[i], &mut a[j]); }}"
+    );
+    holds_and_fails("", &[(&src, "final(b) == old(a)", "final(b).f0 == old(a).f0")]);
 }
 
 /// The lowering claims equal lengths only for variables that exist outside of the branch or the loop. Of one that is declared

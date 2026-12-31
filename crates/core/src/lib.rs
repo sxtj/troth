@@ -95,6 +95,7 @@ pub enum Lemma {
     PermTrans(Table, Table, Table),
     PermLen(Table, Table),
     PermSwap(Table, Term, Term),
+    PermIndex(Table, Table, Term),
 }
 
 /// A refutation of a context, which starts as `hyps ++ [not goal]`. Indices refer to positions in

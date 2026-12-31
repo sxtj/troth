@@ -1,0 +1,84 @@
+// run: main => [-2, -2, 1, 5, 9]
+// run: sort [] => (); a = []
+// run: sort [3,1,2,1] => (); a = [1, 1, 2, 3]
+
+spec fn sorted(a: [i64], lo: u64, hi: u64) -> bool {
+    forall i in lo..hi: forall j in i..hi: a[i] <= a[j]
+}
+
+/// Everything outside of `lo..hi` is as before.
+spec fn same_outside(a: [i64], b: [i64], lo: u64, hi: u64) -> bool {
+    a.len() == b.len() && (forall i in 0..a.len(): i < lo || hi <= i ==> a[i] == b[i])
+}
+
+/// Merges two sorted parts. `from` says where in `b` each element of `a` was. That it names no place twice is why `a` is
+/// a permutation of `b`. Only the proof reads it.
+fn merge(a: &mut [i64], lo: u64, mid: u64, hi: u64)
+    requires { lo <= mid, mid <= hi, hi <= a.len(), sorted(a, lo, mid), sorted(a, mid, hi) }
+    ensures { permutation(final(a), old(a)), sorted(final(a), lo, hi), same_outside(final(a), old(a), lo, hi) }
+{
+    let b = a;
+    let mut from: [u64] = [0; a.len()];
+    let mut n: u64 = 0;
+    while n < a.len()
+        invariant { n <= a.len(), from.len() == a.len(), forall k in 0..n: from[k] == k }
+        decreases a.len() - n
+    {
+        from[n] = n;
+        n = n + 1;
+    }
+    let mut i = lo;
+    let mut j = mid;
+    let mut k = lo;
+    while k < hi
+        invariant {
+            lo <= i, i <= mid, mid <= j, j <= hi, k == i + (j - mid),
+            same_outside(a, b, lo, k), from.len() == a.len(),
+            forall x in 0..a.len(): x < lo || k <= x ==> from[x] == x,
+            forall x in lo..k: lo <= from[x] && from[x] < i || mid <= from[x] && from[x] < j,
+            forall x in lo..k: a[x] == b[from[x]],
+            forall x in lo..k: forall y in lo..x: from[y] != from[x],
+            sorted(a, lo, k),
+            forall x in lo..k: (i < mid ==> a[x] <= b[i]) && (j < hi ==> a[x] <= b[j]),
+        }
+        decreases hi - k
+    {
+        if i < mid && (j == hi || b[i] <= b[j]) {
+            a[k] = b[i];
+            from[k] = i;
+            i = i + 1;
+        } else {
+            a[k] = b[j];
+            from[k] = j;
+            j = j + 1;
+        }
+        k = k + 1;
+    }
+}
+
+fn sort_part(a: &mut [i64], lo: u64, hi: u64)
+    requires { lo <= hi, hi <= a.len() }
+    ensures { permutation(final(a), old(a)), sorted(final(a), lo, hi), same_outside(final(a), old(a), lo, hi) }
+    decreases hi - lo
+{
+    if hi - lo > 1 {
+        let mid = lo + (hi - lo) / 2;
+        sort_part(&mut a, lo, mid);
+        sort_part(&mut a, mid, hi);
+        merge(&mut a, lo, mid, hi);
+    }
+}
+
+fn sort(a: &mut [i64])
+    ensures { permutation(final(a), old(a)), sorted(final(a), 0, final(a).len()) }
+{
+    sort_part(&mut a, 0, a.len());
+}
+
+fn main() -> [i64]
+    ensures { result.len() == 5, sorted(result, 0, 5) }
+{
+    let mut a = [5, -2, 9, 1, -2];
+    sort(&mut a);
+    a
+}

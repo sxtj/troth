@@ -110,6 +110,7 @@ inductive Lemma where
   | permTrans (as bs cs : List Term)
   | permLen (as bs : List Term)
   | permSwap (as : List Term) (i j : Term)
+  | permIndex (as bs : List Term) (p : Term)
   deriving Repr, Inhabited
 
 /-- All of them. -/
@@ -169,7 +170,18 @@ def Lemma.form : Lemma → Option Form
         (.and (.cmp .le (.lit 0) j) (.cmp .lt j (.len a))))
         (as.map fun a => .and (.cmp .lt i (.len a)) (.cmp .lt j (.len a))))
       (.perm ((a :: as).map fun a => .upd (.upd a i (.sel a j)) j (.sel a i)) (a :: as)))
-  | .permEq _ _ | .permLen _ _ | .permSwap _ _ _ => none
+  -- Row `k` of `as` is row `p[k]` of `bs`, and no row is taken twice. How long `p` and the other columns are doesn't matter:
+  -- where they end, `sel` is 0, and so is the row.
+  | .permIndex (a :: as) (b :: bs) p =>
+    if as.length = bs.length && (p :: a :: as ++ b :: bs).all (·.closed 0) then
+      let i := Term.sel p (.bvar 0)
+      some (.imp (.and (.cmp .eq (.len a) (.len b))
+          (.and (.all (.lit 0) (.len a) (.ands (.and (.cmp .le (.lit 0) i) (.cmp .lt i (.len b)))
+              (List.zipWith (fun a b => .cmp .eq (.sel a (.bvar 0)) (.sel b i)) (a :: as) (b :: bs))))
+            (.all (.lit 0) (.len a) (.all (.lit 0) (.bvar 0) (.not (.cmp .eq i (.sel p (.bvar 1))))))))
+        (.perm (a :: as) (b :: bs)))
+    else none
+  | .permEq _ _ | .permLen _ _ | .permSwap _ _ _ | .permIndex _ _ _ => none
 
 inductive Cert where
   | lin (cs : List (Nat × Int))
@@ -696,6 +708,46 @@ theorem swap_rows {cs : List (List Int)} {x y : Int} (h : ∀ c ∈ cs, (0 ≤ x
       · next e' => exact List.map_congr_left fun d hd => (one d hd).trans ((ite_eq_right e).trans (ite_eq_left e'))
       · next e' => exact List.map_congr_left fun d hd => (one d hd).trans ((ite_eq_right e).trans (ite_eq_right e'))
 
+theorem nodup_length : ∀ {n : Nat} {p : List Nat}, p.Nodup → (∀ x ∈ p, x < n) → p.length ≤ n
+  | 0, [], _, _ => Nat.le_refl 0
+  | 0, x :: _, _, h => absurd (h x (.head _)) (Nat.not_lt_zero x)
+  | n + 1, p, hd, h => by
+    have := nodup_length (n := n) (hd.erase n) fun x hx => by
+      have := h x (List.mem_of_mem_erase hx)
+      have : x ≠ n := fun e => hd.not_mem_erase (e ▸ hx)
+      omega
+    have := @List.length_erase _ _ _ n p
+    split at this <;> omega
+
+/-- `n` different numbers below `n` are all of them. -/
+theorem perm_range : ∀ {n : Nat} {p : List Nat}, p.Nodup → (∀ x ∈ p, x < n) → p.length = n → p.Perm (List.range n)
+  | 0, p, _, _, hl => by simp [List.length_eq_zero_iff.mp hl]
+  | n + 1, p, hd, h, hl => by
+    have low : ∀ x ∈ p.erase n, x < n := fun x hx => by
+      have := h x (List.mem_of_mem_erase hx)
+      have : x ≠ n := fun e => hd.not_mem_erase (e ▸ hx)
+      omega
+    have hn : n ∈ p := Decidable.byContradiction fun hn => by
+      have := nodup_length (hd.erase n) low
+      rw [List.erase_of_not_mem hn] at this; omega
+    have ih := perm_range (hd.erase n) low (by rw [List.length_erase_of_mem hn]; omega)
+    rw [List.range_succ]
+    exact (List.perm_cons_erase hn).trans ((ih.cons n).trans (List.perm_append_singleton n _).symm)
+
+/-- Taking each row once, in any order, is a permutation of the rows. -/
+theorem index_rows {as bs : List (List Int)} {f : Nat → Nat} (hl : (as.headD []).length = (bs.headD []).length)
+    (hb : ∀ k < (as.headD []).length, f k < (bs.headD []).length)
+    (hd : ∀ k < (as.headD []).length, ∀ j < k, f j ≠ f k)
+    (he : ∀ k < (as.headD []).length, as.map (·.getD k 0) = bs.map (·.getD (f k) 0)) :
+    (columnRows as).Perm (columnRows bs) := by
+  have all : ((List.range (as.headD []).length).map f).Perm (List.range (bs.headD []).length) := by
+    refine perm_range ?_ (by simpa using hb) (by simpa using hl)
+    refine List.pairwise_map.mpr (List.pairwise_lt_range.imp_of_mem fun hj hk h => ?_)
+    exact hd _ (List.mem_range.mp hk) _ h
+  refine .trans (.of_eq ?_) (all.map fun k => bs.map (·.getD k 0))
+  rw [List.map_map]
+  exact List.map_congr_left fun k hk => he k (List.mem_range.mp hk)
+
 theorem Val.toInt_int {n : Int} : (Val.int n).toInt = n := rfl
 theorem Val.toArr_arr {xs : List Int} : (Val.arr xs).toArr = xs := rfl
 
@@ -726,6 +778,10 @@ theorem Form.eval_cmp {α : Var → Val} {ρ : List Int} {a b : Term} :
     ((Form.cmp .lt a b).eval α ρ = true ↔ (a.eval α ρ).toInt < (b.eval α ρ).toInt) ∧
     ((Form.cmp .eq a b).eval α ρ = true ↔ (a.eval α ρ).toInt = (b.eval α ρ).toInt) := by
   simp only [Form.eval, Cmp.eval, decide_eq_true_eq, and_self]
+
+theorem Form.eval_all {α : Var → Val} {ρ : List Int} {lo hi : Term} {p : Form} : (Form.all lo hi p).eval α ρ = true ↔
+    ∀ k, (lo.eval α ρ).toInt ≤ k → k < (hi.eval α ρ).toInt → p.eval α (k :: ρ) = true := by
+  simp only [Form.eval, allInRange_iff]
 
 theorem Lemma.form_sound {α : Var → Val} {l : Lemma} {p : Form} (h : l.form = some p) :
     p.eval α [] = true := by
@@ -882,6 +938,40 @@ theorem Lemma.form_sound {α : Var → Val} {l : Lemma} {p : Form} (h : l.form =
       · exact ⟨⟨h1.1.1, (h2 b hb).1⟩, h1.2.1, (h2 b hb).2⟩)
     simp only [Form.eval, decide_eq_true_eq]
     simpa only [List.map_map, Function.comp_def, Term.eval, Val.toArr_arr, Val.toInt_int] using this
+  | permIndex as bs p =>
+    cases as with
+    | nil => simp [Lemma.form] at h
+    | cons a as =>
+    cases bs with
+    | nil => simp [Lemma.form] at h
+    | cons b bs =>
+    simp only [Lemma.form, Option.ite_none_right_eq_some, Option.some.injEq, Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨⟨hl, hc⟩, rfl⟩ := h
+    have hc : ∀ t ∈ p :: a :: as ++ b :: bs, ∀ ρ, t.eval α ρ = t.eval α [] := fun t ht ρ =>
+      Term.eval_closed (List.all_eq_true.mp hc t ht)
+    rw [Form.eval_imp, Form.eval_and, Form.eval_and]
+    simp only [Form.eval_all, Form.eval_ands, Form.eval_and, Form.eval_not, Form.eval_cmp, Term.eval, Val.toInt_int]
+    intro ⟨h1, h2, h3⟩
+    have hp := hc p (by simp)
+    simp only [hp, hc b (by simp), List.getD_cons_zero, List.getD_cons_succ] at h2 h3
+    have at' : ∀ {xs : List Int} {i : Int}, 0 ≤ i → getI xs i = xs.getD i.toNat 0 := fun h => ite_eq_right (by omega)
+    simp only [Form.eval, decide_eq_true_eq]
+    refine index_rows (f := fun k => (getI (p.eval α []).toArr k).toNat) (Int.ofNat_inj.mp h1) (fun k hk => ?_) (fun k hk j hj e => ?_)
+      fun k hk => ?_
+    · have := (h2 k (by omega) (Int.ofNat_lt.mpr hk)).1
+      exact (Int.toNat_lt this.1).mpr this.2
+    · have h := h3 k (by omega) (Int.ofNat_lt.mpr hk) j (by omega) (Int.ofNat_lt.mpr hj)
+      have hk' := (h2 k (by omega) (Int.ofNat_lt.mpr hk)).1.1
+      have hj' := (h2 j (by omega) (Int.ofNat_lt.mpr (Nat.lt_trans hj hk))).1.1
+      omega
+    · obtain ⟨hr, hq⟩ := h2 k (by omega) (Int.ofNat_lt.mpr hk)
+      refine List.ext_getElem (by simp [hl]) fun n n1 n2 => ?_
+      simp only [List.length_map] at n1 n2
+      have := hq _ (List.getElem_mem (by rw [List.length_zipWith]; omega : n < _))
+      simp only [List.getElem_zipWith, Form.eval_cmp, Term.eval, Val.toInt_int, List.getD_cons_zero, hp,
+        hc _ (List.mem_append_left _ (.tail _ (List.getElem_mem n1))), hc _ (List.mem_append_right _ (List.getElem_mem n2))] at this
+      rw [at' hr.1] at this
+      simpa only [List.getElem_map, at' (Int.natCast_nonneg k), Int.toNat_natCast] using this
 
 theorem holdAll_one {α : Var → Val} {Γ : List Form} (h : holdAll α Γ) {p : Form}
     (hp : p.eval α [] = true) : holdAll α (Γ ++ [p]) :=

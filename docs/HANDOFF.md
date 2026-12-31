@@ -7,10 +7,10 @@ If this file and the code disagree, the code is right. Fix the file in the same 
 
 ## Where things stand
 
-- `troth prove` works from the text of a program to a verdict by a checker that is proved sound in Lean. All nine
-  small [examples](../examples) verify, 557 obligations, and so do a [matching engine](design/MATCHING_ENGINE.md), 2,208, and a [lexer and a parser](../frontend/README.md) of Troth, 15,317. [PROGRESS.md](../PROGRESS.md) has the tests, reviews and known gaps.
+- `troth prove` works from the text of a program to a verdict by a checker that is proved sound in Lean. All ten
+  small [examples](../examples) verify, 668 obligations, and so do a [matching engine](design/MATCHING_ENGINE.md), 2,208, and a [lexer and a parser](../frontend/README.md) of Troth, 15,317. [PROGRESS.md](../PROGRESS.md) has the tests, reviews and known gaps.
 - The last things that were added: programs that read and write ([decision 16](decisions/0016-programs-that-run-in-a-loop.md)), named constants and byte literals, a search that needs
-  fewer lemmas ([log](../research/LOG.md#14-can-the-search-do-without-lemmas)), the parser in Troth, the matching engine, and arrays of structs ([decision 17](decisions/0017-arrays-of-structs-are-columns.md)). Then enums in elements, literals of structs, `&mut a[i].x`, and `permutation` of structs, which changed core and four rules of the checker ([decision 18](decisions/0018-core-compares-tables.md)). Then approved contracts ([decision 19](decisions/0019-approved-contracts-are-proved-again.md)), which only their author has read so far. Run `git fetch`, and `gh pr list` if there is `gh`, to see what is on `main`.
+  fewer lemmas ([log](../research/LOG.md#14-can-the-search-do-without-lemmas)), the parser in Troth, the matching engine, and arrays of structs ([decision 17](decisions/0017-arrays-of-structs-are-columns.md)). Then enums in elements, literals of structs, `&mut a[i].x`, and `permutation` of structs, which changed core and four rules of the checker ([decision 18](decisions/0018-core-compares-tables.md)). Then approved contracts ([decision 19](decisions/0019-approved-contracts-are-proved-again.md)), which only their author has read so far, and a rule with which a merge is a permutation ([decision 20](decisions/0020-permutations-by-positions.md)). Run `git fetch`, and `gh pr list` if there is `gh`, to see what is on `main`.
 - Native code is an experiment that is tested and not proved. There are no modules, generics or strings.
 - Only their author has read the changes that followed the [review of the matching engine](../research/reviews/matching/README.md): the contract of `apply`, `write`, and the tests against the second engine. The same is true of the fixes after the two [reviews of arrays of structs](../research/reviews/arrays_of_structs/README.md).
 - Nobody independent has reviewed Troth. The owner has accepted the [seven rules](../PROGRESS.md#reviews) that say what a verified
@@ -119,7 +119,7 @@ people who come from outside.
 
 A, B, C and E are done. **If the owner hasn't said otherwise, go on in this order:**
 
-1. **What the three designs of 2026-12-30 recommend**: [approved contracts](design/CONTRACT_LOCK.md) (D, built, and a review comes next), [permutations](design/PERMUTATIONS.md), and [notes about copies](design/MOVES.md). Each says what to build and what not.
+1. **What the three designs of 2026-12-30 recommend**: [approved contracts](design/CONTRACT_LOCK.md) (D, built, and a review comes next) and [notes about copies](design/MOVES.md). Each says what to build and what not. The third one, about [permutations](design/PERMUTATIONS.md), is built.
 2. **F**, in any order.
 
 F needs nobody and is a good way to get to know the code. Two packages that both change `formal/` shouldn't run at the same time.
@@ -211,7 +211,7 @@ Nothing of it is built, and each part needs the owner's yes.
 
 **Arrays of structs: done**, except for what [the design](design/ARRAYS_OF_STRUCTS.md) rules out: arrays in elements, and one as a parameter of `main`. For whoever changes them:
 
-- **Files:** `Ty.rows`, `Elem` and `storeRow` in `Source.lean`; `Ty.evens`, `Ctx.keep`, `Exp.ofRow` and `storeAll` in `Lower.lean`; [Columns.lean](../formal/Troth/Columns.lean); `Place.part` in `types.rs`. For `permutation`, `columnRows` in `Semantics.lean`, `Lemma.form` in `Check.lean`, its copy in `crates/prover/src/checker.rs`, and `rearrange` in `search.rs`. `research/reviews/arrays_of_structs/planted.py` plants mistakes.
+- **Files:** `Ty.rows`, `Elem` and `storeRow` in `Source.lean`; `Ty.evens`, `Ctx.keep`, `Exp.ofRow` and `storeAll` in `Lower.lean`; [Columns.lean](../formal/Troth/Columns.lean); `Place.part` in `types.rs`. For `permutation`, `rearrange` and `guess` in `search.rs`, `columnRows` in `Semantics.lean`, `Lemma.form` in `Check.lean`, and its copy in `crates/prover/src/checker.rs`. `research/reviews/arrays_of_structs/planted.py` plants mistakes.
 - **Trap:** a rule of the lowering that looks at core code can't see which array a column comes from. Look at the source expression instead.
 - **Trap:** the lowering adds claims about lengths to `requires`, and nobody proves them for a function that nobody calls. `evens_hold` in `LowerSound.lean` does. A new kind of value with arrays in it needs a case there.
 - **Trap:** a part of an element can be without any integer, such as an empty struct. Then no column is read or stored, and nothing would check the index.

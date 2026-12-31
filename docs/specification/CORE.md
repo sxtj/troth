@@ -197,8 +197,11 @@ grouping of its factors. Anything else is an atom as written, and atoms are equa
 | `(permtrans A B C)`, any tables | `(imp (and (perm A B) (perm C B)) (perm A C))` |
 | `(permlen A B)`, with first columns `a` and `b` | `(imp (perm A B) (eq (len a) (len b)))` |
 | `(permswap A i j)`, with first column `a` | `(imp E (perm S A))`. `E` is `(and (and (le 0 i) (lt i (len a))) (and (le 0 j) (lt j (len a))))`, and `(and E (and (lt i (len c)) (lt j (len c))))` for each other column `c`. `S` has `(upd (upd c i (sel c j)) j (sel c i))` for every column `c` |
+| `(permindex A B p)`, with first columns `a` and `b`, tables with equally many columns, all terms without `bvar` | `(imp (and (eq (len a) (len b)) (and (all 0 (len a) R) (all 0 (len a) (all 0 (bvar 0) (not (eq (sel p (bvar 0)) (sel p (bvar 1)))))))) (perm A B))`. With `i = (sel p (bvar 0))`, `R` is `(and (le 0 i) (lt i (len b)))`, and `(and R (eq (sel c (bvar 0)) (sel d i)))` for each column `c` of `A` and the same one `d` of `B`, the first ones included |
 
-Lemma arguments may contain any terms. In `permswap`, every column has to have both rows. A shorter one would lose a value: with the columns `1 2` and `5`, a swap
+`permindex` says: if row `k` of `A` is row `p[k]` of `B`, and `p` names no row twice, `A` is a permutation of `B`. How long `p` and the columns after the first ones are doesn't matter, because `sel` and a row are both 0 where an array ends.
+
+Other lemma arguments may contain any terms. In `permswap`, every column has to have both rows. A shorter one would lose a value: with the columns `1 2` and `5`, a swap
 of rows 0 and 1 would turn `(1, 5), (2, 0)` into `(2, 0), (1, 0)`.
 
 ## Obligations for a function

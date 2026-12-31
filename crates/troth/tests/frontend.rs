@@ -557,6 +557,8 @@ fn texts(programs: u64) -> Vec<String> {
         texts.extend(paths.iter().map(|p| std::fs::read_to_string(p).unwrap()));
     }
     texts.extend((0..programs).map(|seed| troth::r#gen::generate(seed).0));
+    // The rarest error. The files have it in few places, and a new file changes which of them stay as they are.
+    texts.extend(["", "a", "a, a, a"].map(|args| format!("fn f(a: [u8]) {{ prove permutation({args}); }}")));
     texts
 }
 
