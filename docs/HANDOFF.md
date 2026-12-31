@@ -1,6 +1,6 @@
 # Handoff: how to continue Troth
 
-For whoever continues the roadmap, agent or person, starting from a clone and nothing else. Written on 2026-12-29, brought up to date on 2026-12-30.
+For whoever continues the roadmap, agent or person, starting from a clone and nothing else. Written on 2026-12-29, brought up to date on 2026-12-31.
 [ROADMAP.md](../ROADMAP.md) says what comes next, and in which order. This file says how to do it.
 
 If this file and the code disagree, the code is right. Fix the file in the same pull request.
@@ -10,7 +10,7 @@ If this file and the code disagree, the code is right. Fix the file in the same 
 - `troth prove` works from the text of a program to a verdict by a checker that is proved sound in Lean. All ten
   small [examples](../examples) verify, 668 obligations, and so do a [matching engine](design/MATCHING_ENGINE.md), 2,208, and a [lexer and a parser](../frontend/README.md) of Troth, 15,317. [PROGRESS.md](../PROGRESS.md) has the tests, reviews and known gaps.
 - The last things that were added: programs that read and write ([decision 16](decisions/0016-programs-that-run-in-a-loop.md)), named constants and byte literals, a search that needs
-  fewer lemmas ([log](../research/LOG.md#14-can-the-search-do-without-lemmas)), the parser in Troth, the matching engine, and arrays of structs ([decision 17](decisions/0017-arrays-of-structs-are-columns.md)). Then enums in elements, literals of structs, `&mut a[i].x`, and `permutation` of structs, which changed core and four rules of the checker ([decision 18](decisions/0018-core-compares-tables.md)). Then approved contracts ([decision 19](decisions/0019-approved-contracts-are-proved-again.md)), which only their author has read so far, and a rule with which a merge is a permutation ([decision 20](decisions/0020-permutations-by-positions.md)). Run `git fetch`, and `gh pr list` if there is `gh`, to see what is on `main`.
+  fewer lemmas ([log](../research/LOG.md#14-can-the-search-do-without-lemmas)), the parser in Troth, the matching engine, and arrays of structs ([decision 17](decisions/0017-arrays-of-structs-are-columns.md)). Then enums in elements, literals of structs, `&mut a[i].x`, and `permutation` of structs, which changed core and four rules of the checker ([decision 18](decisions/0018-core-compares-tables.md)). Then approved contracts ([decision 19](decisions/0019-approved-contracts-are-proved-again.md)), and a rule with which a merge is a permutation ([decision 20](decisions/0020-permutations-by-positions.md)). Run `git fetch`, and `gh pr list` if there is `gh`, to see what is on `main`.
 - Native code is an experiment that is tested and not proved. There are no modules, generics or strings.
 - Only their author has read the changes that followed the [review of the matching engine](../research/reviews/matching/README.md): the contract of `apply`, `write`, and the tests against the second engine. The same is true of the fixes after the two [reviews of arrays of structs](../research/reviews/arrays_of_structs/README.md).
 - Nobody independent has reviewed Troth. The owner has accepted the [seven rules](../PROGRESS.md#reviews) that say what a verified
