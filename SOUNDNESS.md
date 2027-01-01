@@ -7,10 +7,11 @@ says. It also refuses imports from outside `formal/`, commands such as `#eval`, 
 metaprogramming needs, and compares `trothck` with what the sources give.
 `formal/audit_test.sh` plants thirteen such faults and checks that the audit finds them. The audit is a guard against
 mistakes. A change to `formal/` still needs a reader, above all one to the definitions that the theorems use.
+[docs/READING_THE_LEAN.md](docs/READING_THE_LEAN.md) says which these are, and what each should say.
 
 ## The theorems
 
-All are in `formal/Troth/`. The first seven are about the **source tree** that `trothck` read
+All are in `formal/Troth/`. The first nine are about the **source tree** that `trothck` read
 ([SOURCE.md](docs/specification/SOURCE.md)), and about the meaning that `Source.lean` gives it.
 
 - **`Src.source_sound`** (`LowerSound.lean`). If `S.check certs = true`, `f` is a function of `S`, and the arguments have
@@ -111,7 +112,7 @@ the core program, computes the obligations and checks the certificates.
 2. `formal/Main.lean`: reading source trees, and the exit code. For `troth serve` also the loop that reads each input and writes each output.
 3. `formal/Troth/Source.lean`: that it defines what a Troth program is meant to do.
 4. `crates/troth`: lexer, parser, type checker, the step to the source tree (`tree.rs`), and the way results are
-   reported. For `--approved` also `approved.rs`. For `troth serve` also the two functions in `checker.rs` that pass bytes on. What native programs need in addition is in
+   reported. Also that a program in several files is read completely, and that the list of files in the answer is right ([decision 21](docs/decisions/0021-several-files-are-one-program.md)). For `--approved` also `approved.rs`. For `troth serve` also the two functions in `checker.rs` that pass bytes on. What native programs need in addition is in
    [decision 15](docs/decisions/0015-native-code-through-rust.md) and [decision 16](docs/decisions/0016-programs-that-run-in-a-loop.md).
 5. `crates/core/src/source.rs` and `sexpr.rs`: printing source trees, and reading what `trothck` answers. A mistake in the
    reading can't turn a refusal into a yes, because the exit code must agree.

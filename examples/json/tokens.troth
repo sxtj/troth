@@ -1,0 +1,354 @@
+// From bytes to one token.
+
+// The kinds of what isn't a token, between `END` and the others. `to` is the byte at which it can't go on.
+const BAD_WORD: u8 = 1;
+const BAD_STRING: u8 = 2;
+/// Digits are missing, here and in the next two.
+const BAD_INT: u8 = 3;
+const BAD_FRAC: u8 = 4;
+const BAD_EXP: u8 = 5;
+spec fn is_bad(kind: u8) -> bool { BAD_WORD <= kind && kind <= BAD_EXP }
+
+fn skip_spaces(text: [u8], from: u64) -> u64
+    requires { from <= text.len() }
+    ensures { from <= result, result <= text.len(), spaces(text, from, result), result < text.len() ==> !is_space(text[result]) }
+{
+    let mut i = from;
+    while i < text.len() && (text[i] == b' ' || text[i] == b'\n' || text[i] == b'\t' || text[i] == b'\r')
+        invariant { from <= i, i <= text.len(), spaces(text, from, i) }
+        decreases text.len() - i
+    { i = i + 1; }
+    i
+}
+
+/// Brackets and names come later.
+spec fn is_new(t: Token) -> bool { !t.name && t.open == NONE }
+
+// Numbers
+
+/// All digits from `from` on.
+spec fn all_digits(text: [u8], from: u64, to: u64) -> bool {
+    from <= to && to <= text.len() && (forall k in from..to: is_digit(text[k])) && (to < text.len() ==> !is_digit(text[to]))
+}
+
+fn skip_digits(text: [u8], from: u64) -> u64
+    requires { from <= text.len() }
+    ensures { all_digits(text, from, result) }
+{
+    let mut i = from;
+    while i < text.len() && b'0' <= text[i] && text[i] <= b'9'
+        invariant { from <= i, i <= text.len(), forall k in from..i: is_digit(text[k]) }
+        decreases text.len() - i
+    { i = i + 1; }
+    i
+}
+
+/// Where `int` begins.
+spec fn int_at(text: [u8], from: u64) -> u64 { if text[from] == b'-' { from + 1 } else { from } }
+/// Where the digits of `exp` begin, if it begins at `from`.
+spec fn exp_at(text: [u8], from: u64) -> u64 { if from + 1 < text.len() && (text[from + 1] == b'-' || text[from + 1] == b'+') { from + 2 } else { from + 1 } }
+
+/// `int` goes as far as it can.
+spec fn long_int(text: [u8], t: Token) -> bool {
+    int_at(text, t.from) < t.int && t.int <= text.len()
+        && (if text[int_at(text, t.from)] == b'0' { t.int == int_at(text, t.from) + 1 } else { all_digits(text, int_at(text, t.from), t.int) })
+}
+spec fn long_frac(text: [u8], t: Token) -> bool {
+    if t.int < text.len() && text[t.int] == b'.' { t.int + 1 < t.frac && all_digits(text, t.int + 1, t.frac) } else { t.frac == t.int }
+}
+spec fn has_exp(text: [u8], t: Token) -> bool { t.frac < text.len() && (text[t.frac] == b'e' || text[t.frac] == b'E') }
+spec fn long_number(text: [u8], t: Token) -> bool {
+    long_int(text, t) && long_frac(text, t)
+        && (if has_exp(text, t) { exp_at(text, t.frac) < t.to && all_digits(text, exp_at(text, t.frac), t.to) } else { t.to == t.frac })
+}
+spec fn no_digit(text: [u8], at: u64) -> bool { at <= text.len() && (at < text.len() ==> !is_digit(text[at])) }
+spec fn no_int_ok(text: [u8], t: Token) -> bool { t.kind == BAD_INT ==> t.from < text.len() && t.to == int_at(text, t.from) && no_digit(text, t.to) }
+spec fn no_frac_ok(text: [u8], t: Token) -> bool {
+    t.kind == BAD_FRAC ==> t.from < text.len() && long_int(text, t) && t.int < text.len() && text[t.int] == b'.' && t.to == t.int + 1 && no_digit(text, t.to)
+}
+spec fn no_exp_ok(text: [u8], t: Token) -> bool {
+    t.kind == BAD_EXP ==> t.from < text.len() && long_int(text, t) && long_frac(text, t) && has_exp(text, t) && t.to == exp_at(text, t.frac) && no_digit(text, t.to)
+}
+spec fn number_kind(kind: u8) -> bool { kind == NUMBER || BAD_INT <= kind && kind <= BAD_EXP }
+
+fn read_number(text: [u8], from: u64) -> Token
+    requires { from < text.len(), text[from] == b'-' || is_digit(text[from]), text.len() <= LONGEST }
+    ensures {
+        result.from == from, is_new(result), from <= result.to, result.to <= text.len(), number_kind(result.kind),
+        result.kind == NUMBER ==> is_number(text, result), result.kind == NUMBER ==> long_number(text, result),
+        no_int_ok(text, result), no_frac_ok(text, result), no_exp_ok(text, result),
+    }
+{
+    let mut t = Token { kind: BAD_INT, from: from, to: from, int: from, frac: from, name: false, open: NONE };
+    if text[from] == b'-' { t.to = from + 1; }
+    let start = t.to;
+    t.int = if start < text.len() && text[start] == b'0' { start + 1 } else { skip_digits(text, start) };
+    if t.int == start { return t; }
+    t.frac = t.int;
+    if t.int < text.len() && text[t.int] == b'.' {
+        t.kind = BAD_FRAC;
+        t.to = t.int + 1;
+        t.frac = skip_digits(text, t.to);
+        if t.frac == t.to { return t; }
+    }
+    if t.frac < text.len() && (text[t.frac] == b'e' || text[t.frac] == b'E') {
+        t.kind = BAD_EXP;
+        t.to = t.frac + 1;
+        if t.to < text.len() && (text[t.to] == b'-' || text[t.to] == b'+') { t.to = t.to + 1; }
+        let end = skip_digits(text, t.to);
+        if end == t.to { return t; }
+        t.to = end;
+    } else { t.to = t.frac; }
+    t.kind = NUMBER;
+    t
+}
+
+// Words
+
+/// How many bytes of `word` stand at `from`.
+fn matching(text: [u8], from: u64, word: [u8]) -> u64
+    requires { from <= text.len(), text.len() <= LONGEST }
+    ensures {
+        result <= word.len(), from + result <= text.len(), forall k in 0..result: text[from + k] == word[k],
+        result < word.len() && from + result < text.len() ==> text[from + result] != word[result],
+    }
+{
+    let mut n: u64 = 0;
+    while n < word.len() && from + n < text.len() && text[from + n] == word[n]
+        invariant { n <= word.len(), from + n <= text.len(), forall k in 0..n: text[from + k] == word[k] }
+        decreases word.len() - n
+    { n = n + 1; }
+    n
+}
+
+spec fn no_word(text: [u8], from: u64) -> bool {
+    (from + 4 <= text.len() ==> !is_word(text, from, from + 4)) && (from + 5 <= text.len() ==> !is_word(text, from, from + 5))
+}
+
+fn read_word(text: [u8], from: u64) -> Token
+    requires { from < text.len(), text.len() <= LONGEST }
+    ensures {
+        result.from == from, is_new(result), from <= result.to, result.to <= text.len(),
+        result.kind == WORD && is_word(text, from, result.to) || result.kind == BAD_WORD && no_word(text, from),
+    }
+{
+    let mut word: [u8] = [b'n', b'u', b'l', b'l'];
+    if text[from] == b't' { word = [b't', b'r', b'u', b'e']; } else if text[from] == b'f' { word = [b'f', b'a', b'l', b's', b'e']; }
+    let n = matching(text, from, word);
+    Token { kind: if n == word.len() { WORD } else { BAD_WORD }, from: from, to: from + n, int: from, frac: from, name: false, open: NONE }
+}
+
+// Strings
+
+fn hex(b: u8) -> bool
+    ensures { result == is_hex(b) }
+{ b'0' <= b && b <= b'9' || b'a' <= b && b <= b'f' || b'A' <= b && b <= b'F' }
+
+fn tail(b: u8) -> bool
+    ensures { result == is_tail(b) }
+{ 0x80 <= b && b <= 0xbf }
+
+/// The size of the character that starts at `k`, or 0 if none does.
+fn char_size(text: [u8], k: u64) -> u8
+    requires { k < text.len(), text.len() <= LONGEST }
+    ensures {
+        result <= 6, k + result <= text.len(), result > 0 ==> is_char(text, k, k + result),
+        forall s in 1..7: k + s <= text.len() && s != result ==> !is_char(text, k, k + s),
+    }
+{
+    let left = text.len() - k;
+    let a = text[k];
+    if a < 0x80 {
+        if a < 0x20 || a == b'"' { return 0; }
+        if a != b'\\' { return 1; }
+        if left < 2 { return 0; }
+        let b = text[k + 1];
+        if b == b'"' || b == b'\\' || b == b'/' || b == b'b' || b == b'f' || b == b'n' || b == b'r' || b == b't' { return 2; }
+        if b != b'u' || left < 6 { return 0; }
+        let (c, d, e, f) = (hex(text[k + 2]), hex(text[k + 3]), hex(text[k + 4]), hex(text[k + 5]));
+        return if c && d && e && f { 6 } else { 0 };
+    }
+    if a < 0xc2 || a > 0xf4 || left < 2 { return 0; }
+    let b = text[k + 1];
+    let second = tail(b);
+    if !second { return 0; }
+    if a < 0xe0 { return 2; }
+    if left < 3 || a == 0xe0 && b < 0xa0 || a == 0xed && b > 0x9f { return 0; }
+    let third = tail(text[k + 2]);
+    if !third { return 0; }
+    if a < 0xf0 { return 3; }
+    if left < 4 || a == 0xf0 && b < 0x90 || a == 0xf4 && b > 0x8f { return 0; }
+    let fourth = tail(text[k + 3]);
+    if fourth { 4 } else { 0 }
+}
+
+/// No string begins at `t.from`, because no character starts at `t.to`.
+spec fn no_string(text: [u8], sizes: [u8], t: Token) -> bool {
+    t.from < t.to && t.to <= text.len() && chars(text, sizes, t.from + 1, t.to)
+        && (t.to < text.len() ==> text[t.to] != b'"' && (forall s in 1..7: t.to + s <= text.len() ==> !is_char(text, t.to, t.to + s)))
+}
+
+/// From `from` on, no size is set yet.
+spec fn clean(sizes: [u8], from: u64) -> bool { forall k in from..sizes.len(): sizes[k] == 0 }
+
+fn read_string(text: [u8], from: u64, sizes: &mut [u8]) -> Token
+    requires { from < text.len(), text[from] == b'"', text.len() <= LONGEST, sizes.len() == text.len(), clean(sizes, from) }
+    ensures {
+        result.kind == STRING || result.kind == BAD_STRING, result.kind == STRING ==> is_string(text, final(sizes), from, result.to),
+        result.kind == BAD_STRING ==> no_string(text, final(sizes), result),
+        result.from == from, is_new(result), from < result.to, result.to <= text.len(),
+        final(sizes).len() == old(sizes).len(), clean(final(sizes), result.to), forall k in 0..from: final(sizes)[k] == old(sizes)[k],
+    }
+{
+    let mut t = Token { kind: BAD_STRING, from: from, to: from + 1, int: from, frac: from, name: false, open: NONE };
+    while t.to < text.len()
+        invariant {
+            t.kind == BAD_STRING, t.from == from, is_new(t), from < t.to, t.to <= text.len(), chars(text, sizes, from + 1, t.to),
+            sizes.len() == text.len(), clean(sizes, t.to), forall k in 0..from: sizes[k] == old(sizes)[k],
+        }
+        decreases text.len() - t.to
+    {
+        if text[t.to] == b'"' {
+            t.kind = STRING;
+            t.to = t.to + 1;
+            return t;
+        }
+        let size = char_size(text, t.to);
+        if size == 0 { return t; }
+        sizes[t.to] = size;
+        prove chars(text, sizes, from + 1, t.to);
+        prove forall k in from + 1..t.to: sizes[k] > 0 ==> k + sizes[k] < t.to + size && sizes[k + sizes[k]] > 0;
+        prove is_char(text, t.to, t.to + sizes[t.to]);
+        prove forall k in t.to + 1..t.to + size: sizes[k] == 0;
+        t.to = t.to + size as u64;
+    }
+    t
+}
+
+// Any token. For each kind of token, also of a bad one, there is a claim that says nothing about the others.
+
+spec fn kind_ok(t: Token) -> bool { !is_bad(t.kind) ==> is_kind(t.kind) }
+spec fn symbol_ok(text: [u8], t: Token) -> bool { is_symbol(t.kind) ==> t.to == t.from + 1 && text[t.from] == t.kind }
+spec fn word_ok(text: [u8], t: Token) -> bool { t.kind == WORD ==> is_word(text, t.from, t.to) }
+spec fn number_ok(text: [u8], t: Token) -> bool { t.kind == NUMBER ==> is_number(text, t) }
+spec fn long_ok(text: [u8], t: Token) -> bool { t.kind == NUMBER ==> long_number(text, t) }
+/// `upto` says for the search that sizes set later don't matter.
+spec fn string_ok(text: [u8], sizes: [u8], t: Token, upto: u64) -> bool { t.kind == STRING ==> t.to <= upto && is_string(text, sizes, t.from, t.to) }
+spec fn starts_ok(text: [u8], from: u64) -> bool { from < text.len() ==> !is_space(text[from]) }
+
+spec fn no_word_ok(text: [u8], t: Token) -> bool {
+    t.kind == BAD_WORD ==> t.from < text.len() && !is_symbol(text[t.from]) && text[t.from] != b'"' && text[t.from] != b'-' && !is_digit(text[t.from])
+        && no_word(text, t.from)
+}
+/// Only a number begins with a minus or a digit.
+spec fn first_ok(text: [u8], t: Token) -> bool { number_kind(t.kind) ==> t.from < text.len() && (text[t.from] == b'-' || is_digit(text[t.from])) }
+spec fn no_string_ok(text: [u8], sizes: [u8], t: Token, upto: u64) -> bool {
+    t.kind == BAD_STRING ==> t.from < text.len() && text[t.from] == b'"' && t.to <= upto && no_string(text, sizes, t)
+}
+spec fn end_ok(text: [u8], t: Token) -> bool { t.kind == END ==> t.from == text.len() }
+
+/// The next token after byte `from`.
+fn next_token(text: [u8], from: u64, sizes: &mut [u8]) -> Token
+    requires { from <= text.len(), text.len() <= LONGEST, sizes.len() == text.len(), clean(sizes, from) }
+    ensures {
+        from <= result.from, result.from <= result.to, result.to <= text.len(),
+        spaces(text, from, result.from), starts_ok(text, result.from),
+        symbol_ok(text, result), word_ok(text, result), number_ok(text, result), long_ok(text, result), string_ok(text, final(sizes), result, result.to),
+        end_ok(text, result), no_word_ok(text, result), first_ok(text, result), no_int_ok(text, result), no_frac_ok(text, result), no_exp_ok(text, result),
+        no_string_ok(text, final(sizes), result, result.to),
+        kind_ok(result), is_new(result), result.kind == END || is_bad(result.kind) || result.from < result.to,
+        final(sizes).len() == old(sizes).len(), clean(final(sizes), result.to), forall k in 0..from: final(sizes)[k] == old(sizes)[k],
+    }
+{
+    let at = skip_spaces(text, from);
+    if at == text.len() { return Token { kind: END, from: at, to: at, int: at, frac: at, name: false, open: NONE }; }
+    let b = text[at];
+    if b == b'[' || b == b'{' || b == b']' || b == b'}' || b == b':' || b == b',' {
+        return Token { kind: b, from: at, to: at + 1, int: at, frac: at, name: false, open: NONE };
+    }
+    if b == b'"' { return read_string(text, at, &mut sizes); }
+    if b == b'-' || b'0' <= b && b <= b'9' { return read_number(text, at); }
+    read_word(text, at)
+}
+
+/// Puts a token behind the first `count`, and makes the array longer if it is full.
+fn push(t: &mut [Token], count: u64, new: Token)
+    requires { count <= t.len(), count <= LONGEST }
+    ensures { count < final(t).len(), forall i in 0..count: final(t)[i] == old(t)[i], final(t)[count] == new }
+{
+    if count == t.len() {
+        let mut more = [new; count * 2 + 16];
+        let mut i: u64 = 0;
+        while i < count
+            invariant { more.len() == count * 2 + 16, count == t.len(), t == old(t), forall k in 0..i: more[k] == t[k] }
+            decreases count - i
+        {
+            more[i] = t[i];
+            i = i + 1;
+        }
+        t = more;
+    }
+    t[count] = new;
+}
+
+// What is true for the first `n` tokens. Each is a clause of its own, because the search gives up on all of them together.
+
+spec fn are_symbols(text: [u8], t: [Token], n: u64) -> bool { forall i in 0..n: symbol_ok(text, t[i]) }
+spec fn are_words(text: [u8], t: [Token], n: u64) -> bool { forall i in 0..n: word_ok(text, t[i]) }
+spec fn are_numbers(text: [u8], t: [Token], n: u64) -> bool { forall i in 0..n: number_ok(text, t[i]) }
+spec fn are_long(text: [u8], t: [Token], n: u64) -> bool { forall i in 0..n: long_ok(text, t[i]) }
+spec fn are_strings(text: [u8], sizes: [u8], t: [Token], n: u64, upto: u64) -> bool { forall i in 0..n: string_ok(text, sizes, t[i], upto) }
+spec fn are_inside(text: [u8], t: [Token], n: u64) -> bool { forall i in 0..n: t[i].from <= t[i].to && t[i].to <= text.len() }
+spec fn are_ends(text: [u8], t: [Token], n: u64) -> bool { forall i in 0..n: end_ok(text, t[i]) }
+spec fn no_words(text: [u8], t: [Token], n: u64) -> bool { forall i in 0..n: no_word_ok(text, t[i]) }
+spec fn no_numbers(text: [u8], t: [Token], n: u64) -> bool {
+    (forall i in 0..n: first_ok(text, t[i])) && (forall i in 0..n: no_int_ok(text, t[i])) && (forall i in 0..n: no_frac_ok(text, t[i]))
+        && (forall i in 0..n: no_exp_ok(text, t[i]))
+}
+spec fn no_strings(text: [u8], sizes: [u8], t: [Token], n: u64, upto: u64) -> bool { forall i in 0..n: no_string_ok(text, sizes, t[i], upto) }
+/// They lie one behind the other, with white space between them.
+spec fn in_order(t: [Token], n: u64) -> bool { (forall i in 0..n: t[i].from < t[i].to) && (forall i in 0..n: t[i].to <= t[i + 1].from) }
+spec fn have_gaps(text: [u8], t: [Token], n: u64) -> bool { forall i in 0..n: spaces(text, t[i].to, t[i + 1].from) }
+spec fn are_dense(text: [u8], t: [Token], n: u64) -> bool { forall i in 0..n: starts_ok(text, t[i].from) }
+spec fn are_kinds(t: [Token], n: u64) -> bool { forall i in 0..n: kind_ok(t[i]) }
+spec fn are_new(t: [Token], n: u64) -> bool { forall i in 0..n: is_new(t[i]) }
+spec fn are_good(t: [Token], n: u64) -> bool { forall i in 0..n: !is_bad(t[i].kind) && t[i].kind != END }
+
+/// All tokens up to the end of the text, or up to the first that is bad.
+fn all_tokens(text: [u8]) -> Json
+    requires { text.len() <= LONGEST }
+    ensures {
+        result.count < result.tokens.len(), result.count <= text.len(), result.sizes.len() == text.len(),
+        is_bad(result.tokens[result.count].kind) || result.tokens[result.count].kind == END,
+        are_ends(text, result.tokens, result.count + 1), are_inside(text, result.tokens, result.count + 1),
+        no_words(text, result.tokens, result.count + 1), no_numbers(text, result.tokens, result.count + 1),
+        no_strings(text, result.sizes, result.tokens, result.count + 1, text.len()),
+        are_kinds(result.tokens, result.count + 1), are_new(result.tokens, result.count + 1), are_good(result.tokens, result.count),
+        in_order(result.tokens, result.count), are_dense(text, result.tokens, result.count + 1),
+        spaces(text, 0, result.tokens[0].from), have_gaps(text, result.tokens, result.count),
+        are_symbols(text, result.tokens, result.count + 1), are_words(text, result.tokens, result.count + 1), are_numbers(text, result.tokens, result.count + 1),
+        are_long(text, result.tokens, result.count + 1), are_strings(text, result.sizes, result.tokens, result.count + 1, text.len()),
+    }
+{
+    let mut sizes: [u8] = [0; text.len()];
+    let first = next_token(text, 0, &mut sizes);
+    let mut t = [first; 16];
+    let mut n: u64 = 0;
+    while t[n].kind > BAD_EXP
+        invariant {
+            n < t.len(), sizes.len() == text.len(), clean(sizes, t[n].to), n <= t[n].from, t[n].from <= t[n].to, t[n].to <= text.len(),
+            forall i in 0..n: t[i].to <= t[n].from,
+            t[n].kind <= BAD_EXP || t[n].from < t[n].to,
+            are_ends(text, t, n + 1), are_inside(text, t, n + 1), no_words(text, t, n + 1), no_numbers(text, t, n + 1), no_strings(text, sizes, t, n + 1, t[n].to),
+            are_kinds(t, n + 1), are_new(t, n + 1), are_good(t, n), are_dense(text, t, n + 1), in_order(t, n), spaces(text, 0, t[0].from), have_gaps(text, t, n),
+            are_symbols(text, t, n + 1), are_words(text, t, n + 1), are_numbers(text, t, n + 1), are_long(text, t, n + 1),
+            are_strings(text, sizes, t, n + 1, t[n].to),
+        }
+        decreases text.len() - n
+    {
+        let next = next_token(text, t[n].to, &mut sizes);
+        push(&mut t, n + 1, next);
+        n = n + 1;
+    }
+    Json { tokens: t, count: n, sizes: sizes }
+}

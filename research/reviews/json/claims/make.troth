@@ -1,0 +1,17 @@
+// To try is_json on values: `troth run` says "`ensures` doesn't hold" if it is false. ../translation.py does that. It can't be proved, and nobody claims it.
+//     troth run ../../../../examples/json/grammar.troth make.troth make TEXT SIZES FIELDS COUNT
+
+/// `fields` has seven numbers for each token: kind, from, to, open, int, frac, name.
+fn make(text: [u8], sizes: [u8], fields: [u64], count: u64) -> Json
+    ensures { is_json(text, result) }
+{
+    let mut tokens = [Token { kind: 0, from: 0, to: 0, int: 0, frac: 0, name: false, open: 0 }; fields.len() / 7];
+    let mut i: u64 = 0;
+    while i < tokens.len() decreases tokens.len() - i {
+        tokens[i] = Token {
+            kind: fields[7 * i] as u8, from: fields[7 * i + 1], to: fields[7 * i + 2], open: fields[7 * i + 3], int: fields[7 * i + 4], frac: fields[7 * i + 5], name: fields[7 * i + 6] == 1,
+        };
+        i = i + 1;
+    }
+    Json { tokens: tokens, count: count, sizes: sizes }
+}

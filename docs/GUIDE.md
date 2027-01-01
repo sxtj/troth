@@ -5,6 +5,7 @@ from real runs. [LANGUAGE_SPEC.md](../LANGUAGE_SPEC.md) has the whole language.
 
 - [A first program](#a-first-program)
 - [Commands](#commands)
+- [A program in several files](#a-program-in-several-files)
 - [When a proof fails](#when-a-proof-fails)
 - [Is the contract strong enough?](#is-the-contract-strong-enough)
 - [Contracts that stay as they were approved](#contracts-that-stay-as-they-were-approved)
@@ -120,6 +121,30 @@ $ troth check type.troth --json
 ```
 
 The `status` is `ok` or `verified` after success, `unproved` or `rejected` if not, and `failed`, with a `message`, if the command itself went wrong.
+
+## A program in several files
+
+Every command takes several files in place of FILE: the first argument, and all that follow it and end in `.troth`. Together they are one program. The order doesn't matter for the proof, and each file can use every name of the others. That is also a way to keep a proof about a program apart from it:
+
+```
+$ troth prove examples/loops/matching.troth research/models/sums/one_text.troth
+...
+twice        proved       total    211/211 obligations  100/300 samples satisfy `requires`
+file examples/loops/matching.troth
+file research/models/sums/one_text.troth
+2 files: verified, trothck accepted 2892 of 2892 obligations
+```
+
+**Look at the list of files.** If you forget one that the others need, you get an error such as `undefined-function`. If nothing needs it, what it says isn't checked, and only the list shows that. A name that two files define is the error `duplicate-name`, so no file can replace what another one means. But a file with a function `main` changes what `troth build` makes of a program with `start` and `step`: `main` goes first.
+
+With several files, JSON has `files` in place of `file`, and each diagnostic and each obligation has a `file` of its own:
+
+```
+$ troth check limit.troth add.troth --json
+{"status":"rejected","files":["limit.troth","add.troth"],"diagnostics":[{"code":"type-mismatch","message":"expected i64, found u8","file":"add.troth","line":1,"col":22,"end_line":1,"end_col":27}]}
+```
+
+The file for `--approved` is always one, and no part of the program. An error in it that is found before the proof comes with its name as `file` next to `status`, as with one file.
 
 ## Where a program copies an array
 
@@ -310,7 +335,7 @@ $ troth prove count.troth --evidence ev
 $ trothck check ev/program.tree ev/program.certs && echo accepted
 ```
 
-`trothck` is in `formal/.lake/build/bin`. It says nothing about the text of the program. For that, compare
+The manifest has the name and the SHA-256 of the program's text as `source`, or as a list, `sources`, if there are several files. `trothck` is in `formal/.lake/build/bin`. It says nothing about the text of the program. For that, compare
 the tree with what `troth tree` prints. The manifest isn't signed.
 
 With `--approved`, the tree has more functions after those of the program: `deposit'` has the contract of `deposit` from the approved file, and only calls `deposit`. The manifest has the name and the SHA-256 of that file, and says what the certificates don't

@@ -1,0 +1,3 @@
+// is_json as a `requires`. That this proves says that no index in is_json can be out of bounds when is_json holds.
+//     troth prove ../../../../examples/json/grammar.troth claim.troth
+fn claim(text: [u8], j: Json) requires { is_json(text, j) } {}

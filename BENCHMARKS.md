@@ -248,6 +248,32 @@ Most lines were orders near the same price, and 3 of 10 were cancellations, most
 `troth build` takes 0.37 to 0.55 s for seven examples, and `troth prove` 0.03 to 0.20 s of that. A program has 0.4 MB. `bounded` and `ledger` are
 refused, because their `main` has `requires`.
 
+## The JSON parser
+
+[examples/json](docs/design/JSON.md), five files, 2,684 obligations. Release build, Apple M3 Pro, 2026-12-31, medians of 3 runs, with other programs open. To repeat it: `python3 tools/limit.py --seconds 590 5 python3 benchmarks/json_parser.py`.
+
+| | Seconds | Processor seconds | Memory of the largest process |
+|---|---|---|---|
+| `troth prove` | 24.9 | 163 | 766 MB |
+| `trothck check` alone, with the certificates | 1.2 | 1.2 | 237 MB |
+| `troth build` | 48.7 | 324 | 863 MB |
+
+It is the slowest program here, by far: the [parser of Troth](frontend/parser.troth) has 11,701 obligations and took 6.7 s in the same hour. The search takes about 80 % of the time, and ten obligations half of that ([more](docs/design/PROOF_CACHE.md)). `troth build` proves the program twice, the second time for the loop around `step`.
+
+The native program, on texts that [the script](benchmarks/json_parser.py) makes. Python's `json` and `jq` are there for the order of magnitude only. They make values, and it doesn't.
+
+| Text | Program | Seconds | MB a second | Memory |
+|---|---|---|---|---|
+| Records, 8.8 MB | native | 0.12 | 75 | 212 MB |
+| | Python's `json` | 0.33 | 27 | 64 MB |
+| | `jq -c .` | 0.31 | 29 | 91 MB |
+| Records, 44.3 MB | native | 0.49 | 90 | 878 MB |
+| | Python's `json` | 1.60 | 28 | 267 MB |
+| | `jq -c .` | 1.44 | 31 | 447 MB |
+| 1,000,000 brackets, 1 MB | native | 0.07 | 14 | 93 MB |
+
+It needs 20 to 31 bytes of memory for each byte of such a text, and up to 170 if every byte is a token, because it keeps them all. With the 4 GB that a native program allows its arrays, 150 MB of records work, and 200 MB end with exit code 3 and without an answer (one run each). `troth serve` needs 26.8 s for 4.5 kB, 30.2 s for 8.8 kB and 45.7 s for 17.6 kB (one run each). 25 s of that are the proof, so the rest is 2, 5 and 21 s: with twice the text, it grows more than four times in the last step. Arrays are lists there.
+
 ## Growth
 
 Each family grows until a step takes over 5 s or 1 GB, the compiler rejects it, or two sizes in a row don't verify. "Time"

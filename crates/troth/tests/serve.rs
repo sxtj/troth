@@ -188,9 +188,11 @@ fn dialogue() {
             assert_eq!(answers.recv_timeout(long).unwrap(), question.to_uppercase().as_bytes());
         }
         assert!(answers.recv_timeout(long).is_err());
-        stdin.write_all(b"three\n").unwrap();
         let start = Instant::now();
         let code = loop {
+            // Once isn't enough. A process that another test starts has a copy of every open pipe for a moment, so
+            // a line can still be written then, and the program waits for the next one.
+            _ = stdin.write_all(b"three\n");
             match child.try_wait().unwrap() {
                 Some(status) => break status.code(),
                 None => assert!(start.elapsed() < long, "it waits for more input"),

@@ -1,0 +1,11 @@
+// A wrong parser with a "proof" that it accepts every JSON text. Both are verified, because the proof never returns. Only the word `partial` in the report shows it.
+//     troth prove ../../../models/json/brackets.troth never_returns.troth
+fn refuse(text: [u8]) -> Parsed ensures { result.ok ==> is_json(text, result.open) } { Parsed { ok: false, n: 0, open: [0; 0] } }
+fn refuse_accepts_all(text: [u8], open: [u64]) -> Parsed
+    requires { is_json(text, open) }
+    ensures { result.ok }
+{
+    let p = refuse(text);
+    while !p.ok {}
+    p
+}

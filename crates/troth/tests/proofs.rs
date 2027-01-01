@@ -81,19 +81,64 @@ fn matching_has_one_result() {
 /// The matching engine takes a line for an order exactly if it has the form of one.
 #[test]
 fn matching_reads_what_a_line_says() {
-    let engine = include_str!("../../../examples/loops/matching.troth");
-    let proof = include_str!("../../../research/models/sums/what_a_line_says.troth");
-    let (report, total) = verify(&format!("{engine}\n{proof}"));
+    let engine = "examples/loops/matching.troth";
+    proves(&[engine, "research/models/sums/what_a_line_says.troth"]);
+    // It is about the engine, so alone it says nothing.
+    let (code, _) = troth_prove(&["research/models/sums/what_a_line_says.troth"]);
+    assert_eq!(code, Some(1));
+}
+
+/// `troth prove` with these files, from the top folder.
+fn troth_prove(files: &[&str]) -> (Option<i32>, String) {
+    let mut troth = std::process::Command::new(env!("CARGO_BIN_EXE_troth"));
+    troth.arg("prove").args(files).current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
+    let out = troth.output().unwrap();
+    (out.status.code(), String::from_utf8(out.stdout).unwrap())
+}
+
+/// The files verify as one program, and every function returns.
+fn proves(files: &[&str]) {
+    let (code, out) = troth_prove(files);
+    assert!(code == Some(0) && files.iter().all(|f| out.contains(&format!("\nfile {f}\n"))), "{out}");
+    assert!(out.contains("  total  ") && !out.contains("  partial  "), "{out}");
+}
+
+/// "Accepted exactly if", in the way of examples/json, for a tiny grammar. If the rule allows `[1,]` too, the same parser doesn't accept all of it.
+#[test]
+fn brackets() {
+    let src = include_str!("../../../research/models/json/brackets.troth");
+    let (report, total) = verify(src);
     assert!(report.accepted && total);
+    let rule = "if a == b',' { is_value(b) }";
+    assert_eq!(src.matches(rule).count(), 1);
+    assert!(!verify(&src.replace(rule, "if a == b',' { is_value(b) || b == b']' }")).0.accepted);
+}
+
+/// What examples/json says about its output allows only one text for the same tokens, and tells the three answers apart. If it says less, that isn't
+/// proved, and nothing else would notice.
+#[test]
+fn json_is_written_in_one_way() {
+    proves(&["examples/json/grammar.troth", "research/models/json/one_text.troth"]);
+    let grammar = include_str!("../../../examples/json/grammar.troth");
+    let one_text = include_str!("../../../research/models/json/one_text.troth");
+    for (part, less) in [
+        (" && out[at[j.count]] == b'\\n'\n", "\n"),
+        ("out.len() == at[j.count] + 1 && ", "out.len() > at[j.count] && "),
+        ("at[i + 1] == at[i] + (j.tokens[i].to", "at[i + 1] >= at[i] + (j.tokens[i].to"),
+        ("fn is_refusal(out: [u8]) -> bool {\n", "fn is_refusal(out: [u8]) -> bool {\n true || "),
+        ("fn is_too_long(out: [u8]) -> bool {\n", "fn is_too_long(out: [u8]) -> bool {\n true || "),
+    ] {
+        assert_eq!(grammar.matches(part).count(), 1, "{part}");
+        assert!(!verify(&(grammar.replace(part, less) + one_text)).0.accepted, "{part}");
+    }
 }
 
 /// The contract of `write` in the matching engine allows only one text.
 #[test]
 fn matching_writes_one_text() {
+    proves(&["examples/loops/matching.troth", "research/models/sums/one_text.troth"]);
     let engine = include_str!("../../../examples/loops/matching.troth");
     let one_text = include_str!("../../../research/models/sums/one_text.troth");
-    let (report, total) = verify(&format!("{engine}\n{one_text}"));
-    assert!(report.accepted && total);
     // Without the clause against zeros in front, a number has many texts.
     let part = |text: &str, from: &str, to: &str| {
         text.split_once(from).and_then(|t| t.1.split_once(to)).expect("has both").0.to_string()
@@ -649,6 +694,39 @@ fn shifted_elements_are_a_permutation() {
         (&*rotate, "a[j] = a[j + 1];", "a[j] = a[j];"),
     ];
     holds_and_fails("", &cases);
+}
+
+/// A call that leaves all other elements as they are, where an element is a struct. What was known about them goes on being known, also when it is a
+/// claim that speaks of several elements at once.
+#[test]
+fn a_call_keeps_the_other_structs() {
+    let functions = "struct T { kind: u8, open: u64 }
+        spec fn fits(t: [T], i: u64) -> bool {
+            if t[i].open == 1000 { i == 0 && t[i].kind != 2 }
+            else { t[i].open < i && t[t[i].open].kind == 1 && (if t[i - 1].kind == 1 { t[i].kind != 3 } else { t[i].kind == 2 || t[i].kind == 3 }) }
+        }
+        spec fn opens(t: [T], i: u64) -> bool {
+            if t[i].kind == 1 { t[i + 1].open == i }
+            else if t[i].kind == 2 { t[i].open < i && t[i + 1].open == t[t[i].open].open }
+            else { t[i + 1].open == t[i].open }
+        }
+        fn set(t: &mut [T], i: u64, open: u64)
+            requires { i < t.len() }
+            ensures {
+                final(t).len() == old(t).len(), final(t)[i].open == open, final(t)[i].kind == old(t)[i].kind,
+                forall k in 0..i: final(t)[k] == old(t)[k],
+            }
+        { t[i].open = open; }";
+    let keeps = "fn keeps(t: &mut [T], n: u64, open: u64)
+        requires {
+            n + 1 < t.len(), n < 1000, forall i in 0..n + 1: fits(t, i), forall i in 0..n: opens(t, i),
+            forall i in 0..n + 1: t[i].open == 1000 || t[i].open < i,
+            t[n].kind == 1 ==> open == n, t[n].kind == 2 ==> t[n].open < n && open == t[t[n].open].open,
+            t[n].kind != 1 && t[n].kind != 2 ==> open == t[n].open,
+        }
+        ensures { forall i in 0..n + 1: fits(final(t), i), forall i in 0..n: opens(final(t), i) }
+        { set(&mut t, HERE, open); }";
+    holds_and_fails(functions, &[(keeps, "n + 1", "n")]);
 }
 
 /// A contract can speak of a sum, or of the number that a text says, with an array of the values in between. SUMS.md says so.

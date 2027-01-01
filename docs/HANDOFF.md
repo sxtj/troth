@@ -8,13 +8,14 @@ If this file and the code disagree, the code is right. Fix the file in the same 
 ## Where things stand
 
 - `troth prove` works from the text of a program to a verdict by a checker that is proved sound in Lean. All ten
-  small [examples](../examples) verify, 668 obligations, and so do a [matching engine](design/MATCHING_ENGINE.md), 2,208, and a [lexer and a parser](../frontend/README.md) of Troth, 15,317. [PROGRESS.md](../PROGRESS.md) has the tests, reviews and known gaps.
+  small [examples](../examples) verify, 668 obligations, and so do a [matching engine](design/MATCHING_ENGINE.md), 2,208, a [JSON parser](design/JSON.md) in five files, 2,684, and a [lexer and a parser](../frontend/README.md) of Troth, 15,317. [PROGRESS.md](../PROGRESS.md) has the tests, reviews and known gaps.
 - The last things that were added: programs that read and write ([decision 16](decisions/0016-programs-that-run-in-a-loop.md)), named constants and byte literals, a search that needs
-  fewer lemmas ([log](../research/LOG.md#14-can-the-search-do-without-lemmas)), the parser in Troth, the matching engine, and arrays of structs ([decision 17](decisions/0017-arrays-of-structs-are-columns.md)). Then enums in elements, literals of structs, `&mut a[i].x`, and `permutation` of structs, which changed core and four rules of the checker ([decision 18](decisions/0018-core-compares-tables.md)). Then approved contracts ([decision 19](decisions/0019-approved-contracts-are-proved-again.md)), and a rule with which a merge is a permutation ([decision 20](decisions/0020-permutations-by-positions.md)). Run `git fetch`, and `gh pr list` if there is `gh`, to see what is on `main`.
-- Native code is an experiment that is tested and not proved. There are no modules, generics or strings.
+  fewer lemmas ([log](../research/LOG.md#14-can-the-search-do-without-lemmas)), the parser in Troth, the matching engine, and arrays of structs ([decision 17](decisions/0017-arrays-of-structs-are-columns.md)). Then enums in elements, literals of structs, `&mut a[i].x`, and `permutation` of structs, which changed core and four rules of the checker ([decision 18](decisions/0018-core-compares-tables.md)). Then approved contracts ([decision 19](decisions/0019-approved-contracts-are-proved-again.md)), a rule with which a merge is a permutation ([decision 20](decisions/0020-permutations-by-positions.md)), and programs in several files ([decision 21](decisions/0021-several-files-are-one-program.md)). Run `git fetch`, and `gh pr list` if there is `gh`, to see what is on `main`.
+- Native code is an experiment that is tested and not proved. A program can be in several files ([decision 21](decisions/0021-several-files-are-one-program.md)). There are no generics or strings.
 - Only their author has read the changes that followed the [review of the matching engine](../research/reviews/matching/README.md): the contract of `apply`, `write`, and the tests against the second engine. The same is true of the fixes after the two [reviews of arrays of structs](../research/reviews/arrays_of_structs/README.md).
 - Nobody independent has reviewed Troth. The owner has accepted the [seven rules](../PROGRESS.md#reviews) that say what a verified
   program means, from a summary. That lets the work go on. It isn't a review.
+  On 2026-12-31, the owner read the Lean text as it was then (5e9c974) and found nothing wrong. Later changes in `formal/` aren't covered by that.
 
 ## Before you change anything
 
@@ -205,8 +206,24 @@ so a few right contracts are `spec-too-large`.
 
 ### H. A larger language
 
-Modules, generics, strings and effects in signatures. [LARGER_LANGUAGE.md](design/LARGER_LANGUAGE.md) is a proposal for the first three, and [EFFECTS.md](design/EFFECTS.md) for the last. The first says that several files with one namespace are worth it now, and generics not yet.
-Nothing of it is built, and each part needs the owner's yes.
+Modules, generics, strings and effects in signatures. [LARGER_LANGUAGE.md](design/LARGER_LANGUAGE.md) is about the first three, and [EFFECTS.md](design/EFFECTS.md) about the last. Several files with one set of names are built. The rest is a proposal, and each part needs the owner's yes.
+
+**Several files: done** ([decision 21](decisions/0021-several-files-are-one-program.md)). For whoever changes them:
+
+- **Files:** `Sources` in `diag.rs`, `parse_files` in `parser.rs`, `compile_files` in `lib.rs`, the arguments in `main` in `main.rs`, `text`, `json` and `manifest` in `report.rs`, and `tests/files.rs`.
+- **Trap:** a `Span` is a position in the text of all files. Whoever prints one, or slices the text of one file with it, has to ask `Sources` first. The approved file has a text of its own, and its spans aren't in `Sources`.
+- **Trap:** read each file once. A pipe is empty the second time, and then the proof is about the other files.
+- **Trap:** tests and tools that take every `.troth` file that they find as a whole program don't know which files belong together.
+- **Left out:** `use` in a program, names that are private to a file, checking a file alone, and `--approved` with several files.
+
+**A program in several files: done**, the [JSON parser](design/JSON.md) in `examples/json/`. [What it said about the language](../ROADMAP.md#what-the-json-parser-said) has counts, and puts a proof cache, closed definitions, claims about what another function returns, and code that calls a `spec fn` before text literals and generics. For whoever changes it:
+
+- **Read first:** the design, then `grammar.troth`, `parse.troth` and the end of `exact.troth`.
+- **Trap:** each claim about all tokens is a clause of its own, in the same words wherever it is known or asked for. The search finds "for token `i`" only from a fact of the same shape. With two claims joined by `&&`, or an `if` around them, it gives up.
+- **Trap:** `prove forall i in n..n + 1: fits(t, i)` isn't clumsy by accident. `prove fits(t, n)` is taken apart into its cases, and then nothing fits the invariant any more.
+- **Trap:** a promise in `grammar.troth` that says less is still kept, so the proof of the program doesn't notice it. For what is written, [one_text.troth](../research/models/json/one_text.troth) does, and for what JSON is, the other direction of the claim.
+- **Trap:** the claims are the last 61 lines of `exact.troth`, with the bodies. A contract is about its own function, so a claim about `step` has to call `step`, and `start` before it. If you change these lines or `grammar.troth`, a test fails until somebody has read them again and put the new hash there.
+- **While you work,** leave out the functions that you don't change, as `only` in [planted.py](../research/reviews/json/planted.py) does. That takes 0 to 5 seconds for most, and up to 18 for `parse`, `accepts` and `every_json`, instead of half a minute.
 
 **Arrays of structs: done**, except for what [the design](design/ARRAYS_OF_STRUCTS.md) rules out: arrays in elements, and one as a parameter of `main`. For whoever changes them:
 
@@ -225,7 +242,7 @@ Until there is an answer, do what the last column says.
 |---|---|
 | The lexer and the parser exist in [Troth](../frontend/README.md) now. Should a type checker follow, in Troth or in Lean? [The design](design/FRONT_END_IN_TROTH.md#the-decision-about-the-rest) compares them | Neither |
 | May `troth build` stay dependent on `rustc`? | Yes, as an experiment with a label |
-| Who that knows Lean, and isn't an AI, can read `Source.lean` and `Statements.lean`? | The documents say that nobody has |
+| Who that knows Lean, and is independent of the project, can read `Source.lean` and `Statements.lean`? [The guide](READING_THE_LEAN.md) says what else, and how | The documents say that nobody independent has reviewed them |
 | Is Troth the final name? | It is provisional |
 
 ## When you stop

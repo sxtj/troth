@@ -1,0 +1,3 @@
+struct P { x: u64, y: u64 }
+const TOP: u64 = 10;
+spec fn small(p: P) -> bool { p.x <= TOP }

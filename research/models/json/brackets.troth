@@ -1,0 +1,86 @@
+// value = `1` | `[` [ value *( `,` value ) ] `]`, one byte each, no white space
+
+const NONE: u64 = 0xffff_ffff_ffff_ffff;
+
+spec fn is_value(b: u8) -> bool { b == b'1' || b == b'[' }
+/// What may come after `a` in an array.
+spec fn fits(a: u8, b: u8) -> bool {
+    if a == b'[' { is_value(b) || b == b']' } else { if a == b',' { is_value(b) } else { b == b',' || b == b']' } }
+}
+/// Byte `i` may stand where it does.
+spec fn right(text: [u8], open: [u64], i: u64) -> bool {
+    if open[i] == NONE { i == 0 && is_value(text[0]) } else { open[i] < i && text[open[i]] == b'[' && fits(text[i - 1], text[i]) }
+}
+/// `open[i]` is the bracket that is open before byte `i`.
+spec fn next(text: [u8], open: [u64], i: u64) -> bool {
+    (text[i] == b'[' ==> open[i + 1] == i)
+        && (text[i] == b']' && open[i] < i ==> open[i + 1] == open[open[i]])
+        && (text[i] != b'[' && text[i] != b']' ==> open[i + 1] == open[i])
+}
+/// The first `n` bytes are the beginning of a value.
+spec fn begins(text: [u8], open: [u64], n: u64) -> bool {
+    n <= text.len() && open.len() == text.len() + 1 && open[0] == NONE
+    && (forall i in 0..n: right(text, open, i)) && (forall i in 0..n: next(text, open, i))
+}
+spec fn is_json(text: [u8], open: [u64]) -> bool {
+    begins(text, open, text.len()) && text.len() > 0 && open[text.len()] == NONE
+}
+
+struct Parsed { ok: bool, n: u64, open: [u64] }
+
+/// What `parse` promises: it read as far as it could.
+spec fn parsed(text: [u8], p: Parsed) -> bool {
+    begins(text, p.open, p.n) && p.ok == (p.n == text.len() && p.n > 0 && p.open[p.n] == NONE)
+    && (p.n < text.len() ==> !right(text, p.open, p.n))
+}
+
+fn parse(text: [u8]) -> Parsed
+    requires { text.len() < 1_000_000_000_000 }
+    ensures { parsed(text, result), result.ok ==> is_json(text, result.open) }
+{
+    let mut open: [u64] = [NONE; text.len() + 1];
+    let mut n: u64 = 0;
+    while n < text.len()
+        invariant { begins(text, open, n), forall i in 0..n + 1: open[i] == NONE || open[i] < i && text[open[i]] == b'[' }
+        decreases text.len() - n
+    {
+        let b = text[n];
+        let o = open[n];
+        let mut go = b == b'1' || b == b'[';
+        if o == NONE { go = go && n == 0; }
+        else {
+            let a = text[n - 1];
+            if a == b'[' { go = go || b == b']'; } else if a != b',' { go = b == b',' || b == b']'; }
+        }
+        if !go { return Parsed { ok: false, n: n, open: open }; }
+        let before = open;
+        open[n + 1] = if b == b'[' { n } else if b == b']' { open[o] } else { o };
+        prove forall i in 0..n + 1: open[i] == before[i];
+        prove next(text, open, n);
+        prove forall i in 0..n: next(text, open, i);
+        prove right(text, open, n);
+        prove forall i in 0..n: right(text, open, i);
+        n = n + 1;
+    }
+    Parsed { ok: n > 0 && open[n] == NONE, n: n, open: open }
+}
+
+/// Every text that is JSON is accepted.
+fn accepts_all(text: [u8], open: [u64], p: Parsed)
+    requires { is_json(text, open), parsed(text, p) }
+    ensures { p.ok }
+{
+    let mut i: u64 = 0;
+    while i < p.n
+        invariant { i <= p.n, forall k in 0..i + 1: p.open[k] == open[k] }
+        decreases p.n - i
+    {
+        prove open[i] == NONE || open[i] < i;
+        prove open[i] < i ==> p.open[open[i]] == open[open[i]];
+        prove next(text, open, i);
+        prove next(text, p.open, i);
+        prove p.open[i] == open[i];
+        prove p.open[i + 1] == open[i + 1];
+        i = i + 1;
+    }
+}

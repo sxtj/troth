@@ -1,6 +1,6 @@
 # Progress
 
-State with first native code, programs that read and write, named constants, a parser of Troth in Troth, a matching engine, arrays of structs, enums and tuples, and approved contracts, 2026-12-31. What is next: [ROADMAP.md](ROADMAP.md). Times: [BENCHMARKS.md](BENCHMARKS.md).
+State with first native code, programs that read and write, named constants, a parser of Troth in Troth, a matching engine, arrays of structs, enums and tuples, approved contracts, programs in several files, and a JSON parser, 2026-12-31. What is next: [ROADMAP.md](ROADMAP.md). Times: [BENCHMARKS.md](BENCHMARKS.md).
 
 ## What runs
 
@@ -8,7 +8,8 @@ State with first native code, programs that read and write, named constants, a p
 contracts, and has `trothck` check them. `trothck` lowers the tree to core and checks it there. It is compiled from the
 Lean code that the soundness theorems are about. All ten programs in [examples/](examples) verify, with termination: 668 obligations.
 So do the lexer and the parser of Troth, in Troth ([frontend/](frontend/README.md)), with 3,616 and 11,701. The compiler doesn't use them. The largest example is a [matching engine](docs/design/MATCHING_ENGINE.md), with 2,208: what a line does to the book is proved
-completely, so that only one result is allowed, and so is what is written for it, and which lines are orders. That `step` does this for every line, and nothing else, is only tested.
+completely, so that only one result is allowed, and so is what is written for it, and which lines are orders. That `step` does this for every line, and nothing else, is only tested. A [JSON parser](docs/design/JSON.md) in five files has 2,684 obligations: it accepts a text of up to 10^12 bytes exactly if [its specification of RFC 8259](examples/json/grammar.troth) calls it JSON, and writes the
+same without white space. Both are proved about the whole input, in any pieces, from `start` through each `step` to the end.
 
 - **Language**: integers of 8 to 64 bits, `bool`, named constants, byte literals, structs, enums and `match`, tuples, arrays of integers, of booleans, and of structs, enums and tuples of these, with creation and update, also of one field as in `a[i].x = 1`,
   functions with `&mut` parameters, also for elements and their fields as in `swap(&mut a[i].x, &mut a[j].x)`, loops, recursion, early return, `assert`.
@@ -16,6 +17,7 @@ completely, so that only one result is allowed, and so is what is written for it
   and `exists`, `permutation`, also of structs.
 - **Commands**: `check`, `tree`, `core`, `run`, `prove` (with JSON and exported evidence), `contracts` and `prove --approved`, which notice a contract that was made weaker ([decision 19](docs/decisions/0019-approved-contracts-are-proved-again.md)), `mutate`, `serve`, which runs a
   function `step` on standard input and output, and as an experiment `build`, which makes a native program through `rustc`. That is tested, not proved. It notes where the program copies an array, and with `--no-copies` refuses such a program.
+- **Several files**: each of these commands takes several files as one program, as in `troth prove a.troth b.troth` ([decision 21](docs/decisions/0021-several-files-are-one-program.md)).
 
 ## What is proved
 
@@ -32,7 +34,7 @@ The step from the text of a program to its tree isn't proved. The next section i
 
 | Test | Result |
 |---|---|
-| `cargo test` | 161 tests pass, 1 is skipped because it only prints times |
+| `cargo test` | 178 tests pass, 1 is skipped because it only prints times |
 | Programs that must be rejected, with their error codes | 315 of 315 |
 | Runs with a known result (`// run:` lines) | 390 of 390 |
 | Examples with a wrong contract or a broken implementation | 48 of 48 rejected |
@@ -45,8 +47,15 @@ The step from the text of a program to its tree isn't proved. The next section i
 | Lexer and parser in Troth, built natively, against the ones in Rust: 47,114 texts, 9,119 of them without an error, the others with 12 kinds of errors | no difference |
 | 28 bugs planted in the lexer and the parser in Troth ([table](research/reviews/frontend/README.md)) | 21 noticed by that comparison, the other 7 by the proof |
 | Matching engine, built natively, against a second one that an agent wrote from the description alone: 200 inputs of 1,000 lines, one of 20,000, one in single bytes, and one with `troth serve` | no difference |
+| JSON parser, built natively, on [JSONTestSuite](research/reviews/json/README.md): 95 texts that have to be accepted, 188 that have to be refused, and 35 that may be either | as asked. 21 of the 35 are accepted, 13 aren't UTF-8, and one begins with a byte order mark |
+| JSON parser, built natively, against Python's `json`: 100,000 random and damaged texts, 40,986 of them accepted | no difference in what is accepted, or in what Python reads from the output |
+| The specification of JSON against the rules as they stand in RFC 8259 and RFC 3629: 428,825 texts, 27,131 of them JSON | no difference |
+| 71 mistakes planted in the JSON parser and its specification ([table](research/reviews/json/README.md)) | 63 noticed by the proof, 4 by the tests, and 4 by two proofs about the specification alone |
 | Programs whose contracts, types or functions changed, against approved contracts, about 60 | refused with the right error, or accepted if the approved contract still follows |
 | All 12 examples, the lexer and the parser in Troth, each against all of its own contracts | accepted. 3,134 obligations instead of 2,208 for the matching engine (measured again since it has contracts about text), 13,606 instead of 11,701 for the parser |
+| Programs of the repository cut into a file for each item, 200 random programs too, and 315 wrong ones between other files | the same trees, errors and places |
+| One file, against the version before there could be several. `check`, `tree`, `core`, `contracts`, `run`, `mutate` and `prove` for 432 programs, 4,744 pairs of runs. These and `--evidence`, `--approved`, `serve` and `build` for 500 programs, most of them damaged, 6,785 pairs, and for 26 others, 104 pairs | the same, except for the usage text |
+| 4,007 short command lines, 139 of which worked before | these 139 do the same |
 | Search against brute force on small values | proved nothing invalid |
 | Rust certificate check against the one in Lean, about 105,000 certificates | they agree, except for one harmless case below |
 | Broken, missing, lying or too hungry `trothck`, 20 kinds | never reported as verified |
@@ -72,6 +81,9 @@ overwrites an element instead of swapping met it. `permutation(result, old(a))` 
 ## Reviews
 
 The reviewers were AI agents that wrote none of the code. Nobody independent has reviewed Troth yet.
+On 2026-12-31, the owner read the Lean text as it was then (5e9c974) and found nothing wrong. Later changes in `formal/` aren't covered by that.
+[A guide](docs/READING_THE_LEAN.md) says what has to be read to compare the theorems with the README. Four AI agents tried it, and
+found all six definitions that had been made wrong in three copies, and none in an unchanged one ([trial](research/reviews/reading_guide/README.md)). That is no evidence about people.
 
 **What the owner has decided.** On 2026-12-29 the owner of the project accepted these seven rules, from a summary of them. That
 isn't a review of the definitions in Lean:
@@ -357,7 +369,17 @@ engine that takes such a line for an order and passed it. That wasn't a soundnes
 
 Still so: 20,000 nested `not`s from a broken `trothck` crash `troth`, and a million short lines can keep it busy for very long. Nobody but the author has read these last fixes.
 
-Each reviewer also fixed some of what they found, except for the last nine reviews. Only the author of the rest has read those fixes. All have tests, except that
+**Programs in several files** ([decision 21](docs/decisions/0021-several-files-are-one-program.md), [review](research/reviews/several_files/README.md), on 2026-12-31). A reviewer who wrote none of it found one command that said "verified" for a wrong contract: `troth prove --evidence` read each file twice, a pipe is empty the second time, and so the
+proof was about the other files. It is fixed, and `tests/files.rs` has a test that failed before. No version on `main` had it. Nothing else changed a verdict: every command says the same for several files as for their text in one, in 2,029 pairs of runs, and for one file as before, in 9,693. Smaller problems were a name printed with its control
+characters, four gaps in the tests, and sentences that promised too much. These are fixed. Others are only written down in the decision or the review: one file whose name has a ` + ` in it looks like two in some messages, two names in the list can look the same, a link to `/dev/stdin` is listed and read as empty, `troth build a.troth .troth` overwrites
+a file with that name, as it always has, and in `troth run a.troth id 5//b.troth` the last argument is still the number 5. The tests notice all of 39 planted mistakes, seven of which are from this review. Since then, an agent that had written none of it has read the whole change to `crates/troth/src` as it is now, and repeated the first finding on it. It found nothing wrong.
+
+**The JSON parser** ([design](docs/design/JSON.md), [reviews](research/reviews/json/README.md), on 2026-12-31). One reviewer attacked the contract before there was a program, and another one the finished program. Neither found a text that is judged or written wrongly, or a difference between the specification and the RFCs. Both found that the claims said less than they
+seemed to. The first design allowed a program that refuses everything, one that begins with a bracket nobody sent, and one that forgets a piece. The finished one still allowed a program that refuses everything, without a change in any line that the design told a reader to read, because the claims took the contract of `step` for granted. Now they
+go through the whole input, from `start` on, and that program is refused. That wasn't a soundness bug: `trothck` proved what the contracts say. It shows how easily a contract can be about less than its author thinks. Counts and sentences that were wrong are corrected.
+A third reviewer attacked them as they are now, and no wrong answer got past them. It could still change the specification together with the program without a test that fails, and that is closed. What was changed after that is comments, documents and tests, and the agent that ordered the work has read it.
+
+Each reviewer also fixed some of what they found, except for the last thirteen reviews. Only the author of the rest has read those fixes. All have tests, except that
 obligations are read one at a time. What the author changed after the review of all of it together, a message, comments and documents, nobody else has read.
 
 ## Known bugs and gaps
@@ -369,4 +391,5 @@ obligations are read one at a time. What the author changed after the review of 
 ## Soundness bugs so far
 
 None in the Lean checker. One in the front end: the carriage return above, where the program that was verified
-wasn't the one that a reader could see. Tests: `tests/negative/control_*.troth`.
+wasn't the one that a reader could see. Tests: `tests/negative/control_*.troth`. Another one was only on a branch: with `--evidence` and a pipe among
+[several files](#reviews), the proof was about the other files. Test: `a_file_is_read_once` in `tests/files.rs`.

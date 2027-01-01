@@ -1,0 +1,17 @@
+// A wrong program that is verified: it leaves out the piece that goes over the limit, goes on with the next one, and may accept what is left. A contract that only speaks of
+// texts below the limit doesn't notice. With a LIMIT of 4 instead of 10^12, the pieces `[1`, `,1,1` and `]` give `[1]`.
+//     troth prove ../../../models/json/brackets.troth lines.troth forgets.troth
+struct State { text: [u8], p: Parsed }
+fn step(s: State, input: [u8]) -> (State, [u8])
+    ensures {
+        input.len() > 0 && s.text.len() + input.len() < LIMIT ==> joined(s.text, input, result.0.text) && result.1.len() == 0,
+        input.len() == 0 && s.text.len() < LIMIT ==> parsed(s.text, result.0.p) && (if result.0.p.ok { writes(s.text, result.1) } else { refuses(result.1) }),
+    }
+{
+    if input.len() >= LIMIT || s.text.len() >= LIMIT || s.text.len() + input.len() >= LIMIT { return (s, [0; 0]); }
+    if input.len() > 0 { return (State { text: join(s.text, input), p: s.p }, [0; 0]); }
+    let p = parse(s.text);
+    if p.ok { (State { text: s.text, p: p }, join(s.text, [b'\n'])) } else { (State { text: s.text, p: p }, refusal()) }
+}
+
+fn start() -> State ensures { result.text.len() == 0 } { State { text: [0; 0], p: Parsed { ok: false, n: 0, open: [0; 0] } } }

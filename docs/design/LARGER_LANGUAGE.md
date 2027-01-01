@@ -1,10 +1,11 @@
 # Modules, generics and strings
 
-Status: a proposal, 2026-12-31. Nothing of it is built, only its author has read it, and each part needs the owner's yes. **Inference** marks a conclusion of mine that no source and no proof backs.
+Status: 2026-12-31. The first part, several files, is built since then ([decision 21](../decisions/0021-several-files-are-one-program.md)), and says what it does differently. The rest is a proposal that only its author has read, and each part of it needs the owner's yes. **Inference** marks a conclusion of mine that no source and no proof backs.
+The next program about text is written since then, [the JSON parser](JSON.md). Text literals would have saved about 10 of its 917 lines, and generics one loop. [What it said](../../ROADMAP.md#what-the-json-parser-said) puts other things first.
 
 ## Recommendation
 
-1. **Several files, one namespace: `troth prove a.troth b.troth`.** The only one of the three that something in this repository needs today. It changes nothing about the meaning, the lowering or the checker.
+1. **Several files, one namespace: `troth prove a.troth b.troth`.** The only one of the three that something in this repository needs today. It changes nothing about the meaning, the lowering or the checker. **Built.**
 2. **Text as a literal, `b"fn"`**, when somebody writes the next program about text. It is an array literal, and no new type.
 3. **No generics now.** No function here exists twice for two types. If that changes: a copy for each type, made by the front end, and each copy proved on its own.
 4. **Not at all, until something needs it:** namespaces, visibility, checking a file alone, packages, a type for strings.
@@ -24,6 +25,8 @@ Status: a proposal, 2026-12-31. Nothing of it is built, only its author has read
 These programs are ours and small, and none is a library. A library of containers would want generics first. There is none, and nobody has asked for one.
 
 ## 1. Several files
+
+**Built.** What came out differently: the line break between two files gives the end of each one a position of its own, and a name that ends in `.troth` is a file only up to the first argument that doesn't. The rest of this section is the design as it was.
 
 ```sh
 troth prove examples/loops/matching.troth research/models/sums/one_text.troth
@@ -71,7 +74,6 @@ fn insert_at<T>(a: &mut [T], n: u64, p: u64, x: T)
 
 ## Open
 
-- Whether `troth build` and `troth serve` should take several files from the start. They use the same front end, so probably yes.
 - Whether a proof about a program, such as `one_text.troth`, should be marked as such, so that nobody thinks that it is part of it. In [Rattle](../../research/FEATURE_MATRIX.md), specifications, proofs and code are in different folders.
 
 ## What was read

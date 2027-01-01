@@ -1,0 +1,32 @@
+// The correction. The state keeps what `parse` says, `step` promises the contract of `parse` for it, and the claim that every JSON text is accepted is about `step`. A text over
+// the limit stays over it.
+//     troth prove ../../../models/json/brackets.troth lines.troth step.troth start.troth
+struct State { text: [u8], long: bool, p: Parsed }
+spec fn too_long(out: [u8]) -> bool { out.len() == 9 && out[0] == b't' && out[1] == b'o' && out[2] == b'o' && out[3] == b' ' && out[4] == b'l' && out[8] == b'\n' }
+fn step(s: State, input: [u8]) -> (State, [u8])
+    ensures {
+        input.len() > 0 ==> result.1.len() == 0 && result.0.long == (s.long || s.text.len() + input.len() >= LIMIT),
+        input.len() > 0 && !result.0.long ==> joined(s.text, input, result.0.text),
+        input.len() == 0 ==> (if s.long || s.text.len() >= LIMIT { too_long(result.1) }
+            else { parsed(s.text, result.0.p) && (if result.0.p.ok { writes(s.text, result.1) } else { refuses(result.1) }) }),
+    }
+{
+    let long = s.long || input.len() >= LIMIT || s.text.len() >= LIMIT || s.text.len() + input.len() >= LIMIT;
+    if input.len() > 0 {
+        if long { return (State { text: [0; 0], long: true, p: s.p }, [0; 0]); }
+        return (State { text: join(s.text, input), long: false, p: s.p }, [0; 0]);
+    }
+    if long { return (s, [b't', b'o', b'o', b' ', b'l', b'o', b'n', b'g', b'\n']); }
+    let p = parse(s.text);
+    if p.ok { (State { text: s.text, long: false, p: p }, join(s.text, [b'\n'])) } else { (State { text: s.text, long: false, p: p }, refusal()) }
+}
+
+/// For every JSON text, the last call of `step` writes it.
+fn writes_every_json_text(text: [u8], open: [u64], p: Parsed) -> [u8]
+    requires { is_json(text, open), text.len() < LIMIT }
+    ensures { writes(text, result) }
+{
+    let (s, out) = step(State { text: text, long: false, p: p }, [0; 0]);
+    accepts_all(text, open, s.p);
+    out
+}

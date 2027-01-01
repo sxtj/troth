@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # Parts that need much memory, up to 1.2 GB. One of them at a time, so that everything together fits into 3 GB.
-LARGE = {"troth/native", "troth/serve", "troth/frontend", "troth/claims", "troth/hostile"}
+LARGE = {"troth/native", "troth/serve", "troth/json", "troth/frontend", "troth/claims", "troth/hostile"}
 LOCK = threading.Lock()
 
 

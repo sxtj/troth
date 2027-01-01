@@ -12,7 +12,7 @@ A small systems language with contracts, and a checker for those contracts that 
 You, a search procedure or a language model may propose programs, invariants and proofs. Only `trothck`, a small
 checker with a machine-checked soundness theorem, decides what counts as verified.
 
-> **Status: a research prototype.** Don't use it for anything that matters yet. A program is one file, and everything in it is a
+> **Status: a research prototype.** Don't use it for anything that matters yet. A program is one or more files with one set of names, and everything in it is a
 > value: no references except `&mut` parameters, no generics, no strings and no effects. Native code is an experiment. The syntax will
 > change, and "Troth" is a working name. See [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md).
 
@@ -82,6 +82,7 @@ These programs verify, among others:
 | [Merge sort](examples/merge_sort.troth) | The result is sorted, and has the same elements |
 | [Ring buffer](examples/ring_buffer.troth) | A queue that wraps around returns its elements in order |
 | [Matching engine](examples/loops/matching.troth), 783 lines | What each order to buy or sell does to the book, and what is written for it. That this happens for every line is only tested |
+| [JSON parser](docs/design/JSON.md), 1,120 lines in five files | It accepts a text of up to 10^12 bytes exactly if its [specification of RFC 8259](examples/json/grammar.troth) calls it JSON, and writes the same without white space |
 | [Parser of Troth](frontend/parser.troth), 2,250 lines | If it returns a tree, that derives the whole text by the rules of the grammar. That it refuses only wrong texts is tested |
 
 [All examples](examples/README.md)
@@ -116,6 +117,8 @@ troth build FILE PROGRAM --no-copies  # the same, but refuse a program that copi
 trothck check DIR/program.tree DIR/program.certs     # check exported evidence again
 ```
 
+In place of FILE there can be several, as in `troth prove a.troth b.troth`. Together they are one program ([more](docs/GUIDE.md#a-program-in-several-files)).
+
 [The guide](docs/GUIDE.md) verifies a first program step by step, and says
 [what to do when a proof fails](docs/GUIDE.md#when-a-proof-fails). [LANGUAGE_SPEC.md](LANGUAGE_SPEC.md) is the
 reference.
@@ -137,7 +140,7 @@ reference.
 | [ring_buffer](examples/ring_buffer.troth) | 81 | 66 | 113 ms |
 | [merge_sort](examples/merge_sort.troth) | 84 | 111 | 277 ms |
 
-These programs are small. There are three larger ones: a [matching engine](examples/loops/matching.troth) with 783 lines takes 5.6 s, and a [lexer and a parser of Troth](frontend/README.md) take 1.5 and 8.0 s (medians of 3 runs). Some things grow badly: a claim about all
+These programs are small. There are four larger ones: a [matching engine](examples/loops/matching.troth) with 783 lines takes 5.6 s, a [lexer and a parser of Troth](frontend/README.md) take 1.5 and 8.0 s, and a [JSON parser](docs/design/JSON.md) with 1,120 lines 25 s (medians of 3 runs). Some things grow badly: a claim about all
 elements of an array after nine `if`s that each change one needs a `prove` in between. Native code takes 1 to 1.5 times as long as
 Rust by hand in four small programs. There is no comparison with other verifiers. [BENCHMARKS.md](BENCHMARKS.md) has the details and how to repeat them.
 
@@ -157,8 +160,9 @@ trusted too. [SOUNDNESS.md](SOUNDNESS.md) has the exact statements and what they
 None of the ingredients is new. [RESEARCH.md](RESEARCH.md) names the related work.
 
 **How it was made.** AI agents (Claude) wrote most of the code, the proofs and the documents, directed by the owner of this
-repository. The reviews in [PROGRESS.md](PROGRESS.md#reviews) were done by agents too. Nobody independent has reviewed the
-definitions that the theorems rest on. If you know Lean, that is the most useful thing that you could do here.
+repository. The reviews in [PROGRESS.md](PROGRESS.md#reviews) were done by agents too. On 2026-12-31, the owner read the Lean text as it was then (5e9c974) and found nothing wrong.
+Later changes in `formal/` aren't covered by that. Nobody independent has reviewed the
+definitions that the theorems rest on. If you know Lean, that is the most useful thing that you could do here, and [this guide](docs/READING_THE_LEAN.md) says what to read.
 
 ## Contribute
 
@@ -176,6 +180,7 @@ definitions that the theorems rest on. If you know Lean, that is the most useful
 | [LANGUAGE_SPEC.md](LANGUAGE_SPEC.md) | The language |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | How the parts fit together |
 | [SOUNDNESS.md](SOUNDNESS.md), [THREAT_MODEL.md](THREAT_MODEL.md) | What is proved, what is trusted, and what could go wrong |
+| [docs/READING_THE_LEAN.md](docs/READING_THE_LEAN.md) | For people who know Lean: what to read to see whether the theorems say what this page says |
 | [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) | What doesn't work |
 | [PROGRESS.md](PROGRESS.md), [BENCHMARKS.md](BENCHMARKS.md) | Test results, reviews and measurements |
 | [docs/decisions](docs/decisions/README.md) | Why things are the way they are |
