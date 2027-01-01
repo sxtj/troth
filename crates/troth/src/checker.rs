@@ -1,5 +1,6 @@
 //! Talks to `trothck`, the checker that is proved sound in Lean.
 
+use crate::cache::Fact;
 use crate::limits::{self, Limits};
 use crate::sha256::Sha256;
 use crate::step::CHUNK;
@@ -87,6 +88,8 @@ pub struct Shared {
     /// Without `hyps`.
     ob: Ob,
     hyps: Vec<Arc<Form>>,
+    /// What is known, and then the goal. For `cache.rs`.
+    pub(crate) facts: Vec<Arc<Fact>>,
     /// Depends only on the formulas, so edits elsewhere don't change it.
     pub id: String,
 }
@@ -97,8 +100,11 @@ impl Shared {
     }
 }
 
-/// `known` is what the line before knew, and its goal, each with the hash of the text up to there.
-fn read_ob(line: &str, known: &mut Vec<(Arc<Form>, Sha256)>) -> Result<Shared, String> {
+/// What a line of `trothck vcgen --short` knows, or its goal, and the hash of the text up to there.
+struct Known(Arc<Form>, Arc<Fact>, Sha256);
+
+/// `known` is what the line before knew, and its goal.
+fn read_ob(line: &str, known: &mut Vec<Known>) -> Result<Shared, String> {
     let bad = || format!("bad obligation {line}");
     let mut parsed = sexpr::parse(line)?;
     let [Sexpr::List(parts)] = &mut parsed[..] else { return Err(bad()) };
@@ -114,15 +120,17 @@ fn read_ob(line: &str, known: &mut Vec<(Arc<Form>, Sha256)>) -> Result<Shared, S
     }
     known.truncate(same);
     let mut add = |p: Form| {
-        let mut hash = known.last().map_or(Sha256::default(), |k| k.1.clone());
-        hash.add(format!("{p}\n").as_bytes());
-        known.push((Arc::new(p), hash));
+        let mut hash = known.last().map_or(Sha256::default(), |k| k.2.clone());
+        let text = format!("{p}\n");
+        hash.add(text.as_bytes());
+        known.push(Known(Arc::new(p), Arc::new(Fact::new(&text)), hash));
     };
     std::mem::take(&mut ob.hyps).into_iter().for_each(&mut add);
     add(ob.goal.clone());
-    let (hash, hyps) = (&known[known.len() - 1].1, &known[..known.len() - 1]);
+    let (hash, hyps) = (&known[known.len() - 1].2, &known[..known.len() - 1]);
+    let facts = known.iter().map(|k| k.1.clone()).collect();
     let id = format!("{}-{}", ob.kind, &hash.clone().hex()[..12]);
-    Ok(Shared { hyps: hyps.iter().map(|k| k.0.clone()).collect(), id, ob })
+    Ok(Shared { hyps: hyps.iter().map(|k| k.0.clone()).collect(), facts, id, ob })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

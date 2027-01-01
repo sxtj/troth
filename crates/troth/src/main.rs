@@ -2,6 +2,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use troth::Compiled;
 use troth::approved::{self, Approved};
+use troth::cache::Cache;
 use troth::checker::Checker;
 use troth::diag::{Diag, Sources, Span, json, no_answer_json, render};
 use troth::interp::{MAX_ARRAY, Outcome, parse_args, run};
@@ -24,7 +25,8 @@ const USAGE: &str = "usage: troth check FILE.. [--json]
        troth serve FILE.. [--partial]
        troth build FILE.. PROGRAM [--no-copies]
 FILE.. is one file, and all that follow it and end in .troth. Together they are one program
-environment: TROTH_MEMORY_MB and TROTH_SECONDS limit troth and trothck, TROTHCK is the path of trothck";
+environment: TROTH_MEMORY_MB and TROTH_SECONDS limit troth and trothck, TROTHCK is the path of trothck
+             TROTH_CACHE is a file that keeps certificates for the next run of prove, build and serve";
 
 /// Steps before `troth run` gives up.
 const FUEL: u64 = 100_000_000;
@@ -208,7 +210,7 @@ fn prove(files: &[&str], Options { as_json, evidence, approved }: Options) -> Re
             ExitCode::from(1)
         })
     });
-    let proof = judge(&sources, &compiled, approved.transpose()?)?;
+    let proof = judge(&sources, &compiled, approved.transpose()?)?.0;
     if let Some(dir) = evidence.filter(|_| proof.report.accepted) {
         let checker = Checker::find().map_err(|e| usage(&e))?;
         proof.write_evidence(Path::new(dir), &checker).map_err(|e| usage(&e))?;
@@ -221,18 +223,19 @@ fn prove(files: &[&str], Options { as_json, evidence, approved }: Options) -> Re
     if proof.report.accepted { Ok(()) } else { Err(ExitCode::from(1)) }
 }
 
-/// Tries to prove a program. The caller has to look at `report.accepted`.
+/// Tries to prove a program. The caller has to look at `report.accepted`. Also returns the certificates, for a proof of something similar.
 fn judge<'a>(
     sources: &'a Sources,
     compiled: &'a Compiled,
     mut approved: Option<Approved<'a>>,
-) -> Result<Proof<'a>, ExitCode> {
+) -> Result<(Proof<'a>, Cache), ExitCode> {
     // Without an answer from the checker, nothing counts as proved.
     let unchecked = |e: String| usage(&format!("{}: not verified: {e}", sources.names()));
     let checker = Checker::find().map_err(unchecked)?;
+    let mut cache = Cache::from_env().map_err(unchecked)?;
     let limits = Default::default();
     let tree = approved.as_ref().map_or(&compiled.tree, |a| &a.tree);
-    let mut report = verify::prove(tree, &checker, &limits).map_err(unchecked)?;
+    let mut report = verify::prove_again(tree, &checker, &limits, &mut cache).map_err(unchecked)?;
     if let Some(approved) = &mut approved {
         approved.locate(&mut report, &checker);
     }
@@ -242,7 +245,7 @@ fn judge<'a>(
     if let Some(f) = proof.contradiction() {
         return Err(unchecked(format!("`{f}` was accepted but fails on a sample. This is a bug in troth")));
     }
-    Ok(proof)
+    Ok((proof, cache))
 }
 
 /// Runs `start` and `step` on the input of this process, if `trothck` accepts all of the source.
@@ -261,7 +264,7 @@ fn serve(files: &[&str], partial: bool) -> Result<(), ExitCode> {
         let span = compiled.program.fns[f].span;
         return Err(rejected(&Diag { code: "step-partial", message: message.into(), span }));
     }
-    let proof = judge(&sources, &compiled, None)?;
+    let (proof, _) = judge(&sources, &compiled, None)?;
     if !proof.report.accepted {
         // The output belongs to the program.
         eprint!("{}", proof.text());
@@ -294,7 +297,7 @@ fn build(files: &[&str], out: &str, no_copies: bool) -> Result<(), ExitCode> {
             return Err(ExitCode::from(1));
         }
     };
-    let proof = judge(&sources, &compiled, None)?;
+    let (proof, mut cache) = judge(&sources, &compiled, None)?;
     print!("{}", proof.text());
     if !proof.report.accepted {
         return Err(ExitCode::from(1));
@@ -310,7 +313,8 @@ fn build(files: &[&str], out: &str, no_copies: bool) -> Result<(), ExitCode> {
     {
         // Nothing in a native program looks at `requires`.
         let linked = step::linked(&compiled.tree, start, step);
-        if !verify::prove(&linked, &checker, &Default::default()).map_err(failed)?.accepted {
+        let linked = verify::prove_again(&linked, &checker, &Default::default(), &mut cache);
+        if !linked.map_err(failed)?.accepted {
             let message = "couldn't prove this for every call. What `start` and `step` ensure has to imply it, for any input";
             eprint!("{}", sources.render(&Diag { code: "step-requires", message: message.into(), span }));
             return Err(ExitCode::from(1));

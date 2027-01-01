@@ -1,6 +1,8 @@
 //! `troth prove`: obligations from the checker, certificates from the search, verdicts from the checker.
 
+use crate::cache::{self, Cache};
 use crate::checker::{Checker, Obligations, Shared, Verdict};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 use troth_core::source::{Exp, Fn, Prog, Spec, Ty};
 use troth_core::{Cert, Form, Ob};
@@ -31,26 +33,57 @@ pub struct Report {
     /// The checker's decision about the whole program.
     pub accepted: bool,
     pub certs: Vec<Option<Cert>>,
+    /// How many of the certificates are from an earlier run.
+    pub reused: usize,
 }
 
 pub fn prove(tree: &Prog, checker: &Checker, limits: &Limits) -> Result<Report, String> {
+    prove_again(tree, checker, limits, &mut Cache::default())
+}
+
+/// Like `prove`, but searches only where no certificate in the cache fits, and adds what it finds. So it may also prove what the
+/// search doesn't find any more.
+pub fn prove_again(
+    tree: &Prog,
+    checker: &Checker,
+    limits: &Limits,
+    cache: &mut Cache,
+) -> Result<Report, String> {
     if tree.is_empty() {
         return Err("the program has no functions".into());
     }
     let vcgen = checker.vcgen(tree)?;
-    let searched = search(&vcgen, |shared| {
+    let reused = AtomicUsize::new(0);
+    let searched = search(&vcgen, |mut shared| {
         let id = shared.id.clone();
+        let facts = std::mem::take(&mut shared.facts);
         let ob = shared.ob();
-        let (cert, reason) = match troth_prover::prove(&ob, limits) {
-            Outcome::Proved(cert) => (Some(cert), None),
-            Outcome::Failed { reason, .. } => (None, Some(reason)),
+        let (cert, reason) = if let Some(known) = cache.find(&facts, &ob) {
+            reused.fetch_add(1, Ordering::Relaxed);
+            (Some(known), None)
+        } else {
+            match troth_prover::prove(&ob, limits) {
+                Outcome::Proved(cert) => {
+                    let line = cache::entry(&facts, &cert);
+                    (Some((cert, line)), None)
+                }
+                Outcome::Failed { reason, .. } => (None, Some(reason)),
+            }
         };
         // What is known at every place takes many times as much memory as the rest.
         let ob = Ob { hyps: vec![], goal: Form::Lit(true), vars: vec![], ..ob };
         (Checked { ob, id, verdict: Verdict::Missing, reason }, cert)
     })?;
-    let (mut obs, certs): (Vec<_>, Vec<_>) = searched.into_iter().unzip();
-    let (verdicts, accepted) = checker.check(tree, &certs)?;
+    let (mut obs, found): (Vec<_>, Vec<_>) = searched.into_iter().unzip();
+    let (certs, lines): (Vec<_>, Vec<_>) = found.into_iter().map(Option::unzip).unzip();
+    let reused = reused.into_inner();
+    let checked = checker.check(tree, &certs);
+    if reused > 0 && !matches!(&checked, Ok((all, _)) if all.iter().all(|(_, v)| *v != Verdict::Rejected)) {
+        // Somebody has changed the cache, or there is a bug. Don't let that keep a right program from being accepted.
+        cache.clear();
+        return prove_again(tree, checker, limits, cache);
+    }
+    let (verdicts, accepted) = checked?;
     if verdicts.len() != obs.len() {
         return Err(format!("trothck: {} verdicts for {} obligations", verdicts.len(), obs.len()));
     }
@@ -61,6 +94,10 @@ pub fn prove(tree: &Prog, checker: &Checker, limits: &Limits) -> Result<Report, 
             return Err(format!("trothck: a verdict about `{about}` for the obligation `{ob}`"));
         }
         c.verdict = verdict;
+    }
+    let proved = obs.iter().zip(lines).filter(|(c, _)| c.verdict == Verdict::Ok);
+    if let Err(e) = cache.add(proved.filter_map(|(_, line)| line).collect()) {
+        eprintln!("note: {e}");
     }
     let status = status(tree, &obs);
     if accepted != status.iter().all(|s| *s == Status::Proved) {
@@ -77,7 +114,7 @@ pub fn prove(tree: &Prog, checker: &Checker, limits: &Limits) -> Result<Report, 
             c.ob = ob?.ob();
         }
     }
-    Ok(Report { obs, status, accepted, certs })
+    Ok(Report { obs, status, accepted, certs, reused })
 }
 
 /// For every function, whether `requires` can't be satisfied, so that its contract says nothing. Only for a
