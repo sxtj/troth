@@ -21,7 +21,7 @@ Nothing from the literature or the reference projects has been reproduced. We di
   At most the integration is new.
 - **Certificates are checked by separate code**, not by the code that finds them, unlike Blood's prover.
 - **Checks stay in unproved programs**, unlike Rattle's.
-- **No proof cache yet.** When there is one, it holds certificates, which are checked again on every use. Rattle's
+- **The proof cache holds certificates**, which are checked again on every use, and never verdicts. Rattle's
   cache let known false statements through.
 - **A mutant counts as killed only if a run shows the violation.** A failed proof isn't a kill, and a survivor needs an
   accepted certificate. Everything else is "unknown".

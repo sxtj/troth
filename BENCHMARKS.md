@@ -250,15 +250,18 @@ refused, because their `main` has `requires`.
 
 ## The JSON parser
 
-[examples/json](docs/design/JSON.md), five files, 2,684 obligations. Release build, Apple M3 Pro, 2026-12-31, medians of 3 runs, with other programs open. To repeat it: `python3 tools/limit.py --seconds 590 5 python3 benchmarks/json_parser.py`.
+[examples/json](docs/design/JSON.md), five files, 2,684 obligations. Release build, Apple M3 Pro, 2027-01-01, medians of 3 runs, with other programs open. To repeat it: `python3 tools/limit.py --seconds 900 5 python3 benchmarks/json_parser.py`.
 
 | | Seconds | Processor seconds | Memory of the largest process |
 |---|---|---|---|
-| `troth prove` | 24.9 | 163 | 766 MB |
+| `troth prove` | 26.3 | 165 | 732 MB |
+| The same program again, with [`TROTH_CACHE`](docs/GUIDE.md#proofs-from-the-last-run) | 4.9 | 15 | 388 MB |
+| After one more call in `parse`, with the certificates from before | 4.9 | 15 | 391 MB |
 | `trothck check` alone, with the certificates | 1.2 | 1.2 | 237 MB |
-| `troth build` | 48.7 | 324 | 863 MB |
+| `troth build` | 31.1 | 179 | 907 MB |
+| The same program again, with `TROTH_CACHE` | 8.3 | 25 | 516 MB |
 
-It is the slowest program here, by far: the [parser of Troth](frontend/parser.troth) has 11,701 obligations and took 6.7 s in the same hour. The search takes about 80 % of the time, and ten obligations half of that ([more](docs/design/PROOF_CACHE.md)). `troth build` proves the program twice, the second time for the loop around `step`.
+It is the slowest program here, by far: the [parser of Troth](frontend/parser.troth) has 11,701 obligations and took 6.7 s in the same hour. The search takes about 80 % of the time, and ten obligations half of that ([more](docs/design/PROOF_CACHE.md)). `troth build` proves the program twice, the second time for the loop around `step`, with the certificates of the first time. Before it did that, it took 48.7 s. After a large change of contracts, the cache [saves little](research/LOG.md#28-which-certificates-still-fit-after-an-edit).
 
 The native program, on texts that [the script](benchmarks/json_parser.py) makes. Python's `json` and `jq` are there for the order of magnitude only. They make values, and it doesn't.
 

@@ -18,6 +18,7 @@ same without white space. Both are proved about the whole input, in any pieces, 
 - **Commands**: `check`, `tree`, `core`, `run`, `prove` (with JSON and exported evidence), `contracts` and `prove --approved`, which notice a contract that was made weaker ([decision 19](docs/decisions/0019-approved-contracts-are-proved-again.md)), `mutate`, `serve`, which runs a
   function `step` on standard input and output, and as an experiment `build`, which makes a native program through `rustc`. That is tested, not proved. It notes where the program copies an array, and with `--no-copies` refuses such a program.
 - **Several files**: each of these commands takes several files as one program, as in `troth prove a.troth b.troth` ([decision 21](docs/decisions/0021-several-files-are-one-program.md)).
+- **Proofs from the last run**: with `TROTH_CACHE=FILE`, `prove`, `build` and `serve` keep certificates, and search only for what none of them fits. `trothck` still checks all of them ([decision 22](docs/decisions/0022-certificates-are-kept-and-checked-again.md)). For the JSON parser, 4.9 instead of 26 seconds.
 
 ## What is proved
 
@@ -34,7 +35,7 @@ The step from the text of a program to its tree isn't proved. The next section i
 
 | Test | Result |
 |---|---|
-| `cargo test` | 178 tests pass, 1 is skipped because it only prints times |
+| `cargo test` | 186 tests pass, 1 is skipped because it only prints times |
 | Programs that must be rejected, with their error codes | 315 of 315 |
 | Runs with a known result (`// run:` lines) | 390 of 390 |
 | Examples with a wrong contract or a broken implementation | 48 of 48 rejected |
@@ -381,6 +382,9 @@ A third reviewer attacked them as they are now, and no wrong answer got past the
 
 Each reviewer also fixed some of what they found, except for the last thirteen reviews. Only the author of the rest has read those fixes. All have tests, except that
 obligations are read one at a time. What the author changed after the review of all of it together, a message, comments and documents, nobody else has read.
+
+**Certificates that are kept between runs** ([decision 22](docs/decisions/0022-certificates-are-kept-and-checked-again.md), [review](research/reviews/cache/README.md), on 2027-01-01). A reviewer who wrote none of it found no way to have a wrong program accepted, in 1,639 runs with changed files, and no difference without `TROTH_CACHE` in 2,043 pairs of runs.
+About one certificate in 1,200 was never found again, and a file next to the cache could be overwritten, also through a link. Both are fixed, and so are most of the other things that could be lost. A file that somebody made on purpose can still use up the memory, so that `troth` ends with exit code 2 for a right program. 14 of 28 planted mistakes got past the tests. The tests now notice all but one of 36, which only costs memory.
 
 ## Known bugs and gaps
 

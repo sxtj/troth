@@ -83,7 +83,8 @@
 - Loop invariants and measures must be written by hand.
 - `--approved` can refuse a contract that means the same or more, because the search doesn't find every proof. It refuses every change of a type or a parameter, also a wider one, and only sees functions that the approved file names.
   It knows a function by its contract alone, so what only the body shows doesn't count. There is no warning about an approved contract whose `requires` nothing satisfies, and every program meets such a one, nor about one that no function can meet. The added functions don't run on samples, so a failed proof comes without a counterexample.
-- Nothing is cached. Every `prove` starts again.
+- Every `prove` searches again for all proofs, unless `TROTH_CACHE` [names a file](docs/GUIDE.md#proofs-from-the-last-run). With it, a program can verify that doesn't verify without it, because an old certificate can fit where the search
+  finds nothing today. After a large change of contracts it saves little. What the search can't prove, it tries again each time.
 
 ## Tools
 

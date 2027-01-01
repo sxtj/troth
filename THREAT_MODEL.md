@@ -28,7 +28,7 @@ We don't defend against someone who can replace the `trothck` binary, the Lean t
 | A contract was made weaker, so "verified" is about less than somebody approved | `troth prove --approved`: `trothck` proves that the approved contract still follows. The front end looks for functions that are gone or may not return, and for changed types | That check and the functions that it adds are **tested, not proved**. Whoever can change the approved file, `trothck` or what runs the check gets past it. So does a wrong program that no longer calls the approved function |
 | A file of the program is left out, or another one than expected is read | The answer, the JSON and the manifest list every file, the manifest with hashes. A name that is missing or defined twice is an error | A file that no other one needs is missed only by who reads the list. That the list is right is **tested, not proved** |
 | Evidence of another program is taken for this one's | Earlier evidence is deleted first; the manifest has hashes | It isn't signed |
-| An old proof is used for a new program | There is no proof cache. Every run checks again | Slower |
+| An old proof is used for a new program | `TROTH_CACHE` keeps certificates and never verdicts. `trothck` checks all of them in every run | Somebody who can write that file can waste time, and make `troth` end with exit code 2 for a right program. A program may verify only with it, so release without |
 | The processor, OS or compiler is wrong | None | Assumed |
 
 ## Paths to a native program that does something else

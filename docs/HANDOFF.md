@@ -223,7 +223,16 @@ Modules, generics, strings and effects in signatures. [LARGER_LANGUAGE.md](desig
 - **Trap:** `prove forall i in n..n + 1: fits(t, i)` isn't clumsy by accident. `prove fits(t, n)` is taken apart into its cases, and then nothing fits the invariant any more.
 - **Trap:** a promise in `grammar.troth` that says less is still kept, so the proof of the program doesn't notice it. For what is written, [one_text.troth](../research/models/json/one_text.troth) does, and for what JSON is, the other direction of the claim.
 - **Trap:** the claims are the last 61 lines of `exact.troth`, with the bodies. A contract is about its own function, so a claim about `step` has to call `step`, and `start` before it. If you change these lines or `grammar.troth`, a test fails until somebody has read them again and put the new hash there.
-- **While you work,** leave out the functions that you don't change, as `only` in [planted.py](../research/reviews/json/planted.py) does. That takes 0 to 5 seconds for most, and up to 18 for `parse`, `accepts` and `every_json`, instead of half a minute.
+- **While you work,** set [`TROTH_CACHE`](GUIDE.md#proofs-from-the-last-run). Then only what changed is searched for. Without it, leave out the functions that you don't change, as `only` in [planted.py](../research/reviews/json/planted.py) does.
+- **Trap:** all its contracts together, expanded, have 929,772 parts of formulas, and `MAX_FORM_NODES` in `tree.rs` is 1,000,000. One more function with a contract about a whole `Json` can be too much (`spec-too-large`).
+
+**A proof cache: done** ([decision 22](decisions/0022-certificates-are-kept-and-checked-again.md)), in `crates/troth/src/cache.rs`, `prove_again` in `verify.rs` and `judge` in `main.rs`. For whoever changes it:
+
+- **Trap:** a certificate names facts by their position. `positions` has to know every rule that names a fact. If there is a new one, change it too. A mistake there loses proofs and can't fake one.
+- **Trap:** never let a test that is about the search use the cache. `tools/test.py` takes `TROTH_CACHE` out of the environment. `cargo test` alone doesn't.
+- **Trap:** a program that verifies with the cache may not verify without it. Measure and release without it.
+
+**Claims about what functions return: designed, not built.** [The design](design/CLAIMS.md) needs the owner's yes. It changes nothing in `formal/`. First `claim` with plain calls, then `run`, then `--approved`. The wrong programs that it has to refuse are in [research/models/calls](../research/models/calls/).
 
 **Arrays of structs: done**, except for what [the design](design/ARRAYS_OF_STRUCTS.md) rules out: arrays in elements, and one as a parameter of `main`. For whoever changes them:
 
@@ -243,6 +252,7 @@ Until there is an answer, do what the last column says.
 | The lexer and the parser exist in [Troth](../frontend/README.md) now. Should a type checker follow, in Troth or in Lean? [The design](design/FRONT_END_IN_TROTH.md#the-decision-about-the-rest) compares them | Neither |
 | May `troth build` stay dependent on `rustc`? | Yes, as an experiment with a label |
 | Who that knows Lean, and is independent of the project, can read `Source.lean` and `Statements.lean`? [The guide](READING_THE_LEAN.md) says what else, and how | The documents say that nobody independent has reviewed them |
+| Should [claims](design/CLAIMS.md) be built as designed? | Not built |
 | Is Troth the final name? | It is provisional |
 
 ## When you stop
