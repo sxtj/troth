@@ -1,0 +1,8 @@
+// `a <= d` follows from the three facts in the middle. The first and the last look the same, and aren't needed.
+fn chain(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64) -> bool {
+    if a <= e { if a <= b { if b <= c { if c <= d { if f <= d {
+        assert a <= d;
+        return true;
+    } } } } }
+    false
+}

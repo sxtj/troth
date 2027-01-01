@@ -1,7 +1,7 @@
 //! Certificates from earlier runs: they fit after an edit, and nothing that is in the cache makes `troth` accept what is wrong, or
 //! refuse what is right.
 
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use troth::cache::Cache;
@@ -33,6 +33,30 @@ fn lost(src: &str, cache: &mut Cache) -> usize {
     assert_eq!(report.reused + lost, report.obs.len());
     assert_eq!(report.accepted, lost == 0);
     lost
+}
+
+/// The place of each fact is kept too, because others can look the same and not be what is needed.
+#[test]
+fn nothing_is_lost_without_an_edit() {
+    let chain = |conditions: &str, claim: &str| {
+        let n = conditions.split(", ").count();
+        let ifs: String = conditions.split(", ").map(|c| format!("if {c} {{ ")).collect();
+        let params = "a: i64, b: i64, c: i64, d: i64, e: i64, f: i64";
+        format!(
+            "fn chain({params}) -> bool {{ {ifs} assert {claim}; return true; {} false }}",
+            "} ".repeat(n)
+        )
+    };
+    for src in [
+        chain("a <= e, a <= b, b <= c, c <= d, f <= d", "a <= d"),
+        chain("a > 5, b > 5, c < 3, b < 3", "false"),
+        // Needs something about a variable that no needed fact has.
+        example("ring_buffer"),
+    ] {
+        let mut cache = Cache::default();
+        assert!(prove(&src, STEPS, &mut cache).accepted, "{src}");
+        assert_eq!(lost(&src, &mut cache), 0, "{src}");
+    }
 }
 
 #[test]
@@ -93,6 +117,21 @@ fn a_damaged_cache_changes_no_verdict() {
     let heads = || lines.iter().map(|l| l.rsplit_once(';').unwrap().0);
     let with = |cert: &str| heads().map(|head| format!("{head};{cert}\n")).collect::<String>();
     let huge = u32::MAX;
+
+    // Next to wrong ones with the same goal, the right ones are still found. So are deep ones.
+    let lemmas = |line: &str| {
+        let (head, cert) = line.rsplit_once(';').unwrap();
+        // One that adds facts would give its own ones other positions.
+        let simple = cert.starts_with("(lin") || cert.starts_with("(contra");
+        let (new, deep) = (head.split(';').nth(1).unwrap(), if simple { 1500 } else { 0 });
+        format!("{head};{}{cert}{}\n", format!("(lem (aeqrefl (var {new})) ").repeat(deep), ")".repeat(deep))
+    };
+    let deep = lines.iter().map(|l| lemmas(l)).collect::<String>();
+    assert!(deep.contains("(lem (aeqrefl"));
+    for body in [with("(lin)") + body, deep] {
+        std::fs::write(&file, format!("{header}\n{body}")).unwrap();
+        assert_eq!(lost(&right, &mut Cache::open(file.clone()).unwrap()), 0);
+    }
 
     let mut seed = 1u64;
     let mut random = |n: usize| {
@@ -195,14 +234,33 @@ fn what_trothck_refuses_is_searched_for_again() {
             r#"if [ "$1" = check ] && [ ! -e "$MARK" ]; then touch "$MARK"; {first}; fi; exec "$REAL" "$@""#
         );
         let run = || code(&troth(&dir, &program, Some(&script)).output().unwrap());
-        // Without certificates from before, there is no second try.
+        // Without certificates from before, there is no second try. And nothing that `trothck` didn't accept is kept.
         assert_ne!(run(), 0, "{name}");
+        assert!(!dir.join("cache").exists(), "{name}");
         assert_eq!(run(), 0, "{name}");
         std::fs::remove_file(dir.join("mark")).unwrap();
         assert_eq!(run(), 0, "{name}");
         std::fs::remove_file(dir.join("mark")).unwrap();
         std::fs::write(&program, &wrong).unwrap();
         assert_eq!(code(&troth(&dir, &program, Some(&script)).output().unwrap()), 1, "{name}");
+        // The certificates of another program aren't to blame, except for two that this one has used as well.
+        let other = example("sort");
+        assert!(prove(&other, STEPS, &mut Cache::open(dir.join("cache")).unwrap()).accepted);
+        // One that refuses each time is asked once with certificates from before, and once without. The fifth time, it would give in.
+        let mark = dir.join("mark");
+        std::fs::write(&program, &right).unwrap();
+        std::fs::write(&mark, "").unwrap();
+        let script = format!(
+            r#"if [ "$1" = check ] && [ $(wc -l < "$MARK") -lt 4 ]; then echo >> "$MARK"; {first}; fi; exec "$REAL" "$@""#
+        );
+        assert_ne!(code(&troth(&dir, &program, Some(&script)).output().unwrap()), 0, "{name}");
+        let asked = std::fs::read_to_string(&mark).unwrap().lines().count();
+        // A refusal is followed by a question about the part that was proved.
+        assert!(asked < 4, "{name}: {asked}");
+        let mut cache = Cache::open(dir.join("cache")).unwrap();
+        let (others, own) = (lost(&other, &mut cache), lost(&right, &mut cache));
+        // Without an answer, nobody knows which ones are bad.
+        assert!(others <= 2 && (own > 0) == (name == "rejects"), "{name}: {others}, {own}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
@@ -215,11 +273,26 @@ fn files_of_others_stay() {
     let run = || troth(&dir, &program, None).output().unwrap();
     let stderr = |out: &Output| String::from_utf8(out.stderr.clone()).unwrap();
 
+    let evidence = dir.join("evidence");
+    assert_eq!(code(&troth(&dir, &program, None).arg("--evidence").arg(&evidence).output().unwrap()), 0);
+    let files = || std::fs::read_dir(&evidence).unwrap().count();
+    let before = files();
     std::fs::write(&cache, "my notes\n").unwrap();
-    let out = run();
-    assert_eq!(code(&out), 2);
+    let out = troth(&dir, &program, None).arg("--evidence").arg(&evidence).output().unwrap();
+    assert_eq!((code(&out), files()), (2, before));
     assert!(stderr(&out).contains("isn't a cache of troth"), "{out:?}");
     assert_eq!(std::fs::read_to_string(&cache).unwrap(), "my notes\n");
+    // Also if they are written while the proof runs.
+    std::fs::remove_file(&cache).unwrap();
+    let notes = r#"[ "$1" = check ] && echo "my notes" > "$TROTH_CACHE"; exec "$REAL" "$@""#;
+    let out = troth(&dir, &program, Some(notes)).output().unwrap();
+    assert_eq!(code(&out), 0);
+    assert!(stderr(&out).contains("isn't a cache of troth"), "{out:?}");
+    assert_eq!(std::fs::read_to_string(&cache).unwrap(), "my notes\n");
+    for other in ["/dev/null", dir.to_str().unwrap()] {
+        let out = troth(&dir, &program, None).env("TROTH_CACHE", other).output().unwrap();
+        assert!(code(&out) == 2 && stderr(&out).contains("isn't a file"), "{out:?}");
+    }
     // An empty one may be there already, and no name means no cache.
     std::fs::write(&cache, "").unwrap();
     assert_eq!(code(&run()), 0);
@@ -227,15 +300,73 @@ fn files_of_others_stay() {
     let out = troth(&dir, &program, None).env("TROTH_CACHE", "").output().unwrap();
     assert_eq!((code(&out), stderr(&out)), (0, String::new()));
 
+    // It is replaced in one step, by one with the same rights, and only if there is something new.
+    let mode = |file, mode| std::fs::set_permissions(file, std::fs::Permissions::from_mode(mode)).unwrap();
+    let inode = || std::fs::metadata(&cache).unwrap().ino();
+    mode(&cache, 0o600);
+    let (old, number) = (dir.join("old"), inode());
+    std::fs::hard_link(&cache, &old).unwrap();
+    let text = std::fs::read_to_string(&old).unwrap();
+    assert_eq!((code(&run()), inode()), (0, number));
+    std::fs::write(&program, example("sort")).unwrap();
+    let link = dir.join("link");
+    std::os::unix::fs::symlink(&cache, &link).unwrap();
+    assert_eq!(code(&troth(&dir, &program, None).env("TROTH_CACHE", &link).output().unwrap()), 0);
+    assert!(inode() != number && link.is_symlink());
+    assert_eq!(std::fs::read_to_string(&old).unwrap(), text);
+    assert_eq!(std::fs::metadata(&cache).unwrap().permissions().mode() & 0o777, 0o600);
+
+    // If the disk is full in the middle, the old one stays, and nothing else. Files can have up to 0.5 or 1 MB here.
+    let big = text + &format!("1;0;(lin{})\n", " ".repeat(2 << 20));
+    std::fs::write(&cache, &big).unwrap();
+    let names = || std::fs::read_dir(&dir).unwrap().count();
+    let before = names();
+    let limited = troth(&dir, &program, None);
+    let mut sh = Command::new("sh");
+    sh.args(["-c", r#"trap '' XFSZ; ulimit -f 1000; exec "$0" "$@""#]).arg(limited.get_program());
+    let out = sh.args(limited.get_args()).env("TROTH_CACHE", &cache).output().unwrap();
+    assert!(code(&out) == 0 && stderr(&out).contains("can't write the cache"), "{out:?}");
+    assert_eq!((std::fs::read_to_string(&cache).unwrap() == big, names()), (true, before));
+
+    // One that can't be read is an error, unless `root` asks.
+    mode(&cache, 0o000);
+    let out = run();
+    assert!(code(&out) == 2 || std::fs::read(&cache).is_ok(), "{out:?}");
+
     // One that can't be written doesn't matter for the proof.
     std::fs::remove_file(&cache).unwrap();
-    let mode = |mode| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();
-    mode(0o555);
+    mode(&dir, 0o555);
     let out = run();
-    mode(0o755);
+    mode(&dir, 0o755);
     assert_eq!(code(&out), 0);
     // `root` can write everywhere.
     assert!(cache.exists() || stderr(&out).starts_with("note: can't write the cache"), "{out:?}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn others_keep_their_certificates() {
+    let dir = scratch("others");
+    let file = dir.join("cache");
+    let open = || Cache::open(file.clone()).unwrap();
+    // Both begin before one of them ends.
+    let (sort, search) = (example("sort"), example("binary_search"));
+    let mut caches = [open(), open()];
+    for (src, cache) in [&sort, &search].into_iter().zip(&mut caches) {
+        assert!(prove(src, STEPS, cache).accepted);
+    }
+    assert_eq!((lost(&sort, &mut open()), lost(&search, &mut open())), (0, 0));
+
+    // If there is too much, the oldest goes.
+    let mut text = std::fs::read_to_string(&file).unwrap();
+    for i in 0..70 {
+        text += &format!("{i};0;(lin{})\n", " ".repeat(1 << 20));
+    }
+    std::fs::write(&file, text).unwrap();
+    let new = example("bounded");
+    assert!(prove(&new, STEPS, &mut open()).accepted);
+    assert!((60 << 20..=64 << 20).contains(&std::fs::metadata(&file).unwrap().len()));
+    assert_eq!((lost(&new, &mut open()), lost(&sort, &mut open())), (0, 0));
     std::fs::remove_dir_all(dir).unwrap();
 }
 

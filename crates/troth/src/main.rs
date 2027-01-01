@@ -40,7 +40,11 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut args: Vec<&str> = args.iter().map(String::as_str).collect();
     match Limits::from_env() {
-        Ok(limits) => limits::watch_self(limits, |message| _ = usage(message)),
+        Ok(limits) => limits::watch_self(limits, |message| {
+            // A certificate that somebody made on purpose can do that, and the next run would read it again.
+            let cached = std::env::var_os("TROTH_CACHE").is_some_and(|f| !f.is_empty());
+            _ = usage(&format!("{message}{}", if cached { ". Try again without TROTH_CACHE" } else { "" }));
+        }),
         Err(e) => return usage(&e),
     }
     if args.contains(&"--approved") && args[0] != "prove" {
@@ -196,7 +200,9 @@ fn prove(files: &[&str], Options { as_json, evidence, approved }: Options) -> Re
     // Only once. A pipe has nothing left the second time, and the proof would be about a program without it.
     let sources = read_all(files)?;
     if let Some(dir) = evidence {
-        Checker::find().map_err(|e| usage(&format!("{}: not verified: {e}", sources.names())))?;
+        Checker::find()
+            .and_then(|_| Cache::from_env())
+            .map_err(|e| usage(&format!("{}: not verified: {e}", sources.names())))?;
         report::clear_evidence(Path::new(dir)).map_err(|e| usage(&e))?;
     }
     let (sources, compiled) = compile(sources, as_json)?;

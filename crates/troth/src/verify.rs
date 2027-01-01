@@ -2,7 +2,6 @@
 
 use crate::cache::{self, Cache};
 use crate::checker::{Checker, Obligations, Shared, Verdict};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 use troth_core::source::{Exp, Fn, Prog, Spec, Ty};
 use troth_core::{Cert, Form, Ob};
@@ -53,19 +52,17 @@ pub fn prove_again(
         return Err("the program has no functions".into());
     }
     let vcgen = checker.vcgen(tree)?;
-    let reused = AtomicUsize::new(0);
     let searched = search(&vcgen, |mut shared| {
         let id = shared.id.clone();
         let facts = std::mem::take(&mut shared.facts);
         let ob = shared.ob();
-        let (cert, reason) = if let Some(known) = cache.find(&facts, &ob) {
-            reused.fetch_add(1, Ordering::Relaxed);
-            (Some(known), None)
+        let (cert, reason) = if let Some((cert, line)) = cache.find(&facts, &ob) {
+            (Some((cert, (line, true))), None)
         } else {
             match troth_prover::prove(&ob, limits) {
                 Outcome::Proved(cert) => {
                     let line = cache::entry(&facts, &cert);
-                    (Some((cert, line)), None)
+                    (Some((cert, (line, false))), None)
                 }
                 Outcome::Failed { reason, .. } => (None, Some(reason)),
             }
@@ -76,11 +73,17 @@ pub fn prove_again(
     })?;
     let (mut obs, found): (Vec<_>, Vec<_>) = searched.into_iter().unzip();
     let (certs, lines): (Vec<_>, Vec<_>) = found.into_iter().map(Option::unzip).unzip();
-    let reused = reused.into_inner();
     let checked = checker.check(tree, &certs);
-    if reused > 0 && !matches!(&checked, Ok((all, _)) if all.iter().all(|(_, v)| *v != Verdict::Rejected)) {
+    let is_proved = |i| matches!(&checked, Ok((all, _)) if matches!(all.get(i), Some((_, Verdict::Ok))));
+    let known = lines.iter().enumerate().filter_map(|(i, l)| l.as_ref().filter(|l| l.1).map(|l| (i, &l.0)));
+    let reused = known.clone().count();
+    let refused: Vec<_> = known.filter(|(i, _)| !is_proved(*i)).map(|(_, line)| line.clone()).collect();
+    if !refused.is_empty() {
         // Somebody has changed the cache, or there is a bug. Don't let that keep a right program from being accepted.
-        cache.clear();
+        eprintln!(
+            "note: trothck didn't accept the certificates from the cache, so the proof starts again without them"
+        );
+        cache.refuse(refused);
         return prove_again(tree, checker, limits, cache);
     }
     let (verdicts, accepted) = checked?;
@@ -96,7 +99,7 @@ pub fn prove_again(
         c.verdict = verdict;
     }
     let proved = obs.iter().zip(lines).filter(|(c, _)| c.verdict == Verdict::Ok);
-    if let Err(e) = cache.add(proved.filter_map(|(_, line)| line).collect()) {
+    if let Err(e) = cache.add(proved.filter_map(|(_, line)| Some(line?.0)).collect()) {
         eprintln!("note: {e}");
     }
     let status = status(tree, &obs);

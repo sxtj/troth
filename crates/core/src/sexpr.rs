@@ -220,7 +220,7 @@ impl Term {
             ("sel", [a, i]) => Term::Sel(sub(a)?, sub(i)?),
             ("upd", [a, i, v]) => Term::Upd(sub(a)?, sub(i)?, sub(v)?),
             (op, [a, b]) => {
-                let op = Op::ALL.iter().find(|(_, n)| *n == op).ok_or(format!("bad term {s}"))?.0;
+                let op = Op::ALL.iter().find(|(_, n)| *n == op).ok_or_else(|| format!("bad term {s}"))?.0;
                 Term::Bin(op, sub(a)?, sub(b)?)
             }
             _ => return Err(format!("bad term {s}")),
@@ -252,7 +252,7 @@ impl Form {
             ("imp", [p, q]) => Form::Imp(sub(p)?, sub(q)?),
             ("all", [lo, hi, p]) => Form::All(Term::read(lo)?, Term::read(hi)?, sub(p)?),
             (c, [a, b]) => {
-                let c = Cmp::ALL.iter().find(|(_, n)| *n == c).ok_or(format!("bad formula {s}"))?.0;
+                let c = Cmp::ALL.iter().find(|(_, n)| *n == c).ok_or_else(|| format!("bad formula {s}"))?.0;
                 Form::Cmp(c, Term::read(a)?, Term::read(b)?)
             }
             _ => return Err(format!("bad formula {s}")),

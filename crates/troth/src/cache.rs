@@ -1,13 +1,14 @@
 //! Certificates from earlier runs, as suggestions for the search.
 //!
 //! Nothing here is trusted. Each certificate goes through the same checks as one that was just found, and `trothck` decides. So
-//! whatever the file has in it, the worst is lost time.
+//! whatever the file has in it, no wrong program counts as proved. But one that somebody made on purpose can use up the time and memory
+//! that `troth` may take.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::OsString;
 use std::fs::File;
-use std::hash::{DefaultHasher, Hash, Hasher};
-use std::io::{ErrorKind, Read};
+use std::hash::{BuildHasher, DefaultHasher, Hash, Hasher, RandomState};
+use std::io::{ErrorKind, Read, Write};
 use std::path::PathBuf;
 use std::sync::Arc;
 use troth_core::{Cert, Ob, Var, sexpr};
@@ -97,11 +98,13 @@ fn positions(mut cert: &mut Cert, f: &mut dyn FnMut(&mut u32)) {
 /// A line of the file: a certificate, and the facts that it needs. So it also fits where something else is known too, in another order,
 /// or about variables with other numbers.
 ///
-/// `GOAL;FRESH;FACT;FACT;..;CERTIFICATE`. In the certificate, the facts have the positions 0, 1, .., then comes the goal, and then what
-/// the certificate adds.
+/// `GOAL;FRESH;PLACE FACT;PLACE FACT;..;CERTIFICATE`. In the certificate, the facts have the positions 0, 1, .., then comes the goal, and
+/// then what the certificate adds.
 struct Entry<'a> {
     /// The goal is the last one.
     facts: Vec<Fact>,
+    /// Where the others were when the certificate was found. So at least that obligation gets it back.
+    places: Vec<usize>,
     fresh: Var,
     cert: &'a str,
 }
@@ -112,8 +115,14 @@ impl Entry<'_> {
         let mut parts = head.split(';');
         let goal = Fact::read(parts.next()?)?;
         let fresh = parts.next()?.parse().ok()?;
-        let facts = parts.map(Fact::read).chain([Some(goal)]).collect::<Option<_>>()?;
-        Some(Entry { facts, fresh, cert })
+        let (mut facts, mut places) = (vec![], vec![]);
+        for part in parts {
+            let (place, fact) = part.split_once(' ')?;
+            places.push(place.parse().ok()?);
+            facts.push(Fact::read(fact)?);
+        }
+        facts.push(goal);
+        Some(Entry { facts, places, fresh, cert })
     }
 
     /// What the certificate would be for an obligation with these facts.
@@ -122,7 +131,8 @@ impl Entry<'_> {
         let fresh = fresh(facts);
         let text = rename(self.cert, |x| match x.checked_sub(self.fresh) {
             Some(new) => fresh.checked_add(new),
-            None => vars.get(&x).copied(),
+            // One that no needed fact has can be any.
+            None => Some(vars.get(&x).copied().unwrap_or(x)),
         })?;
         let mut depth = 0usize;
         let nested = |c| {
@@ -161,9 +171,7 @@ impl Entry<'_> {
         while let Some((i, j)) = next {
             at[i] = Some(j);
             for (x, y) in self.facts[i].vars.iter().zip(&facts[j].vars) {
-                if *vars.entry(*x).or_insert(*y) != *y {
-                    return None;
-                }
+                vars.entry(*x).or_insert(*y);
             }
             // The fact with the fewest choices comes next, because it may settle the others.
             next = None;
@@ -176,10 +184,7 @@ impl Entry<'_> {
                 let choices = fits.iter().map(|j| &facts[*j].vars).collect::<BTreeSet<_>>().len();
                 if choices < fewest {
                     fewest = choices;
-                    // Facts mostly stay in their order.
-                    let before = at[..i].iter().rev().find_map(|j| *j);
-                    let after = fits.iter().find(|j| before.is_none_or(|b| **j > b));
-                    next = Some((i, *after.or(fits.first())?));
+                    next = Some((i, *fits.iter().find(|j| **j == self.places[i]).or(fits.first())?));
                 }
                 if choices == 1 {
                     break;
@@ -201,7 +206,7 @@ pub(crate) fn entry(facts: &[Arc<Fact>], cert: &Cert) -> Arc<str> {
         *i = used.binary_search(i).map_or_else(|_| *i - known + used.len() as u32, |at| at as u32);
     });
     let mut line = format!("{};{}", facts[facts.len() - 1].write(), fresh(facts));
-    used[..used.len() - 1].iter().for_each(|i| line += &format!(";{}", facts[*i as usize].write()));
+    used[..used.len() - 1].iter().for_each(|i| line += &format!(";{i} {}", facts[*i as usize].write()));
     format!("{line};{cert}").into()
 }
 
@@ -213,6 +218,8 @@ pub struct Cache {
     lines: Vec<Arc<str>>,
     /// The lines for each shape of a goal.
     goals: HashMap<u64, Vec<usize>>,
+    /// Lines that the file must not keep.
+    refused: HashSet<Arc<str>>,
 }
 
 impl Cache {
@@ -224,6 +231,12 @@ impl Cache {
 
     /// With what the file has, if there is one. An error if it is somebody else's, because it would be lost.
     pub fn open(file: PathBuf) -> Result<Cache, String> {
+        // Nothing else can be replaced, and a pipe would never end.
+        if std::fs::metadata(&file).is_ok_and(|m| !m.is_file()) {
+            return Err(format!("the cache {} isn't a file", file.display()));
+        }
+        // A link stays one.
+        let file = file.canonicalize().unwrap_or(file);
         let mut bytes = vec![];
         match File::open(&file).and_then(|f| f.take(MAX_SIZE as u64).read_to_end(&mut bytes)) {
             Err(e) if e.kind() == ErrorKind::NotFound => {}
@@ -235,9 +248,9 @@ impl Cache {
         Ok(Cache { file: Some(file), ..Cache::default() }.with(lines))
     }
 
-    /// The same file, but nothing in it counts any more.
-    pub(crate) fn clear(&mut self) {
-        *self = Cache { file: self.file.take(), ..Cache::default() };
+    /// Forgets these lines, and uses no others until `add`, so that there is no third try.
+    pub(crate) fn refuse(&mut self, lines: Vec<Arc<str>>) {
+        *self = Cache { file: self.file.take(), refused: lines.into_iter().collect(), ..Cache::default() };
     }
 
     /// Only the goals are read now. A line that is damaged doesn't count, here or in `find`.
@@ -267,12 +280,18 @@ impl Cache {
     /// Takes in the lines of certificates that `trothck` accepted, and writes the file if one of them is new.
     pub(crate) fn add(&mut self, lines: Vec<Arc<str>>) -> Result<(), String> {
         let old: HashSet<&Arc<str>> = self.lines.iter().collect();
-        if lines.iter().all(|line| old.contains(line)) {
+        if self.refused.is_empty() && lines.iter().all(|line| old.contains(line)) {
             return Ok(());
+        }
+        // Somebody else may have written it since.
+        if let Some(file) = &self.file {
+            self.lines = Cache::open(file.clone())?.lines;
         }
         let (mut seen, mut size) = (HashSet::new(), HEADER.len());
         let mut kept = vec![];
-        for line in lines.into_iter().chain(std::mem::take(&mut self.lines)) {
+        let refused = std::mem::take(&mut self.refused);
+        let old = std::mem::take(&mut self.lines).into_iter().filter(|line| !refused.contains(line));
+        for line in lines.into_iter().chain(old) {
             if seen.insert(line.clone()) {
                 size += line.len() + 1;
                 if size > MAX_SIZE {
@@ -283,11 +302,19 @@ impl Cache {
         }
         *self = std::mem::take(self).with(kept);
         let Some(file) = &self.file else { return Ok(()) };
-        // Somebody else may read or write it now.
+        // Somebody else may read or write it now. Nobody can guess the name, and put something there that would be overwritten.
         let mut new = OsString::from(file);
-        new.push(format!(".{}", std::process::id()));
+        new.push(format!(".{:x}", RandomState::new().hash_one(())));
         let text = self.lines.iter().fold(HEADER.to_string(), |text, line| text + line + "\n");
-        std::fs::write(&new, text).and_then(|()| std::fs::rename(&new, file)).map_err(|e| {
+        let write = || {
+            let mut out = File::options().write(true).create_new(true).open(&new)?;
+            if let Ok(old) = std::fs::metadata(file) {
+                out.set_permissions(old.permissions())?;
+            }
+            out.write_all(text.as_bytes())?;
+            std::fs::rename(&new, file)
+        };
+        write().map_err(|e| {
             _ = std::fs::remove_file(&new);
             format!("can't write the cache {}: {e}", file.display())
         })
