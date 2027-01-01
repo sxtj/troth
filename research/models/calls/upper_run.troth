@@ -1,0 +1,19 @@
+// A program that writes while it reads: examples/loops/upper.troth.
+//
+//     claim is_upper(text: [u8])
+//         let (before, end, last, out) = run(text);
+//         ensures { out.len() == text.len(), forall i in 0..text.len(): out[i] == upper(text[i]) };
+//
+// It needs no proof, so there is no function `is_upper`.
+
+spec fn reading(text: [u8], s: State, out: [u8]) -> bool { out.len() == text.len() && (forall i in 0..text.len(): out[i] == upper(text[i])) }
+
+fn is_upper_(text: [u8], cuts: [u64]) -> (State, State, [u8], [u8])
+    requires { cuts_(text, cuts) }
+    ensures { result.3.len() == text.len(), forall i in 0..text.len(): result.3[i] == upper(text[i]) }
+{
+    let (before, written) = read_(text, cuts);
+    let (end, last) = step(before, [0; 0]);
+    let out = join_(written, last);
+    (before, end, last, out)
+}

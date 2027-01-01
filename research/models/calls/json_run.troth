@@ -1,0 +1,69 @@
+// The claims about examples/json, instead of everything from "The two claims" on in exact.troth. What somebody reads, together with grammar.troth:
+//
+//     /// What is written is a JSON text without its white space, or a refusal.
+//     claim only_json(text: [u8])
+//         let (before, end, last, out) = run(text);
+//         ensures {
+//             text.len() > LONGEST ==> is_too_long(out),
+//             text.len() <= LONGEST && !end.parsed.ok ==> is_refusal(out),
+//             text.len() <= LONGEST && end.parsed.ok ==> is_json(text, end.parsed.json) && is_compact(text, end.parsed.json, end.at, out),
+//         };
+//
+//     /// If there is a way to read `text` as JSON, it is written, and not refused.
+//     claim every_json(text: [u8], theirs: Json)
+//         requires { text.len() <= LONGEST, is_json(text, theirs) }
+//         let (before, end, last, out) = run(text);
+//         ensures { is_json(text, end.parsed.json), is_compact(text, end.parsed.json, end.at, out) };
+//
+// What nobody has to read: `reading` and `same_answer` below, and
+//
+//     proof only_json { if text.len() <= LONGEST && end.parsed.ok { same_answer(text, end, last, out); } }
+//
+//     proof every_json {
+//         same_text(text, end.bytes, theirs);
+//         accepts(end.bytes, theirs, end.parsed);
+//         same_answer(text, end, last, out);
+//     }
+
+/// What holds after `text` was read and `out` was written, before the end of the input.
+spec fn reading(text: [u8], s: State, out: [u8]) -> bool {
+    is_state(s) && s.long == (text.len() > LONGEST) && out.len() == 0 && (!s.long ==> s.len == text.len() && (forall k in 0..text.len(): s.bytes[k] == text[k]))
+}
+
+fn same_answer(text: [u8], end: State, last: [u8], out: [u8])
+    requires { end.bytes == text, out == last, is_json(end.bytes, end.parsed.json), is_compact(end.bytes, end.parsed.json, end.at, last) }
+    ensures { is_json(text, end.parsed.json), is_compact(text, end.parsed.json, end.at, out) }
+{
+    same_text(end.bytes, text, end.parsed.json);
+    same_output(end.bytes, text, end.parsed.json, end.at, last);
+}
+
+// What the front end would make of the claims.
+
+fn only_json_(text: [u8], cuts: [u64]) -> (State, State, [u8], [u8])
+    requires { cuts_(text, cuts) }
+    ensures {
+        text.len() > LONGEST ==> is_too_long(result.3),
+        text.len() <= LONGEST && !result.1.parsed.ok ==> is_refusal(result.3),
+        text.len() <= LONGEST && result.1.parsed.ok ==> is_json(text, result.1.parsed.json) && is_compact(text, result.1.parsed.json, result.1.at, result.3),
+    }
+{
+    let (before, written) = read_(text, cuts);
+    let (end, last) = step(before, [0; 0]);
+    let out = join_(written, last);
+    if text.len() <= LONGEST && end.parsed.ok { same_answer(text, end, last, out); }
+    (before, end, last, out)
+}
+
+fn every_json_(text: [u8], theirs: Json, cuts: [u64]) -> (State, State, [u8], [u8])
+    requires { cuts_(text, cuts), text.len() <= LONGEST, is_json(text, theirs) }
+    ensures { is_json(text, result.1.parsed.json), is_compact(text, result.1.parsed.json, result.1.at, result.3) }
+{
+    let (before, written) = read_(text, cuts);
+    let (end, last) = step(before, [0; 0]);
+    let out = join_(written, last);
+    same_text(text, end.bytes, theirs);
+    accepts(end.bytes, theirs, end.parsed);
+    same_answer(text, end, last, out);
+    (before, end, last, out)
+}

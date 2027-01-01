@@ -1,0 +1,39 @@
+// What the front end would add once to a program with a claim about a whole run. Written by hand, to see that it verifies. `seen` is what was read so far and
+// `out` all that was written. A name that ends in `_` stands for one that no program can have.
+
+/// Piece `i` of the input is from byte `cuts[i]` to `cuts[i + 1]`, and has at least one. The last line follows from the others, and helps the proof.
+spec fn cuts_(text: [u8], cuts: [u64]) -> bool {
+    cuts.len() > 0 && cuts[0] == 0 && cuts[cuts.len() - 1] == text.len() && (forall i in 0..cuts.len() - 1: cuts[i] < cuts[i + 1])
+        && (forall i in 0..cuts.len(): cuts[i] <= text.len())
+}
+
+fn piece_(text: [u8], from: u64, to: u64) -> [u8]
+    requires { from <= to, to <= text.len() }
+    ensures { result.len() == to - from, forall k in 0..to - from: result[k] == text[from + k] }
+{
+    let mut bytes: [u8] = [0; to - from];
+    let mut i: u64 = 0;
+    while i < to - from
+        invariant { i <= to - from, bytes.len() == to - from, forall k in 0..i: bytes[k] == text[from + k] }
+        decreases to - from - i
+    { bytes[i] = text[from + i]; i = i + 1; }
+    bytes
+}
+
+fn join_(a: [u8], b: [u8]) -> [u8]
+    requires { a.len() + b.len() <= 9_223_372_036_854_775_807 }
+    ensures { result.len() == a.len() + b.len(), forall k in 0..a.len(): result[k] == a[k], forall k in 0..b.len(): result[a.len() + k] == b[k] }
+{
+    let mut c: [u8] = [0; a.len() + b.len()];
+    let mut i: u64 = 0;
+    while i < a.len()
+        invariant { i <= a.len(), c.len() == a.len() + b.len(), forall k in 0..i: c[k] == a[k] }
+        decreases a.len() - i
+    { c[i] = a[i]; i = i + 1; }
+    i = 0;
+    while i < b.len()
+        invariant { i <= b.len(), c.len() == a.len() + b.len(), forall k in 0..a.len(): c[k] == a[k], forall k in 0..i: c[a.len() + k] == b[k] }
+        decreases b.len() - i
+    { c[a.len() + i] = b[i]; i = i + 1; }
+    c
+}

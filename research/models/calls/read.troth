@@ -1,0 +1,25 @@
+// What the front end would add for a claim with `run`: the loop around `step`, with `reading` from the program. See brackets_run.troth.
+
+/// All calls up to the end of the input, and all that they write.
+fn read_(text: [u8], cuts: [u64]) -> (State, [u8])
+    requires { cuts_(text, cuts) }
+    ensures { reading(text, result.0, result.1) }
+{
+    let mut s = start();
+    let mut out: [u8] = [0; 0];
+    let mut seen: [u8] = [0; 0];
+    let mut i: u64 = 0;
+    while i < cuts.len() - 1
+        invariant { i < cuts.len(), seen.len() == cuts[i], cuts[i] <= text.len(), forall k in 0..cuts[i]: seen[k] == text[k], reading(seen, s, out) }
+        decreases cuts.len() - i
+    {
+        let input = piece_(text, cuts[i], cuts[i + 1]);
+        let (new, more) = step(s, input);
+        seen = join_(seen, input);
+        out = join_(out, more);
+        s = new;
+        i = i + 1;
+    }
+    prove seen == text;
+    (s, out)
+}
