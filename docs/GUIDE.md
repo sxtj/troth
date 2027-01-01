@@ -349,9 +349,9 @@ For a large program, most of the time goes into the search for proofs. With
 $ export TROTH_CACHE=~/.troth-cache
 ```
 
-`troth prove`, `troth build` and `troth serve` keep the certificates of what was proved in that file, and search only for the rest. They also fit after most small edits, such as another `prove`, call or loop. `trothck` still checks all of them each time, so a wrong file costs time and proves nothing. Don't take one from somebody you don't trust: it can be made to use up the time and memory that `troth` may take.
+`troth prove`, `troth build` and `troth serve` keep the certificates of what was proved in that file, and search only for the rest. They also fit after most small edits, such as another `prove`, call or loop. `trothck` still checks all of them each time, so a wrong file costs time and proves nothing. Don't take one from somebody you don't trust: it can be made to take any amount of time, or so much memory that `troth` stops.
 
-A certificate can still fit where the search finds nothing any more. So before you rely on a result elsewhere, as in CI or a release, run `TROTH_CACHE= troth prove FILE` once, which searches for everything. One file serves all programs, and you can delete it at any time.
+A certificate can still fit where the search finds nothing any more. So before you rely on a result elsewhere, as in CI or a release, run `TROTH_CACHE= troth prove FILE` once, which searches for everything. One file serves all programs, and you can delete it at any time. If `troth` is killed while it writes, a file such as `.troth-cache.8e6fb77411d9143e` stays, which you can delete too.
 
 ## When a tool fails
 
@@ -362,7 +362,7 @@ A certificate can still fit where the search finds nothing any more. So before y
 | `trothck .. was stopped, because it used more than 4096 MB` | The program is too large for the checker. Split it up, and avoid long array literals and many `if`s in a row |
 | `.. isn't evidence from troth, was changed, or is left from an interrupted run` | `troth` doesn't delete files that it doesn't know. Move them away, or use an empty folder |
 | `.. isn't a cache of troth` | `TROTH_CACHE` names a file with something else in it. Name another one |
-| `note: trothck didn't accept the certificates from the cache` | The proof has started again without them, and they are gone. If you haven't changed the file, please report it as a bug |
+| `note: trothck refused certificates from the cache` | The proof has started again without them, and they are gone from the file. If you haven't changed it, please report this as a bug |
 | `stopped, because it used more than .. MB. Try again without TROTH_CACHE` | If that helps, the file is to blame. Delete it |
 | It verifies here and not in CI | Try without `TROTH_CACHE`, see [above](#proofs-from-the-last-run) |
 | `troth` was killed, and `trothck` still runs | Stop it with `pkill trothck` |

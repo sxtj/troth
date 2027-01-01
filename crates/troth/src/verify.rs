@@ -80,9 +80,8 @@ pub fn prove_again(
     let refused: Vec<_> = known.filter(|(i, _)| !is_proved(*i)).map(|(_, line)| line.clone()).collect();
     if !refused.is_empty() {
         // Somebody has changed the cache, or there is a bug. Don't let that keep a right program from being accepted.
-        eprintln!(
-            "note: trothck didn't accept the certificates from the cache, so the proof starts again without them"
-        );
+        let why = checked.err().unwrap_or("trothck refused certificates from the cache".into());
+        eprintln!("note: {why}. The proof starts again without the cache");
         cache.refuse(refused);
         return prove_again(tree, checker, limits, cache);
     }

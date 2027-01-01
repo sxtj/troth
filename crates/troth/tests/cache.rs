@@ -315,6 +315,19 @@ fn files_of_others_stay() {
     assert!(inode() != number && link.is_symlink());
     assert_eq!(std::fs::read_to_string(&old).unwrap(), text);
     assert_eq!(std::fs::metadata(&cache).unwrap().permissions().mode() & 0o777, 0o600);
+    let (early, later) = (dir.join("early"), dir.join("later"));
+    std::os::unix::fs::symlink("later", &early).unwrap();
+    assert_eq!(code(&troth(&dir, &program, None).env("TROTH_CACHE", &early).output().unwrap()), 0);
+    assert!(early.is_symlink() && later.is_file());
+    // `root` can write one that is read-only.
+    let old_text = std::fs::read(&later).unwrap();
+    mode(&later, 0o444);
+    let is_root = std::fs::File::options().write(true).open(&later).is_ok();
+    std::fs::write(&program, example("bounded")).unwrap();
+    let out = troth(&dir, &program, None).env("TROTH_CACHE", &early).output().unwrap();
+    assert_eq!(code(&out), 0);
+    assert_eq!(std::fs::read(&later).unwrap() == old_text, !is_root);
+    assert_eq!(stderr(&out).contains("can't write the cache"), !is_root);
 
     // If the disk is full in the middle, the old one stays, and nothing else. Files can have up to 0.5 or 1 MB here.
     let big = text + &format!("1;0;(lin{})\n", " ".repeat(2 << 20));

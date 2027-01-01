@@ -1,8 +1,8 @@
 //! Certificates from earlier runs, as suggestions for the search.
 //!
 //! Nothing here is trusted. Each certificate goes through the same checks as one that was just found, and `trothck` decides. So
-//! whatever the file has in it, no wrong program counts as proved. But one that somebody made on purpose can use up the time and memory
-//! that `troth` may take.
+//! whatever the file has in it, no wrong program counts as proved. But one that somebody made on purpose can use up the memory that
+//! `troth` may take, and any amount of time.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::OsString;
@@ -235,8 +235,9 @@ impl Cache {
         if std::fs::metadata(&file).is_ok_and(|m| !m.is_file()) {
             return Err(format!("the cache {} isn't a file", file.display()));
         }
-        // A link stays one.
-        let file = file.canonicalize().unwrap_or(file);
+        // A link stays one, also if there is nothing there yet.
+        let aim = |_| std::fs::read_link(&file).map(|to| file.with_file_name(to));
+        let file = file.canonicalize().or_else(aim).unwrap_or(file);
         let mut bytes = vec![];
         match File::open(&file).and_then(|f| f.take(MAX_SIZE as u64).read_to_end(&mut bytes)) {
             Err(e) if e.kind() == ErrorKind::NotFound => {}
@@ -307,10 +308,13 @@ impl Cache {
         new.push(format!(".{:x}", RandomState::new().hash_one(())));
         let text = self.lines.iter().fold(HEADER.to_string(), |text, line| text + line + "\n");
         let write = || {
+            // Somebody may want to keep a file that is read-only.
+            let rights = match File::options().write(true).open(file) {
+                Err(e) if e.kind() == ErrorKind::NotFound => None,
+                old => Some(old?.metadata()?.permissions()),
+            };
             let mut out = File::options().write(true).create_new(true).open(&new)?;
-            if let Ok(old) = std::fs::metadata(file) {
-                out.set_permissions(old.permissions())?;
-            }
+            rights.map_or(Ok(()), |r| out.set_permissions(r))?;
             out.write_all(text.as_bytes())?;
             std::fs::rename(&new, file)
         };
