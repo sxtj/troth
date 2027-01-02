@@ -3,9 +3,10 @@
 //! results and contracts.
 
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
+use troth::cache::Cache;
 use troth::checker::Checker;
 use troth::interp::{Outcome, run};
-use troth::verify::{Status, prove};
+use troth::verify::{Status, prove_again};
 
 #[test]
 fn claims_of_proved_functions_hold() {
@@ -14,7 +15,10 @@ fn claims_of_proved_functions_hold() {
     let limits = troth_prover::Limits { steps: 5_000 };
     let programs: u64 = std::env::var("PROGRAMS").map_or(200, |n| n.parse().unwrap());
     let (next, proved, noticed) = (AtomicU64::new(0), AtomicUsize::new(0), AtomicUsize::new(0));
+    let reused = AtomicUsize::new(0);
     let work = || {
+        // Certificates of the other programs are at hand too.
+        let mut cache = Cache::default();
         loop {
             let seed = next.fetch_add(1, Relaxed);
             if seed >= programs {
@@ -28,8 +32,9 @@ fn claims_of_proved_functions_hold() {
                 }
                 c => c.unwrap_or_else(|e| panic!("seed {seed}: {e:?}\n{src}")),
             };
-            let report =
-                prove(&c.tree, &checker, &limits).unwrap_or_else(|e| panic!("seed {seed}: {e}\n{src}"));
+            let report = prove_again(&c.tree, &checker, &limits, &mut cache)
+                .unwrap_or_else(|e| panic!("seed {seed}: {e}\n{src}"));
+            reused.fetch_add(report.reused, Relaxed);
             for (name, args) in calls {
                 let f = c.program.fns.iter().position(|f| f.name == name).unwrap();
                 let r = run(&c.program, f, args.clone(), 20_000, true);
@@ -57,5 +62,5 @@ fn claims_of_proved_functions_hold() {
     // Otherwise the generator has stopped testing anything.
     let (proved, noticed) = (proved.into_inner(), noticed.into_inner());
     println!("{proved} runs of proved functions, {noticed} runs of others with a false claim");
-    assert!(proved as u64 > programs / 20 && noticed as u64 > programs / 20);
+    assert!(proved as u64 > programs / 20 && noticed as u64 > programs / 20 && reused.into_inner() > 0);
 }

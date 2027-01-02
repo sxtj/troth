@@ -220,7 +220,7 @@ impl Term {
             ("sel", [a, i]) => Term::Sel(sub(a)?, sub(i)?),
             ("upd", [a, i, v]) => Term::Upd(sub(a)?, sub(i)?, sub(v)?),
             (op, [a, b]) => {
-                let op = Op::ALL.iter().find(|(_, n)| *n == op).ok_or(format!("bad term {s}"))?.0;
+                let op = Op::ALL.iter().find(|(_, n)| *n == op).ok_or_else(|| format!("bad term {s}"))?.0;
                 Term::Bin(op, sub(a)?, sub(b)?)
             }
             _ => return Err(format!("bad term {s}")),
@@ -252,7 +252,7 @@ impl Form {
             ("imp", [p, q]) => Form::Imp(sub(p)?, sub(q)?),
             ("all", [lo, hi, p]) => Form::All(Term::read(lo)?, Term::read(hi)?, sub(p)?),
             (c, [a, b]) => {
-                let c = Cmp::ALL.iter().find(|(_, n)| *n == c).ok_or(format!("bad formula {s}"))?.0;
+                let c = Cmp::ALL.iter().find(|(_, n)| *n == c).ok_or_else(|| format!("bad formula {s}"))?.0;
                 Form::Cmp(c, Term::read(a)?, Term::read(b)?)
             }
             _ => return Err(format!("bad formula {s}")),
@@ -260,7 +260,51 @@ impl Form {
     }
 }
 
-fn pair(s: &Sexpr) -> Read<(Var, Var)> {
+impl Lemma {
+    pub fn read(s: &Sexpr) -> Read<Lemma> {
+        let term = Term::read;
+        Ok(match s.node()? {
+            ("selupd", [a, i, v, j]) => Lemma::SelUpd(term(a)?, term(i)?, term(v)?, term(j)?),
+            ("div", [a, d]) => Lemma::Div(term(a)?, d.num()?),
+            ("congsel", [a, i, j]) => Lemma::CongSel(term(a)?, term(i)?, term(j)?),
+            ("congarr", [a, b, i]) => Lemma::CongArr(term(a)?, term(b)?, term(i)?),
+            ("mulmono", [a, b, c]) => Lemma::MulMono(term(a)?, term(b)?, term(c)?),
+            ("mulcong", [a, b, c]) => Lemma::MulCong(term(a)?, term(b)?, term(c)?),
+            ("aeqrefl", [a]) => Lemma::AEqRefl(term(a)?),
+            ("divvar", [a, d]) => Lemma::DivVar(term(a)?, term(d)?),
+            ("selout", [a, i]) => Lemma::SelOut(term(a)?, term(i)?),
+            ("aeqtrans", [a, b, c]) => Lemma::AEqTrans(term(a)?, term(b)?, term(c)?),
+            ("aeqext", [a, b]) => Lemma::AEqExt(term(a)?, term(b)?),
+            ("permeq", [a, b]) => Lemma::PermEq(table(a)?, table(b)?),
+            ("permtrans", [a, b, c]) => Lemma::PermTrans(table(a)?, table(b)?, table(c)?),
+            ("permlen", [a, b]) => Lemma::PermLen(table(a)?, table(b)?),
+            ("permswap", [a, i, j]) => Lemma::PermSwap(table(a)?, term(i)?, term(j)?),
+            ("permindex", [a, b, p]) => Lemma::PermIndex(table(a)?, table(b)?, term(p)?),
+            _ => return Err(format!("bad lemma {s}")),
+        })
+    }
+}
+
+impl Cert {
+    /// Recurses as deep as the certificate is nested.
+    pub fn read(s: &Sexpr) -> Read<Cert> {
+        let sub = |s: &Sexpr| Cert::read(s).map(Box::new);
+        Ok(match s.node()? {
+            ("lin", sum) => Cert::Lin(sum.iter().map(pair).collect::<Read<_>>()?),
+            ("contra", [i, j]) => Cert::Contra(i.num()?, j.num()?),
+            ("expand", [i, c]) => Cert::Expand(i.num()?, sub(c)?),
+            ("cases", [i, c, d]) => Cert::Cases(i.num()?, sub(c)?, sub(d)?),
+            ("split", [p, c, d]) => Cert::Split(Form::read(p)?, sub(c)?, sub(d)?),
+            ("inst", [i, t, c]) => Cert::Inst(i.num()?, Term::read(t)?, sub(c)?),
+            ("skolem", [i, c]) => Cert::Skolem(i.num()?, sub(c)?),
+            ("elem", [i, t, c]) => Cert::Elem(i.num()?, Term::read(t)?, sub(c)?),
+            ("lem", [l, c]) => Cert::Lem(Lemma::read(l)?, sub(c)?),
+            _ => return Err(format!("bad certificate {s}")),
+        })
+    }
+}
+
+fn pair<A: std::str::FromStr, B: std::str::FromStr>(s: &Sexpr) -> Read<(A, B)> {
     match s.list()? {
         [x, n] => Ok((x.num()?, n.num()?)),
         _ => Err(format!("bad pair {s}")),
@@ -300,5 +344,28 @@ mod tests {
         assert_eq!(ob.vars, [(1, 9)]);
         assert_eq!(ob.goal.to_string(), "(not (aeq (var 1) (upd (var 1) 0 1)))");
         assert!(parse("(a").is_err() && parse("a)").is_err());
+    }
+
+    #[test]
+    fn certificates_round_trip() {
+        let lemmas = "(selupd (var 0) 1 2 3) (div (var 1) -7) (congsel (var 0) 1 2) (congarr (var 0) (var 1) 2) (mulmono 1 2 3) \
+            (mulcong 1 2 3) (aeqrefl (var 0)) (divvar 1 2) (selout (var 0) 1) (aeqtrans (var 0) (var 1) (var 2)) (aeqext (var 0) (var 1)) \
+            (permeq (var 0) (var 1)) (permtrans (cols (var 0) (var 1)) (cols (var 2) (var 3)) (cols (var 4) (var 5))) \
+            (permlen (cols) (var 1)) (permswap (var 0) 1 2) (permindex (var 0) (cols (var 1) (var 2)) (var 3))";
+        let last = "(cases 1 (split (lt 1 2) (contra 3 4) (lin (1 -5) (2 6))) (expand 2 (inst 3 (var 9) (skolem 4 (elem 5 7 (lin))))))";
+        let wrap = |c: String, l: &Sexpr| format!("(lem {l} {c})");
+        let text = parse(lemmas).unwrap().iter().fold(last.to_string(), wrap);
+        assert_eq!(Cert::read(&parse(&text).unwrap()[0]).unwrap().to_string(), text);
+        for bad in [
+            "(lin 1)",
+            "(lin (-1 1))",
+            "(contra 1)",
+            "(lem (div 1 (var 0)) (lin))",
+            "(lem (nothing 1) (lin))",
+            "lin",
+            "()",
+        ] {
+            assert!(Cert::read(&parse(bad).unwrap()[0]).is_err(), "{bad}");
+        }
     }
 }

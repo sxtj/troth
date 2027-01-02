@@ -1,0 +1,8 @@
+// The facts about `y` contradict each other, and those about `x` and `z` look the same.
+fn dead(x: i64, y: i64, z: i64) -> bool {
+    if x > 5 { if y > 5 { if z < 3 { if y < 3 {
+        assert false;
+        return true;
+    } } } }
+    false
+}

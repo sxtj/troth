@@ -1,0 +1,19 @@
+[package]
+name = "cache-review"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "again"
+path = "again.rs"
+
+[[bin]]
+name = "fuzz"
+path = "fuzz.rs"
+
+[dependencies]
+troth = { path = "../../../../crates/troth" }
+troth-prover = { path = "../../../../crates/prover" }
+
+[workspace]

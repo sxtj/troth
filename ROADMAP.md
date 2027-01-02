@@ -53,7 +53,7 @@ About 280 lines run, 105 are the specification, and about 530 are there for the 
 
 It was written to find out what is missing. In this order, with counts from the program as it is:
 
-1. **A proof that isn't made again.** `troth prove` takes 25 seconds and 160 of processor time, `troth build` 50, because it proves the program a second time for the loop around `step`, and `troth serve` 25 before it reads a byte. Checking the certificates takes 1.3. The search takes about 80 % of the time, and ten obligations half of that.
+1. **A proof that isn't made again. Built since then** ([decision 22](docs/decisions/0022-certificates-are-kept-and-checked-again.md)). With `TROTH_CACHE`, `troth prove` takes 5 seconds for a program that was proved before or has a small change, `troth build` 8, and `troth serve` 5.5 before it answers. What follows was before. `troth prove` takes 25 seconds and 160 of processor time, `troth build` 50, because it proves the program a second time for the loop around `step`, and `troth serve` 25 before it reads a byte. Checking the certificates takes 1.3. The search takes about 80 % of the time, and ten obligations half of that.
    For most of the small examples, it was 3 to 15 %, and [the advice](docs/design/PROOF_CACHE.md) was to wait until larger programs change the picture. This one does. Keeping certificates between runs changes nothing about what has to be trusted. It would have saved most of the waiting in this work: a change in one function meant half a minute, or a copy in which the others are left out, which needed a script of its own.
 2. **A definition that stays closed.** Every `spec fn` is expanded wherever it is used. The first version read tokens and brackets in one loop, which had 250 facts at each step, and the search gave up on 19 of 212 obligations after 353 seconds of processor time. So the program makes two passes now, and that is for the proof alone. It still takes four times as long as the parser of Troth, with a fifth of the obligations. 30 to 35 of the 87 `spec fn`s, depending on who counts, only cut a claim into parts that the search can use one at a time,
    and there are five kinds of bad tokens where one would do. Today only the contract of a function hides anything.
@@ -89,7 +89,7 @@ goes on. On 2026-12-31, the owner read the Lean text as it was then (5e9c974) an
 
 [docs/HANDOFF.md](docs/HANDOFF.md) has a work package for each of these, and says how to work on them.
 
-**A proof cache.** For the small examples, the search takes 3 to 15 % of the time, and [the advice](docs/design/PROOF_CACHE.md) was not to build one. For the JSON parser it takes about 80 %, so this is open again. The design keeps certificates and never verdicts, and `trothck` checks all of them each time.
+**[Claims about what functions return](docs/design/CLAIMS.md)**, point 3 of what the JSON parser said. A design, tried by hand on six wrong programs and three right ones, and not built. It changes nothing in `formal/`. It also says why closed definitions and code that calls a `spec fn`, points 2 and 4, need designs of their own, and that the JSON parser is close to the limit for the formulas of a program.
 
 ## Later
 

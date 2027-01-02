@@ -2,6 +2,7 @@
 
 pub mod approved;
 pub mod ast;
+pub mod cache;
 pub mod checker;
 pub mod diag;
 pub mod r#gen;

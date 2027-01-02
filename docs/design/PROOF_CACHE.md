@@ -1,6 +1,6 @@
 # Reusing proofs between runs
 
-Status: a proposal, 2026-12-28. Nothing here is implemented, and only its author has reviewed it. Keys such as
+Status: **built on 2027-01-01**, in another way than this page proposes ([decision 22](../decisions/0022-certificates-are-kept-and-checked-again.md), [what decided it](../../research/LOG.md#28-which-certificates-still-fit-after-an-edit), [how to use it](../GUIDE.md#proofs-from-the-last-run)). The rest is the proposal of 2026-12-28, which only its author has reviewed. Keys such as
 `leino2015caching` refer to [REFERENCES.bib](../../research/REFERENCES.bib). [What was read](#what-was-read) says how much of
 each source was opened. **Inference** marks a conclusion of mine that no source and no proof backs.
 

@@ -515,6 +515,7 @@ fn every_obligation_has_a_clause() {
             status: vec![],
             accepted: false,
             certs: vec![],
+            reused: 0,
         };
         approved.locate(&mut report, &checker);
         for (i, name) in names.iter().enumerate() {

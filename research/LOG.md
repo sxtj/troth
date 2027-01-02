@@ -418,3 +418,25 @@ entry says otherwise. "Commit" is where the change or the measurement can be rep
 - **"Because it is read again later" isn't always true.** An array can also be copied because it is only changed later, or returned through a `&mut` parameter. The design had one sentence for all of them.
 - **Afterwards.** A [reviewer](reviews/copies/README.md) ran all small functions in core before and after the pass, 4.7 million of them. That takes minutes and needs no `rustc`, and it sees every planted mistake that changes a value. It would have been the first test to write. The review also found programs that copy in more places than before, or need twice the memory at once, which the random programs above didn't show.
 - **Repeat.** `cargo test -p troth --test native`, [planted.py](reviews/native/planted.py), [sinkcheck](reviews/copies/sinkcheck/main.rs).
+
+## 28. Which certificates still fit after an edit?
+
+- **Question.** [The design](../docs/design/PROOF_CACHE.md) said to keep certificates, and compared ways to find them again on small examples. The [JSON parser](../docs/design/JSON.md) is the first program for which it matters. Searching for its 2,684 proofs takes about 155 seconds of processor time.
+- **Method.** A program outside of the repository took the certificates of one version, tried them on the next one in five ways, and added up the search time of the obligations for which none fitted. Six small edits, and two real changes from the history.
+
+  | Seconds of search left, after | Same text | Used facts, variables by first use | Used facts, all variables moved alike | Used facts, variables paired |
+  |---|---|---|---|---|
+  | one more call in `parse` | 18.6 | 18.6 | 0 | **0** |
+  | one more loop in `parse` | 19.9 | 19.9 | 0 | **0** |
+  | one more clause in `requires` of `parse` | 21.3 | 0 | 0 | **0** |
+  | one more `prove` in `parse` | 19.4 | 0 | 0 | **0** |
+  | one more call in `one_more` | 11.7 | 0 | 0 | **0** |
+  | one more invariant in `accepts` | 2.0 | 0 | 0 | **0** |
+  | the JSON parser, 94c7891 to 55bed6f | 18.4 of 157 | 17.5 | 17.0 | not tried |
+  | the matching engine, 38cee1f to 2d64dc5 | 27.9 of 31 | 27.8 | 27.8 | **27.5** |
+
+- **Result.** Naming only the facts that a certificate uses is what counts, and then the numbers of the variables. Pairing them was never worse than another way, and needs nothing but the certificate itself. So that was built ([decision 22](../docs/decisions/0022-certificates-are-kept-and-checked-again.md)).
+- **It isn't a cure for slow proofs.** After the large change of the matching engine, 1,426 of 2,208 certificates fitted, and nearly all of the time was in the others: new contracts mean new obligations, and those are the slow ones.
+- **What is left** of the 26 seconds is 4.9: about 1 for finding certificates, 1.2 for `trothck check`, 0.8 for samples, 1.5 for the search for contracts that nothing satisfies, and the rest for reading and writing.
+- **What the [review](reviews/cache/README.md) found.** 6 of 20,988 certificates never fitted again, although nothing had changed. 3 of them name a variable that is in none of the facts they need, and for the other 3, another fact looked like the one that was needed. None of the edits above showed it. Since then the place of each fact is stored too, and tried first, and an unknown variable keeps its number. As many certificates fit as before after three of these changes (one more call, one more loop, and the matching engine) and after three others.
+- **Repeat.** `benchmarks/json_parser.py` makes the first edit and times it. The program that compared the five ways wasn't kept.

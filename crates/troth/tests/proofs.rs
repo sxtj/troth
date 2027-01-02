@@ -1,8 +1,9 @@
 //! What `prove` accepts, and what it must not.
 
 use troth::approved::{Approved, contracts};
+use troth::cache::Cache;
 use troth::checker::Checker;
-use troth::verify::{Report, prove};
+use troth::verify::{Report, prove, prove_again};
 
 fn verify(src: &str) -> (Report, bool) {
     let c = troth::compile(src).unwrap_or_else(|d| panic!("{d:?}\n{src}"));
@@ -10,7 +11,8 @@ fn verify(src: &str) -> (Report, bool) {
     (report, (0..c.tree.len()).all(|i| c.is_total(i)))
 }
 
-/// Accepts the example, also with its own contracts as approved ones, and rejects it after each replacement.
+/// Accepts the example, also with its own contracts as approved ones, and rejects it after each replacement, although the certificates of the
+/// right one are at hand.
 fn example(name: &str, wrong: &[(&str, &str)]) {
     let path = format!("{}/../../examples/{name}.troth", env!("CARGO_MANIFEST_DIR"));
     let src = std::fs::read_to_string(path).unwrap();
@@ -21,12 +23,17 @@ fn example(name: &str, wrong: &[(&str, &str)]) {
     let tree = Approved::new("", &file, &c).unwrap_or_else(|d| panic!("{name}: {d:?}")).tree;
     // All functions of the program, and one more for each of them.
     assert_eq!((&tree[..c.tree.len()], tree.len()), (&c.tree[..], 2 * c.tree.len()));
-    assert!(prove(&tree, &Checker::find().unwrap(), &Default::default()).unwrap().accepted, "{name}");
+    let mut cache = Cache::default();
+    let mut accepts = |tree: &_| {
+        prove_again(tree, &Checker::find().unwrap(), &Default::default(), &mut cache).unwrap().accepted
+    };
+    assert!(accepts(&tree), "{name}");
     for (from, to) in wrong {
         assert_eq!(src.matches(from).count(), 1, "{name}: {from}");
         let changed = src.replace(from, to);
         assert_ne!(changed, src);
-        assert!(!verify(&changed).0.accepted, "{name} is accepted with `{to}`");
+        let c = troth::compile(&changed).unwrap_or_else(|d| panic!("{d:?}\n{changed}"));
+        assert!(!accepts(&c.tree), "{name} is accepted with `{to}`");
     }
 }
 

@@ -9,6 +9,7 @@ do more, because they make values, and nobody has proved them.
 import json, os, random, shutil, statistics, subprocess, sys, tempfile, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+os.environ.pop("TROTH_CACHE", None)
 TROTH = sys.argv[1] if len(sys.argv) > 1 else f"{ROOT}/target/release/troth"
 FILES = [f"{ROOT}/examples/json/{f}.troth" for f in ("grammar", "tokens", "parse", "minify", "exact")]
 # Runs a command, and says what it used. In a process of its own, because the memory is the largest of all children so far.
@@ -48,7 +49,22 @@ with tempfile.TemporaryDirectory() as folder:
     trothck = f"{ROOT}/formal/.lake/build/bin/trothck"
     timed([TROTH, "prove", *FILES, "--evidence", evidence], runs=1)
     tree, certs = f"{evidence}/program.tree", f"{evidence}/program.certs"
-    for name, command in {"`troth prove`": [TROTH, "prove", *FILES], "`trothck check` alone, with the certificates": [trothck, "check", tree, certs], "`troth build`": [TROTH, "build", *FILES, exe]}.items():
+    prove, build = [TROTH, "prove", *FILES], [TROTH, "build", *FILES, exe]
+    timed(["env", f"TROTH_CACHE={folder}/first", *build], runs=1)
+    # Each run begins with the same file. Otherwise the second run after the edit would find everything.
+    with_cache = ["sh", "-c", f'cp {folder}/first {folder}/cache && TROTH_CACHE={folder}/cache exec "$@"', "sh"]
+    # The same program with one more call at the start of `parse`, the slowest function.
+    edited = [f"{folder}/{os.path.basename(f)}" for f in FILES]
+    for old, new in zip(FILES, edited):
+        text = open(old).read()
+        if old.endswith("parse.troth"):
+            at = "    let mut j = all_tokens(text);\n"
+            assert text.count(at) == 1
+            text = text.replace(at, "    let seven = small();\n" + at) + "\nfn small() -> u64 ensures { result <= 7 } { 7 }\n"
+        open(new, "w").write(text)
+    rows = {"`troth prove`": prove, "the same again, with `TROTH_CACHE`": [*with_cache, *prove], "the same after an edit in `parse`": [*with_cache, TROTH, "prove", *edited],
+            "`trothck check` alone, with the certificates": [trothck, "check", tree, certs], "`troth build`": build, "again, with `TROTH_CACHE`": [*with_cache, *build]}
+    for name, command in rows.items():
         wall, cpu, memory, _ = timed(command)
         print(f"| {name} | {wall:.1f} | {cpu:.1f} | {memory / 1e6:.0f} MB |", flush=True)
 

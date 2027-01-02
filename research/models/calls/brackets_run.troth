@@ -1,0 +1,55 @@
+// The claims about step.troth, in the small grammar of brackets.troth. What somebody reads:
+//
+//     claim every_json(text: [u8], open: [u64])
+//         requires { is_json(text, open), text.len() < LIMIT }
+//         let (before, end, last, out) = run(text);
+//         ensures { writes(text, out) };
+//
+//     claim only_json(text: [u8])
+//         let (before, end, last, out) = run(text);
+//         ensures { if text.len() >= LIMIT { too_long(out) } else { is_json(text, end.p.open) && writes(text, out) || refuses(out) } };
+
+// What nobody has to read: `reading` and `same_text` below, and
+//
+//     proof every_json {
+//         same_text(text, before.text, open);
+//         accepts_all(before.text, open, end.p);
+//         same_text(before.text, text, end.p.open);
+//     }
+//
+//     proof only_json { if text.len() < LIMIT && end.p.ok { same_text(before.text, text, end.p.open); } }
+
+/// What holds after `text` was read and `out` was written, before the end of the input.
+spec fn reading(text: [u8], s: State, out: [u8]) -> bool { s.long == (text.len() >= LIMIT) && (!s.long ==> s.text == text) && out.len() == 0 }
+
+/// What is JSON depends on the bytes only, and not on the array that they are in.
+fn same_text(text: [u8], copy: [u8], open: [u64])
+    requires { copy == text, is_json(text, open) }
+    ensures { is_json(copy, open) }
+{ }
+
+// What the front end would make of the claims.
+
+fn every_json_(text: [u8], open: [u64], cuts: [u64]) -> (State, State, [u8], [u8])
+    requires { cuts_(text, cuts), is_json(text, open), text.len() < LIMIT }
+    ensures { writes(text, result.3) }
+{
+    let (before, written) = read_(text, cuts);
+    let (end, last) = step(before, [0; 0]);
+    let out = join_(written, last);
+    same_text(text, before.text, open);
+    accepts_all(before.text, open, end.p);
+    same_text(before.text, text, end.p.open);
+    (before, end, last, out)
+}
+
+fn only_json_(text: [u8], cuts: [u64]) -> (State, State, [u8], [u8])
+    requires { cuts_(text, cuts) }
+    ensures { if text.len() >= LIMIT { too_long(result.3) } else { is_json(text, result.1.p.open) && writes(text, result.3) || refuses(result.3) } }
+{
+    let (before, written) = read_(text, cuts);
+    let (end, last) = step(before, [0; 0]);
+    let out = join_(written, last);
+    if text.len() < LIMIT && end.p.ok { same_text(before.text, text, end.p.open); }
+    (before, end, last, out)
+}
